@@ -39,6 +39,10 @@ OPTION(MAXDOP 1)
 use crate::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list};
 
 #[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    vec![missing_indexes_sql(), MISSING_INDEX_QUERIES_SQL.to_owned()]
+}
+
 const APPLICATION_RECOMMENDATIONS: usize = 10_000;
 pub struct NativeRecommendation {
     pub sample: MssqlMissingIndexSnapshot,

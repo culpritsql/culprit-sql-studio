@@ -5,22 +5,29 @@ use crate::{
     row::invalid_data,
 };
 use crate::{
-    session::{SqlServerSession, source_failure},
+    session::{FrozenRequest, Opening, SqlServerSession, source_failure},
     subject::{
         DatabaseAuthority, Identity,
-        observation::{DatabaseObservation, DatabasePoint, ObservedDatabase},
+        observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture},
     },
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 
+/// The recommendations for the selected database.
+#[derive(Clone, Copy)]
+pub struct MissingIndexesRequest;
+
 pub struct Recommendations {
     max_rows: usize,
 }
-impl Recommendations {
-    pub fn new(limit: u32) -> Self {
-        Self { max_rows: (limit as usize).min(crate::session::MAX_BUFFERED_FAMILY_ROWS) }
+
+impl FrozenRequest for MissingIndexesRequest {
+    type Capture = PointCapture<Recommendations>;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Self::Capture> {
+        let max_rows = (budget.max_snapshot_rows as usize).min(crate::session::MAX_BUFFERED_FAMILY_ROWS);
+        Ok(PointCapture::new(Recommendations { max_rows }, host, port))
     }
 }
 #[async_trait::async_trait]

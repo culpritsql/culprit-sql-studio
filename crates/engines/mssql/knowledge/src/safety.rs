@@ -99,11 +99,6 @@ impl GuardedRead {
             Declared(sql) => (sql.statements)(sql.admission, budget)?,
             Activity => activity::census(),
             Catalog(read) => catalog::templates(read, budget),
-            MissingIndexes => vec![
-                crate::catalog::reads::missing_indexes::missing_indexes_sql(),
-                crate::catalog::sql::MISSING_INDEX_QUERIES_SQL.to_owned(),
-            ],
-            PlanCacheSummary => vec![crate::plan_cache::reads::summary::summary_sql()],
             Replication => snapshot::replication(),
             QueryHistory => query_history::templates(),
             ResourceHistory => snapshot::resource_history(),

@@ -50,13 +50,11 @@ pub use resource_observations::{bind_file_io, bind_operational_batch, bind_proce
 mod local_point;
 mod missing_index_capture;
 mod pool_settings_capture;
-mod settings_capture;
-pub use missing_index_capture::prepare_missing_index_capture;
 mod qualification;
+mod settings_capture;
 pub use qualification::assess_recipe_qualification;
 mod query_plan_capture;
 mod query_store_definitions;
-pub use query_plan_capture::prepare_query_plan_capture;
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
 mod cache_capture;

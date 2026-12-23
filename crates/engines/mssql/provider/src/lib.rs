@@ -58,8 +58,7 @@ mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
-    OperationalCapture, QueryPlanCapture, RecoveryCapture,
+    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, OperationalCapture, RecoveryCapture,
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
@@ -135,7 +134,10 @@ pub use culprit_mssql_knowledge::{
         resources::{GrantRequest, TaskSpaceRequest},
     },
     capture_recipes,
-    catalog::{capture::CatalogRead, reads::settings::capture::SettingsRequest},
+    catalog::{
+        capture::CatalogRead,
+        reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
+    },
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
     request_work,
@@ -522,34 +524,6 @@ impl MssqlProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<telemetry::TableMemoryCapture> {
         telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_missing_indexes(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<MissingIndexCapture> {
-        telemetry::open_missing_indexes(
-            self.pool.clone(),
-            budget,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-    pub fn open_query_plan(
-        &self,
-        point: QueryPlanPoint,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<QueryPlanCapture> {
-        telemetry::open_query_plan(
-            self.pool.clone(),
-            point,
-            budget,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
     }
     pub fn open_change_capture(
         &self,

@@ -38,7 +38,6 @@ pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
 pub const OPERATIONAL: CaptureLimit = CaptureLimit::Inclusive(operational);
 pub const POOL_OPERATIONAL: CaptureLimit = CaptureLimit::Source(pool_operational);
-pub const QUERY_TUNING: CaptureLimit = CaptureLimit::Source(query_tuning);
 pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::recovery::bounded_budget);
 pub const REPLICATION: CaptureLimit = CaptureLimit::Source(crate::replication::reads::capture::bounded_budget);
@@ -110,7 +109,7 @@ fn event_budget(requested: &CollectionBudget, query_limit: u32, event_limit: u32
     }
 }
 
-fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
     // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + four native families4
     // + five existing optional-read pressure admissions5. Azure retains its original15 dispatch path.
     const MAX_READER_QUERIES: u32 = 19;
@@ -182,7 +181,7 @@ fn query_history(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn catalog(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     const CATALOG_READER_QUERIES: u32 = 12;
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),

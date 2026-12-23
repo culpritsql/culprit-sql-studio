@@ -1,14 +1,15 @@
-use super::bounded_budget as tuning_budget;
+use super::{Replies, Scripted, scripted};
+use crate::capture_budgets::bounded;
 use crate::resources::test_support::refusal;
 use crate::{
     instance::test_support::{epoch, metadata},
-    query_store::tuning::native::tests::{forced_row, layout_row, option_row},
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, instance_pressure_row, replace, traced::ReadTrace},
-    telemetry::{
-        query_plan::{QueryPlanCapture, from_reader},
-        state::tests::{clock, pressure},
+    query_store::tuning::{
+        Kind, Layout,
+        native::tests::{forced_row, layout_row, option_row, recommendation_row},
     },
+    read::ReadError,
+    resources::test_support::{FakeRead, instance_pressure_row, replace},
+    telemetry::state::tests::{clock, pressure},
     value::{Rec, Val},
 };
 use culprit_model::Counter;
@@ -18,12 +19,14 @@ use culprit_mssql_knowledge::{
     read_sources,
     workload_advice::{QueryStoreScope, capture::TuningRow},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourcePartition, SourceShutdown};
+
+const RECIPE: &str = "mssql.tuning";
 
 fn authority(at: &str) -> Rec {
     replace(&crate::activity::database_context::tests::row(3), &[("observed_at", Val::Text(at.into()))])
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+pub(super) fn replies() -> Replies {
     let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
     let forced =
         replace(&forced_row(), &[("force_failure_count", Val::Int(0)), ("last_force_failure_reason_desc", Val::Null)]);
@@ -49,33 +52,52 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-fn reader(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionBudget) -> FakeRead {
-    FakeRead::new(rows).with_generation(1).with_query_limit(tuning_budget(requested).max_queries)
+/// A server whose Query Store names the replicas of its hints and their sources, or neither.
+pub(super) fn layouts() -> impl Iterator<Item = Rec> {
+    [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().map(|(replica, source)| {
+        let columns = [
+            ("runtime_replica", Val::Int(0)),
+            ("forcing_type", Val::Int(replica)),
+            ("hint_replica", Val::Int(replica)),
+            ("hint_source", Val::Int(source)),
+        ];
+        replace(&layout_row(), &columns)
+    })
 }
-fn trace_capture(
-    io: FakeRead,
-    point: QueryPlanPoint,
-    requested: &CollectionBudget,
-) -> (QueryPlanCapture, std::sync::Arc<ReadTrace>) {
-    let budget = if point == QueryPlanPoint::Tuning { tuning_budget(requested) } else { requested.clone() };
-    let (io, trace) = io.traced();
-    (from_reader(io, point, budget.max_snapshot_rows, "fixture.invalid".into(), 1433), trace)
+pub(super) fn azure_replies() -> Replies {
+    let identity = crate::query_store::window_sql::tests::azure_row();
+    let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
+    let pressure = pressure(false);
+    vec![
+        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+        Ok(vec![identity.clone()]),
+        Ok(vec![clock(true, "2020-01-01T06:00:00Z")]),
+        Ok(vec![pressure.clone()]),
+        Ok(vec![layout]),
+        Ok(vec![pressure.clone()]),
+        Ok(vec![option_row()]),
+        Ok(vec![pressure.clone()]),
+        Ok(vec![]),
+        Ok(vec![pressure.clone()]),
+        Ok(vec![forced_row()]),
+        Ok(vec![pressure]),
+        Ok(vec![]),
+        Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
+        Ok(vec![identity.clone()]),
+    ]
 }
-fn capture_with_replies(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionBudget) -> QueryPlanCapture {
-    let budget = tuning_budget(requested);
-    from_reader(
-        reader(rows, requested),
-        QueryPlanPoint::Tuning,
-        budget.max_snapshot_rows,
-        "fixture.invalid".into(),
-        1433,
-    )
+
+fn capture(io: FakeRead, caller: &CollectionBudget) -> Scripted<QueryPlanPoint> {
+    scripted(RECIPE, io, QueryPlanPoint::Tuning, &CollectionSubject::Database, caller, None).unwrap()
+}
+fn capture_with_replies(rows: Replies, caller: &CollectionBudget) -> Scripted<QueryPlanPoint> {
+    capture(FakeRead::new(rows).with_generation(1), caller)
 }
 
 #[tokio::test]
 async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_native_fact_decoder() {
     let budget = CollectionBudget::default();
-    let (mut capture, trace) = trace_capture(reader(replies(), &budget), QueryPlanPoint::Tuning, &budget);
+    let mut capture = capture_with_replies(replies(), &budget);
     let frame = capture.observe().await.unwrap();
     assert_eq!(frame.target.database().unwrap().incarnation, None);
     assert!(matches!(
@@ -97,9 +119,14 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.query_count(), 19);
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("force_failure_count")).count(), 1);
-    assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
+    assert_eq!(capture.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        capture.trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("force_failure_count")).count(),
+        1
+    );
+    assert!(
+        capture.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("dm_user_db_resource_governance"))
+    );
 }
 
 #[tokio::test]
@@ -120,35 +147,19 @@ async fn completed_permission_failures_preserve_independent_tuning_facts() {
 #[tokio::test]
 async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_authority() {
     let identity = crate::query_store::window_sql::tests::azure_row();
-    let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
-    let pressure = pressure(false);
-    let rows = vec![
-        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
-        Ok(vec![identity.clone()]),
-        Ok(vec![clock(true, "2020-01-01T06:00:00Z")]),
-        Ok(vec![pressure.clone()]),
-        Ok(vec![layout]),
-        Ok(vec![pressure.clone()]),
-        Ok(vec![option_row()]),
-        Ok(vec![pressure.clone()]),
-        Ok(vec![]),
-        Ok(vec![pressure.clone()]),
-        Ok(vec![forced_row()]),
-        Ok(vec![pressure]),
-        Ok(vec![]),
-        Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
-        Ok(vec![identity.clone()]),
-    ];
+    let rows = azure_replies();
     let budget = CollectionBudget::default();
-    let (mut original, trace) = trace_capture(reader(rows, &budget), QueryPlanPoint::Tuning, &budget);
+    let mut original = capture_with_replies(rows, &budget);
     let frame = original.observe().await.unwrap();
     assert_eq!(frame.partition, SourcePartition::Target);
     assert_eq!(frame.target.database().unwrap().incarnation, identity.str("incarnation"));
     assert!(original.verify().await.unwrap());
     assert_eq!(original.query_count(), 15);
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
-    assert!(trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance")));
-    assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
+    assert!(
+        original.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance"))
+    );
+    assert!(original.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
     for (field, value) in [
         ("incarnation", Val::Null),
         ("physical_incarnation", Val::Null),
@@ -175,18 +186,18 @@ async fn cancellation_or_unconfirmed_native_work_stops_siblings_and_preserves_or
     ] {
         let mut rows = replies();
         rows[10] = Err(ReadError::Stopped(stop));
-        let mut io = reader(rows, &budget);
+        let mut io = FakeRead::new(rows).with_generation(1);
         let shutdown = if stop == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
         };
         io.shutdown = shutdown;
-        let (mut capture, trace) = trace_capture(io, QueryPlanPoint::Tuning, &budget);
+        let mut capture = capture(io, &budget);
         assert_eq!(CollectionStop::from_error(&capture.observe().await.err().unwrap()), stop);
         assert_eq!(capture.query_count(), 11);
         assert_eq!(capture.close().await, shutdown);
-        assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(capture.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 
@@ -206,13 +217,7 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
         assert_eq!(capture.query_count(), 4);
         assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
-    let mut capture = from_reader(
-        FakeRead::new(replies()).without_generation(),
-        QueryPlanPoint::Tuning,
-        tuning_budget(&budget).max_snapshot_rows,
-        "fixture.invalid".into(),
-        1433,
-    );
+    let mut capture = capture(FakeRead::new(replies()).without_generation(), &budget);
     assert!(capture.observe().await.is_err());
     assert_eq!(capture.query_count(), 4);
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
@@ -221,13 +226,9 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
 #[tokio::test]
 async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache() {
     let budget = CollectionBudget::default();
-    let mut capture = from_reader(
-        reader(vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])], &budget),
-        QueryPlanPoint::CacheSummary,
-        budget.max_snapshot_rows,
-        "fixture.invalid".into(),
-        1433,
-    );
+    let io = FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])]).with_generation(1);
+    let (point, database) = (QueryPlanPoint::CacheSummary, CollectionSubject::Database);
+    let mut capture = scripted("mssql.plan-cache-summary", io, point, &database, &budget, None).unwrap();
     assert_eq!(capture.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(capture.query_count(), 1);
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
@@ -258,17 +259,12 @@ async fn final_database_process_role_clock_or_socket_changes_withhold_source_com
     assert_eq!(backwards.close().await, SourceShutdown::Quiescent);
     let mut rows = replies();
     rows[17] = Ok(vec![epoch(101)]);
-    let mut capture = capture_with_replies(rows, &budget);
-    capture.observe().await.unwrap();
-    assert!(!matches!(capture.verify().await, Ok(true)));
-    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
-    let mut capture = from_reader(
-        reader(replies(), &budget).change_generation_at(17),
-        QueryPlanPoint::Tuning,
-        tuning_budget(&budget).max_snapshot_rows,
-        "fixture.invalid".into(),
-        1433,
-    );
+    let mut restarted = capture_with_replies(rows, &budget);
+    restarted.observe().await.unwrap();
+    assert!(!matches!(restarted.verify().await, Ok(true)));
+    assert_eq!(restarted.close().await, SourceShutdown::Quiescent);
+    let io = FakeRead::new(replies()).with_generation(1).change_generation_at(17);
+    let mut capture = capture(io, &budget);
     capture.observe().await.unwrap();
     assert!(!matches!(capture.verify().await, Ok(true)));
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
@@ -295,7 +291,7 @@ async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
 
 #[test]
 fn native_query_row_byte_and_deadline_limits_intersect_the_callers_independent_bounds() {
-    let upper = super::bounded_budget(&CollectionBudget::upper_limits());
+    let upper = bounded(RECIPE, &CollectionBudget::upper_limits());
     assert_eq!(upper.max_queries, 19 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
     assert_eq!(upper.max_snapshot_rows, 128);
     assert_eq!(upper.page_rows, 32);
@@ -314,15 +310,54 @@ fn native_query_row_byte_and_deadline_limits_intersect_the_callers_independent_b
         total_timeout_ms: 40,
         ..Default::default()
     };
-    assert_eq!(super::bounded_budget(&requested), requested);
+    assert_eq!(bounded(RECIPE, &requested), requested);
 }
 
 #[tokio::test]
 async fn a_caller_query_cap_cannot_be_extended_to_finish_the_local_authority_check() {
-    let budget = CollectionBudget { max_queries: 18, ..Default::default() };
+    let budget = CollectionBudget { max_queries: 19, ..Default::default() };
     let mut capture = capture_with_replies(replies(), &budget);
     capture.observe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&capture.verify().await.err().unwrap()), CollectionStop::QueryLimit);
     assert_eq!(capture.query_count(), 18);
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_reads() {
+    for partitioned in [false, true] {
+        let mut metadata = FakeRead::new(vec![Ok(vec![replace(
+            &layout_row(),
+            &[("runtime_replica", Val::Int(i64::from(partitioned)))],
+        )])]);
+        let layout = Layout::read(&mut metadata).await.unwrap();
+        assert_eq!(metadata.calls.len(), 1);
+        for (kind, row) in [(Kind::Recommendations, recommendation_row()), (Kind::ForcedPlans, forced_row())] {
+            for rows in [vec![row], Vec::new()] {
+                let count = rows.len();
+                let mut reader = FakeRead::new(vec![Ok(rows)]);
+                let records = crate::query_store::tuning::read_kind(&mut reader, kind, &layout, 10)
+                    .await
+                    .unwrap()
+                    .expect("supported native source");
+                assert_eq!(records.len(), count);
+                assert_eq!(
+                    kind.has_complete_attribution(&layout.plan_scope(), &records),
+                    !partitioned,
+                    "an empty unqualified read does not prove attribution absence"
+                );
+                for record in records {
+                    let scope = match &record {
+                        TuningRow::Recommendation(value) => &value.plan_scope,
+                        TuningRow::ForcedPlan(value) => &value.plan_scope,
+                        _ => panic!("native plan fact"),
+                    };
+                    assert_eq!(*scope, if partitioned { QueryStoreScope::Unknown } else { QueryStoreScope::Local });
+                    assert_eq!(record.evidence().attribution_is_complete(), !partitioned);
+                    assert!(record.evidence().is_valid(), "positive facts stay usable as independent native context");
+                }
+                assert_eq!(reader.calls.len(), 1, "scope qualification never adds native queries");
+            }
+        }
+    }
 }

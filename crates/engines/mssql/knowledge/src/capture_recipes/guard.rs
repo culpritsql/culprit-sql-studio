@@ -6,8 +6,6 @@ pub enum GuardedRead {
     Declared(&'static crate::safety::DeclaredSql),
     Activity,
     Catalog(crate::catalog::capture::CatalogRead),
-    MissingIndexes,
-    PlanCacheSummary,
     Replication,
     QueryHistory,
     ResourceHistory,

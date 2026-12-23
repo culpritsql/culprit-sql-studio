@@ -6,11 +6,15 @@ use super::limits;
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
+use crate::catalog::reads::missing_indexes;
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_point;
 use crate::local_source::Detail;
+use crate::plan_cache::reads::summary::summary_sql;
 use crate::platform;
+use crate::query_store::reads::tuning;
+use crate::read_sources;
 use crate::read_sources::activity::{PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::request_work::page_waits::budget;
@@ -68,11 +72,13 @@ pub enum Reader {
     CompilerAdmission,
     Counters,
     LocalPoint,
+    MissingIndexes,
     PageHolders,
     PagePopulation,
     PageWriters,
     PoolSettings,
     Processors,
+    QueryPlan,
     RequestMemory,
     Settings,
     TaskSpace,
@@ -505,6 +511,62 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::suspect_pages()),
         },
         reader: Reader::LocalPoint,
+    },
+    CaptureRead {
+        id: read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.id,
+        version: read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::PlanCacheSummary)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[read_sources::query_store::PLAN_CACHE_USE.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase]),
+            statements: |_, _| Ok(vec![summary_sql()]),
+        },
+        reader: Reader::QueryPlan,
+    },
+    CaptureRead {
+        id: read_sources::catalog::MISSING_INDEXES_RECIPE.id,
+        version: read_sources::catalog::MISSING_INDEXES_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::MissingIndexes)),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::MISSING_INDEXES.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, _| Ok(missing_indexes::templates()),
+        },
+        reader: Reader::MissingIndexes,
+    },
+    CaptureRead {
+        id: "mssql.tuning",
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::Tuning)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[
+            sources::TUNING_OPTIONS.name,
+            sources::TUNING_RECOMMENDATIONS.name,
+            sources::FORCED_PLANS.name,
+            sources::QUERY_HINTS.name,
+        ],
+        limit: CaptureLimit::Source(limits::query_tuning),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, _| Ok(tuning::native::templates()),
+        },
+        reader: Reader::QueryPlan,
     },
 ];
 

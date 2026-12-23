@@ -5,8 +5,9 @@ use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
 use culprit_mssql_provider::{
-    ActivityApproval, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, PoolSettingsRequest,
-    SettingsRequest, TaskSpaceRequest, WriterRequest,
+    ActivityApproval, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
+    LocalPoint, MissingIndexesRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint, SettingsRequest,
+    TaskSpaceRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -25,11 +26,13 @@ impl MssqlBinding {
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, approval),
             Reader::Counters => self.frozen_source::<CounterRead>(read, request, approval),
             Reader::LocalPoint => self.frozen_source::<LocalPoint>(read, request, approval),
+            Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),
             Reader::PageHolders => self.held_source::<HolderRequest>(read, request, approval),
             Reader::PagePopulation => self.held_source::<PagePopulation>(read, request, approval),
             Reader::PageWriters => self.held_source::<WriterRequest>(read, request, approval),
             Reader::PoolSettings => self.frozen_source::<PoolSettingsRequest>(read, request, approval),
             Reader::Processors => self.frozen_source::<ProcessorRead>(read, request, approval),
+            Reader::QueryPlan => self.frozen_source::<QueryPlanPoint>(read, request, approval),
             Reader::RequestMemory => self.held_source::<GrantRequest>(read, request, approval),
             Reader::Settings => self.frozen_source::<SettingsRequest>(read, request, approval),
             Reader::TaskSpace => self.held_source::<TaskSpaceRequest>(read, request, approval),

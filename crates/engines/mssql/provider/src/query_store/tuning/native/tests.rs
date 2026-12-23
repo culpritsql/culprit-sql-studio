@@ -180,7 +180,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         &facts[0],
         TuningRow::Hint(value) if matches!(value.hint, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
     ));
-    assert!(hints_sql(&layout()).contains("DATALENGTH(query_hint_text)<=@P2"));
+    assert!(hints_sql(true, true).contains("DATALENGTH(query_hint_text)<=@P2"));
     let null_scope = replace(&row, &[("replica_group_id", Val::Null)]);
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope.clone()])]), Kind::Hints, &layout(), 3)
         .await

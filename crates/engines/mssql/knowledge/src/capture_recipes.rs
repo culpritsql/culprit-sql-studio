@@ -152,16 +152,6 @@ pub const NATIVE_FAILURES: NativeRecipe = NativeRecipe::new("mssql.native-failur
 pub const DATABASE_NATIVE_FAILURES: NativeRecipe = NativeRecipe::new("mssql.database-native-failures", 1)
     .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(limits::EXTENDED_EVENTS);
-pub const PLAN_CACHE_SUMMARY: NativeRecipe =
-    NativeRecipe::declared(read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE)
-        .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-        .bounded(limits::CATALOG)
-        .guarded(GuardedRead::PlanCacheSummary);
-pub const MISSING_INDEXES: NativeRecipe = NativeRecipe::declared(read_sources::catalog::MISSING_INDEXES_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .bounded(limits::CATALOG)
-    .guarded(GuardedRead::MissingIndexes);
-pub const TUNING: NativeRecipe = NativeRecipe::new("mssql.tuning", 4).bounded(limits::QUERY_TUNING);
 pub const REPLICATION: NativeRecipe = NativeRecipe::declared(read_sources::replication::REPLICATION_RECIPE)
     .bounded(limits::REPLICATION)
     .guarded(GuardedRead::Replication);

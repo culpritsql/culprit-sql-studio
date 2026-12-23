@@ -6,8 +6,9 @@ use crate::{
     telemetry::held::tests::Captured,
 };
 use culprit_mssql_knowledge::{
-    catalog::reads::settings::capture::SettingsRequest,
+    catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
     local_point::LocalPoint,
+    query_store::snapshot::QueryPlanPoint,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
     resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
     safety::{Admission, Owner},
@@ -15,6 +16,7 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 mod pool_settings;
+mod tuning;
 
 /// An unprofiled read of a server at the address that the fixtures' identities name.
 pub(in crate::telemetry) fn opening(subject: CollectionSubject, budget: CollectionBudget) -> Opening {
@@ -129,7 +131,7 @@ pub(in crate::telemetry) async fn processors(read: &CaptureRead) -> Vec<Captured
         let script = |_| (subject(), vec![process_cpu::tests::replies()]);
         return captured(read, ProcessorRead::ProcessCpu, script, sources).await;
     }
-    let script = |_| (subject(), [true, false].map(numa_node_tests::layout_replies).to_vec());
+    let script = |_| (subject(), [true, false].map(numa_node_tests::layout_replies).into());
     captured(read, ProcessorRead::NumaNodes, script, sources).await
 }
 
@@ -142,4 +144,35 @@ pub(in crate::telemetry) async fn local_point(read: &CaptureRead) -> Vec<Capture
         (LocalPoint::DatabasePerformanceCounters, database_counters::tests::replies)
     };
     captured(read, point, |_| (CollectionSubject::Database, vec![replies()]), sources).await
+}
+
+pub(in crate::telemetry) async fn missing_indexes(read: &CaptureRead) -> Vec<Captured> {
+    use crate::telemetry::state::tests::{missing_index_replies, native_catalog};
+    let script = |owner| match owner {
+        Owner::LocalDatabase => (CollectionSubject::Database, vec![native_catalog::replies()]),
+        _ => (CollectionSubject::Database, vec![missing_index_replies(true, true, true)]),
+    };
+    captured(read, MissingIndexesRequest, script, |frame| vec![frame.coverage.source.clone()]).await
+}
+
+pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured> {
+    use crate::telemetry::state::tests::cache_summary_replies;
+    let sources = |frame: &Frame<QueryPlanPoint>| frame.sources.iter().map(|row| row.source.clone()).collect();
+    if read.id == "mssql.plan-cache-summary" {
+        let script = |_| (CollectionSubject::Database, vec![cache_summary_replies()]);
+        return captured(read, QueryPlanPoint::CacheSummary, script, sources).await;
+    }
+    let script = |owner| {
+        let (replies, layout): (fn() -> Replies, _) = match owner {
+            Owner::LocalDatabase => (tuning::replies, 6),
+            _ => (tuning::azure_replies, 4),
+        };
+        let servers = tuning::layouts().map(|row| {
+            let mut replies = replies();
+            replies[layout] = Ok(vec![row]);
+            replies
+        });
+        (CollectionSubject::Database, servers.collect())
+    };
+    captured(read, QueryPlanPoint::Tuning, script, sources).await
 }

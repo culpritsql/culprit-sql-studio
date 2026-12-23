@@ -85,7 +85,6 @@ mod tests {
             (native::INDEXES, 30),
             (native::COLUMNS, 30),
             (native::STATISTICS, 30),
-            (native::TUNING, 19),
             (native::HYPERSCALE_LOG_COMPONENTS, 10),
             (native::POOL_OPERATIONAL, 21),
         ] {
@@ -103,6 +102,7 @@ mod tests {
         }
         let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
         assert_eq!(bounded(source.id, &upper), source.budget);
+        assert_eq!(bounded("mssql.tuning", &upper).max_queries, 19 + ReadSession::SESSION_SETUP_QUERIES);
         let history = declared_budget(&native::QUERY_HISTORY);
         assert_eq!(history.max_queries, 128);
         assert_eq!(history.statement_timeout_ms, 1_500);

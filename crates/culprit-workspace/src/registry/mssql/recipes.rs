@@ -11,8 +11,8 @@ use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_provider::capture_budgets::declared_budget;
 use culprit_mssql_provider::capture_recipes::{self as native, CaptureRead, DECLARED, NativeRecipe, Selects};
 use culprit_mssql_provider::{
-    CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
-    ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection,
+    CacheRead, CatalogRead, DeadlockSelection, HistorySelection, LogicalRead, ManagedInstanceSelection,
+    ResourceHistorySelection,
 };
 use culprit_protocol::{CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
 #[derive(Clone, Copy)]
@@ -34,9 +34,7 @@ pub(super) enum MssqlFrozenKind {
     ColumnstoreRowgroups,
     FullTextPopulations,
     TableMemory,
-    MissingIndexes,
     CacheEntryMemory,
-    QueryPlan(QueryPlanPoint),
     Cleanup,
     BackupHistory,
     ExtendedEvents,
@@ -75,15 +73,6 @@ impl Registration {
             subjects: read.subjects,
             constructor: Constructor::Declared(read),
         }
-    }
-    const fn query_plan(native: NativeRecipe, point: QueryPlanPoint) -> Self {
-        Self::new(
-            native,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                point.dataset(),
-            )))),
-            Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)),
-        )
     }
     const fn logical(native: NativeRecipe, read: LogicalRead) -> Self {
         Self::new(
@@ -327,16 +316,6 @@ const REGISTRATIONS: &[Registration] = &[
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
         Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
     ),
-    Registration::query_plan(native::PLAN_CACHE_SUMMARY, QueryPlanPoint::CacheSummary).baseline(),
-    Registration::new(
-        native::MISSING_INDEXES,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::MissingIndexes,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::MissingIndexes),
-    )
-    .baseline(),
-    Registration::query_plan(native::TUNING, QueryPlanPoint::Tuning),
     Registration::new(
         native::REPLICATION,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),

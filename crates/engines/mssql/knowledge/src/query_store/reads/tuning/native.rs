@@ -26,6 +26,7 @@ pub const LAYOUT: &str = r#"SELECT
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#;
+const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 
 #[derive(Clone)]
@@ -103,11 +104,11 @@ pub async fn read_kind<R: SqlServerSession>(
     if limit == 0 || limit > 10_000 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let sql=match kind {
-        Kind::Options=>"SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)".into(),
-        Kind::Recommendations=>recommendations_sql(),
-        Kind::ForcedPlans=>forced_plans_sql(layout.forcing_type),
-        Kind::Hints=>hints_sql(layout),
+    let sql = match kind {
+        Kind::Options => OPTIONS.into(),
+        Kind::Recommendations => recommendations_sql(),
+        Kind::ForcedPlans => forced_plans_sql(layout.forcing_type),
+        Kind::Hints => hints_sql(layout.hint_replica, layout.hint_source),
     };
     let mut parameters = vec![SqlParameter::Integer((limit + 1) as i64)];
     if matches!(kind, Kind::Hints) {
@@ -132,17 +133,25 @@ pub async fn read_kind<R: SqlServerSession>(
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
 
-pub fn hints_sql(layout: &Layout) -> String {
+pub fn hints_sql(replica: bool, source: bool) -> String {
     format!(
         "SELECT TOP (@P1) query_hint_id,query_id,{replica} AS replica_group_id,DATALENGTH(query_hint_text) AS source_bytes,CASE WHEN DATALENGTH(query_hint_text)<=@P2 THEN query_hint_text END AS query_hint_text,query_hint_failure_count,last_query_hint_failure_reason_desc,{source} FROM sys.query_store_query_hints ORDER BY query_hint_id{order} OPTION(MAXDOP 1)",
-        replica = if layout.hint_replica { "replica_group_id" } else { "CAST(NULL AS bigint)" },
-        source = if layout.hint_source {
+        replica = if replica { "replica_group_id" } else { "CAST(NULL AS bigint)" },
+        source = if source {
             "source AS native_source,source_desc AS native_source_name"
         } else {
             "CAST(NULL AS int) AS native_source,CAST(NULL AS nvarchar(128)) AS native_source_name"
         },
-        order = if layout.hint_replica { ",replica_group_id" } else { "" }
+        order = if replica { ",replica_group_id" } else { "" }
     )
+}
+/// The layout, and what each layout that a server can have selects.
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    let mut statements = vec![LAYOUT.to_owned(), OPTIONS.to_owned(), recommendations_sql()];
+    statements.extend([false, true].map(forced_plans_sql));
+    statements.extend([(false, false), (false, true), (true, false), (true, true)].map(|(r, s)| hints_sql(r, s)));
+    statements
 }
 fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
     let fact = match kind {

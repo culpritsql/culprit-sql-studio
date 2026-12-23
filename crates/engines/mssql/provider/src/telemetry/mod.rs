@@ -20,16 +20,10 @@ pub(crate) use change_capture::open as open_change_capture;
 mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
-mod missing_indexes;
 #[cfg(test)]
 mod scripted_profile;
-pub use missing_indexes::MissingIndexCapture;
-pub(crate) use missing_indexes::open as open_missing_indexes;
-mod query_plan;
 pub use cleanup::CleanupCapture;
 pub(crate) use cleanup::open as open_cleanup;
-pub use query_plan::QueryPlanCapture;
-pub(crate) use query_plan::open as open_query_plan;
 mod columnstore_rowgroups;
 pub use columnstore_rowgroups::ColumnstoreCapture;
 pub(crate) use columnstore_rowgroups::open as open_columnstore;

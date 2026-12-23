@@ -331,13 +331,15 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
             assert_eq!(source.query_count(), queries, "failed ownership adds no population or final dispatch");
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
         } else {
-            let mut source = crate::telemetry::query_plan::from_reader(
+            let mut source = crate::telemetry::frozen::tests::scripted(
+                "mssql.plan-cache-summary",
                 reader,
                 crate::QueryPlanPoint::CacheSummary,
-                budget.max_snapshot_rows,
-                "fixture.invalid".into(),
-                1433,
-            );
+                &CollectionSubject::Database,
+                &budget,
+                None,
+            )
+            .unwrap();
             assert_eq!(source.observe().await.err().unwrap().code, expected);
             assert_eq!(source.query_count(), queries);
             assert!(source.verify().await.is_err(), "no failed owner can verify a Settings or file census");
