@@ -3,6 +3,8 @@
 pub(crate) mod ag_redo_blocking;
 #[cfg(test)]
 mod contention;
+#[cfg(test)]
+mod ending_request;
 pub(crate) mod fixture;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod output_retention;
