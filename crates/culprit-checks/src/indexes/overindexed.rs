@@ -282,3 +282,6 @@ pub(super) fn cases<'a>(
     }
     cases
 }
+
+#[cfg(test)]
+mod tests;

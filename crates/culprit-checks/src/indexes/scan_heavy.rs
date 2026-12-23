@@ -471,3 +471,6 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
     words.caveats.push(t!("check.scan_heavy.caveat.counters"));
     words
 }
+
+#[cfg(test)]
+mod tests;

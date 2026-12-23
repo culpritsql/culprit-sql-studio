@@ -1325,39 +1325,4 @@ fn reads_whole(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ForeignKey, unindexed_keys_are_sized};
-
-    #[test]
-    fn only_an_unindexed_key_needs_the_size_of_its_table() {
-        let key = |table: &str| ForeignKey {
-            schema: "app".into(),
-            table: table.into(),
-            name: format!("fk_{table}"),
-            columns: vec!["order_id".into()],
-            ref_schema: "app".into(),
-            ref_table: "orders".into(),
-            ref_columns: vec!["id".into()],
-            delete_rule: None,
-        };
-        let sized = |table: &str, indexed: bool| {
-            unindexed_keys_are_sized(
-                [key(table)].iter(),
-                |key| match key.table.as_str() {
-                    "empty" => Some((false, Some(0.0))),
-                    "uncounted" => Some((false, None)),
-                    "uncounted_partition" => Some((true, None)),
-                    _ => None,
-                },
-                |_| indexed,
-            )
-        };
-        for table in ["empty", "uncounted_partition"] {
-            assert!(sized(table, false), "{table}");
-        }
-        for table in ["uncounted", "not_in_the_catalog"] {
-            assert!(sized(table, true), "{table}");
-            assert!(!sized(table, false), "{table}");
-        }
-    }
-}
+mod tests;

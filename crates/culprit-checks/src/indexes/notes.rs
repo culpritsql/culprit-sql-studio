@@ -184,3 +184,6 @@ pub fn foreign_key_indexes(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

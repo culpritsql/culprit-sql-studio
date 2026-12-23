@@ -576,3 +576,6 @@ pub fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::
     culprit_model::FindingId::new(&DECLARATION.id, &culprit_check_kit::index_columns_subject_key(&table, &group.keys))
         .ok()
 }
+
+#[cfg(test)]
+mod tests;

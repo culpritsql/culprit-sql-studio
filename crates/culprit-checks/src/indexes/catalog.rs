@@ -331,3 +331,6 @@ fn unused(
         .map(|(i, _)| i)
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -394,3 +394,6 @@ fn definitions(list: &[&IndexStat]) -> Option<String> {
     let statements: Vec<_> = list.iter().filter_map(|row| row.definition.as_deref()).collect();
     (!statements.is_empty()).then(|| statements.join(";\n") + ";")
 }
+
+#[cfg(test)]
+mod tests;

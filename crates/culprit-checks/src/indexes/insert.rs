@@ -169,41 +169,4 @@ fn conflict_action(tokens: &[String], grammar: &GrammarProfile) -> Conflict {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Conflict, Insert};
-    use crate::test_grammar::DOUBLE_GRAMMAR;
-
-    fn values_rows(sql: &str) -> Option<usize> {
-        Insert::observe(sql, &DOUBLE_GRAMMAR)?.values_rows
-    }
-
-    #[test]
-    fn a_values_list_counts_its_rows() {
-        assert_eq!(values_rows("INSERT INTO t (a, b) VALUES ($1, $2) ON CONFLICT DO NOTHING"), Some(1));
-        assert_eq!(values_rows("INSERT INTO t (a, b) VALUES ($1, '(x)'), ($3, $4)"), Some(2));
-        assert_eq!(values_rows("INSERT INTO t (a) SELECT a FROM u"), None);
-    }
-
-    #[test]
-    fn only_a_single_complete_insert_supplies_exact_rows_and_a_conflict_action() {
-        for text in [
-            "INSERT INTO t (a) VALUES ('ON CONFLICT DO NOTHING')",
-            "INSERT INTO t (a) VALUES (fn(1,2)) /* ON CONFLICT DO NOTHING */",
-        ] {
-            let input = Insert::observe(text, &DOUBLE_GRAMMAR).unwrap();
-            assert_eq!(input.values_rows, Some(1));
-            assert_eq!(input.conflict, Conflict::None);
-        }
-        assert!(Insert::observe("INSERT INTO t VALUES (1); INSERT INTO t VALUES (2)", &DOUBLE_GRAMMAR).is_none());
-        assert_eq!(values_rows("INSERT INTO t (a) VALUES (1), (2"), None);
-        assert_eq!(values_rows("INSERT INTO t (a) VALUES (1), (2), (3)"), Some(3));
-        for (suffix, expected) in [
-            ("DO NOTHING", Conflict::Skip),
-            ("DO UPDATE SET a = t.a RETURNING a", Conflict::GetOrCreate),
-            ("DO UPDATE SET a = EXCLUDED.a", Conflict::Update),
-        ] {
-            let text = format!("INSERT INTO t (a) VALUES (1) ON CONFLICT (a) {suffix}");
-            assert_eq!(Insert::observe(&text, &DOUBLE_GRAMMAR).unwrap().conflict, expected);
-        }
-    }
-}
+mod tests;

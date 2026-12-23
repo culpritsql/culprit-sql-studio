@@ -258,3 +258,6 @@ pub(super) fn cases<'a>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
