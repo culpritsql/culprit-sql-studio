@@ -2399,6 +2399,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 const HEAD: &str = concat!("DELETE FROM\n", "range_", "heads");
                 const RECEIPT: &str = "CREATE TABLE accidental(x TEXT REFERENCES batches(batch_id))";
                 const SCHEMA: &str = "DROP TABLE IF EXISTS capture_discard";
+                const GIVEN_UP: &str = "SELECT count(*) FROM discarded_quarantines";
             }
         ''')
         outside.write_text(r'''
@@ -2410,7 +2411,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         for table in BOUNDARIES.COLLECTOR_CAPTURE_TABLES:
             self.assertTrue(any(f" {table} belongs to another owner" in site for site in sites), table)
         self.assertTrue(any("external.rs:" in site for site in sites))
-        with self.assertRaisesRegex(RuntimeError, r"7 capture table outside repository \(ratchet ceiling 0\)"):
+        with self.assertRaisesRegex(RuntimeError, r"8 capture table outside repository \(ratchet ceiling 0\)"):
             BOUNDARIES.verify_ceilings(self.root)
         repository.write_text(
             'mod retention; const FEED: &str = "DELETE FROM file_feed_heads";'
