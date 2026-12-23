@@ -3,6 +3,7 @@
 //! A row is the published record itself, with fields left out. Nothing here can give a field another name or work its
 //! value out again, so a number means the same to a script, to an agent and in the app.
 
+use super::disclosed::Disclosed;
 use culprit_checks::query_ranking::QueryOrder;
 use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::{BlockNode, Finding, LiveState, QueryProgress, QueryStat, Report, ResolvedReport};
@@ -355,15 +356,16 @@ struct HottestOperator<'a> {
     time_share: Option<f64>,
 }
 
-/// A report as a reader may see it. Only [`published`] makes one, so a record can't be read from the saved report by
-/// mistake.
-pub struct Published<'a> {
+/// A report as its reader may see it, so a record can't be read from the saved one by mistake.
+pub type Published<'a> = Disclosed<SharedReport<'a>>;
+
+pub struct SharedReport<'a> {
     report: Cow<'a, Report>,
     roster: &'a Roster,
     policy: SqlDisclosure,
 }
 
-impl Deref for Published<'_> {
+impl Deref for SharedReport<'_> {
     type Target = Report;
 
     fn deref(&self) -> &Report {
@@ -374,14 +376,13 @@ impl Deref for Published<'_> {
 /// The report as `policy` lets a reader see it ([`super::disclosure::policy_for`]): the saved one, or the masked one a
 /// shared report holds.
 pub fn published<'a>(report: &'a ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Published<'a>> {
-    let roster = report.snapshot().roster();
-    let policy = super::disclosure::policy_for(report, policy);
-    let report = if policy.allows_original() {
-        Cow::Borrowed(report.wire())
-    } else {
-        Cow::Owned(super::disclosure::report(report)?)
-    };
-    Ok(Published { report, roster, policy })
+    Disclosed::under(super::disclosure::policy_for(report, policy), |policy| {
+        let shared = match policy.allows_original() {
+            true => Cow::Borrowed(report.wire()),
+            false => Cow::Owned(super::disclosure::report(report)?),
+        };
+        Ok(SharedReport { report: shared, roster: report.snapshot().roster(), policy })
+    })
 }
 
 /// Which scan an answer is about.
@@ -597,7 +598,7 @@ mod tests {
             let admitted = crate::fixture_admission::admit_report(report);
             let policy = crate::presentation::waits::wire::granted_policy_for(admitted.snapshot().engine());
             let published = super::published(&admitted, policy).unwrap();
-            let whole = json!(&*published) == json!(report);
+            let whole = json!(&**published) == json!(report);
             let query = &published.snapshot.queries()[0];
             let row = super::query(&published, query, super::QueryDetail::Whole).unwrap();
             (whole, row["hottest_operator"]["predicate"].clone())

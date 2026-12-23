@@ -47,7 +47,7 @@ pub fn sql_text_for_grammar(
     options: &ExportOptions,
 ) -> String {
     let text = text.trim();
-    if options.redact { culprit_model::sql::redact_sql_for_grammar(text, grammar) } else { text.to_string() }
+    if options.redacts() { culprit_model::sql::redact_sql_for_grammar(text, grammar) } else { text.to_string() }
 }
 
 pub fn plan_engine_label_in(view: PlanInput<'_>) -> &'static str {
@@ -246,7 +246,7 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     scope: PlanScope<'_, F, E>,
 ) -> Result<ExportFile> {
     let plan = scope.open(wire)?;
-    let stem = if options.redact { "plan".into() } else { file_stem(title) };
+    let stem = if options.redacts() { "plan".into() } else { file_stem(title) };
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
@@ -262,7 +262,7 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
             let missing_native =
                 || Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint"));
             let raw = plan.wire().raw.as_deref().ok_or_else(missing_native)?;
-            let contents = if options.redact {
+            let contents = if options.redacts() {
                 let cleaned = crate::clean(raw);
                 let probe = crate::prepare(raw, &cleaned, false)?;
                 let selected = crate::selected(&probe, PlanSource::Retained(wire.engine_id()), scope)
@@ -293,7 +293,7 @@ fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
 // ExportOptions can arrive directly from a client. Even when a note refers to a known operator,
 // its free text has the same authority as a caller-supplied share title.
 fn share_notes<'a>(options: &'a ExportOptions, grammar: &culprit_model::GrammarProfile) -> Cow<'a, [ExportNote]> {
-    if !options.redact {
+    if !options.redacts() {
         return Cow::Borrowed(&options.notes);
     }
     let project = |text: &str| author_text(text, grammar);
@@ -333,9 +333,9 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let native = crate::compare::native_inputs(before, after, scope)?;
     let [before, after] = [before_view, after_view];
     let catalogs = catalogs.for_pair(before, after)?;
-    let before_name = share_title(before_name, before.policy(), options.redact);
-    let after_name = share_title(after_name, after.policy(), options.redact);
-    let difference = if options.redact {
+    let before_name = share_title(before_name, before.policy(), options.redacts());
+    let after_name = share_title(after_name, after.policy(), options.redacts());
+    let difference = if options.redacts() {
         crate::compare::compare_redacted_in(
             before,
             &before_name,
@@ -362,7 +362,7 @@ fn render_diff_file(
     options: &ExportOptions,
     exported_at: &str,
 ) -> Result<ExportFile> {
-    let stem = if options.redact {
+    let stem = if options.redacts() {
         "compare".into()
     } else {
         file_stem(&format!("compare {} {}", comparison.before_name, comparison.after_name))
@@ -397,7 +397,7 @@ pub fn diff_for_publication(mut diff: PlanDiff, policy: culprit_model::disclosur
     diff
 }
 
-/// Mask caller-supplied export notes for an already-published plan projection (`options.redact = false`).
+/// Mask caller-supplied export notes for an already-published plan projection ([`ExportOptions::of_masked`]).
 pub fn projected_options(
     mut options: ExportOptions,
     policy: culprit_model::disclosure::SqlDisclosure,
@@ -407,8 +407,7 @@ pub fn projected_options(
         note.detail = note.detail.as_deref().map(|text| policy.opaque(text).into());
         note.fix = note.fix.as_deref().map(|text| policy.opaque(text).into());
     }
-    options.redact = false;
-    options
+    ExportOptions::of_masked(options.notes)
 }
 
 /// Export a single plan under unauthenticated/redacted publication rules (refusing `ExportFormat::Native`).

@@ -65,7 +65,7 @@ pub fn fence(out: &mut String, lang: &str, text: &str) {
 }
 
 pub fn redaction_note(out: &mut String, options: &ExportOptions) {
-    if options.redact {
+    if options.redacts() {
         let _ = writeln!(out, "> {}\n", t!("engine.export.redacted"));
     }
 }
@@ -96,8 +96,8 @@ pub fn plan_markdown_in(
     exported_at: &str,
 ) -> String {
     let policy = view.policy();
-    let title = super::share_title(title, policy, options.redact);
-    let prepared = view.presentation(options.redact);
+    let title = super::share_title(title, policy, options.redacts());
+    let prepared = view.presentation(options.redacts());
     let view = prepared.input();
     let plan = view.wire();
     let mut out = String::new();
@@ -295,8 +295,8 @@ pub(crate) fn diff_markdown_for(
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let before = a.presentation(options.redact);
-    let after = b.presentation(options.redact);
+    let before = a.presentation(options.redacts());
+    let after = b.presentation(options.redacts());
     let (a, b) = (before.input(), after.input());
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", t!("engine.export.plan_comparison", a = text(name_a), b = text(name_b)));
@@ -487,7 +487,7 @@ mod tests {
             before_name: "Plan 68",
             after_name: "Plan 69",
         };
-        let md = diff_markdown_for(&comparison, &ExportOptions { redact: true, notes: vec![] }, "2026-12-07T00:00:00Z");
+        let md = diff_markdown_for(&comparison, &ExportOptions::default(), "2026-12-07T00:00:00Z");
         let lines: Vec<&str> = md.lines().collect();
         assert!(
             lines.contains(&"**Plan 69 scans \\_hyper\\_1\\_14\\_chunk where Plan 68 seeks ix\\_customers\\_email.**"),

@@ -189,15 +189,13 @@ fn export_notes_apply_the_same_disclosure_as_the_share_title_before_rendering() 
         .expect("demo finding linked to a plan");
 
     for redact in [true, false] {
-        let options = ExportOptions {
-            redact,
-            notes: vec![ExportNote {
-                title: TITLE.into(),
-                detail: Some(DETAIL.into()),
-                fix: Some(FIX.into()),
-                node: Some(b.root.id),
-            }],
-        };
+        let reader = if redact { ExportOptions::default() } else { ExportOptions::for_local_reader() };
+        let options = reader.with_notes(vec![ExportNote {
+            title: TITLE.into(),
+            detail: Some(DETAIL.into()),
+            fix: Some(FIX.into()),
+            node: Some(b.root.id),
+        }]);
         let check_notes = |document: &str| {
             for label in ["Author heading", "Author detail", "Author fix"] {
                 assert!(document.contains(label), "missing {label}");
@@ -247,18 +245,15 @@ fn plan_pages_say_what_they_said() {
     let sample = captured::samples().into_iter().next().unwrap();
     let plan = &sample.plans[1];
     let node = plan.hottest().map(|n| n.id);
-    let raw = ExportOptions {
-        redact: false,
-        notes: vec![
-            ExportNote {
-                title: "A note on a step".into(),
-                detail: Some("Its detail.".into()),
-                fix: Some("Its fix.".into()),
-                node,
-            },
-            ExportNote { title: "A note on the plan".into(), detail: None, fix: None, node: None },
-        ],
-    };
+    let raw = ExportOptions::for_local_reader().with_notes(vec![
+        ExportNote {
+            title: "A note on a step".into(),
+            detail: Some("Its detail.".into()),
+            fix: Some("Its fix.".into()),
+            node,
+        },
+        ExportNote { title: "A note on the plan".into(), detail: None, fix: None, node: None },
+    ]);
     pin(
         "plan-raw",
         &format!(
@@ -314,7 +309,7 @@ fn report_exports_say_what_they_said() {
     for (file, name, raws) in [("mssql-demo.report.json", "mssql", true), ("pg-demo.report.json", "pg", false)] {
         let r = shortened(file, 7);
         for (redact, how) in [(true, "redacted"), (false, "raw")].into_iter().filter(|(redact, _)| *redact || raws) {
-            let options = ExportOptions { redact, ..Default::default() };
+            let options = if redact { ExportOptions::default() } else { ExportOptions::for_local_reader() };
             pin(
                 &format!("report-{name}-{how}"),
                 &format!(
@@ -368,7 +363,7 @@ fn report_exports_say_what_they_said() {
 
 #[test]
 fn finding_exports_with_their_values_say_what_they_said() {
-    let options = ExportOptions { redact: false, ..Default::default() };
+    let options = ExportOptions::for_local_reader();
     let mut out = Vec::new();
     let samples: &[(&str, &[&str])] = &[
         ("mssql-demo.report.json", &["failing-query:263", "failing-query:246", "heavy-query:138", "lock-time:143"]),
@@ -416,7 +411,7 @@ fn landing_two_pin_finding_share_export_uses_the_selected_variant() {
     let markdown = culprit_workspace::export::finding_markdown_in(
         &crate::fixture_admission::admit_report(&report),
         &finding,
-        &ExportOptions { redact: false, ..Default::default() },
+        &ExportOptions::for_local_reader(),
     )
     .unwrap();
     assert!(markdown.contains(
@@ -513,7 +508,7 @@ fn verification_markdown_says_what_it_said() {
             after: None,
             note: Some("A note about it.".into()),
         });
-        let raw = ExportOptions { redact: false, ..Default::default() };
+        let raw = ExportOptions::for_local_reader();
         out.push(format!("=== {file}\n{}", export::verification_markdown(&v, &raw)));
     }
     pin("verification", &out.join("\n"));

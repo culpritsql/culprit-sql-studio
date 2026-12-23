@@ -5,6 +5,7 @@ pub mod archive;
 pub mod catalog;
 mod change_capture;
 pub mod dashboard;
+pub mod disclosed;
 pub mod disclosure;
 pub mod findings;
 pub mod local_capture;

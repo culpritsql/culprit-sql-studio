@@ -219,7 +219,7 @@ fn an_original_file_failure_obeys_the_same_path_policy_as_the_primary_error() {
 fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_refusals() {
     let large = PRIVATE.repeat(response::MAX_OUTPUT_BYTES / PRIVATE.len() + 1);
     let render = |completed: CompletedTool| completed.publish().0;
-    for result in [Ok(json!({})), Err(Error::internal("replay error"))] {
+    for result in [Ok(Disclosed::without_evidence(json!({}))), Err(Error::internal("replay error"))] {
         assert_capacity(&render(CompletedTool {
             result: result.map_err(AgentReadFailure::Ordinary),
             acquisition: Some(culprit_core::ProviderAcquisitionReport::Unavailable { reason: large.clone() }),
@@ -232,9 +232,8 @@ fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_
         acquisition: None,
         original_failure: Some(Error::internal(large)),
     }));
-    assert_capacity(&render(CompletedTool::plain(response::bounded_tool_result(json!(
-        "x".repeat(response::MAX_OUTPUT_BYTES)
-    )))));
+    let capped = response::bounded_tool_result(json!("x".repeat(response::MAX_OUTPUT_BYTES)));
+    assert_capacity(&render(CompletedTool::plain(capped.map(Disclosed::without_evidence))));
 }
 
 #[test]
@@ -1412,7 +1411,7 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let denied = server.handle("contract", "query_progress", args).await;
     assert_eq!(body(&denied)["error"], json!(hidden_connection("shop")));
     assert_eq!(
-        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap(),
+        *server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap(),
         json!({"connections":[]})
     );
 }

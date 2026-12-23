@@ -77,7 +77,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: FleetAttentionArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(MAX_WAREHOUSE_FLEET_PAGE_ROWS);
         if !(1..=MAX_WAREHOUSE_FLEET_PAGE_ROWS).contains(&page_rows) || (args.after.is_some() && args.as_of.is_none()) {
@@ -160,7 +160,6 @@ impl CulpritMcp {
         });
         let output = super::response::bounded_tool_result(output)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(output)
+        Ok(Disclosed::from_archive(delegation, output)?)
     }
 }

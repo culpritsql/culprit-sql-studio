@@ -524,7 +524,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     assert!(at_selected.snapshot.redaction_stamps.is_some());
     assert!(at_selected.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_some());
 
-    let redacted_opts = ExportOptions { redact: true, ..ExportOptions::default() };
+    let redacted_opts = ExportOptions::default();
     for exported in [
         ws.reports()
             .export_finding("shop", Default::default(), &storage_id, ExportFormat::Markdown, &redacted_opts)

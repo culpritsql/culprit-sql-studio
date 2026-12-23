@@ -59,7 +59,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: WindowArgs = arguments(value)?;
         if args.after.is_some() && args.as_of.is_none() {
             return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
@@ -94,8 +94,7 @@ impl CulpritMcp {
         culprit_workspace::admit_window_reply(self.roster(), &report, &request.resource.database)?;
         let value = presentation::value(&report, self.roster())?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(value)
+        Ok(Disclosed::from_archive(delegation, value)?)
     }
 }
 #[cfg(test)]

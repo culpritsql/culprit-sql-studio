@@ -503,7 +503,7 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
             culprit_workspace::ReportTarget::Exact(&selected.snapshot.id),
             &id,
             ExportFormat::Markdown,
-            &ExportOptions { redact: false, ..Default::default() },
+            &ExportOptions::for_local_reader(),
         )
         .unwrap();
     assert!(granted.contents.contains("Group 7 evidence"));

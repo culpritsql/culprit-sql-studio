@@ -1204,7 +1204,7 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
             &wire,
             "Plan",
             ExportFormat::Html,
-            &ExportOptions { redact: true, notes: Vec::new() },
+            &ExportOptions::default(),
             "2026-12-01 00:00 UTC",
             scope,
         )
@@ -1213,7 +1213,7 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
             &wire,
             "Plan",
             ExportFormat::Markdown,
-            &ExportOptions { redact: true, notes: Vec::new() },
+            &ExportOptions::default(),
             "2026-12-01 00:00 UTC",
             scope,
         )

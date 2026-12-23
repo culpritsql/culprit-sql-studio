@@ -14,6 +14,7 @@ use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_workspace::presentation::disclosed::Disclosed;
 use serde_json::value::RawValue;
 use std::sync::Arc;
 
@@ -181,7 +182,7 @@ pub(crate) async fn export_plan(
     title: String,
     format: ExportFormat,
     options: ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     let ws = ws.inner().clone();
     let lang = lang.inner().clone();
     blocking_workspace_with_language(
@@ -208,7 +209,11 @@ pub(crate) struct ExportDiffRequest {
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 }
 #[tauri::command]
-pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
+pub(crate) async fn export_diff(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    request: ExportDiffRequest,
+) -> Result<Disclosed<ExportFile>> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         let [a, b] = rebuild_pair(ws.roster(), &a, &b)?;
@@ -226,7 +231,7 @@ pub(crate) async fn export_query_plan(
     plan_id: Option<String>,
     format: ExportFormat,
     options: ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     let LocalizedWorkspace { ws, language } = context;
     language
         .run_async(ws.export_query_plan(
@@ -443,7 +448,7 @@ mod admission_tests {
             tampered,
             "Orders".into(),
             ExportFormat::Markdown,
-            ExportOptions { redact: false, ..Default::default() },
+            ExportOptions::for_local_reader(),
         )
         .await
         .unwrap();

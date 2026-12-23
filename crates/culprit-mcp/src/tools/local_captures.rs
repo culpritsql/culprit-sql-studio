@@ -44,7 +44,7 @@ impl CulpritMcp {
         connections: &AgentConnections,
         input: CallArguments,
         operation: Option<OperationHandle>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let reader = self.local_captures.as_ref().ok_or_else(|| unknown_tool(LOCAL_CAPTURE_TOOL))?;
         let (args, receipt) = input.prepare::<LocalCaptureArgs, _>(Ok)?;
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
@@ -94,11 +94,12 @@ impl CulpritMcp {
         // An installed reader may override analyze_authorized. The host owns the final route check.
         analysis.admit_in(self.roster(), Some(&source.read.engine()))?;
         check_operation(&operation)?;
-        let policy = source.policy()?;
-        culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
         let masker = source.read.identity_masker()?;
-        let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
-        let value = super::response::bounded(value)?;
+        let value = source.disclose(|policy| {
+            culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
+            let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
+            super::response::bounded(value)
+        })?;
         check_operation(&operation)?;
         source.authorized(Ok(value)).map_err(Into::into)
     }

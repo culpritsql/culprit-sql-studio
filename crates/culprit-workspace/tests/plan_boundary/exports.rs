@@ -53,7 +53,7 @@ fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
     let before_view = PlanView::resolve(&before, &roster).unwrap();
     let after_view = PlanView::resolve(&after, &roster).unwrap();
     for redact in [true, false] {
-        let options = ExportOptions { redact, notes: Vec::new() };
+        let options = if redact { ExportOptions::default() } else { ExportOptions::for_local_reader() };
         for format in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Native] {
             let file = export_plan_in(
                 before_view.wire(),
@@ -223,9 +223,9 @@ fn native_exports_keep_the_engine_format() {
 
 #[test]
 fn redaction_is_on_unless_asked() {
-    assert!(ExportOptions::default().redact);
+    assert!(ExportOptions::default().redacts());
     let parsed: ExportOptions = serde_json::from_str("{}").unwrap();
-    assert!(parsed.redact && parsed.notes.is_empty());
+    assert!(parsed.redacts() && parsed.notes.is_empty());
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
     let view = PlanView::resolve(&plan, &roster).unwrap();
     let title = "Observed `SELECT 'customer-marker'`";
     let safe = ExportOptions::default();
-    let raw = ExportOptions { redact: false, ..Default::default() };
+    let raw = ExportOptions::for_local_reader();
     for format in [ExportFormat::Html, ExportFormat::Markdown] {
         let redacted =
             export_plan_in(view.wire(), title, format, &safe, EXPORTED_AT, crate::plan_io::scope(&roster)).unwrap();
@@ -274,7 +274,7 @@ fn redacted_comparison_labels_do_not_carry_sql_literals_into_file_names() {
         let safe = export(format, &ExportOptions::default());
         assert!(!safe.name.contains("customer-marker"));
         assert!(!safe.contents.contains("customer-marker"));
-        let raw = export(format, &ExportOptions { redact: false, ..Default::default() });
+        let raw = export(format, &ExportOptions::for_local_reader());
         assert!(raw.name.contains("customer-marker"));
         assert!(raw.contents.contains("customer-marker"));
     }
@@ -288,7 +288,7 @@ fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
     .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let view = PlanView::resolve(&plan, &roster).unwrap();
-    let raw = ExportOptions { redact: false, ..Default::default() };
+    let raw = ExportOptions::for_local_reader();
     let safe = ExportOptions::default();
     for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md"), (ExportFormat::Native, "json")]
     {
@@ -343,7 +343,7 @@ fn scoped_unredacted_comparison_exports_cannot_render_a_detached_diff() {
     assert!(third_wire.contains("Hash Match"), "{third_wire}");
     assert!(roster.admit_value(&before).is_err());
     assert!(roster.admit_value(&after).is_err());
-    let options = ExportOptions { redact: false, ..Default::default() };
+    let options = ExportOptions::for_local_reader();
     for format in [ExportFormat::Html, ExportFormat::Markdown] {
         let file = export_diff_in(
             (view.wire(), "Before"),

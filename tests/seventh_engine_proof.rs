@@ -254,7 +254,7 @@ fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() 
     assert!(diff.same_shape);
     assert_eq!(diff.matches.len(), 1);
     assert_eq!(diff.cost_ratio, Some(56.0 / 42.0));
-    let options = ExportOptions { redact: false, notes: Vec::new() };
+    let options = ExportOptions::for_local_reader();
     let markdown = export_plan_in(&reopened, "Fixture plan", ExportFormat::Markdown, &options, TIME, scope).unwrap();
     assert!(markdown.contents.contains(OPERATOR));
     let comparison =

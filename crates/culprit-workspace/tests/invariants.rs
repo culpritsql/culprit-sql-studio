@@ -668,7 +668,10 @@ fn verify_on_running_totals_compares_two_scans_with_what_they_show() {
                 && !f.verify.iter().any(|v| v.contains("this finding should be gone"))
             {
                 for redact in [true, false] {
-                    let options = culprit_workspace::export::ExportOptions { redact, ..Default::default() };
+                    let options = match redact {
+                        true => culprit_workspace::export::ExportOptions::default(),
+                        false => culprit_workspace::export::ExportOptions::for_local_reader(),
+                    };
                     let md = culprit_workspace::export::finding_markdown_in(
                         &crate::fixture_admission::admit_report(&report),
                         f,

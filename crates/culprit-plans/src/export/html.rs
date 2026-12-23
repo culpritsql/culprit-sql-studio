@@ -127,7 +127,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
     for c in chips {
         let _ = write!(chips_html, r#"<span class="chip">{}</span>"#, escape(c));
     }
-    if options.redact {
+    if options.redacts() {
         let _ = write!(
             chips_html,
             r#"<span class="chip redacted" title="{}">{}</span>"#,
@@ -145,7 +145,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
         escape(&culprit_model::i18n::current().code),
         escape(title),
         escape(&t!("engine.export.page.footer", when = exported_at)),
-        if options.redact {
+        if options.redacts() {
             format!("<span>{}</span>", escape(&t!("engine.export.page.footer_redacted")))
         } else {
             String::new()
@@ -310,9 +310,9 @@ pub fn plan_html_in(
 ) -> String {
     let policy = view.policy();
     let grammar = policy.grammar();
-    let title = super::share_title(title, policy, options.redact);
+    let title = super::share_title(title, policy, options.redacts());
     let title = title.as_ref();
-    let prepared = view.presentation(options.redact);
+    let prepared = view.presentation(options.redacts());
     let view = prepared.input();
     let plan = view.wire();
     let shares = super::shares::PlanShares::new(view);
@@ -413,8 +413,8 @@ fn diff_marks(diff: &PlanDiff) -> (HashMap<u32, Mark>, HashMap<u32, Mark>) {
 pub(crate) fn diff_html_for(comparison: &super::DiffExport<'_>, options: &ExportOptions, exported_at: &str) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let before = a.presentation(options.redact);
-    let after = b.presentation(options.redact);
+    let before = a.presentation(options.redacts());
+    let after = b.presentation(options.redacts());
     let (a, b) = (before.input(), after.input());
     let title = t!("engine.export.plan_comparison", a = name_a, b = name_b);
     let mut body = String::new();

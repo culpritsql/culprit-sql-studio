@@ -961,7 +961,7 @@ mod leak {
 
     fn publish_all(hits: &mut Hits, engine: &EngineId, sql: &str) {
         let roster = crate::fixture_admission::fixture_roster();
-        let options = ExportOptions { redact: true, ..Default::default() };
+        let options = ExportOptions::default();
         let label = engine.as_str();
         let snapshot = plant(engine, sql);
         hits.project("snapshot-wire", label, snapshot.clone(), |snapshot| {

@@ -283,7 +283,7 @@ fn exports_redact_literals_in_every_format_and_engine() {
                 assert!(!leaks(out, literal), "{engine:?}: {literal} leaked into an export:\n{out}");
             }
         }
-        let unredacted = ExportOptions { redact: false, ..ExportOptions::default() };
+        let unredacted = ExportOptions::for_local_reader();
         let md = crate::fixture_admission::fixture_plan_file(
             &a,
             "Plan",
@@ -377,15 +377,12 @@ fn html_exports_are_self_contained_and_escaped() {
     crate::plan_boundary::edit(&mut a, |plan| {
         plan.statement = Some("SELECT '<script>alert(1)</script>' AS x FROM \"<b>\"".into())
     });
-    let options = ExportOptions {
-        redact: false,
-        notes: vec![ExportNote {
-            title: "<img src=x onerror=alert(1)>".into(),
-            detail: None,
-            fix: None,
-            node: Some(0),
-        }],
-    };
+    let options = ExportOptions::for_local_reader().with_notes(vec![ExportNote {
+        title: "<img src=x onerror=alert(1)>".into(),
+        detail: None,
+        fix: None,
+        node: Some(0),
+    }]);
     let html = crate::fixture_admission::fixture_plan_file(
         &a,
         "<Plan & co>",
@@ -407,15 +404,12 @@ fn html_exports_are_self_contained_and_escaped() {
 #[test]
 fn notes_from_insights_appear_in_every_format() {
     let a = plan("mysql-scan.json");
-    let options = ExportOptions {
-        redact: true,
-        notes: vec![ExportNote {
-            title: "Full scan of orders".into(),
-            detail: Some("Reads every row to return a few.".into()),
-            fix: Some("Index orders (status).".into()),
-            node: None,
-        }],
-    };
+    let options = ExportOptions::default().with_notes(vec![ExportNote {
+        title: "Full scan of orders".into(),
+        detail: Some("Reads every row to return a few.".into()),
+        fix: Some("Index orders (status).".into()),
+        node: None,
+    }]);
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
         let out = crate::fixture_admission::fixture_plan_file(&a, "Plan", format, &options, "2026-11-22 12:30 UTC")
             .unwrap()
@@ -530,7 +524,7 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         }
         let unknown = compare_reports(&before, &after, &["no-such:id".into()]);
         assert_eq!(unknown.findings[0].status, VerifyStatus::Unknown);
-        let md = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+        let md = export::verification_markdown(&v, &ExportOptions::for_local_reader());
         assert!(md.contains("✅ Fixed") && md.contains("🆕 New"), "{file}");
         let redacted_md = export::verification_markdown(&v, &ExportOptions::default());
         assert!(redacted_md.contains("✅ Fixed") && redacted_md.contains("🆕 New"), "{file}");
@@ -855,15 +849,12 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
                 vec![culprit_model::finding::QueryRef { id: "q-hostile".into(), note: None, plan_node: Some(1) }];
             r.findings = vec![finding.clone()];
             let resolved = crate::fixture_admission::admit_report(&r);
-            let options = ExportOptions {
-                redact: true,
-                notes: vec![ExportNote {
-                    title: "Check hostile node".into(),
-                    detail: Some("Hostile step note".into()),
-                    fix: Some("Fix note".into()),
-                    node: Some(1),
-                }],
-            };
+            let options = ExportOptions::default().with_notes(vec![ExportNote {
+                title: "Check hostile node".into(),
+                detail: Some("Hostile step note".into()),
+                fix: Some("Fix note".into()),
+                node: Some(1),
+            }]);
 
             let q_rel = grammar.quote_strict(rel_raw).unwrap();
             let md = export::finding_markdown_in(&resolved, &finding, &options).unwrap();

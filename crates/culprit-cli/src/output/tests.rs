@@ -1210,7 +1210,7 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
     let cli_md = markdown_report(&published);
     let cli_text = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
-    let export_opts = ExportOptions { redact: true, ..ExportOptions::default() };
+    let export_opts = ExportOptions::default();
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();
 
@@ -1832,7 +1832,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
     let cli_md = markdown_report(&published);
     let cli_text = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
-    let export_opts = ExportOptions { redact: true, ..ExportOptions::default() };
+    let export_opts = ExportOptions::default();
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();
 

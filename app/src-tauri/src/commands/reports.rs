@@ -12,6 +12,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::presentation::disclosed::Disclosed;
 
 /// The UI never shows raw plan XML/JSON, and on busy databases it is most of a report's size; keep it on disk only.
 fn for_ui(report: Report) -> Result<Report> {
@@ -151,7 +152,7 @@ pub(crate) async fn export_finding(
     finding_id: String,
     format: ExportFormat,
     options: ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         ws.reports().export_finding(
             &name,

@@ -17,6 +17,7 @@ use culprit_portable_roster::PlanView;
 use crate::Workspace;
 use crate::connection::SavedRoute;
 use crate::export;
+use crate::presentation::disclosed::Disclosed;
 use culprit_model::plan::export::{ExportFile, ExportFormat, ExportOptions};
 
 /// Reproduce the selected scan's native population and workload window.
@@ -219,7 +220,7 @@ impl Workspace {
         title: &str,
         format: ExportFormat,
         options: &ExportOptions,
-    ) -> Result<ExportFile> {
+    ) -> Result<Disclosed<ExportFile>> {
         culprit_plans::export_plan_in(
             plan.wire(),
             title,
@@ -228,6 +229,7 @@ impl Workspace {
             &export::exported_at(),
             plan_io::scope(self.roster()),
         )
+        .map(Disclosed::exported)
     }
 
     /// Export a comparison computed from these plans and their separately selected catalogs.
@@ -238,7 +240,7 @@ impl Workspace {
         sources: [Option<&PlanComparisonSource>; 2],
         format: ExportFormat,
         options: &ExportOptions,
-    ) -> Result<ExportFile> {
+    ) -> Result<Disclosed<ExportFile>> {
         self.export_diff_from_plans((before.0.wire(), before.1), (after.0.wire(), after.1), sources, format, options)
     }
 
@@ -249,8 +251,8 @@ impl Workspace {
         sources: [Option<&PlanComparisonSource>; 2],
         format: ExportFormat,
         options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        self.with_comparison_catalogs([before.0, after.0], sources, options.redact, |[a, b], catalogs| {
+    ) -> Result<Disclosed<ExportFile>> {
+        self.with_comparison_catalogs([before.0, after.0], sources, options.redacts(), |[a, b], catalogs| {
             culprit_plans::export::export_diff_in(
                 (a.wire(), before.1),
                 (b.wire(), after.1),
@@ -261,6 +263,7 @@ impl Workspace {
                 plan_io::scope(self.roster()),
             )
         })
+        .map(Disclosed::exported)
     }
 
     fn bind_comparison_operands<'a>(
@@ -294,7 +297,7 @@ impl Workspace {
         names: [&str; 2],
         format: ExportFormat,
         options: &ExportOptions,
-    ) -> Result<ExportFile> {
+    ) -> Result<Disclosed<ExportFile>> {
         let ([a, b], catalogs) = self.bind_comparison_operands(&operands)?;
         let file = culprit_plans::export::export_diff_in(
             (a.wire(), names[0]),
@@ -306,7 +309,7 @@ impl Workspace {
             plan_io::scope(self.roster()),
         )?;
         self.require_comparison_routes(&operands)?;
-        Ok(file)
+        Ok(Disclosed::exported(file))
     }
 
     fn require_comparison_routes(&self, operands: &[ComparisonOperand<'_>; 2]) -> Result<()> {
@@ -324,7 +327,7 @@ impl Workspace {
         request: crate::QueryPlanRequest<'_>,
         format: ExportFormat,
         options: &ExportOptions,
-    ) -> Result<ExportFile> {
+    ) -> Result<Disclosed<ExportFile>> {
         let plan = self.execution().query_plan(name, request).await?;
         let title = match request.plan_id {
             Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = request.query_id),
@@ -467,10 +470,10 @@ pub(crate) fn finding_export(
     index: usize,
     format: ExportFormat,
     options: &ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     let finding = &report.findings[index];
     let report = crate::resolve_report(report, roster)?;
-    export::finding_file_in(&report, finding, format, options)
+    export::finding_file_in(&report, finding, format, options).map(Disclosed::exported)
 }
 
 /// `name` has no saved scan to export.
@@ -560,7 +563,7 @@ impl crate::Reports<'_> {
         id: &str,
         format: ExportFormat,
         options: &ExportOptions,
-    ) -> Result<ExportFile> {
+    ) -> Result<Disclosed<ExportFile>> {
         let select = |report: crate::ReportSelection<'_>| finding_index(report, name, id);
         let (report, index) = match target {
             crate::ReportTarget::Latest(selection) => {
@@ -572,10 +575,15 @@ impl crate::Reports<'_> {
     }
 
     /// Every finding of the latest scan.
-    pub fn export_report(&self, name: &str, format: ExportFormat, options: &ExportOptions) -> Result<ExportFile> {
+    pub fn export_report(
+        &self,
+        name: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
         let report = self.latest(name, crate::ReportOptions::default())?.ok_or_else(|| not_scanned(name))?;
         let report = crate::resolve_report(&report, self.roster)?;
-        Ok(match format {
+        Ok(Disclosed::exported(match format {
             ExportFormat::Html => ExportFile {
                 name: "culprit-report.html".into(),
                 contents: export::report_html_in(&report, options)?,
@@ -586,7 +594,7 @@ impl crate::Reports<'_> {
                 contents: export::report_markdown_in(&report, options)?,
                 format: ExportFormat::Markdown,
             },
-        })
+        }))
     }
 }
 
@@ -1052,7 +1060,7 @@ mod context_tests {
                     Ok(())
                 })
                 .unwrap();
-            let raw = ExportOptions { redact: false, ..Default::default() };
+            let raw = ExportOptions::for_local_reader();
             for format in [ExportFormat::Markdown, ExportFormat::Html] {
                 let unredacted = workspace
                     .export_diff_in((a_view, "Before"), (b_view, "After"), [Some(&first), Some(&second)], format, &raw)
@@ -1190,7 +1198,7 @@ mod finding_export_tests {
         report.findings[0].title = title.into();
         let check_stem = culprit_plans::export::file_stem(&report.findings[0].check);
         let safe = ExportOptions::default();
-        let raw = ExportOptions { redact: false, ..Default::default() };
+        let raw = ExportOptions::for_local_reader();
         for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md")] {
             let builtin = finding_export(&report, &roster, 0, format, &safe).unwrap();
             assert_eq!(builtin.name, format!("{check_stem}.{ext}"));

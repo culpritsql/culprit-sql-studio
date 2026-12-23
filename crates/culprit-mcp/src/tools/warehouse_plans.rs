@@ -68,7 +68,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: WarehousePlanInsightsArgs = arguments(value)?;
         let reference = args.reference;
         let request = WarehouseArtifactQuery {
@@ -99,15 +99,14 @@ impl CulpritMcp {
         insights_view["gaps_available"] = json!(report.gaps.len());
         let output = super::response::bounded_tool_result(insights_view)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(output)
+        Ok(Disclosed::from_archive(delegation, output)?)
     }
 
     pub(super) async fn warehouse_plan_compare(
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: WarehousePlanCompareArgs = arguments(value)?;
         let ref_a = args.plan_a;
         let ref_b = args.plan_b;
@@ -208,8 +207,7 @@ impl CulpritMcp {
         });
         let output = super::response::bounded_tool_result(output)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(output)
+        Ok(Disclosed::from_archive(delegation, output)?)
     }
 }
 

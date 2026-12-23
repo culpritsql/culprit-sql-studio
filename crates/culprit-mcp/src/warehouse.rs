@@ -5,6 +5,7 @@ use culprit_model::{
     error::{Error, ErrorCode, Result},
     t,
 };
+use culprit_workspace::presentation::disclosed::ArchiveAccess;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -17,6 +18,12 @@ pub struct WarehouseDelegation {
     reader: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
     fleet: Option<Arc<dyn WarehouseFleetReader>>,
     active: AtomicBool,
+}
+
+impl ArchiveAccess for WarehouseDelegation {
+    fn confirm(&self) -> Result<()> {
+        self.check()
+    }
 }
 
 impl WarehouseDelegation {

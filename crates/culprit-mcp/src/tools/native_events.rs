@@ -52,7 +52,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         operation: Option<OperationHandle>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let input: EventXmlArgs = args(value)?;
         self.roster().require(EVENT_XML.engine)?;
         let limits = NativeLogLimits::default();
@@ -66,7 +66,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         operation: Option<OperationHandle>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let input: EventXelArgs = args(value)?;
         self.roster().require(EVENT_XEL.engine)?;
         let limits = NativeLogLimits::default();
@@ -87,7 +87,7 @@ impl CulpritMcp {
         format: NativeLogFormat,
         limits: NativeLogLimits,
         operation: Option<OperationHandle>,
-    ) -> Result<Value> {
+    ) -> Result<Disclosed<Value>> {
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check_local_operation(&operation)?;
         let after = operation.clone();
@@ -114,7 +114,7 @@ impl CulpritMcp {
         })?;
         let value = super::response::bounded_tool_result(value)?;
         check_local_operation(&after)?;
-        Ok(value)
+        Ok(Disclosed::without_evidence(value))
     }
 }
 

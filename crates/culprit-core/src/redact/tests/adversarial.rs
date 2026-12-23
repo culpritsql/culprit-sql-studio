@@ -3506,7 +3506,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 fix: Some("Step fix".into()),
                 node: Some(1),
             }];
-            let opts = ExportOptions { redact: true, notes };
+            let opts = ExportOptions::default().with_notes(notes);
 
             // 1. Plan tree text rendering (`format_plan_tree_in`): surfaces relation, schema
             //    and index; does not render alias, partition_parent, hints, or changed_columns.

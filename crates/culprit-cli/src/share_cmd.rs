@@ -11,6 +11,7 @@ use culprit_model::{
 };
 use culprit_workspace::Workspace;
 use culprit_workspace::export::{self, ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::presentation::disclosed::Disclosed;
 
 use crate::output::{Format, Out};
 
@@ -100,8 +101,8 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
             out.value(&serde_json::to_value(&v).map_err(|e| Error::internal(e.to_string()))?)
         }
         Format::Md => {
-            // Workspace already applied the requested disclosure using the selected report identities.
-            let rendered = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+            // Workspace already masked it, when asked, with the names of the scans it compared.
+            let rendered = export::verification_markdown(&v, &ExportOptions::of_masked(Vec::new()));
             out.text(format_args!("{rendered}"));
         }
         Format::Text => {
@@ -210,7 +211,7 @@ fn verify_json_names_its_scans_and_withholds_untrusted_words_unless_no_redact() 
 
 /// A finding or the whole latest scan as Markdown (for a PR) or one self-contained HTML page.
 pub fn export(ws: &Workspace, args: ExportArgs, out: &Out) -> Result<u8> {
-    let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
+    let options = if args.no_redact { ExportOptions::for_local_reader() } else { ExportOptions::default() };
     let format = if args.html { ExportFormat::Html } else { ExportFormat::Markdown };
     let file = match &args.finding {
         Some(id) => ws.reports().export_finding(&args.connection, Default::default(), id, format, &options)?,
@@ -220,7 +221,7 @@ pub fn export(ws: &Workspace, args: ExportArgs, out: &Out) -> Result<u8> {
 }
 
 /// Write an export to `path`, or to standard output.
-pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool, out: &Out) -> Result<u8> {
+pub fn write_file(file: &Disclosed<ExportFile>, path: Option<&PathBuf>, private: bool, out: &Out) -> Result<u8> {
     match path {
         Some(path) => {
             culprit_admission::durable_fs::replace_user_file(path, file.contents.as_bytes(), private)

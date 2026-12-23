@@ -23,10 +23,10 @@ struct ReportExport<'a> {
 
 impl<'a> ReportExport<'a> {
     fn new(report: &'a Report, snapshot: ResolvedSnapshot<'a>, options: &'a ExportOptions) -> Result<Self> {
-        if options.redact {
+        if options.redacts() {
             crate::analysis::validate_export_input(report, snapshot.roster())?;
         }
-        let identities = options.redact.then(|| IdentityMasker::for_report(report));
+        let identities = options.redacts().then(|| IdentityMasker::for_report(report));
         Ok(Self { report, identities, snapshot, options })
     }
 
@@ -38,7 +38,7 @@ impl<'a> ReportExport<'a> {
     }
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
-        if self.options.redact {
+        if self.options.redacts() {
             culprit_core::redact::redact_finding_in(finding, &self.snapshot).map(Cow::Owned)
         } else {
             Ok(Cow::Borrowed(finding))
@@ -51,7 +51,7 @@ impl<'a> ReportExport<'a> {
 
     fn prepare_plan<'p>(&self, plan: &'p Plan) -> Result<Cow<'p, Plan>> {
         let view = self.plan_view(plan)?;
-        Ok(if self.options.redact {
+        Ok(if self.options.redacts() {
             Cow::Owned(culprit_plans::redact_plan_in(view.wire(), crate::plan_io::scope(self.snapshot.roster()))?)
         } else {
             Cow::Borrowed(plan)
@@ -60,7 +60,7 @@ impl<'a> ReportExport<'a> {
 
     fn fix_sql(&self, sql: &culprit_model::SuggestedSql) -> Result<String> {
         let engine = self.snapshot.engine();
-        let target = if self.options.redact {
+        let target = if self.options.redacts() {
             culprit_model::AdvicePresentation::redacted_for(engine)
         } else {
             culprit_model::AdvicePresentation::granted_for(engine)
@@ -84,7 +84,7 @@ pub(crate) fn finding_file_in(
     options: &ExportOptions,
 ) -> Result<ExportFile> {
     let export = ReportExport::new(report.wire(), *report.snapshot(), options)?;
-    let stem = if options.redact {
+    let stem = if options.redacts() {
         // A filename may use a registered check identifier, never an arbitrary saved label.
         if culprit_core::analysis::is_builtin_check_id(&finding.check)
             && finding.id.split_once(':').is_some_and(|(check, _)| finding.check == check)
@@ -121,7 +121,7 @@ fn finding_no_share_reason(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(runs.view()).portable(),
         runs.context(),
         node.id,
-        export.options.redact,
+        export.options.redacts(),
     )
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn exported_at() -> String {
 
 fn server_line(export: &ReportExport<'_>) -> String {
     let snapshot = &export.report.snapshot;
-    let product = if export.options.redact {
+    let product = if export.options.redacts() {
         crate::presentation::disclosure::sanitize_product_label(&snapshot.server.product, export.snapshot.engine())
     } else {
         snapshot.server.product.clone()
@@ -206,7 +206,7 @@ pub fn finding_markdown_at_publication(
 
     let policy = crate::presentation::disclosure::policy_for(report, policy);
     if policy.allows_original() {
-        let options = ExportOptions { redact: false, notes: Vec::new() };
+        let options = ExportOptions::under(policy);
         return finding_markdown_in(report, original, &options);
     }
 

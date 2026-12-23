@@ -19,7 +19,7 @@ pub fn finding_detail_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
 ) -> culprit_model::error::Result<DigestDetail> {
-    let options = ExportOptions { redact: true, ..Default::default() };
+    let options = ExportOptions::default();
     let export = ReportExport::new(report.wire(), *report.snapshot(), &options)?;
     detail(export.finding(finding)?.into_owned(), report.snapshot())
 }
@@ -293,7 +293,7 @@ fn severity_dot(f: &Finding) -> &'static str {
 /// The verification as Markdown, for a PR comment after the fix shipped.
 pub fn verification_markdown(v: &Verification, options: &ExportOptions) -> String {
     let redacted;
-    let v = if options.redact {
+    let v = if options.redacts() {
         let mut copy = v.clone();
         let masker = crate::presentation::mask::IdentityMasker::unstamped();
         crate::presentation::disclosure::redact_verification(&mut copy, None, &masker);

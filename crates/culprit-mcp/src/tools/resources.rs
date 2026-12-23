@@ -45,7 +45,11 @@ pub(super) fn definition() -> Tool {
     })
 }
 impl CulpritMcp {
-    pub(super) async fn resources(&self, value: Value, cancellation: Option<CancellationToken>) -> ToolResult<Value> {
+    pub(super) async fn resources(
+        &self,
+        value: Value,
+        cancellation: Option<CancellationToken>,
+    ) -> ToolResult<Disclosed<Value>> {
         let args: ResourcesArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(PAGE_ROWS);
         if !(1..=PAGE_ROWS).contains(&page_rows) || args.after.is_some() && args.as_of.is_none() {
@@ -84,7 +88,6 @@ impl CulpritMcp {
         }
         let value = presentation::value(&report)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(value)
+        Ok(Disclosed::from_archive(delegation, value)?)
     }
 }

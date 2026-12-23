@@ -1537,7 +1537,7 @@ mod tests {
                 fix: Some("Step fix".into()),
                 node: Some(0),
             }];
-            let opts = ExportOptions { redact: true, notes };
+            let opts = ExportOptions::default().with_notes(notes);
 
             let q_rel = grammar.quote_strict(rel).unwrap();
             let q_idx = grammar.quote_strict(idx).unwrap();

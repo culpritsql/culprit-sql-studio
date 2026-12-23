@@ -38,7 +38,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: ArtifactArgs = arguments(value)?;
         let request = WarehouseArtifactQuery {
             resource: args.resource,
@@ -93,8 +93,7 @@ impl CulpritMcp {
         let output = super::response::value(report)?;
         let output = super::response::bounded_tool_result(output)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(output)
+        Ok(Disclosed::from_archive(delegation, output)?)
     }
 }
 #[cfg(test)]
