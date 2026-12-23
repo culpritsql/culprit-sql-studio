@@ -6,9 +6,9 @@
 //! 4. Redacted-level preservation of product SQL/schema names and withholding of sensitive/value/expression canaries.
 
 use culprit_core::{Report, ResolvedReport, SnapshotDraft as Snapshot};
-use culprit_model::dialect::{NewIndex, Online};
+use culprit_model::dialect::Online;
 use culprit_model::{
-    EngineId,
+    AdviceIndexKeys, AdviceRelation, AdviceSql, EngineId, NewIndexSpec,
     catalog::Setting,
     deadlock::{Deadlock, DeadlockPattern, DeadlockProcess},
 };
@@ -184,113 +184,120 @@ fn legacy_bare_string_advice_in_saved_wire_types_is_refused() {
 fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = |id: &EngineId| roster.require(id).unwrap();
-    let ending = |id: &EngineId, session: &str| {
-        crate::fixture_admission::granted_advice(id, owner(id).dialect().end_session_advice(session).as_ref())
+    let granted = |id: &EngineId, sql: Option<AdviceSql>| crate::fixture_admission::granted_advice(id, sql.as_ref());
+    let create = |id: &EngineId, index: &NewIndexSpec| granted(id, owner(id).dialect().create_index_advice(index));
+    let drop_index = |id: &EngineId, schema: &str, table: &str| {
+        granted(id, owner(id).dialect().drop_index_advice(schema, table, "ix_old"))
     };
+    let analyze = |id: &EngineId, schema: &str, table: &str| {
+        granted(id, owner(id).dialect().refresh_statistics_advice(AdviceRelation::Qualified { schema, table }))
+    };
+    let ending = |id: &EngineId, session: &str| granted(id, owner(id).dialect().end_session_advice(session));
 
     let keys = vec!["status".to_string(), "created_at DESC".to_string()];
     let include = vec!["total".to_string()];
 
     // PostgreSQL
-    let pg = owner(&engine_ids::POSTGRES);
-    let pg_d = pg.dialect();
-    let pg_idx = NewIndex {
-        target: &pg_d.qualified(&["public", "orders"]).unwrap(),
+    let pg_idx = NewIndexSpec {
+        target: AdviceRelation::Qualified { schema: "public", table: "orders" },
         unique: false,
         name: "ix_orders_status",
-        keys: &keys,
+        keys: AdviceIndexKeys::Catalog(&keys),
         include: &include,
         filter: Some("status = 'open'"),
         online: Online::Yes,
     };
     assert_eq!(
-        pg_d.create_index(&pg_idx).as_deref(),
+        create(&engine_ids::POSTGRES, &pg_idx).as_deref(),
         Some(
             "CREATE INDEX CONCURRENTLY ix_orders_status\n    ON public.orders (status, created_at DESC)\n    INCLUDE (total)\n    WHERE status = 'open';"
         )
     );
-    assert_eq!(pg_d.drop_index("public", "orders", "ix_old"), "DROP INDEX CONCURRENTLY public.ix_old;");
-    assert_eq!(pg_d.refresh_statistics("public.orders").as_deref(), Some("ANALYZE public.orders;"));
+    assert_eq!(
+        drop_index(&engine_ids::POSTGRES, "public", "orders").as_deref(),
+        Some("DROP INDEX CONCURRENTLY public.ix_old;")
+    );
+    assert_eq!(analyze(&engine_ids::POSTGRES, "public", "orders").as_deref(), Some("ANALYZE public.orders;"));
     assert_eq!(ending(&engine_ids::POSTGRES, "42").as_deref(), Some("SELECT pg_terminate_backend(42);"));
 
     // YugabyteDB
-    let yb = owner(&engine_ids::YUGABYTE);
-    let yb_d = yb.dialect();
-    let yb_idx = NewIndex { target: &yb_d.qualified(&["public", "orders"]).unwrap(), ..pg_idx };
+    let yb_idx = NewIndexSpec { target: AdviceRelation::Qualified { schema: "public", table: "orders" }, ..pg_idx };
     assert_eq!(
-        yb_d.create_index(&yb_idx).as_deref(),
+        create(&engine_ids::YUGABYTE, &yb_idx).as_deref(),
         Some(
             "CREATE INDEX ix_orders_status\n    ON public.orders (status ASC, created_at DESC)\n    INCLUDE (total)\n    WHERE status = 'open';"
         )
     );
-    assert_eq!(yb_d.drop_index("public", "orders", "ix_old"), "DROP INDEX public.ix_old;");
-    assert_eq!(yb_d.refresh_statistics("public.orders").as_deref(), Some("ANALYZE public.orders;"));
+    assert_eq!(drop_index(&engine_ids::YUGABYTE, "public", "orders").as_deref(), Some("DROP INDEX public.ix_old;"));
+    assert_eq!(analyze(&engine_ids::YUGABYTE, "public", "orders").as_deref(), Some("ANALYZE public.orders;"));
 
     // MySQL
-    let my = owner(&engine_ids::MYSQL);
-    let my_d = my.dialect();
-    let my_idx = NewIndex {
-        target: &my_d.qualified(&["shop", "orders"]).unwrap(),
+    let my_idx = NewIndexSpec {
+        target: AdviceRelation::Qualified { schema: "shop", table: "orders" },
         unique: false,
         name: "ix_orders_status",
-        keys: &keys[..1],
+        keys: AdviceIndexKeys::Catalog(&keys[..1]),
         include: &[],
         filter: None,
         online: Online::Yes,
     };
     assert_eq!(
-        my_d.create_index(&my_idx).as_deref(),
+        create(&engine_ids::MYSQL, &my_idx).as_deref(),
         Some("CREATE INDEX `ix_orders_status`\n    ON `shop`.`orders` (`status`)\n    ALGORITHM=INPLACE LOCK=NONE;")
     );
     assert_eq!(
-        my_d.drop_index("shop", "orders", "ix_old"),
-        "ALTER TABLE `shop`.`orders` DROP INDEX `ix_old`, ALGORITHM=INPLACE, LOCK=NONE;"
+        drop_index(&engine_ids::MYSQL, "shop", "orders").as_deref(),
+        Some("ALTER TABLE `shop`.`orders` DROP INDEX `ix_old`, ALGORITHM=INPLACE, LOCK=NONE;")
     );
-    assert_eq!(my_d.refresh_statistics("`shop`.`orders`").as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
+    assert_eq!(analyze(&engine_ids::MYSQL, "shop", "orders").as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
     assert_eq!(ending(&engine_ids::MYSQL, "42").as_deref(), Some("KILL 42;"));
 
     // SQL Server
     let ms = owner(&engine_ids::MSSQL);
-    let ms_d = ms.dialect();
-    let ms_idx = NewIndex { target: &ms_d.qualified(&["dbo", "orders"]).unwrap(), ..pg_idx };
+    let ms_idx = NewIndexSpec { target: AdviceRelation::Qualified { schema: "dbo", table: "orders" }, ..pg_idx };
     assert_eq!(
-        ms_d.create_index(&ms_idx).as_deref(),
+        create(&engine_ids::MSSQL, &ms_idx).as_deref(),
         Some(
             "CREATE NONCLUSTERED INDEX [ix_orders_status]\n    ON [dbo].[orders] ([status], [created_at] DESC)\n    INCLUDE ([total])\n    WHERE status = 'open'\n    WITH (ONLINE = ON);"
         )
     );
-    assert_eq!(ms_d.drop_index("dbo", "orders", "ix_old"), "DROP INDEX [ix_old] ON [dbo].[orders];");
-    assert_eq!(ms_d.refresh_statistics("[dbo].[orders]").as_deref(), Some("UPDATE STATISTICS [dbo].[orders];"));
+    assert_eq!(
+        drop_index(&engine_ids::MSSQL, "dbo", "orders").as_deref(),
+        Some("DROP INDEX [ix_old] ON [dbo].[orders];")
+    );
+    assert_eq!(analyze(&engine_ids::MSSQL, "dbo", "orders").as_deref(), Some("UPDATE STATISTICS [dbo].[orders];"));
     assert_eq!(ending(&engine_ids::MSSQL, "42").as_deref(), Some("KILL 42;"));
 
     // SQLite
-    let sq = owner(&engine_ids::SQLITE);
-    let sq_d = sq.dialect();
-    let sq_idx = NewIndex {
-        target: &sq_d.qualified(&["main", "orders"]).unwrap(),
+    let sq_idx = NewIndexSpec {
+        target: AdviceRelation::Qualified { schema: "main", table: "orders" },
         unique: false,
         name: "ix_orders_status",
-        keys: &keys[..1],
+        keys: AdviceIndexKeys::Catalog(&keys[..1]),
         include: &[],
         filter: Some("status = 'open'"),
         online: Online::No,
     };
     assert_eq!(
-        sq_d.create_index(&sq_idx).as_deref(),
+        create(&engine_ids::SQLITE, &sq_idx).as_deref(),
         Some(
             "CREATE INDEX IF NOT EXISTS \"main\".\"ix_orders_status\"\n    ON \"orders\" (\"status\")\n    WHERE status = 'open';\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
         )
     );
-    assert_eq!(sq_d.drop_index("main", "orders", "ix_old"), "DROP INDEX IF EXISTS \"main\".\"ix_old\";");
-    assert_eq!(sq_d.refresh_statistics("\"main\".\"orders\"").as_deref(), Some("ANALYZE \"main\".\"orders\";"));
+    assert_eq!(
+        drop_index(&engine_ids::SQLITE, "main", "orders").as_deref(),
+        Some("DROP INDEX IF EXISTS \"main\".\"ix_old\";")
+    );
+    assert_eq!(analyze(&engine_ids::SQLITE, "main", "orders").as_deref(), Some("ANALYZE \"main\".\"orders\";"));
     assert_eq!(ending(&engine_ids::SQLITE, "42"), None);
 
     // ClickHouse
-    let ch = owner(&engine_ids::CLICKHOUSE);
-    let ch_d = ch.dialect();
-    assert_eq!(ch_d.create_index(&pg_idx), None);
-    assert_eq!(ch_d.drop_index("default", "events", "ix_old"), "ALTER TABLE `default`.`events` DROP INDEX `ix_old`;");
-    assert_eq!(ch_d.refresh_statistics("`default`.`events`"), None);
+    assert_eq!(create(&engine_ids::CLICKHOUSE, &pg_idx), None);
+    assert_eq!(
+        drop_index(&engine_ids::CLICKHOUSE, "default", "events").as_deref(),
+        Some("ALTER TABLE `default`.`events` DROP INDEX `ix_old`;")
+    );
+    assert_eq!(analyze(&engine_ids::CLICKHOUSE, "default", "events"), None);
     assert_eq!(ending(&engine_ids::CLICKHOUSE, "q-1").as_deref(), Some("KILL QUERY WHERE query_id = 'q-1' SYNC;"));
 
     // Deadlock RCSI & write-lock hint SQL pins

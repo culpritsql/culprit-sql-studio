@@ -1,11 +1,9 @@
-use crate::{builtin_roster, engine_ids};
-use culprit_model::ServerInfo;
+use crate::{builtin_roster, engine_ids, engine_suite::granted_advice};
 use culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes;
 use culprit_model::dialect::{
-    CatalogIdentifier, catalog_identifier_parts_for_grammar,
-    grammar::{NewIndex, Online},
-    statement_identifier_prefix_for_grammar,
+    CatalogIdentifier, catalog_identifier_parts_for_grammar, grammar::Online, statement_identifier_prefix_for_grammar,
 };
+use culprit_model::{AdviceIndexKeys, AdviceRelation, NewIndexSpec, Profile, ServerInfo};
 use engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
 /// The interruption suite holds what every engine promises about a statement that is cancelled, times out or loses its
@@ -173,34 +171,33 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
     let clickhouse_profile = roster.require(&engine_ids::CLICKHOUSE).unwrap().spec();
     let keys = vec!["customer_id".to_string()];
     let include = vec!["total".to_string(), "customer_id".to_string()];
-    let index = |online| NewIndex {
-        target: "x",
+    let index = |online| NewIndexSpec {
+        target: AdviceRelation::Table("x"),
         unique: false,
         name: "ix_t_customer_id",
-        keys: &keys,
+        keys: AdviceIndexKeys::Catalog(&keys),
         include: &include,
         filter: None,
         online,
     };
-    let ms = roster.require(&engine_ids::MSSQL).unwrap().spec().dialect();
-    assert!(ms.create_index(&index(Online::Yes)).unwrap().ends_with("INCLUDE ([total])\n    WITH (ONLINE = ON);"));
-    assert!(ms.create_index(&index(Online::Unknown)).unwrap().contains("-- Add WITH (ONLINE = ON)"));
-    assert!(
-        postgres_profile.dialect().create_index(&index(Online::No)).unwrap().starts_with("CREATE INDEX CONCURRENTLY")
-    );
-    assert!(
-        mysql_profile.dialect().create_index(&index(Online::No)).unwrap().ends_with("ALGORITHM=INPLACE LOCK=NONE;")
-    );
-    let filtered = NewIndex { filter: Some("([is_deleted]=(0))"), ..index(Online::Yes) };
-    assert_eq!(
-        mysql_profile.dialect().refresh_statistics("`shop`.`orders`").as_deref(),
-        Some("ANALYZE TABLE `shop`.`orders`;")
-    );
-    assert!(ms.create_index(&filtered).unwrap().contains("\n    WHERE ([is_deleted]=(0))\n    WITH (ONLINE = ON);"));
+    let create =
+        |spec: &Profile, index: &NewIndexSpec| granted_advice(spec, spec.dialect().create_index_advice(index).as_ref());
+    let analyze = |spec: &Profile, schema, table| {
+        let target = AdviceRelation::Qualified { schema, table };
+        granted_advice(spec, spec.dialect().refresh_statistics_advice(target).as_ref())
+    };
+    let ms = roster.require(&engine_ids::MSSQL).unwrap().spec();
+    assert!(create(ms, &index(Online::Yes)).unwrap().ends_with("INCLUDE ([total])\n    WITH (ONLINE = ON);"));
+    assert!(create(ms, &index(Online::Unknown)).unwrap().contains("-- Add WITH (ONLINE = ON)"));
+    assert!(create(postgres_profile, &index(Online::No)).unwrap().starts_with("CREATE INDEX CONCURRENTLY"));
+    assert!(create(mysql_profile, &index(Online::No)).unwrap().ends_with("ALGORITHM=INPLACE LOCK=NONE;"));
+    let filtered = NewIndexSpec { filter: Some("([is_deleted]=(0))"), ..index(Online::Yes) };
+    assert_eq!(analyze(mysql_profile, "shop", "orders").as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
+    assert!(create(ms, &filtered).unwrap().contains("\n    WHERE ([is_deleted]=(0))\n    WITH (ONLINE = ON);"));
 
     // Unsupported operations return None rather than SQL comments masquerading as executable DDL.
-    assert!(clickhouse_profile.dialect().create_index(&index(Online::No)).is_none());
-    assert!(clickhouse_profile.dialect().refresh_statistics("`analytics`.`events`").is_none());
+    assert!(create(clickhouse_profile, &index(Online::No)).is_none());
+    assert!(analyze(clickhouse_profile, "analytics", "events").is_none());
     assert!(roster.require(&engine_ids::SQLITE).unwrap().spec().dialect().end_session_advice("1").is_none());
 }
 

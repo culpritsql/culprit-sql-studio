@@ -776,14 +776,14 @@ fn mysql_online_ddl_options_are_space_separated() {
     // `ALGORITHM=INPLACE, LOCK=NONE` is ERROR 1064 in CREATE/DROP INDEX on MySQL and MariaDB: index options don't
     // take commas (only ALTER TABLE's clauses do).
     // MariaDB's DROP INDEX has no such options at all, so the drop goes through ALTER TABLE (whose clauses do).
-    let drop = {
-        let engine_id = culprit_portable_roster::engine_ids::MYSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec().dialect()
-    }
-    .drop_index("shop", "orders", "ix_orders_status");
-    assert_eq!(drop, "ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;");
+    let engine_id = culprit_portable_roster::engine_ids::MYSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+    let spec = roster.require(&engine_id).unwrap().spec();
+    let drop = spec.dialect().drop_index_advice("shop", "orders", "ix_orders_status");
+    assert_eq!(
+        crate::test_support::granted_advice(spec, drop.as_ref()).as_deref(),
+        Some("ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;")
+    );
 }
 
 // A value that follows the word FROM in a literal or in a comment would be shown to everybody as a table.

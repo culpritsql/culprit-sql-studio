@@ -1,4 +1,4 @@
-use culprit_model::dialect::{Dialect, EmptyIdentifier, NewIndex};
+use culprit_model::dialect::{Dialect, EmptyIdentifier};
 use culprit_model::{Error, Result, t};
 
 /// The pure ClickHouse SQL dialect.
@@ -10,18 +10,6 @@ impl Dialect for ClickHouse {
             return Err(EmptyIdentifier);
         }
         Ok(format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`")))
-    }
-    fn create_index(&self, _: &NewIndex) -> Option<String> {
-        None
-    }
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        match (self.qualified(&[schema, table]), self.quote(index)) {
-            (Ok(table), Ok(index)) => format!("ALTER TABLE {table} DROP INDEX {index};"),
-            _ => String::new(),
-        }
-    }
-    fn refresh_statistics(&self, _: &str) -> Option<String> {
-        None
     }
 
     fn create_index_advice(&self, _: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {

@@ -122,7 +122,7 @@ impl Dialect for Postgres {
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = key_source.render(false);
         let mut sql = format!("CREATE {}INDEX CONCURRENTLY {name}\n    ON {} ({keys})", unique(index), index.target);
         let include = included(self, index).ok()?;
         if !include.is_empty() {
@@ -133,17 +133,6 @@ impl Dialect for Postgres {
         }
         sql.push(';');
         Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match self.qualified(&[schema, index]) {
-            Ok(name) => format!("DROP INDEX CONCURRENTLY {name};"),
-            Err(_) => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {

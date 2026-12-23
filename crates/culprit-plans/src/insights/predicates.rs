@@ -549,12 +549,6 @@ mod relocated_predicate_tests {
         fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
             Ok(format!("[{}]", ident.replace(']', "]]")))
         }
-        fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
-            unreachable!()
-        }
-        fn refresh_statistics(&self, _: &str) -> Option<String> {
-            None
-        }
         fn plan_expressions(&self) -> Option<&dyn culprit_model::plan::PlanExpressions> {
             Some(self)
         }

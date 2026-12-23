@@ -1,88 +1,64 @@
 use crate as culprit_portable_roster;
-use culprit_model::dialect::grammar::{Dialect, NewIndex, Online};
+use culprit_model::dialect::grammar::{Dialect, Online};
+use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, NewIndexSpec, Profile};
 
-fn analyze(dialect: &dyn Dialect, schema: &str, table: &str) -> String {
-    let target = dialect.qualified(&[schema, table]).unwrap();
-    dialect.refresh_statistics(&target).unwrap()
+fn analyze(spec: &Profile, dialect: &dyn Dialect, schema: &str, table: &str) -> String {
+    let advice = dialect.refresh_statistics_advice(AdviceRelation::Qualified { schema, table }).unwrap();
+    advice.render(AdviceDisclosure::Granted, dialect, spec.grammar()).unwrap()
 }
 
 #[test]
 fn postgres_analyzes_reserved_names() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    assert_eq!(
-        analyze(
-            super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec().dialect(),
-            "select",
-            "order"
-        ),
-        r#"ANALYZE "select"."order";"#
-    );
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
+    assert_eq!(analyze(spec, spec.dialect(), "select", "order"), r#"ANALYZE "select"."order";"#);
 }
 
 #[test]
 fn timescale_analyzes_reserved_names() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    let dialect = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
-        .spec()
-        .table_dialect(Some("hypertable"));
-    assert_eq!(analyze(dialect, "select", "order"), r#"ANALYZE "select"."order";"#);
-}
-
-#[test]
-fn yugabyte_analyzes_reserved_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
     assert_eq!(
-        analyze(
-            super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec().dialect(),
-            "select",
-            "order"
-        ),
+        analyze(spec, spec.table_dialect(Some("hypertable")), "select", "order"),
         r#"ANALYZE "select"."order";"#
     );
 }
 
 #[test]
+fn yugabyte_analyzes_reserved_names() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec();
+    assert_eq!(analyze(spec, spec.dialect(), "select", "order"), r#"ANALYZE "select"."order";"#);
+}
+
+#[test]
 fn mssql_updates_statistics_on_reserved_names() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    assert_eq!(
-        analyze(
-            super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec().dialect(),
-            "select",
-            "order"
-        ),
-        "UPDATE STATISTICS [select].[order];"
-    );
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec();
+    assert_eq!(analyze(spec, spec.dialect(), "select", "order"), "UPDATE STATISTICS [select].[order];");
 }
 
 #[test]
 fn mysql_and_mariadb_analyze_reserved_names() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
-    assert_eq!(
-        analyze(
-            super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec().dialect(),
-            "select",
-            "order"
-        ),
-        "ANALYZE TABLE `select`.`order`;"
-    );
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec();
+    assert_eq!(analyze(spec, spec.dialect(), "select", "order"), "ANALYZE TABLE `select`.`order`;");
 }
 
 #[test]
 fn clickhouse_qualifies_the_table_and_quotes_the_index() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).spec();
     assert_eq!(
-        super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE)
-            .spec()
-            .dialect()
-            .drop_index("select", "order", "index"),
-        "ALTER TABLE `select`.`order` DROP INDEX `index`;"
+        super::granted_advice(spec, spec.dialect().drop_index_advice("select", "order", "index").as_ref()).as_deref(),
+        Some("ALTER TABLE `select`.`order` DROP INDEX `index`;")
     );
 }
 
 #[test]
 fn sqlite_qualifies_the_index_with_the_tables_schema() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    let dialect = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).spec().dialect();
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).spec();
     for (schema, table, expected) in [
         (
             "select",
@@ -97,12 +73,11 @@ fn sqlite_qualifies_the_index_with_the_tables_schema() {
     ON "orders.old" ("from");"#,
         ),
     ] {
-        let target = dialect.qualified(&[schema, table]).unwrap();
-        let sql = dialect.create_index(&NewIndex {
-            target: &target,
+        let sql = spec.dialect().create_index_advice(&NewIndexSpec {
+            target: AdviceRelation::Qualified { schema, table },
             unique: false,
             name: "index",
-            keys: &["from".into()],
+            keys: AdviceIndexKeys::Catalog(&["from".into()]),
             include: &[],
             filter: None,
             online: Online::No,
@@ -110,7 +85,7 @@ fn sqlite_qualifies_the_index_with_the_tables_schema() {
         let expected = format!(
             "{expected}\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
         );
-        assert_eq!(sql, Some(expected));
+        assert_eq!(super::granted_advice(spec, sql.as_ref()), Some(expected));
     }
 }
 
@@ -139,7 +114,7 @@ notnull null offset on only or order outer overlaps placing primary references r
 session_user similar some symmetric table tablesample then to trailing true union unique user using
 variadic verbose when where window with";
 
-fn check_reserved_words(dialect: &dyn Dialect, production: &[&str], expected: &str) {
+fn check_reserved_words(spec: &Profile, dialect: &dyn Dialect, production: &[&str], expected: &str) {
     let words: Vec<_> = expected.split_ascii_whitespace().collect();
     assert_eq!(production, words);
     assert_eq!(words.len(), 101, "keyword count from the supported parser versions");
@@ -148,27 +123,24 @@ fn check_reserved_words(dialect: &dyn Dialect, production: &[&str], expected: &s
         let quoted = dialect.quote(word).unwrap();
         assert_eq!(quoted, format!(r#""{word}""#));
         assert_eq!(culprit_model::sql::lexer::identifier_parts(&quoted).unwrap(), [word]);
-        assert_eq!(analyze(dialect, word, word), format!("ANALYZE {quoted}.{quoted};"));
+        assert_eq!(analyze(spec, dialect, word, word), format!("ANALYZE {quoted}.{quoted};"));
     }
 }
 
 #[test]
 fn postgres_reserved_words_in_fixes_round_trip() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    check_reserved_words(
-        super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec().dialect(),
-        culprit_postgres_portable::RESERVED_IDENTIFIERS,
-        EXPECTED_POSTGRES,
-    );
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
+    check_reserved_words(spec, spec.dialect(), culprit_postgres_portable::RESERVED_IDENTIFIERS, EXPECTED_POSTGRES);
 }
 
 #[test]
 fn timescale_reserved_words_in_fixes_round_trip() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
     check_reserved_words(
-        super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
-            .spec()
-            .table_dialect(Some("hypertable")),
+        spec,
+        spec.table_dialect(Some("hypertable")),
         culprit_postgres_portable::RESERVED_IDENTIFIERS,
         EXPECTED_POSTGRES,
     );
@@ -177,20 +149,23 @@ fn timescale_reserved_words_in_fixes_round_trip() {
 #[test]
 fn yugabyte_reserved_words_in_fixes_round_trip() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
-    check_reserved_words(
-        super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec().dialect(),
-        culprit_yugabyte_portable::RESERVED_IDENTIFIERS,
-        EXPECTED_YSQL,
-    );
+    let spec = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec();
+    check_reserved_words(spec, spec.dialect(), culprit_yugabyte_portable::RESERVED_IDENTIFIERS, EXPECTED_YSQL);
 }
 
 #[test]
 fn postgres_and_ysql_reserve_different_words() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec().dialect();
-    let ysql = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec().dialect();
-    assert_eq!(analyze(postgres, "nonconcurrently", "system_user"), r#"ANALYZE nonconcurrently."system_user";"#);
-    assert_eq!(analyze(ysql, "nonconcurrently", "system_user"), r#"ANALYZE "nonconcurrently".system_user;"#);
+    let postgres = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
+    let ysql = super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec();
+    assert_eq!(
+        analyze(postgres, postgres.dialect(), "nonconcurrently", "system_user"),
+        r#"ANALYZE nonconcurrently."system_user";"#
+    );
+    assert_eq!(
+        analyze(ysql, ysql.dialect(), "nonconcurrently", "system_user"),
+        r#"ANALYZE "nonconcurrently".system_user;"#
+    );
 }
 
 #[test]

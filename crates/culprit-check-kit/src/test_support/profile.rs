@@ -42,12 +42,6 @@ impl Dialect for FixtureDialect {
     fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
-    fn drop_index(&self, schema: &str, _: &str, index: &str) -> String {
-        format!("DROP INDEX {schema}.{index};")
-    }
-    fn refresh_statistics(&self, _: &str) -> Option<String> {
-        None
-    }
 }
 
 static PRODUCT: ProductDescriptor = ProductDescriptor {

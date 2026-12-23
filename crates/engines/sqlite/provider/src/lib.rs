@@ -247,7 +247,7 @@ mod tests {
         }
     }
 
-    use culprit_model::{NewIndex, Online};
+    use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, NewIndexSpec, Online};
 
     // Expensive before its first row, but finite: a broken interrupt must fail the test without hanging runtime shutdown.
     const SLOW: &str =
@@ -682,7 +682,8 @@ mod tests {
     fn index_fixes_execute_in_main_and_attached_schemas() {
         let roster = DRIVER.roster();
         let conn = Connection::open_in_memory().unwrap();
-        let dialect = roster.require(&ID).unwrap().spec().dialect();
+        let spec = roster.require(&ID).unwrap().spec();
+        let dialect = spec.dialect();
         let attached = "audit.\"logs";
         conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached).unwrap())).unwrap();
         let table = "or.\"ders";
@@ -703,17 +704,19 @@ mod tests {
             [("main", true, "ix.\"main"), (attached, true, "ix.\"attached"), ("main", false, "ix.\"unqualified")]
         {
             let target =
-                if qualified { dialect.qualified(&[schema, table]).unwrap() } else { dialect.quote(table).unwrap() };
+                if qualified { AdviceRelation::Qualified { schema, table } } else { AdviceRelation::Table(table) };
             let sql = dialect
-                .create_index(&NewIndex {
-                    target: &target,
+                .create_index_advice(&NewIndexSpec {
+                    target,
                     unique: true,
                     name,
-                    keys: &keys,
+                    keys: AdviceIndexKeys::Catalog(&keys),
                     include: &[],
                     filter: Some(&filter),
                     online: Online::No,
                 })
+                .unwrap()
+                .render(AdviceDisclosure::Granted, dialect, spec.grammar())
                 .unwrap();
             conn.execute_batch(&sql).unwrap_or_else(|error| panic!("{sql}\n{error}"));
             let found: (String, bool) = conn

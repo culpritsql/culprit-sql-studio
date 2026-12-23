@@ -23,7 +23,7 @@ pub const ALIASES: &[&str] = &["yugabytedb", "ysql"];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::dialect::{Dialect, NewIndex, Online};
+    use culprit_model::dialect::Dialect;
 
     #[test]
     fn narrow_plan_policy_shares_the_owner_profile_facts() {
@@ -66,23 +66,5 @@ mod tests {
             assert!(PROFILE.validate_session_id(&session).is_err(), "{session}");
             assert!(Yugabyte.end_session_advice(&session).is_none());
         }
-    }
-
-    #[test]
-    fn ysql_index_advice_keeps_range_keys() {
-        let keys = vec!["created_at".into(), "id DESC".into()];
-        let sql = Yugabyte
-            .create_index(&NewIndex {
-                target: "public.orders",
-                unique: false,
-                name: "by_time",
-                keys: &keys,
-                include: &[],
-                filter: None,
-                online: Online::Unknown,
-            })
-            .unwrap();
-        assert!(sql.contains("(created_at ASC, id DESC)"));
-        assert!(!sql.contains("CONCURRENTLY"));
     }
 }

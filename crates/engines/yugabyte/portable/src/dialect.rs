@@ -119,7 +119,7 @@ impl Dialect for Yugabyte {
     }
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         // A bare first key defaults to HASH outside enhanced compatibility mode, and cannot serve a range filter.
-        let keys = key_source.render(self, index, true).ok()?;
+        let keys = key_source.render(true);
         let name = self.quote(index.name).ok()?;
         let mut sql = format!("CREATE {}INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
         let include = included(self, index).ok()?;
@@ -132,16 +132,6 @@ impl Dialect for Yugabyte {
         sql.push(';');
         Some(sql)
     }
-    fn drop_index(&self, schema: &str, _: &str, name: &str) -> String {
-        match self.qualified(&[schema, name]) {
-            Ok(name) => format!("DROP INDEX {name};"),
-            Err(_) => String::new(),
-        }
-    }
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
-    }
-
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};

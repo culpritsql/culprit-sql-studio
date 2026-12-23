@@ -28,13 +28,12 @@ impl Dialect for Sqlite {
             Some((index.target[..at].trim_end(), leaf))
         });
         let quoted_name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = key_source.render(false);
         let (name, target) = match qualified {
             Some((schema, leaf)) => (format!("{schema}.{quoted_name}"), leaf),
             None => {
-                if let IndexKeys::Statement { table_schema, .. } = key_source
-                    && !table_schema.eq_ignore_ascii_case("main")
-                {
+                let IndexKeys::Statement { table_schema, .. } = key_source;
+                if !table_schema.eq_ignore_ascii_case("main") {
                     return None;
                 }
                 (quoted_name, index.target)
@@ -46,17 +45,6 @@ impl Dialect for Sqlite {
         }
         sql.push_str(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
         Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match self.qualified(&[schema, index]) {
-            Ok(name) => format!("DROP INDEX IF EXISTS {name};"),
-            Err(_) => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -308,23 +296,36 @@ mod tests {
 
     #[test]
     fn index_ddl_places_the_schema_on_the_index_name() {
-        let index = NewIndex {
-            target: "\"archive\".\"stock\"",
+        use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexSpec};
+        let granted =
+            |sql: Option<AdviceSql>| sql.unwrap().render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).unwrap();
+        let index = NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "archive", table: "stock" },
             unique: false,
             name: "ix\"stock",
-            keys: &["sku DESC".into()],
+            keys: AdviceIndexKeys::Catalog(&["sku DESC".into()]),
             include: &["payload".into()],
             filter: Some("active = 1"),
             online: Online::Yes,
         };
         assert_eq!(
-            Sqlite.create_index(&index).as_deref(),
-            Some(
-                "CREATE INDEX IF NOT EXISTS \"archive\".\"ix\"\"stock\"\n    ON \"stock\" (\"sku\" DESC)\n    WHERE active = 1;\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
-            ),
+            granted(Sqlite.create_index_advice(&index)),
+            "CREATE INDEX IF NOT EXISTS \"archive\".\"ix\"\"stock\"\n    ON \"stock\" (\"sku\" DESC)\n    WHERE active = 1;\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
         );
-        assert_eq!(Sqlite.refresh_statistics(index.target).as_deref(), Some("ANALYZE \"archive\".\"stock\";"));
-        let unqualified = NewIndex { target: "stock", ..index };
+        assert_eq!(granted(Sqlite.refresh_statistics_advice(index.target)), "ANALYZE \"archive\".\"stock\";");
+    }
+
+    #[test]
+    fn a_statement_on_an_attached_database_is_not_rewritten_without_its_schema() {
+        let unqualified = NewIndex {
+            target: "stock",
+            unique: false,
+            name: "ix_stock",
+            keys: &["sku".into()],
+            include: &[],
+            filter: None,
+            online: Online::No,
+        };
         let attached = IndexKeys::Statement { keys: &["sku"], table_schema: "archive" };
         assert_eq!(Sqlite.create_index_with_keys(&unqualified, attached), None);
     }

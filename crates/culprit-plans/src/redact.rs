@@ -498,12 +498,6 @@ mod tests {
         fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
             TEST_GRAMMAR.quote_strict(ident)
         }
-        fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
-            unreachable!()
-        }
-        fn refresh_statistics(&self, _: &str) -> Option<String> {
-            None
-        }
     }
 
     pub(super) static TEST_GRAMMAR: GrammarProfile = GrammarProfile {

@@ -705,9 +705,8 @@ pub enum Online {
     Unknown,
 }
 
-/// An index to suggest. `target` is the table name as it should appear in SQL. Catalog
-/// callers qualify it with [`Dialect::qualified`]. Lint callers supply the original target token.
-/// `name` is rendered by the dialect. Catalog keys can carry a trailing " DESC", as `IndexStat::columns` writes it.
+/// An index that rewrites one from a statement. `target` is the statement's own token for the table. `name` is
+/// rendered by the dialect.
 pub struct NewIndex<'a> {
     pub target: &'a str,
     pub unique: bool,
@@ -719,10 +718,9 @@ pub struct NewIndex<'a> {
     pub online: Online,
 }
 
-/// Index keys from catalog statistics or from the original DDL.
+/// Index keys as the original DDL spells them.
 #[derive(Clone, Copy)]
 pub enum IndexKeys<'a> {
-    Catalog,
     Statement { keys: &'a [&'a str], table_schema: &'a str },
 }
 
@@ -772,13 +770,8 @@ pub trait Dialect: Send + Sync {
         Ok(quoted.join("."))
     }
 
-    /// `CREATE INDEX`, built without blocking writes where the engine (and, for SQL Server, the edition) can; `None`
-    /// when the engine does not build conventional secondary B-tree indexes via `CREATE INDEX` (e.g. ClickHouse).
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
-        self.create_index_with_keys(index, IndexKeys::Catalog)
-    }
-
-    /// Build an index using the selected source's column spelling.
+    /// The `CREATE INDEX` of a statement, rewritten with the statement's own table and key tokens so that it doesn't
+    /// block writes where the engine can build it that way.
     fn create_index_with_keys(&self, _index: &NewIndex, _keys: IndexKeys<'_>) -> Option<String> {
         None
     }
@@ -788,29 +781,24 @@ pub trait Dialect: Send + Sync {
         crate::OnlineIndexDdlKind::None
     }
 
-    /// `DROP INDEX`, without blocking where the engine can.
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String;
-
     /// Rewrite a table-local drop using exactly the table and index tokens from the statement.
     fn drop_index_from_tokens(&self, _table: &str, _index: &str) -> Option<String> {
         None
     }
-
-    /// Recompute a table's optimizer statistics, with the engine's defaults (`target` already qualified); `None` when
-    /// the engine has no table-level statistics refresh statement.
-    fn refresh_statistics(&self, target: &str) -> Option<String>;
 
     /// Optional syntax for native expressions embedded in plans.
     fn plan_expressions(&self) -> Option<&dyn crate::plan::PlanExpressions> {
         None
     }
 
-    /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor).
+    /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor), built without
+    /// blocking writes where the engine (and, for SQL Server, the edition) can; `None` when the engine does not build
+    /// conventional secondary B-tree indexes via `CREATE INDEX` (e.g. ClickHouse).
     fn create_index_advice(&self, _index: &crate::NewIndexSpec<'_>) -> Option<crate::AdviceSql> {
         None
     }
 
-    /// Typed product-generated `DROP INDEX` advice.
+    /// Typed product-generated `DROP INDEX` advice, without blocking where the engine can.
     fn drop_index_advice(&self, _schema: &str, _table: &str, _index: &str) -> Option<crate::AdviceSql> {
         None
     }
@@ -870,23 +858,10 @@ pub fn included(d: &dyn Dialect, index: &NewIndex) -> Result<Vec<String>, EmptyI
 }
 
 impl IndexKeys<'_> {
-    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> Result<String, EmptyIdentifier> {
+    pub fn render(self, force_order: bool) -> String {
         let asc = if force_order { " ASC" } else { "" };
-        let parts = match self {
-            Self::Catalog => {
-                let mut parts = Vec::with_capacity(index.keys.len());
-                for key in index.keys {
-                    let name = strip_direction(key);
-                    let descending =
-                        if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
-                    let direction = if descending { " DESC" } else { asc };
-                    parts.push(format!("{}{direction}", dialect.quote(name)?));
-                }
-                parts
-            }
-            Self::Statement { keys, .. } => keys.iter().map(|token| format!("{token}{asc}")).collect(),
-        };
-        Ok(parts.join(", "))
+        let Self::Statement { keys, .. } = self;
+        keys.iter().map(|token| format!("{token}{asc}")).collect::<Vec<_>>().join(", ")
     }
 }
 

@@ -57,7 +57,7 @@ impl Dialect for Mssql {
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = key_source.render(false);
         let mut sql = format!("CREATE {}NONCLUSTERED INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
         let include = included(self, index).ok()?;
         if !include.is_empty() {
@@ -74,17 +74,6 @@ impl Dialect for Mssql {
             ),
         }
         Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        match (self.quote(index), self.qualified(&[schema, table])) {
-            (Ok(index), Ok(table)) => format!("DROP INDEX {index} ON {table};"),
-            _ => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("UPDATE STATISTICS {target};"))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -861,23 +850,27 @@ mod tests {
 
     #[test]
     fn index_ddl_keeps_quoting_columns_filter_and_online_mode() {
-        let index = NewIndex {
-            target: "[sales].[stock]",
+        use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexSpec};
+        let granted =
+            |sql: Option<AdviceSql>| sql.unwrap().render(AdviceDisclosure::Granted, &Mssql, &GRAMMAR).unwrap();
+        let index = NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "sales", table: "stock" },
             unique: true,
             name: "ix]stock",
-            keys: &["tenant_id".into(), "sku DESC".into()],
+            keys: AdviceIndexKeys::Catalog(&["tenant_id".into(), "sku DESC".into()]),
             include: &["TENANT_ID".into(), "payload".into()],
             filter: Some("[active] = 1"),
             online: Online::Yes,
         };
         assert_eq!(
-            Mssql.create_index(&index).as_deref(),
-            Some(
-                "CREATE UNIQUE NONCLUSTERED INDEX [ix]]stock]\n    ON [sales].[stock] ([tenant_id], [sku] DESC)\n    INCLUDE ([payload])\n    WHERE [active] = 1\n    WITH (ONLINE = ON);"
-            ),
+            granted(Mssql.create_index_advice(&index)),
+            "CREATE UNIQUE NONCLUSTERED INDEX [ix]]stock]\n    ON [sales].[stock] ([tenant_id], [sku] DESC)\n    INCLUDE ([payload])\n    WHERE [active] = 1\n    WITH (ONLINE = ON);",
         );
-        assert_eq!(Mssql.drop_index("sales", "stock", "ix]stock"), "DROP INDEX [ix]]stock] ON [sales].[stock];",);
-        assert_eq!(Mssql.refresh_statistics(index.target).as_deref(), Some("UPDATE STATISTICS [sales].[stock];"));
+        assert_eq!(
+            granted(Mssql.drop_index_advice("sales", "stock", "ix]stock")),
+            "DROP INDEX [ix]]stock] ON [sales].[stock];",
+        );
+        assert_eq!(granted(Mssql.refresh_statistics_advice(index.target)), "UPDATE STATISTICS [sales].[stock];");
     }
 
     #[test]

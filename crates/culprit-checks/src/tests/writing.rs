@@ -53,12 +53,6 @@ impl Dialect for Writing {
     fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
-    fn drop_index(&self, schema: &str, _: &str, index: &str) -> String {
-        format!("DROP INDEX {schema}.{index};")
-    }
-    fn refresh_statistics(&self, _: &str) -> Option<String> {
-        None
-    }
     fn online_index_ddl(&self) -> OnlineIndexDdlKind {
         self.0
     }

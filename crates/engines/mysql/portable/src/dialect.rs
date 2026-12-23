@@ -19,7 +19,7 @@ impl Dialect for Mysql {
         // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
         // keys. No partial indexes either.
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = key_source.render(false);
         Some(format!(
             "CREATE {}INDEX {name}\n    ON {} ({keys})\n    ALGORITHM=INPLACE LOCK=NONE;",
             unique(index),
@@ -27,19 +27,9 @@ impl Dialect for Mysql {
         ))
     }
 
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        match (self.qualified(&[schema, table]), self.quote(index)) {
-            (Ok(table), Ok(index)) => online_drop_index(&table, &index),
-            _ => String::new(),
-        }
-    }
-
     fn drop_index_from_tokens(&self, table: &str, index: &str) -> Option<String> {
-        Some(online_drop_index(table, index))
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE TABLE {target};"))
+        // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them on both.
+        Some(format!("ALTER TABLE {table} DROP INDEX {index}, ALGORITHM=INPLACE, LOCK=NONE;"))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -137,11 +127,6 @@ pub fn quote_string_literal(value: &str) -> culprit_model::Result<String> {
     }
     quoted.push('\'');
     Ok(quoted)
-}
-
-fn online_drop_index(table: &str, index: &str) -> String {
-    // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them on both.
-    format!("ALTER TABLE {table} DROP INDEX {index}, ALGORITHM=INPLACE, LOCK=NONE;")
 }
 
 #[cfg(test)]

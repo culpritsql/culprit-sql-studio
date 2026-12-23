@@ -41,19 +41,8 @@ impl Dialect for FixtureDialect {
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = key_source.render(false);
         Some(format!("CREATE INDEX {name}\n    ON {} ({keys});", index.target))
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match (self.quote(schema), self.quote(index)) {
-            (Ok(schema), Ok(index)) => format!("DROP INDEX {schema}.{index};"),
-            _ => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, _: &str) -> Option<String> {
-        None
     }
 }
 
