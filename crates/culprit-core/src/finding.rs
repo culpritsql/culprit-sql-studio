@@ -218,24 +218,4 @@ mod tests {
         assert!(json["facts"].get("base").is_none());
         assert_eq!(serde_json::from_value::<Finding>(json).unwrap(), finding);
     }
-
-    // What a finding's category and actionability are called, word for word: they come from locales/en.json.
-    #[test]
-    fn categories_and_actionability_are_named_in_english() {
-        assert_eq!(
-            [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture,]
-                .map(|c| c.label()),
-            ["Indexes", "Queries", "Maintenance", "Configuration", "Health"]
-        );
-        assert_eq!(
-            [
-                Actionability::NeedsAttention,
-                Actionability::OptionalImprovement,
-                Actionability::Information,
-                Actionability::History
-            ]
-            .map(|a| a.label()),
-            ["Needs attention", "Optional improvement", "Information", "History"]
-        );
-    }
 }

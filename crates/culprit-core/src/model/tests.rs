@@ -1,12 +1,8 @@
 use super::{LiveState, PlanHistory, QueryStat, SNAPSHOT_FORMAT, SnapshotDraft, Workload};
-use culprit_model::{
-    Ability, Capability, MissingCapability, WorkloadKind,
-    format::span_when,
-    session_number,
-    span::span_words,
-    version_at_least, wire_name,
-    workload::{Cadence, PlanHistoryKind, QueryTrend, Spread, Timeline, TimelineSource},
-};
+use culprit_model::format::span_when;
+use culprit_model::span::span_words;
+use culprit_model::workload::{Cadence, PlanHistoryKind, QueryTrend, Timeline, TimelineSource};
+use culprit_model::{Ability, Capability, MissingCapability, WorkloadKind, session_number, wire_name};
 
 #[test]
 fn blocking_completeness_uses_the_native_wait_fact() {
@@ -40,30 +36,6 @@ fn a_scan_without_query_history_says_why() {
         fix: None,
     });
     assert_eq!(snapshot.no_workload_reason().as_deref(), Some("Query Store is OFF on this database."));
-}
-
-#[test]
-fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
-    use culprit_model::workload::{
-        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeQuantile,
-    };
-    let observed = RuntimeDistribution {
-        source: "native-summary".into(),
-        origin: RuntimeDistributionOrigin::StatementSummary,
-        population: DistributionPopulation::NativeCounters { sample_count: None },
-        p50: None,
-        p95: None,
-        p99: Some(RuntimeQuantile::HistogramUpperBound {
-            lower: None,
-            upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(43700000000) },
-        }),
-        histogram: Vec::new(),
-        issue: None,
-    };
-    let spread = Spread { min_ms: Some(1.0), distributions: vec![observed.clone()], lock_ms: None };
-    assert!(spread.distributions[0].is_usable());
-    assert_eq!(spread.distributions[0], observed);
-    assert_eq!(spread.distributions[0].p99.as_ref().unwrap().upper_ms(), Some(43.7));
 }
 
 /// The app reads each engine's facts (abilities, session actions, the reasons it refuses) from the engine files
@@ -598,19 +570,6 @@ fn a_run_costs_only_what_the_source_measured() {
     assert_eq!(each(&q), [None; 3], "no runs to divide by");
 }
 
-#[test]
-fn server_versions_compare_by_number() {
-    assert!(!version_at_least("5.7.44", [8, 0, 18]));
-    assert!(!version_at_least("8.0.17-log", [8, 0, 18]));
-    assert!(version_at_least("8.0.18", [8, 0, 18]));
-    assert!(version_at_least("8.4.3", [8, 0, 18]));
-    assert!(version_at_least("10.5.29-MariaDB-ubu2004", [10, 5, 0]));
-    assert!(!version_at_least("10.5.29-MariaDB-ubu2004", [10, 6, 0]));
-    assert!(version_at_least("8.0", [8, 0, 0]));
-    // Unknown builds are never refused for their age.
-    assert!(version_at_least("", [8, 0, 18]));
-    assert!(version_at_least("unknown", [8, 0, 18]));
-}
 #[test]
 fn cached_plan_statistics_never_substitute_for_workload_variants() {
     let mut s: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

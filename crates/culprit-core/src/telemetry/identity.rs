@@ -176,32 +176,8 @@ mod tests {
     mod wire;
     use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord};
     use culprit_model::identity::DatabaseIdentity;
-    use culprit_model::time::ObservationBounds;
     use culprit_model::time::canonical_time;
     use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-
-    #[test]
-    fn positive_duration_uses_strict_instants_without_rejecting_point_observations() {
-        let point = ObservationBounds::new("2026-11-17T08:00:00+02:00", "2026-11-17T06:00:00Z").unwrap();
-        assert!(!point.has_positive_duration());
-        assert!(point.contains("2026-11-17T06:00:00Z"));
-        let span = ObservationBounds::new("2026-11-17T06:00:00.000000001Z", "2026-11-17T06:00:00.000000002Z").unwrap();
-        assert!(span.has_positive_duration());
-        assert!(ObservationBounds::new("2026-11-17T06:00:00.0000000001Z", "2026-11-17T06:00:01Z").is_none());
-    }
-
-    #[test]
-    fn interval_duration_preserves_exact_limits_offsets_and_point_observations() {
-        let point = ObservationBounds::new("2026-11-17T08:00:00+02:00", "2026-11-17T06:00:00Z").unwrap();
-        assert!(point.duration_at_most(std::time::Duration::ZERO));
-        let exact =
-            ObservationBounds::new("2026-11-17T08:00:00.000000001+02:00", "2026-11-17T06:00:01.000000001Z").unwrap();
-        assert!(exact.duration_at_most(std::time::Duration::from_secs(1)));
-        assert!(!exact.duration_at_most(std::time::Duration::from_nanos(999_999_999)));
-        let over = ObservationBounds::new("2026-11-17T06:00:00Z", "2026-11-17T06:00:01.000000001Z").unwrap();
-        assert!(!over.duration_at_most(std::time::Duration::from_secs(1)));
-        assert!(ObservationBounds::new("2026-11-17T06:00:01.000000001Z", "2026-11-17T06:00:01Z").is_none());
-    }
 
     #[test]
     fn database_resource_id_uses_native_incarnation_and_preserves_endpoint_uncertainty() {

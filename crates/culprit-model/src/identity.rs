@@ -553,4 +553,14 @@ mod tests {
         stamped.incarnation = Some(crate::REDACTED_PLACEHOLDER.into());
         assert_eq!(stamped.comparison(&stamped), Comparison::Incompatible(ComparisonReason::UnknownIdentity));
     }
+
+    #[test]
+    fn native_identity_is_canonical_but_its_qualifiers_are_not_interpreted() {
+        let a = NativeIdentity::new("opaque").qualified("userid", "17").qualified("dbid", "42");
+        let b = NativeIdentity::new("opaque").qualified("dbid", "42").qualified("userid", "17");
+        assert_eq!(serde_json::to_vec(&a).unwrap(), serde_json::to_vec(&b).unwrap());
+        assert!(a.is_valid());
+        assert!(!a.qualified("dbid", "").is_valid());
+        assert!(!NativeIdentity::new("id").qualified("bad\nname", "value").is_valid());
+    }
 }

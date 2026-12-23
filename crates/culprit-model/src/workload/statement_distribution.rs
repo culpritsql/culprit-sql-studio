@@ -41,3 +41,6 @@ impl StatementRuntimeDistribution {
         self.identity.is_valid() && valid_reset(&self.reset) && self.distribution.is_valid()
     }
 }
+
+#[cfg(test)]
+mod tests;

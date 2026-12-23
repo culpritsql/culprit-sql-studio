@@ -198,3 +198,6 @@ impl<'a> ResolvedServer<'a> {
         self.engine.spec().server_policy(self.wire)
     }
 }
+
+#[cfg(test)]
+mod tests;

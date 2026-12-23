@@ -83,15 +83,6 @@ fn invalid_or_ambiguous_metrics_cannot_enter_an_export() {
     assert!(!resolved_plan_without_query.is_valid());
 }
 #[test]
-fn native_identity_is_canonical_but_its_qualifiers_are_not_interpreted() {
-    let a = NativeIdentity::new("opaque").qualified("userid", "17").qualified("dbid", "42");
-    let b = NativeIdentity::new("opaque").qualified("dbid", "42").qualified("userid", "17");
-    assert_eq!(serde_json::to_vec(&a).unwrap(), serde_json::to_vec(&b).unwrap());
-    assert!(a.is_valid());
-    assert!(!a.qualified("dbid", "").is_valid());
-    assert!(!NativeIdentity::new("id").qualified("bad\nname", "value").is_valid());
-}
-#[test]
 fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
     let mut history = QueryHistoryDescription {
         acquisition_owner: None,
