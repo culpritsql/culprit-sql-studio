@@ -70,6 +70,8 @@ pub fn progress(plan: &MysqlPlan) -> Vec<culprit_model::actual::NodeProgress> {
                 elapsed_ms: n.act_time_ms,
                 cpu_ms: None,
                 logical_reads: n.runtime.as_ref().and_then(|r| r.logical_reads),
+                fraction: None,
+                over_estimate: None,
             })
         })
         .collect()

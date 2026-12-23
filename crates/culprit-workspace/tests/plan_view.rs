@@ -821,6 +821,11 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
     for frames in actual["progress"].as_object().unwrap().values() {
         for frame in frames.as_array().unwrap() {
             assert_eq!(frame["wait_class"], inputs::wait_class(frame), "refresh recorded progress waits");
+            crate::invariants::assert_browser_json(
+                &frame["nodes"],
+                &inputs::assessed_nodes(frame),
+                "refresh recorded operator progress",
+            );
         }
         for frame in frames.as_array().unwrap().iter().filter(|f| !f["plan"].is_null()) {
             let plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();

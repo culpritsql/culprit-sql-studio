@@ -384,8 +384,8 @@ impl Out {
                         }
                         culprit_model::actual::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
                     };
-                    let fraction = p.fraction().unwrap_or(0.0);
-                    let over = if let Some(ratio) = p.over_estimate_factor() {
+                    let fraction = p.fraction.unwrap_or(0.0);
+                    let over = if let Some(ratio) = p.over_estimate {
                         let factor = t!("common.factor", n = format::count(ratio));
                         out.paint(YELLOW, &format!(" {}", t!("cli.progress.over_estimate", factor = factor)))
                     } else {

@@ -19,6 +19,15 @@ pub fn wait_class(frame: &serde_json::Value) -> serde_json::Value {
     serde_json::json!(frame["wait"].as_str().and_then(|wait| waits.class(wait)))
 }
 
+/// How far along a recorded frame's operators are, from their counters.
+pub fn assessed_nodes(frame: &serde_json::Value) -> serde_json::Value {
+    let mut nodes: Vec<culprit_model::actual::NodeProgress> = serde_json::from_value(frame["nodes"].clone()).unwrap();
+    for node in &mut nodes {
+        node.assess();
+    }
+    serde_json::to_value(nodes).unwrap()
+}
+
 fn base() -> (Plan, QueryStat) {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut query = snapshot.workload.unwrap().queries.remove(0);

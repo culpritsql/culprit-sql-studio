@@ -130,6 +130,9 @@ impl<F: NativePlanFacts, Work, PageReport> QueryProgress<PlanWire<F>, Work, Page
         if matches!(self.estimate, Some(StatementEstimate::OperatorRows { .. })) {
             self.estimate = None;
         }
+        for node in &mut self.nodes {
+            node.assess();
+        }
         let Some(plan) = self.plan.as_ref().filter(|plan| plan.engine_id() == &self.engine) else { return };
         if self.nodes.is_empty() {
             return;
@@ -165,7 +168,7 @@ fn operator_summary(plan: &PortablePlan, nodes: &[NodeProgress]) -> Option<Opera
     let (mut done, mut weight) = (0.0, 0.0);
     for node in nodes {
         let cost = costs.remove(&node.node_id)?;
-        if let Some(fraction) = node.fraction() {
+        if let Some(fraction) = node.fraction {
             done += cost * fraction;
             weight += cost;
         }

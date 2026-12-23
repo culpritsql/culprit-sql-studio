@@ -26,6 +26,7 @@ fn main() {
     for frames in actual["progress"].as_object_mut().unwrap().values_mut() {
         for frame in frames.as_array_mut().unwrap() {
             frame["wait_class"] = cases::wait_class(frame);
+            frame["nodes"] = cases::assessed_nodes(frame);
             if frame["plan"].is_null() {
                 continue;
             }

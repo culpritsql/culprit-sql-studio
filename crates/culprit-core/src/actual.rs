@@ -245,6 +245,8 @@ mod tests {
                 elapsed_ms: Some(400.0),
                 cpu_ms: None,
                 logical_reads: None,
+                fraction: None,
+                over_estimate: None,
             },
             NodeProgress {
                 node_id: 1,
@@ -254,12 +256,20 @@ mod tests {
                 elapsed_ms: Some(390.0),
                 cpu_ms: None,
                 logical_reads: None,
+                fraction: None,
+                over_estimate: None,
             },
         ];
         progress.summarize_nodes();
         let pct = progress.estimate.as_ref().unwrap().fraction();
         assert!((pct - 0.45).abs() < 0.01, "{pct}");
         assert_eq!(progress.hot_node, Some(1), "the scan does the work; the root only waits on it");
+        assert_eq!(
+            progress.nodes[1].fraction,
+            Some(0.5),
+            "every surface shows the step's own progress from the record"
+        );
+        assert_eq!(progress.nodes[1].over_estimate, None);
 
         let command =
             culprit_protocol::query_progress::StatementEstimate::Command { fraction: 0.3, basis: "native".into() };

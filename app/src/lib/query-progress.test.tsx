@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CurrentRequestWork } from "../components/CurrentRequestWork";
+import { ProgressOverlay } from "../components/QueryProgress";
 import { QueryProgressMeters } from "../components/QueryProgressMeters";
+import type { NodeProgress } from "../gen/NodeProgress";
 import { currentWorkReport, progressObservation, progressPlan, sessionProgressContext } from "../test/query-progress";
 import { t } from "./i18n";
 import { ProgressPlanCache, progressFraction } from "./query-progress";
@@ -81,6 +83,21 @@ test("a fresh plan without an ownership key belongs only to its original point a
   expect(cache.accept(progressObservation({ plan, request_key: null }), cache.beginRead()).plan).toBe(plan);
   expect(cache.accept(progressObservation({ request_key: null }), cache.beginRead()).plan).toBeNull();
   expect(cache.beginRead().withPlan).toBe(false);
+});
+
+test("a step's progress and its missed estimate come from the record", () => {
+  const step = (changes: Partial<NodeProgress>) => renderToStaticMarkup(<ProgressOverlay hot={false} box={{ x: 0, y: 0, w: 10, h: 10 }} p={{
+    node_id: 1, state: "running", rows: 200, est_rows: 100, elapsed_ms: null, cpu_ms: null, logical_reads: null, fraction: null, over_estimate: null, ...changes,
+  }} />);
+  // Twice the estimated rows, on a record that doesn't call the estimate missed.
+  const half = step({ fraction: 0.5 });
+  expect(half).toContain("50%");
+  expect(half).toContain("width:50%");
+  expect(half).not.toContain("po-over");
+  const over = step({ rows: 1, fraction: 0.01, over_estimate: 3 });
+  expect(over).toContain("po-over");
+  expect(over).toContain(t("ui.query_progress.step_over", { times: "3" }));
+  expect(step({ state: "pending", rows: null })).toContain("width:0%");
 });
 
 test("phase progress has its own caption and never becomes whole-statement completion", () => {
