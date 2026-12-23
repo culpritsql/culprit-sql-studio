@@ -1,5 +1,6 @@
 //! CDC DMV rows are retained points. Scan IDs and process epochs do not establish a CDC reset generation.
-use super::change_capture::{counter, local_time, lsn};
+use super::change_capture::{local_time, lsn};
+use culprit_model::Counter;
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -58,14 +59,14 @@ pub struct MssqlCdcScanSession {
     pub started_without_offset: Option<String>,
     pub ended_without_offset: Option<String>,
     pub native_phase: Option<String>,
-    pub duration_seconds: Option<String>,
-    pub error_count: Option<String>,
-    pub transactions: Option<String>,
-    pub log_records: Option<String>,
-    pub commands: Option<String>,
-    pub failed_sessions: Option<String>,
+    pub duration_seconds: Option<Counter>,
+    pub error_count: Option<Counter>,
+    pub transactions: Option<Counter>,
+    pub log_records: Option<Counter>,
+    pub commands: Option<Counter>,
+    pub failed_sessions: Option<Counter>,
     /// Native phase-7 latency. Aggregate zero retains the last nonzero value, not a current lag measurement.
-    pub latency_seconds: Option<String>,
+    pub latency_seconds: Option<Counter>,
     pub last_commit_without_offset: Option<String>,
     pub last_cdc_commit_without_offset: Option<String>,
     pub start_lsn: Option<String>,
@@ -116,17 +117,6 @@ impl MssqlCdcData {
                 .into_iter()
                 .all(local_time)
                     && row.native_phase.as_ref().is_none_or(|phase| !phase.is_empty() && phase.chars().count() <= 200)
-                    && [
-                        &row.duration_seconds,
-                        &row.error_count,
-                        &row.transactions,
-                        &row.log_records,
-                        &row.commands,
-                        &row.failed_sessions,
-                        &row.latency_seconds,
-                    ]
-                    .into_iter()
-                    .all(counter)
                     && [&row.start_lsn, &row.current_lsn, &row.end_lsn].into_iter().all(lsn)
             }
             Self::Error(row) => {

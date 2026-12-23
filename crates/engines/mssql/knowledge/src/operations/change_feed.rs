@@ -1,5 +1,6 @@
 //! Current native change-feed history caches, distinct from CDC and from a complete delivery/event feed.
-use super::change_capture::{counter, local_time, lsn};
+use super::change_capture::{local_time, lsn};
+use culprit_model::Counter;
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -56,24 +57,24 @@ pub struct MssqlChangeFeedScanSession {
     #[serde(deserialize_with = "Option::deserialize")]
     pub native_phase: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub duration_seconds: Option<String>,
+    pub duration_seconds: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub error_count: Option<String>,
+    pub error_count: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub transactions: Option<String>,
+    pub transactions: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub log_records: Option<String>,
+    pub log_records: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub commands: Option<String>,
+    pub commands: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub schema_changes: Option<String>,
+    pub schema_changes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub empty_scans: Option<String>,
+    pub empty_scans: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub failed_sessions: Option<String>,
+    pub failed_sessions: Option<Counter>,
     /// Native phase-7 value. The aggregate keeps its last nonzero value, not current end-to-end lag.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub latency_seconds: Option<String>,
+    pub latency_seconds: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub processed_commit_without_offset: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -142,19 +143,6 @@ impl MssqlChangeFeedData {
                     && row.native_phase.as_ref().is_none_or(|value| {
                         !value.is_empty() && value.chars().count() <= 200 && !value.chars().any(char::is_control)
                     })
-                    && [
-                        &row.duration_seconds,
-                        &row.error_count,
-                        &row.transactions,
-                        &row.log_records,
-                        &row.commands,
-                        &row.schema_changes,
-                        &row.empty_scans,
-                        &row.failed_sessions,
-                        &row.latency_seconds,
-                    ]
-                    .into_iter()
-                    .all(counter)
                     && [
                         &row.batch_start_lsn,
                         &row.currently_processed_lsn,

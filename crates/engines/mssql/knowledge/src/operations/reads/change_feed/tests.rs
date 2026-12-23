@@ -6,6 +6,7 @@ use crate::{
     row::{Val, replace},
     session::scripted::FakeRead,
 };
+use culprit_model::Counter;
 #[test]
 fn change_feed_sql_is_a_separate_bounded_read_only_native_projection_without_private_error_payload() {
     for query in [sql::availability(), sql::SCANS.into(), sql::ERRORS.into()] {
@@ -28,8 +29,8 @@ async fn native_null_zero_exact_counts_task_codes_and_local_clocks_survive_the_r
     let scan = scans(&mut io, 5, 33).await.unwrap().remove(0);
     let MssqlChangeFeedData::ScanSession(scan) = scan.data else { unreachable!() };
     assert_eq!(scan.session_id, 0);
-    assert_eq!(scan.transactions.as_deref(), Some("9007199254740993"));
-    assert_eq!(scan.duration_seconds.as_deref(), Some("0"));
+    assert_eq!(scan.transactions, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(scan.duration_seconds, Some(Counter::new(0)));
     assert!(scan.ended_without_offset.is_none());
     assert_eq!(scan.started_without_offset.as_deref(), Some("2019-12-31T23:00:00.0000000"));
     let error = errors(&mut io, 5, 64).await.unwrap().remove(0);

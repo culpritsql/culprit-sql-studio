@@ -12,7 +12,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{Counter, NativeActivityIdentity, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     CdcFixture, PRIVATE_PAYLOAD, finish_case, receipt_directory, save_cost_receipt,
@@ -143,8 +143,8 @@ async fn capture(
     })
     .await
 }
-fn positive_counter(value: &Option<String>) -> bool {
-    value.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
+fn positive_counter(value: &Option<Counter>) -> bool {
+    value.is_some_and(|value| value.get() > 0)
 }
 fn scan_sessions(captured: &Captured) -> impl Iterator<Item = &MssqlCdcScanSession> {
     captured.records.iter().filter_map(|row| {

@@ -1,6 +1,7 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use super::{MssqlCdcData, MssqlCdcObservation};
 use crate::operations::change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample};
+use culprit_model::Counter;
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
     i18n::Message,
@@ -115,18 +116,10 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry
                     field("scan_phase", t!("view.cdc.field.phase"), scan.native_phase.clone()),
                     field("start_time", t!("view.cdc.field.started"), scan.started_without_offset.clone()),
                     field("end_time", t!("view.cdc.field.ended"), scan.ended_without_offset.clone()),
-                    field(
-                        "tran_count",
-                        t!("view.cdc.field.transactions"),
-                        scan.transactions.clone().map(format::digits),
-                    ),
-                    field(
-                        "log_record_count",
-                        t!("view.cdc.field.records"),
-                        scan.log_records.clone().map(format::digits),
-                    ),
-                    field("error_count", t!("view.cdc.field.errors"), scan.error_count.clone().map(format::digits)),
-                    field("latency", t!("view.cdc.field.latency"), scan.latency_seconds.clone().map(format::digits)),
+                    field("tran_count", t!("view.cdc.field.transactions"), scan.transactions.map(digits)),
+                    field("log_record_count", t!("view.cdc.field.records"), scan.log_records.map(digits)),
+                    field("error_count", t!("view.cdc.field.errors"), scan.error_count.map(digits)),
+                    field("latency", t!("view.cdc.field.latency"), scan.latency_seconds.map(digits)),
                     field(
                         "last_commit_cdc_time",
                         t!("view.cdc.field.last_commit"),
@@ -150,6 +143,9 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry
         investigation,
         verify,
     }
+}
+fn digits(value: Counter) -> String {
+    format::digits(value.into())
 }
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {
     ChangeCaptureField { key: key.into(), label, value }

@@ -1,6 +1,7 @@
 use super::{CollectionDescription, NativeReadContext, Result, cdc_from_original, test_context};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::Counter;
 use culprit_model::t;
 use culprit_model::time::ResetMarker;
 use culprit_model::{
@@ -44,18 +45,18 @@ pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
         scan_layout_available: true,
         error_layout_available: true,
     };
-    let scan = |session_id, transactions: &str| MssqlCdcScanSession {
+    let scan = |session_id, transactions: u64| MssqlCdcScanSession {
         session_id,
         started_without_offset: Some("2019-12-31T21:00:00".into()),
         ended_without_offset: None,
         native_phase: Some("7 Last scan".into()),
-        duration_seconds: Some("0".into()),
-        error_count: Some("0".into()),
-        transactions: Some(transactions.into()),
-        log_records: Some("18446744073709551615".into()),
+        duration_seconds: Some(Counter::new(0)),
+        error_count: Some(Counter::new(0)),
+        transactions: Some(Counter::new(transactions)),
+        log_records: Some(Counter::new(u64::MAX)),
         commands: None,
-        failed_sessions: Some("1".into()),
-        latency_seconds: Some("3".into()),
+        failed_sessions: Some(Counter::new(1)),
+        latency_seconds: Some(Counter::new(3)),
         last_commit_without_offset: None,
         last_cdc_commit_without_offset: Some("2019-12-31T21:00:00.123".into()),
         start_lsn: Some("00000016:00000058:0001".into()),
@@ -75,8 +76,8 @@ pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     };
     let rows = vec![
         observation(MssqlCdcData::Status(status), 1),
-        observation(MssqlCdcData::ScanSession(Box::new(scan(0, "1000"))), 1),
-        observation(MssqlCdcData::ScanSession(Box::new(scan(7, "2"))), 2),
+        observation(MssqlCdcData::ScanSession(Box::new(scan(0, 1000))), 1),
+        observation(MssqlCdcData::ScanSession(Box::new(scan(7, 2))), 2),
         observation(MssqlCdcData::Error(error), 1),
     ];
     let owner = context();

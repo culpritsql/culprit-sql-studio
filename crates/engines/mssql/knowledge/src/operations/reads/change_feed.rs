@@ -4,8 +4,8 @@ use crate::operations::change_feed::*;
 use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
 use crate::row::NativeRow;
 use crate::row::{
-    integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_signed_integer,
-    optional_text, text,
+    integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_signed_integer, optional_text,
+    text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -58,15 +58,15 @@ pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: 
                     started_without_offset: local_time(row, "started")?,
                     ended_without_offset: local_time(row, "ended")?,
                     native_phase: optional_text(row, "batch_processing_phase")?,
-                    duration_seconds: optional_counter(row, "duration")?,
-                    error_count: optional_counter(row, "error_count")?,
-                    transactions: optional_counter(row, "tran_count")?,
-                    log_records: optional_counter(row, "log_record_count")?,
-                    commands: optional_counter(row, "command_count")?,
-                    schema_changes: optional_counter(row, "schema_change_count")?,
-                    empty_scans: optional_counter(row, "empty_scan_count")?,
-                    failed_sessions: optional_counter(row, "failed_sessions_count")?,
-                    latency_seconds: optional_counter(row, "latency")?,
+                    duration_seconds: optional_count(row, "duration")?,
+                    error_count: optional_count(row, "error_count")?,
+                    transactions: optional_count(row, "tran_count")?,
+                    log_records: optional_count(row, "log_record_count")?,
+                    commands: optional_count(row, "command_count")?,
+                    schema_changes: optional_count(row, "schema_change_count")?,
+                    empty_scans: optional_count(row, "empty_scan_count")?,
+                    failed_sessions: optional_count(row, "failed_sessions_count")?,
+                    latency_seconds: optional_count(row, "latency")?,
                     processed_commit_without_offset: local_time(row, "processed_commit")?,
                     batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
                     currently_processed_lsn: native_lsn(row, "currently_processed_lsn")?,

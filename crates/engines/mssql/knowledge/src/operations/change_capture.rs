@@ -8,7 +8,6 @@ use super::{
         MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_STATUS_SOURCE,
         MssqlChangeFeedObservation,
     },
-    valid_counter,
 };
 use crate::dataset::MssqlDataset;
 use crate::facts::snapshot::SnapshotSample;
@@ -247,9 +246,6 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(super) fn counter(value: &Option<String>) -> bool {
-    value.as_deref().is_none_or(valid_counter)
-}
 pub(super) fn local_time(value: &Option<String>) -> bool {
     value.as_deref().is_none_or(culprit_model::time::valid_local_time)
 }

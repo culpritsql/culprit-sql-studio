@@ -3,7 +3,7 @@ use crate::local_source::Context;
 use crate::operations::cdc::*;
 use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_text, text};
+use crate::row::{integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -61,13 +61,13 @@ pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: 
                     started_without_offset: local_time(row, "started")?,
                     ended_without_offset: local_time(row, "ended")?,
                     native_phase: optional_text(row, "scan_phase")?,
-                    duration_seconds: optional_counter(row, "duration")?,
-                    error_count: optional_counter(row, "error_count")?,
-                    transactions: optional_counter(row, "tran_count")?,
-                    log_records: optional_counter(row, "log_record_count")?,
-                    commands: optional_counter(row, "command_count")?,
-                    failed_sessions: optional_counter(row, "failed_sessions_count")?,
-                    latency_seconds: optional_counter(row, "latency")?,
+                    duration_seconds: optional_count(row, "duration")?,
+                    error_count: optional_count(row, "error_count")?,
+                    transactions: optional_count(row, "tran_count")?,
+                    log_records: optional_count(row, "log_record_count")?,
+                    commands: optional_count(row, "command_count")?,
+                    failed_sessions: optional_count(row, "failed_sessions_count")?,
+                    latency_seconds: optional_count(row, "latency")?,
                     last_commit_without_offset: local_time(row, "last_commit")?,
                     last_cdc_commit_without_offset: local_time(row, "last_cdc_commit")?,
                     start_lsn: native_lsn(row, "start_lsn")?,

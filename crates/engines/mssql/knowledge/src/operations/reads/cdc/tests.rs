@@ -6,6 +6,7 @@ use crate::{
     row::{Val, replace},
     session::{SqlServerSession, scripted::FakeRead},
 };
+use culprit_model::Counter;
 #[test]
 fn sql_reads_only_documented_bounded_native_columns_without_private_error_payload_or_sort() {
     for sql in [sql::status(), sql::SCANS.into(), sql::ERRORS.into()] {
@@ -29,7 +30,7 @@ async fn null_sentinels_and_native_local_values_survive_without_utc_or_sql_recon
     let scan = scans(&mut io, 5, 33).await.unwrap().remove(0);
     let MssqlCdcData::ScanSession(scan) = scan.data else { unreachable!() };
     assert_eq!(scan.session_id, 0);
-    assert_eq!(scan.duration_seconds.as_deref(), Some("0"));
+    assert_eq!(scan.duration_seconds, Some(Counter::new(0)));
     assert_eq!(scan.commands, None);
     assert_eq!(scan.started_without_offset.as_deref(), Some("2019-12-31T23:00:00.0000000"));
     assert_eq!(scan.ended_without_offset, None);

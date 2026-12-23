@@ -1,6 +1,5 @@
 //! Native measurements that retain exact SQL Server population, clock, and availability semantics.
 pub mod reads;
-use crate::row::valid_counter;
 use culprit_model::{SharedResourceKind, time::canonical_time};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 

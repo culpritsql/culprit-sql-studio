@@ -2,6 +2,7 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::CdcCase;
+use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::operations::cdc::{
@@ -65,13 +66,13 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
                 started_without_offset: Some("2019-12-31T23:00:00".into()),
                 ended_without_offset: None,
                 native_phase: Some("Aggregate".into()),
-                duration_seconds: Some("0".into()),
-                error_count: Some("1".into()),
-                transactions: Some("2".into()),
-                log_records: Some("8".into()),
+                duration_seconds: Some(Counter::new(0)),
+                error_count: Some(Counter::new(1)),
+                transactions: Some(Counter::new(2)),
+                log_records: Some(Counter::new(8)),
                 commands: None,
-                failed_sessions: Some("1".into()),
-                latency_seconds: Some("3".into()),
+                failed_sessions: Some(Counter::new(1)),
+                latency_seconds: Some(Counter::new(3)),
                 last_commit_without_offset: None,
                 last_cdc_commit_without_offset: None,
                 start_lsn: Some("0".into()),

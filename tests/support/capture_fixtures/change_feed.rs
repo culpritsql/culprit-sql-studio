@@ -2,6 +2,7 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::ChangeFeedCase;
+use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
@@ -67,15 +68,15 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
                         native_phase: Some(
                             if session_id == 0 { "Aggregate" } else { "7: Last scan, publish and commit" }.into(),
                         ),
-                        duration_seconds: Some("0".into()),
-                        error_count: Some("1".into()),
-                        transactions: (!missing).then(|| "9007199254740993".into()),
-                        log_records: Some("8".into()),
+                        duration_seconds: Some(Counter::new(0)),
+                        error_count: Some(Counter::new(1)),
+                        transactions: (!missing).then(|| Counter::new(9_007_199_254_740_993)),
+                        log_records: Some(Counter::new(8)),
                         commands: None,
-                        schema_changes: Some("0".into()),
-                        empty_scans: Some("2".into()),
-                        failed_sessions: Some("1".into()),
-                        latency_seconds: (!missing).then(|| "3".into()),
+                        schema_changes: Some(Counter::new(0)),
+                        empty_scans: Some(Counter::new(2)),
+                        failed_sessions: Some(Counter::new(1)),
+                        latency_seconds: (!missing).then(|| Counter::new(3)),
                         processed_commit_without_offset: None,
                         batch_start_lsn: Some("0".into()),
                         currently_processed_lsn: Some("0".into()),
