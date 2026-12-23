@@ -183,7 +183,10 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let texts = [details(42, "SELECT id FROM dbo.orders"), details(55, "ALTER TABLE dbo.orders ADD pending int NULL")];
     let session = || {
         server.answering(vec![
-            (&["sys.dm_db_resource_stats"], vec![crate::telemetry::history_tests::pressure()]),
+            (
+                &["sys.dm_db_resource_stats"],
+                vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
+            ),
             (
                 &["@locks table"],
                 culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::endpoint(

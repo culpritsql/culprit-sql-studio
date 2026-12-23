@@ -121,7 +121,13 @@ fn fixture(
 ) -> SettingsFixture {
     let (reader, trace) = io.traced();
     let approval = approval.as_ref().map(crate::activity::ActivityApproval::binding);
-    let opening = Opening { approval, ..frozen::tests::opening(CollectionSubject::Database, budget.clone()) };
+    let opening = Opening {
+        approval,
+        ..culprit_mssql_knowledge::query_store::reads::history::fixture::opening(
+            CollectionSubject::Database,
+            budget.clone(),
+        )
+    };
     let source = frozen::on_session(reader, SettingsRequest, opening).unwrap();
     SettingsFixture { source, trace }
 }
@@ -362,27 +368,6 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
         assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("culprit_settings_frame")));
     }
 }
-#[test]
-fn settings_limits_intersect_every_independent_caller_bound() {
-    let upper = super::bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(upper.max_queries, 18);
-    assert_eq!(upper.max_snapshot_rows, 512);
-    assert_eq!(upper.page_rows, 64);
-    assert_eq!(upper.statement_timeout_ms, 1000);
-    assert_eq!(upper.total_timeout_ms, 15000);
-    let requested = CollectionBudget {
-        max_queries: 7,
-        max_snapshot_rows: 4,
-        page_rows: 1,
-        page_bytes: 1024,
-        total_bytes: 2048,
-        max_pages: 3,
-        statement_timeout_ms: 20,
-        total_timeout_ms: 40,
-        ..Default::default()
-    };
-    assert_eq!(super::bounded_budget(&requested), requested);
-}
 #[tokio::test]
 async fn smaller_query_cap_cannot_skip_the_original_final_authority_check() {
     let mut budget = budget();
@@ -498,7 +483,10 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
         culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
         culprit_mssql_knowledge::catalog::reads::settings::fixture::options(),
     ] {
-        settings_rows.extend([Ok(vec![super::super::tests::pressure(false)]), Ok(vec![row])]);
+        settings_rows.extend([
+            Ok(vec![culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure(false)]),
+            Ok(vec![row]),
+        ]);
     }
     settings_rows
         .extend([Ok(vec![super::super::tests::clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity.clone()])]);
@@ -522,7 +510,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![azure_identity.clone()]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![super::super::tests::pressure(false)]),
+        Ok(vec![culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure(false)]),
         Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 91)]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),

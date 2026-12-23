@@ -7,8 +7,6 @@ pub use held::DeclaredCapture;
 #[cfg(feature = "native-test-support")]
 pub(crate) use held::Reader as HeldReader;
 pub(crate) use held::open_declared;
-#[cfg(test)]
-mod cached_definitions;
 #[cfg(feature = "native-test-support")]
 mod cleanup;
 #[cfg(feature = "native-test-support")]
@@ -29,13 +27,8 @@ pub use streamed::{LogicalCapture, StreamedCapture};
 pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
 pub(crate) use streamed::{measure as measure_compilation, open as open_streamed};
 #[cfg(test)]
-#[path = "database_acquisition/tests.rs"]
-mod database_acquisition_tests;
-#[cfg(test)]
 #[path = "definitions/family_tests.rs"]
 mod definition_family_tests;
-#[cfg(test)]
-mod description;
 mod discovery;
 pub(crate) use discovery::{discover, read_bodies};
 mod events;

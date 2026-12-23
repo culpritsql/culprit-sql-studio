@@ -7,7 +7,7 @@ const FINAL: &str = "2020-01-01T06:02:02Z";
 
 fn authority(edition: i64, writable: Option<bool>, at: &str) -> Rec {
     replace(
-        &crate::telemetry::history_tests::authority(edition),
+        &culprit_mssql_knowledge::query_store::reads::history::fixture::authority(edition),
         &[
             ("selected_database_id", Val::Int(5)),
             ("catalog_database_id", Val::Int(5)),
@@ -25,7 +25,7 @@ fn authority(edition: i64, writable: Option<bool>, at: &str) -> Rec {
 fn native_owner(edition: i64, row: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![replace(
-            &crate::telemetry::history_tests::native_platform(edition),
+            &culprit_mssql_knowledge::query_store::reads::history::fixture::native_platform(edition),
             &[("major", Val::Text(if edition == 8 { "12" } else { "16" }.into()))],
         )]),
         Ok(vec![crate::instance::test_support::epoch(100)]),

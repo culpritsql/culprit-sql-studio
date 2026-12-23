@@ -1,12 +1,7 @@
 //! One script for each streamed read, on the servers that its row admits.
 use super::*;
-use crate::telemetry::{
-    held::tests::{
-        Captured, owner,
-        server::{Answer, HOST, PORT, ScriptedSession, Server},
-    },
-    hyperscale_log_components::tests as log,
-};
+use crate::telemetry::held::tests::server::{Answer, HOST, PORT, ScriptedSession, Server};
+use crate::telemetry::held::tests::{Captured, owner};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     catalog::capture::CatalogRead,
@@ -139,7 +134,9 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
 pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
     let row = match kind {
         LogicalRead::QueryCompilation => culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
-        LogicalRead::HyperscaleLogComponents => in_this_database(&log::native_row()),
+        LogicalRead::HyperscaleLogComponents => {
+            in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::native_row())
+        }
     };
     let server = Server::AzureDatabase(Availability::NotApplicable);
     let context = owner(server).await;
@@ -152,7 +149,10 @@ pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead)
     for focus in [None, Some(LogicalFocus { owner, query_id: selected })] {
         let mut answers = admitted();
         answers.extend::<[Answer; 5]>([
-            (&["AS supported_columns"], vec![in_this_database(&log::layout_row())]),
+            (
+                &["AS supported_columns"],
+                vec![in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row())],
+            ),
             (&["sys.dm_user_db_resource_governance"], vec![identity()]),
             (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
             (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),

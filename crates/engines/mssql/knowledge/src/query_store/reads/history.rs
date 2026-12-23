@@ -6,6 +6,8 @@ mod description;
 pub mod discovery;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod state_fixture;
 use super::catalog_sql as sql;
 use crate::database_identity::acquisition::DatabaseAcquisition;
 use crate::query_store::fragment::QueryStoreFragment;
@@ -237,3 +239,27 @@ impl<R: SqlServerSession> HistoryRead<R> {
         self.session.close().await
     }
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod database_acquisition_tests;
+
+#[cfg(test)]
+mod description_tests;
+
+#[cfg(test)]
+mod discovery_tests;
+
+#[cfg(test)]
+mod hyperscale_log_components_tests;
+
+#[cfg(test)]
+mod database_counters_tests;
+
+#[cfg(test)]
+mod settings_tests;
+
+#[cfg(test)]
+mod state_tests;

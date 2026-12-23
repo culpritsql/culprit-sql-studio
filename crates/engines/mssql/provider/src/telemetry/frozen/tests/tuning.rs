@@ -1,17 +1,15 @@
 use super::{Replies, Scripted, scripted};
 use crate::capture_budgets::bounded;
 use crate::instance::test_support::{epoch, metadata};
-use crate::query_store::tuning::{Kind, Layout};
 use crate::read::ReadError;
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
-use crate::telemetry::state::tests::{clock, pressure};
+use crate::telemetry::state::tests::clock;
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker, SharedResourceKind, SourceState};
-use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{
-    forced_row, layout_row, option_row, recommendation_row,
-};
+use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure;
+use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{forced_row, layout_row, option_row};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
@@ -323,44 +321,4 @@ async fn a_caller_query_cap_cannot_be_extended_to_finish_the_local_authority_che
     assert_eq!(CollectionStop::from_error(&capture.verify().await.err().unwrap()), CollectionStop::QueryLimit);
     assert_eq!(capture.query_count(), 18);
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_reads() {
-    for partitioned in [false, true] {
-        let mut metadata = FakeRead::new(vec![Ok(vec![replace(
-            &layout_row(),
-            &[("runtime_replica", Val::Int(i64::from(partitioned)))],
-        )])]);
-        let layout = Layout::read(&mut metadata).await.unwrap();
-        assert_eq!(metadata.calls.len(), 1);
-        for (kind, row) in [(Kind::Recommendations, recommendation_row()), (Kind::ForcedPlans, forced_row())] {
-            for rows in [vec![row], Vec::new()] {
-                let count = rows.len();
-                let mut reader = FakeRead::new(vec![Ok(rows)]);
-                let records = crate::query_store::tuning::read_kind(&mut reader, kind, &layout, 10)
-                    .await
-                    .unwrap()
-                    .expect("supported native source")
-                    .rows;
-                assert_eq!(records.len(), count);
-                assert_eq!(
-                    kind.has_complete_attribution(&layout.plan_scope(), &records),
-                    !partitioned,
-                    "an empty unqualified read does not prove attribution absence"
-                );
-                for record in records {
-                    let scope = match &record {
-                        TuningRow::Recommendation(value) => &value.plan_scope,
-                        TuningRow::ForcedPlan(value) => &value.plan_scope,
-                        _ => panic!("native plan fact"),
-                    };
-                    assert_eq!(*scope, if partitioned { QueryStoreScope::Unknown } else { QueryStoreScope::Local });
-                    assert_eq!(record.evidence().attribution_is_complete(), !partitioned);
-                    assert!(record.evidence().is_valid(), "positive facts stay usable as independent native context");
-                }
-                assert_eq!(reader.calls.len(), 1, "scope qualification never adds native queries");
-            }
-        }
-    }
 }

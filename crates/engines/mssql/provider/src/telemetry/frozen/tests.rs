@@ -6,6 +6,7 @@ use crate::{
     telemetry::held::tests::Captured,
     value::Val,
 };
+use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     backup_history::reads::BackupHistoryRequest,
@@ -30,11 +31,6 @@ pub(in crate::telemetry) mod objects;
 pub(in crate::telemetry) mod operational;
 mod pool_settings;
 mod tuning;
-
-/// An unprofiled read of a server at the address that the fixtures' identities name.
-pub(crate) fn opening(subject: CollectionSubject, budget: CollectionBudget) -> Opening {
-    Opening { subject, budget, host: "fixture.invalid".into(), port: 1433, approval: None }
-}
 
 /// A capture of a scripted server, and what it sent.
 pub(in crate::telemetry) struct Scripted<D: FrozenRequest> {

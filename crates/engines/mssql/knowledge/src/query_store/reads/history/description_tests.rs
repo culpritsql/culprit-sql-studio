@@ -1,15 +1,13 @@
-use crate::{
-    resources::test_support::FakeRead,
-    value::{Rec, Val},
-};
+use crate::database_identity::profile::identity;
+use crate::query_store::reads::history::settings;
+use crate::row::{NativeRow, Val};
+use crate::session::scripted::FakeRead;
 use culprit_model::ErrorCode;
-use culprit_mssql_knowledge::database_identity::profile::identity;
-use culprit_mssql_knowledge::query_store::reads::history::settings;
 use culprit_protocol::wait_semantics::WaitCaptureState;
 
-fn options(state: &str) -> Rec {
-    crate::resources::test_support::replace(
-        &culprit_mssql_knowledge::query_store::reads::history::fixture::options(5, true),
+fn options(state: &str) -> NativeRow {
+    crate::row::replace(
+        &crate::query_store::reads::history::fixture::options(5, true),
         &[("actual_state_desc", Val::Text(state.into()))],
     )
 }
@@ -37,7 +35,7 @@ async fn unknown_native_mode_is_unavailable_without_followup_or_configuration_ch
 
 #[tokio::test]
 async fn logical_history_on_a_readable_replica_does_not_authorize_local_primary_only_sources() {
-    let row = Rec::of(&[
+    let row = NativeRow::of(&[
         ("database_name", Val::Text("fixture".into())),
         ("incarnation", Val::Text("logical".into())),
         ("physical_incarnation", Val::Text("physical".into())),

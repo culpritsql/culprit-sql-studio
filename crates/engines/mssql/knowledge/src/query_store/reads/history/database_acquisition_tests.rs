@@ -1,22 +1,19 @@
-use crate::read::{NativeRead, Parameter, ReadError, ReadResult};
-use crate::resources::test_support::{FakeRead, replace};
-use crate::telemetry::history_tests::{authority, native_platform, pressure};
-use crate::value::{Rec, Val};
+use super::fixture::{authority, native_platform, pressure};
+use crate::database_identity::acquisition::DatabaseAcquisition;
+use crate::resources::reads::history::fixture::instance_pressure_row;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
 use culprit_model::ErrorCode;
-use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
-use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
-use culprit_mssql_knowledge::session::SqlServerSession;
-use culprit_protocol::CollectionStop;
-use culprit_protocol::SourceShutdown;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+use culprit_protocol::{CollectionStop, SourceShutdown};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-fn initial(edition: i64, identity: Rec) -> Vec<ReadResult<Vec<Rec>>> {
+fn initial(edition: i64, identity: NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut rows = vec![Ok(vec![native_platform(edition)])];
     if edition != 5 {
-        rows.push(Ok(vec![crate::instance::test_support::epoch(100)]));
+        rows.push(Ok(vec![crate::instance::fixture::epoch(100)]));
     }
     rows.push(Ok(vec![identity]));
     rows
@@ -92,7 +89,7 @@ async fn final_native_recovery_process_or_updateability_change_cannot_complete_a
         }
         let mut rows = initial(edition, authority(edition));
         let mut after = initial(edition, authority(edition));
-        after[1] = Ok(vec![crate::instance::test_support::epoch(101)]);
+        after[1] = Ok(vec![crate::instance::fixture::epoch(101)]);
         rows.extend(after);
         let mut reader = FakeRead::new(rows);
         let original = DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
@@ -110,9 +107,9 @@ struct FencedRead {
 #[async_trait::async_trait]
 impl SqlServerSession for FencedRead {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.inner.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
@@ -126,7 +123,6 @@ impl SqlServerSession for FencedRead {
     }
 }
 
-impl NativeRead for FencedRead {}
 #[tokio::test]
 async fn fencing_and_native_lifecycle_stops_do_not_reenter_with_a_replacement_reader() {
     for edition in [3, 8] {

@@ -1,12 +1,12 @@
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
-use crate::telemetry::history_tests::pressure;
 use crate::telemetry::scripted_profile::builtin;
 use crate::value::{Rec, Val};
 use culprit_model::identity::FocusedRequestBinding;
 use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::owner;
 use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{details, metadata};
+use culprit_mssql_knowledge::query_store::reads::history::fixture::pressure;
 
 fn azure_platform() -> Rec {
     crate::instance::test_support::azure_metadata()

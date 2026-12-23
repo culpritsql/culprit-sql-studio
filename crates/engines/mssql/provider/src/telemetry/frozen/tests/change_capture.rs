@@ -1,5 +1,4 @@
 //! What the log capture of a database reports, from both of its families.
-use super::opening;
 use crate::read::FrozenReader;
 use crate::resources::test_support::refusal;
 use crate::{
@@ -10,6 +9,7 @@ use crate::{
 use culprit_model::{ErrorCode, ResetMarker, SourceState};
 use culprit_mssql_knowledge::operations::cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MssqlCdcData, MssqlCdcPermission};
 use culprit_mssql_knowledge::operations::change_capture::{ChangeCaptureRecord, MssqlChangeCaptureFamily};
+use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_knowledge::{operations::reads::change_capture::Capture, session::FrozenRequest};
 use culprit_protocol::CollectionSubject;

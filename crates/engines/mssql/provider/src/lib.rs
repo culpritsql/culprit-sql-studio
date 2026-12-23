@@ -26,13 +26,10 @@ mod collect;
 mod columns;
 mod conn;
 #[cfg(test)]
-mod database_identity;
-#[cfg(test)]
 mod database_properties;
 pub mod deadlocks;
 mod execution;
 mod failure;
-mod full_text_populations;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod grants;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]

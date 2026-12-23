@@ -7,12 +7,12 @@ use culprit_model::{
     runtime_measurement::{RuntimeMetricKey, WaitMeasurement},
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{authority, native_platform, pressure};
 use culprit_mssql_knowledge::query_store::{
     definitions::ReferencedPlan,
     fragment::QueryStoreFragment,
     history::{HistoryPage, HistoryRow},
 };
-use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream, wait_semantics::WaitCaptureState,
 };
@@ -35,32 +35,6 @@ pub(super) fn history_reader<R: crate::read::NativeRead>(
     ))
 }
 
-pub(super) fn pressure() -> Rec {
-    replace(
-        &latest_row("2020-01-01T06:01:59Z"),
-        &[
-            ("avg_cpu_percent", Val::Float(10.0)),
-            ("avg_instance_cpu_percent", Val::Float(10.0)),
-            ("max_worker_percent", Val::Float(10.0)),
-            ("avg_data_io_percent", Val::Float(10.0)),
-            ("avg_log_write_percent", Val::Float(10.0)),
-        ],
-    )
-}
-pub(super) fn native_platform(edition: i64) -> Rec {
-    crate::instance::test_support::metadata_of(edition)
-}
-pub(super) fn authority(edition: i64) -> Rec {
-    replace(
-        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
-        &[
-            ("database_name", Val::Text("fixture".into())),
-            ("catalog_database_name", Val::Text("fixture".into())),
-            ("incarnation", if edition == 5 { Val::Text("logical".into()) } else { Val::Null }),
-            ("physical_incarnation", if edition == 5 { Val::Text("physical".into()) } else { Val::Null }),
-        ],
-    )
-}
 pub(super) fn description_rows() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![native_platform(5)]),

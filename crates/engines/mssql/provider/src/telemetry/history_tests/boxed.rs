@@ -9,6 +9,7 @@ use culprit_model::{
     workload::RuntimePopulationMembership,
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{authority, native_platform};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
 mod versions;

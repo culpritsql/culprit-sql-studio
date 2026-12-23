@@ -1,5 +1,4 @@
 //! Recorded backups on each kind of server, from its own schema.
-use super::opening;
 use crate::instance::test_support::epoch;
 use crate::read::FrozenReader;
 use crate::read::{ReadError, ReadResult};
@@ -8,6 +7,7 @@ use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::backup_history::fixture::Trace;
+use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::{

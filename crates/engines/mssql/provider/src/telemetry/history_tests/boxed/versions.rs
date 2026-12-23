@@ -1,6 +1,7 @@
 use super::*;
 use crate::read::Parameter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{authority, native_platform};
 use culprit_mssql_knowledge::query_store::{
     definitions::StoredDefinition, history::HistoryMetadata, reads::history::read_bodies,
 };

@@ -2,9 +2,10 @@
 use super::*;
 use crate::resources::test_support::replace;
 use crate::telemetry::held::tests::server::{Answer, HOST, PORT, Server};
-use crate::telemetry::state::tests::pressure;
 use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::plan_cache::reads::cache_entry_memory::fixture::AT;
+use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
+use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure;
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,

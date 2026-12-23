@@ -12,10 +12,15 @@ use crate::{
     read::{ReadError, ReadSession},
 };
 #[cfg(test)]
+use culprit_model::resources::FileScope;
+#[cfg(test)]
+use culprit_model::time::canonical_time;
+#[cfg(test)]
+use culprit_model::wire_leaves::valid_digest;
+#[cfg(test)]
 use culprit_model::{
-    DatabaseIdentity, EngineId, Error, ErrorCode, FileKind, MeasurementScope, NativeIdentity, ResetMarker, Result,
-    SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage, resources::FileScope,
-    time::canonical_time, wire_leaves::valid_digest,
+    EngineId, Error, ErrorCode, FileKind, MeasurementScope, NativeIdentity, ResetMarker, Result,
+    SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage,
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::{

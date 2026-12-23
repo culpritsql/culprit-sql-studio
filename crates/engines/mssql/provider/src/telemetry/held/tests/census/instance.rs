@@ -7,9 +7,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{
-    ActivityScopeBasis, EngineId, ErrorCode, MeasurementScope, SharedResourceIdentity, SharedResourceKind, SourceState,
-};
+use culprit_model::{ActivityScopeBasis, ErrorCode, MeasurementScope, SourceState};
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{instance, instance_on, platform};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
@@ -50,20 +49,6 @@ impl SqlServerSession for ObservedRead {
 
 impl NativeRead for ObservedRead {}
 
-async fn instance() -> SharedResourceIdentity {
-    instance_on(8).await
-}
-async fn instance_on(edition: i64) -> SharedResourceIdentity {
-    let mut io = FakeRead::new(vec![Ok(vec![platform(edition)]), Ok(vec![crate::instance::test_support::epoch(100)])])
-        .with_generation(1);
-    crate::instance::read(&mut io).await.unwrap().0.identity
-}
-fn platform(edition: i64) -> Rec {
-    replace(
-        &crate::instance::test_support::metadata(),
-        &[("edition", Val::Int(edition)), ("major", Val::Text(if edition == 8 { "12" } else { "16" }.into()))],
-    )
-}
 fn authority(edition: i64, at: &str) -> Rec {
     replace(
         &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
@@ -241,21 +226,6 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unco
     assert_eq!(reader.query_count(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(reader.query_count(), 4);
-}
-
-#[tokio::test]
-async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_source_work() {
-    for case in ["foreign-engine", "node", "pool"] {
-        let mut resource = instance().await;
-        match case {
-            "foreign-engine" => resource.engine = EngineId::from_static("postgres"),
-            "node" => resource.kind = SharedResourceKind::Node,
-            "pool" => resource.kind = SharedResourceKind::Pool,
-            _ => unreachable!(),
-        }
-        let subject = CollectionSubject::Shared { resource };
-        assert!(CensusScope::from_subject(&subject).is_err(), "{case}");
-    }
 }
 
 #[tokio::test]

@@ -1,4 +1,3 @@
-mod connected_cache;
 pub(in crate::telemetry) mod declared;
 mod hyperscale_log_components;
 mod native_catalog;

@@ -2,9 +2,11 @@ use super::*;
 use crate::read::{ReadError, ReadResult, ReadSession};
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
-use crate::telemetry::state::tests::{clock, pressure};
+use crate::telemetry::state::tests::clock;
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
+use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
+use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure;
 use culprit_mssql_knowledge::resources::reads::history::pool::fixture::{
     settings_layout, settings_member, settings_point,
 };

@@ -106,7 +106,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
         pool,
         crate::telemetry::held::tests::row(RECIPE),
         MemoryFailures,
-        frozen::tests::opening(subject(), budget()),
+        culprit_mssql_knowledge::query_store::reads::history::fixture::opening(subject(), budget()),
         None,
     )
     .unwrap();

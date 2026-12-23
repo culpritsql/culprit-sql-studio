@@ -3,17 +3,14 @@ use super::*;
 use crate::operations::native;
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
-use crate::telemetry::frozen::tests::{Scripted, opening, scripted};
+use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
-use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
-use culprit_mssql_knowledge::{
-    catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
-    operations::{queues::QueueKind, reads::current::OperationalRequest, storage::OperationalRows},
-    query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
-    resources::counter_capture::{CounterRead, CounterRows},
-    session::FrozenRequest,
-};
+use culprit_mssql_knowledge::catalog::reads::missing_indexes::capture::MissingIndexesRequest;
+use culprit_mssql_knowledge::catalog::reads::settings::capture::SettingsRequest;
+use culprit_mssql_knowledge::operations::storage::OperationalRows;
+use culprit_mssql_knowledge::query_store::snapshot::{QueryPlanPoint, QueryPlanRows};
+use culprit_mssql_knowledge::resources::counter_capture::{CounterRead, CounterRows};
 
 fn identity() -> Rec {
     Rec::of(&[
@@ -54,11 +51,6 @@ pub(in crate::telemetry) fn missing_index_replies(
 pub(in crate::telemetry) fn cache_summary_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     point_replies(Ok(vec![culprit_mssql_knowledge::plan_cache::reads::summary::fixture::row()]))
 }
-fn database_context() -> subject::Identity {
-    let mut database = DatabaseIdentity::server(culprit_mssql_knowledge::ID, "sample", "fixture.invalid", 1433, None);
-    database.incarnation = Some("logical-guid".into());
-    subject::Identity::Database { database, physical: "physical-guid".into() }
-}
 pub(in crate::telemetry) fn clock(metadata: bool, at: &str) -> Rec {
     Rec::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(i64::from(metadata)))])
 }
@@ -68,19 +60,9 @@ pub(super) fn property_clock(metadata: bool, at: &str) -> Rec {
         &[("metadata_visibility", Val::Int(i64::from(metadata)))],
     )
 }
-pub(in crate::telemetry) fn pressure(high: bool) -> Rec {
-    replace(
-        &latest_row("2020-01-01T06:01:30Z"),
-        &[
-            ("avg_instance_cpu_percent", Val::Float(if high { 90.0 } else { 10.0 })),
-            ("max_worker_percent", Val::Float(10.0)),
-            ("avg_data_io_percent", Val::Float(10.0)),
-            ("avg_log_write_percent", Val::Float(10.0)),
-        ],
-    )
-}
 pub(super) use crate::operations::native::test_support::temp_space_row;
 pub(super) use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
+use culprit_mssql_knowledge::query_store::reads::history::state_fixture::{budget, database_context, pressure};
 
 fn sequence() -> Rec {
     Rec::of(&[
@@ -93,9 +75,6 @@ fn sequence() -> Rec {
         ("max_value", Val::Text("9223372036854775807".into())),
         ("cycles", Val::Int(0)),
     ])
-}
-fn budget() -> CollectionBudget {
-    CollectionBudget { page_rows: 2, ..Default::default() }
 }
 fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> NativeOperational {
     source_initial(metadata, fail_files, identity(), final_identity)
@@ -375,29 +354,6 @@ async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_
     assert!(source.verify().await.unwrap());
 }
 
-#[tokio::test]
-async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_database_absence() {
-    let queued = replace(
-        &culprit_mssql_knowledge::operations::reads::queues::fixture::row(),
-        &[("unattributed_count", Val::Int(1))],
-    );
-    let budget = budget();
-    let mut reader = FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]);
-    let declaration = OperationalRequest.capture(opening(CollectionSubject::Database, budget)).unwrap();
-    let (coverage, mut batches) = declaration
-        .read_one_family(&mut reader, &database_context(), point::Family::Queue(QueueKind::WorkerTasks), true)
-        .await
-        .unwrap();
-    assert_eq!(coverage.state, SourceState::Partial);
-    assert!(!coverage.complete_scope);
-    assert_eq!(coverage.records, 1);
-    assert_eq!(batches.len(), 1);
-    let batch = batches.pop().unwrap();
-    let OperationalPopulation::Queue(sample) = batch.population else { panic!("queue") };
-    assert_eq!(sample.count, Counter::new(0));
-    assert_eq!(sample.unattributed_count, Counter::new(1));
-}
-
 pub(in crate::telemetry) fn settings_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     use culprit_mssql_knowledge::catalog::reads::settings::fixture::{database, options, scoped};
     let mut replies = vec![
@@ -413,7 +369,8 @@ pub(in crate::telemetry) fn settings_replies() -> Vec<crate::read::ReadResult<Ve
 }
 
 fn settings_source(io: FakeRead, budget: CollectionBudget) -> crate::telemetry::FrozenCapture<SettingsRequest> {
-    let opening = crate::telemetry::frozen::tests::opening(CollectionSubject::Database, budget);
+    let opening =
+        culprit_mssql_knowledge::query_store::reads::history::fixture::opening(CollectionSubject::Database, budget);
     crate::telemetry::frozen::on_session(io, SettingsRequest, opening).unwrap()
 }
 
