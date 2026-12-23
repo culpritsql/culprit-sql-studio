@@ -27,7 +27,7 @@ use crate::{
 };
 use culprit_core::{
     ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, SnapshotAcquisition, WaitSample,
-    facts::mssql::bind_plan,
+    facts::mssql::{CaptureBinding, bind_plan},
     telemetry::{
         CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, TelemetryCollection, TelemetrySource,
     },
@@ -43,6 +43,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_provider::ReaderWork;
+use culprit_mssql_provider::request_work::compiler::CompilerLookup;
 use culprit_mssql_provider::{MssqlProvider, component_version};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
@@ -299,8 +300,7 @@ impl MssqlBinding {
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<TelemetrySource>> {
         let guard = builtin_guard(request, admission)?;
-        let lookup = culprit_core::facts::mssql::compiler_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_compiler_capture(request)?;
+        let (lookup, binding) = CompilerLookup::prepare(request)?;
         let reader = self.0.open_compiler(lookup, &request.budget, guard.clone())?;
         let source = FrozenSource::from_binding(reader, binding)?;
         Ok(bind_profiled_source(source, guard))

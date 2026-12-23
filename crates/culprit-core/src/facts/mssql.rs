@@ -27,11 +27,12 @@ pub use page_capture::{
 };
 mod task_capture;
 pub use task_capture::{bind_task_space_snapshot, prepare_task_space_capture, task_space_request};
+mod capture_binding;
+pub use capture_binding::CaptureBinding;
 mod compiler_capture;
 mod current_work_capture;
 mod execution_capture;
 mod recovery_capture;
-pub use compiler_capture::{compiler_request, prepare_compiler_capture};
 pub use current_work_capture::{bind_current_work, current_work_request, prepare_current_work_capture};
 pub use execution_capture::{execution_profile_request, prepare_execution_capture};
 pub use recovery_capture::{prepare_recovery_capture, recovery_request};

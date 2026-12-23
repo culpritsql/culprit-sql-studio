@@ -134,6 +134,7 @@ pub use culprit_mssql_knowledge::{
     database_identity::profile::is_empty_profile_probe,
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
+    request_work,
     resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
 };
 pub use telemetry::{
