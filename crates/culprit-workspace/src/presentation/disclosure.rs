@@ -23,7 +23,7 @@ use culprit_model::{
 
 use crate::presentation::findings;
 use crate::presentation::mask::{
-    IdentityMasker, mask_finding_id_str, mask_localized_text, mask_native_identity, project_generic_section,
+    IdentityMasker, mask_finding_id_str, mask_localized_text, mask_native_identity, project_generic_section, shown_wait,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
@@ -750,8 +750,8 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure, masker: &
         public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
         *head = masker.mask(SensitiveKind::SessionId, head);
         *lock = None;
-        mask_string(headline, policy);
-        mask_string(advice, policy);
+        *headline = policy.report_text(headline);
+        *advice = policy.report_text(advice);
         block_node(tree, policy, masker);
     }
 }
@@ -762,7 +762,7 @@ fn block_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure, masker:
     *key = masker.mask(SensitiveKind::SessionId, key);
     public((owner, transaction));
     *lock = None;
-    *waits_for = masker.mask_opt(policy, SensitiveKind::SessionId, waits_for.as_deref());
+    *waits_for = waits_for.as_ref().map(|words| shown_wait(words, context.as_ref(), policy));
     if let Some(session) = context {
         live_session(session, policy, masker);
     }
@@ -797,14 +797,14 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure, 
         maintenance,
         waiting_on_lock,
     } = session;
-    public((resource_usage, progress_eligible, state, wait, wait_ms, elapsed_ms, transaction_ms, cpu_ms, reads));
+    public((resource_usage, progress_eligible, state, command, wait, wait_ms));
+    public((elapsed_ms, transaction_ms, cpu_ms, reads));
     // These sessions were read just now, and a client's name is cleaned as it is read.
     public((user, application, host, maintenance, waiting_on_lock));
     *sql_context = None;
     *activity_key = None;
     *action_target = None;
     *wait_resources = None;
-    mask_opt_string(command, policy);
     *id = masker.mask(SensitiveKind::SessionId, id);
     *blocked_by = masker.mask_opt(policy, SensitiveKind::SessionId, blocked_by.as_deref());
     *database = masker.mask_opt(policy, SensitiveKind::DatabaseName, database.as_deref());
@@ -1231,7 +1231,6 @@ mod tests {
         }
     }
 
-    #[test]
     /// What a new scan says about a fix is our own wording, so an agent reads what the person who asked reads.
     #[test]
     fn a_shared_verification_says_what_changed() {
@@ -1258,10 +1257,11 @@ mod tests {
         }
     }
 
+    #[test]
     fn redact_verification_publishes_report_ids_and_finding_ids() {
-        let masker = IdentityMasker::unstamped();
         let owner =
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let masker = IdentityMasker::unstamped();
         let kept_scan = "20261011T120001.123456789Z";
         let mapped = "slow-query:query-7";
         let mut known = BTreeMap::new();
@@ -1301,7 +1301,7 @@ mod tests {
             }],
         };
         let identities =
-            VerificationIdentities { finding_ids: known, before_owned: false, holds_another_engine: false };
+            VerificationIdentities { owner, finding_ids: known, before_owned: false, holds_another_engine: false };
         redact_verification(&mut verification, Some(&identities), &masker);
         assert_eq!(verification.before_report_id.as_deref(), Some(kept_scan));
         assert_eq!(verification.after_report_id.as_deref(), Some("canary-after-report-id"));

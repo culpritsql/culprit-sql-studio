@@ -22,25 +22,27 @@ pub trait QueueResource {
 pub fn report<Resource: QueueResource, Candidate: MetadataTicket>(
     evidence: MetadataQueueEvidence<Resource, Candidate>,
 ) -> MetadataQueueReport<Resource, Candidate> {
-    let summary = if !evidence.candidates.is_empty() {
-        Candidate::summary(evidence.candidates.len() as u32)
-    } else {
-        match evidence.status {
-            MetadataQueueStatus::Observed => {
-                if evidence
-                    .cascades
-                    .first()
-                    .is_some_and(|case| matches!(case.resource.target(), QueueTarget::Object { .. }))
-                {
-                    t!("view.metadata_queue.summary.object_observed", count = evidence.cascades.len() as u32)
-                } else {
-                    t!("view.metadata_queue.summary.observed", count = evidence.cascades.len() as u32)
+    let summary = ReportText::worded(|| {
+        if !evidence.candidates.is_empty() {
+            Candidate::summary(evidence.candidates.len() as u32)
+        } else {
+            match evidence.status {
+                MetadataQueueStatus::Observed => {
+                    if evidence
+                        .cascades
+                        .first()
+                        .is_some_and(|case| matches!(case.resource.target(), QueueTarget::Object { .. }))
+                    {
+                        t!("view.metadata_queue.summary.object_observed", count = evidence.cascades.len() as u32)
+                    } else {
+                        t!("view.metadata_queue.summary.observed", count = evidence.cascades.len() as u32)
+                    }
                 }
+                MetadataQueueStatus::NotEstablished => t!("view.metadata_queue.summary.not_established"),
+                MetadataQueueStatus::Unavailable => t!("view.metadata_queue.summary.unavailable"),
             }
-            MetadataQueueStatus::NotEstablished => t!("view.metadata_queue.summary.not_established"),
-            MetadataQueueStatus::Unavailable => t!("view.metadata_queue.summary.unavailable"),
         }
-    };
+    });
     let mut explanations: Vec<BlockingExplanation> = evidence
         .cascades
         .iter()

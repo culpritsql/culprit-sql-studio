@@ -1,5 +1,5 @@
 //! The words for a lock, for the session that holds it and for what to do about it.
-use culprit_model::{format, profile::ClassifiedLockKind, t};
+use culprit_model::{format, i18n::MessageValue, message, profile::ClassifiedLockKind, t};
 use culprit_protocol::{
     Session,
     activity::{LockWait, TransactionWaitOwner},
@@ -63,14 +63,15 @@ pub(super) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> 
 }
 
 /// The SQL verb a session is executing ("SELECT", "UPDATE"), read from the command label or leading SQL keyword.
-fn statement_verb(session: &Session) -> Option<String> {
+fn statement_verb(session: &Session) -> Option<&'static str> {
     const VERBS: [&str; 12] = [
         "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "CREATE", "ALTER", "DROP", "TRUNCATE", "CALL",
         "WITH",
     ];
     let verb = |word: &str| {
         let upper = word.trim_start_matches('(').to_ascii_uppercase();
-        VERBS.contains(&upper.as_str()).then(|| if upper == "WITH" { "SELECT".to_string() } else { upper })
+        let verb = VERBS.into_iter().find(|verb| *verb == upper)?;
+        Some(if verb == "WITH" { "SELECT" } else { verb })
     };
     session
         .command
@@ -96,7 +97,7 @@ pub(super) fn session_headline(kind: HeadKind, head: &str, session: Option<&Sess
             let statement = match session.and_then(|s| s.maintenance) {
                 Some(kind) => kind.label(),
                 None => match session.and_then(statement_verb) {
-                    Some(verb) => t!("core.blocking.statement_verb", verb = verb),
+                    Some(verb) => message!("core.blocking.statement_verb", verb = MessageValue::word(verb)).render(),
                     None => t!("core.blocking.statement"),
                 },
             };

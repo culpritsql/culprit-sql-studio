@@ -1,7 +1,7 @@
 //! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
 use super::status::blocking_status;
 use super::wording::{advice, lock_phrase, session_headline, transaction_name};
-use culprit_model::{format, t};
+use culprit_model::{format, i18n::ReportText, t};
 use culprit_protocol::{
     ActivityWaitOwner, Session, TransactionWaitOwner,
     activity::LockWait,
@@ -126,7 +126,8 @@ impl<'a, Native: Clone> Graph<'a, Native> {
             } else {
                 None
             };
-            lock_phrase(classifier, wait_type, lock.as_ref())
+            let phrase = || lock_phrase(classifier, wait_type, lock.as_ref());
+            phrase().map(|_| ReportText::worded(|| phrase().unwrap_or_default()))
         };
         let owner = self.owners.get(id).copied();
         let (session, transaction) = match owner {
@@ -228,29 +229,27 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     };
     let head_ms = session.and_then(|s| s.elapsed_ms);
     let transaction_ms = session.and_then(|s| s.transaction_ms);
-    let behind = match lock_phrase(classifier, lock_wait, lock.as_ref()) {
+    let behind = || match lock_phrase(classifier, lock_wait, lock.as_ref()) {
         Some(lock) => {
             t!("core.blocking.behind_on", n = waiters, count = format::digits(waiters.to_string()), lock = lock)
         }
         None => t!("core.blocking.behind", n = waiters, count = format::digits(waiters.to_string())),
     };
-    let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
-    let (headline, advice) = if let Some(ActivityWaitOwner::Transaction { owner, .. }) = &tree.owner {
-        let headline = if *owner == TransactionWaitOwner::Prepared {
+    let headline = ReportText::worded(|| match &tree.owner {
+        Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }) => {
             t!("core.blocking.headline.prepared", n = waiters, count = format::digits(waiters.to_string()))
-        } else {
+        }
+        Some(ActivityWaitOwner::Transaction { .. }) => {
             t!("core.blocking.headline.transaction", n = waiters, count = format::digits(waiters.to_string()))
-        };
-        (headline, t!("core.blocking.advice.transaction"))
-    } else {
-        let headline = session_headline(kind, head, session, &behind);
-        let advice = if tree.owner.is_some() && session.is_some() {
-            t!("core.blocking.advice.native_session")
-        } else {
-            advice(classifier, kind, head, wait_type.as_deref())
-        };
-        (headline, advice)
-    };
+        }
+        _ => session_headline(kind, head, session, &behind()),
+    });
+    let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
+    let advice = ReportText::worded(|| match &tree.owner {
+        Some(ActivityWaitOwner::Transaction { .. }) => t!("core.blocking.advice.transaction"),
+        Some(_) if session.is_some() => t!("core.blocking.advice.native_session"),
+        _ => advice(classifier, kind, head, wait_type.as_deref()),
+    });
     BlockingChain {
         head: head.to_string(),
         head_kind: kind,

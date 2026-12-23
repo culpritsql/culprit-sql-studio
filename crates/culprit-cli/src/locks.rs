@@ -100,7 +100,7 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
         (_, None) if node.transaction.is_some() => String::new(),
         (_, None) => t!("cli.blocking.not_visible"),
     };
-    let lock = node.waits_for.clone().unwrap_or_default();
+    let lock = node.waits_for.as_deref().unwrap_or_default().to_owned();
     let who = s
         .map(|s| {
             let user = s.user.clone().unwrap_or_default();

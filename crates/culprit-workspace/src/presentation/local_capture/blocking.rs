@@ -1,6 +1,6 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
 
-use crate::presentation::mask::{IdentityMasker, mask_activity_key, project_report_text};
+use crate::presentation::mask::{IdentityMasker, mask_activity_key, project_report_text, shown_wait};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
 use culprit_core::{
     MetadataQueueReport,
@@ -48,14 +48,11 @@ pub(super) fn captured_with(
         .map(|chain| chain_value(analysis.followup(), &followup, chain, policy, masker))
         .collect::<Result<Vec<_>>>()?;
     let available_chains = report.blocking.as_ref().map_or(0, |blocking| blocking.chains.len());
-    let title = match redacted {
-        Some(policy) => policy.opaque(&report.title).to_owned(),
-        None => report.title.clone(),
-    };
     let project = |value: &culprit_model::i18n::ReportText| match redacted {
         Some(policy) => project_report_text(value, policy, masker),
         None => value.clone(),
     };
+    let title = project(&report.title);
     let summary_text = project(&report.summary);
     let limitations = report.limitations.iter().map(project).collect::<Vec<_>>();
     let investigation = project(&report.investigation);
@@ -219,7 +216,7 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
             "cascades": cascades,
             "issues": report.evidence.issues,
         },
-        "summary": policy.opaque(&report.summary),
+        "summary": project_report_text(&report.summary, policy, masker),
         "explanations": explanations,
         "limitations": report.limitations.iter().map(|line| project_report_text(line, policy, masker)).collect::<Vec<_>>(),
     })
@@ -263,14 +260,10 @@ fn chain_value(
         }
         pending.extend(node.children.iter().rev().map(|child| (child, Some(node.key.as_str()))));
     }
-    let headline = match redacted {
-        Some(policy) => policy.opaque(&chain.headline).to_owned(),
-        None => chain.headline.clone(),
-    };
-    let advice = match redacted {
-        Some(policy) => policy.opaque(&chain.advice).to_owned(),
-        None => chain.advice.clone(),
-    };
+    let [headline, advice] = [&chain.headline, &chain.advice].map(|words| match redacted {
+        Some(policy) => policy.report_text(words),
+        None => words.clone(),
+    });
     Ok(json!({
         "reference":reference(read, &chain.tree.key), "head_kind":chain.head_kind,
         "headline":headline, "advice":advice, "waiters":chain.waiters,
@@ -315,19 +308,15 @@ fn node_value(
         None => node.lock.as_ref().map(|lock| json!(lock)),
     };
     let waits_for = match redacted {
-        Some(policy) => node.waits_for.as_deref().map(|value| policy.opaque(value).to_owned()),
+        Some(policy) => node.waits_for.as_ref().map(|words| shown_wait(words, node.context.as_ref(), policy)),
         None => node.waits_for.clone(),
-    };
-    let state = match redacted {
-        Some(policy) => node.context.as_ref().map(|context| policy.opaque(&context.state).to_owned()),
-        None => node.context.as_ref().map(|context| context.state.clone()),
     };
     Ok(json!({
         "reference":reference(read, &node.key), "parent":parent.map(|parent|reference(read, parent)),
         "session":session, "owner":owner, "transaction":node.transaction, "lock":lock, "waits_for":waits_for,
         "context_available":node.context.is_some(),
         "participant_context":participant,
-        "state":state,
+        "state":node.context.as_ref().map(|context| &context.state),
         "maintenance":node.context.as_ref().and_then(|context|context.maintenance),
         "sql_preview":preview,
         "sql_preview_truncated":truncated,

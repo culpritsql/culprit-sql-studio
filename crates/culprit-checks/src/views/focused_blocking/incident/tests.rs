@@ -8,6 +8,7 @@ use culprit_check_kit::test_support::profile::PROFILE;
 use culprit_model::{
     blocking::{MetadataQueueAffected, MetadataQueueStatus, OutputBlockingStatus},
     format,
+    i18n::ReportText,
     reports::dashboard::TileStatus,
     t,
 };
@@ -67,7 +68,7 @@ fn queued(waiters: &[&str]) -> MetadataQueueReport<(), ()> {
             cascades: waiters.iter().map(cascade).collect(),
             issues: Vec::new(),
         },
-        summary: String::new(),
+        summary: ReportText::display_only(""),
         explanations: waiters.iter().map(words).collect(),
         limitations: Vec::new(),
     }
@@ -114,8 +115,8 @@ fn an_idle_transaction_is_told_with_its_age() {
             status: TileStatus::Bad,
             wait_type: None,
             lock: None,
-            headline: String::new(),
-            advice: String::new(),
+            headline: ReportText::display_only(""),
+            advice: ReportText::display_only(""),
             tree: BlockNode {
                 key: quiet("8").key.session.id,
                 session: "8".into(),

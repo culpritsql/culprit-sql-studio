@@ -159,7 +159,8 @@ where
     Ok(ActivityDetailStatus::Collected)
 }
 
-pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str) -> Option<String>) -> Session {
+/// `command` reads the statement's command, and nothing when its first word is none.
+pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Option<String>) -> Session {
     let row = &record.row;
     let text = |alias| row.value(alias).flatten();
     let number = |alias| text(alias)?.trim().parse::<f64>().ok().filter(|value| value.is_finite());
@@ -175,11 +176,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
         application: text("application_name").filter(|value| !value.is_empty()).map(ClientName::from),
         host: text("host").map(ClientName::from),
         database: text("database").map(str::to_owned),
-        command: if active {
-            record.sql.as_deref().and_then(leading_keyword).map(|value| value.to_uppercase())
-        } else {
-            None
-        },
+        command: if active { record.sql.as_deref().and_then(command) } else { None },
         wait: if active { activity::native_wait(row) } else { None },
         waiting_on_lock: activity::waiting_on_lock(row),
         wait_resources: None,

@@ -2,6 +2,7 @@
 
 use culprit_model::{
     Profile,
+    i18n::ReportText,
     profile::{ClassifiedLockKind, SessionActivity},
     reports::dashboard::TileStatus,
 };
@@ -119,7 +120,8 @@ pub struct BlockNode<Native> {
     /// The lock this session waits for; `None` for the head.
     pub lock: Option<LockWait<Native>>,
     /// That lock in words: "an update lock on shop.orders".
-    pub waits_for: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub waits_for: Option<ReportText>,
     pub children: Vec<BlockNode<Native>>,
 }
 
@@ -143,9 +145,11 @@ pub struct BlockingChain<Native> {
     /// The lock most of the head's direct waiters want.
     pub lock: Option<LockWait<Native>>,
     /// One sentence: who, for how long, how many wait, on what.
-    pub headline: String,
+    #[ts(as = "String")]
+    pub headline: ReportText,
     /// What this kind of head usually means and what to do, in plain language.
-    pub advice: String,
+    #[ts(as = "String")]
+    pub advice: ReportText,
     pub tree: BlockNode<Native>,
 }
 

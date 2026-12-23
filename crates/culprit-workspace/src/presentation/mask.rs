@@ -186,6 +186,18 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
     });
 }
 
+/// What a session waits for, in our words, or the engine's own name for the wait when nothing more was read.
+pub(crate) fn shown_wait(
+    words: &culprit_model::i18n::ReportText,
+    session: Option<&culprit_protocol::Session>,
+    policy: SqlDisclosure,
+) -> culprit_model::i18n::ReportText {
+    if session.and_then(|session| session.wait.as_deref()) == Some(words.as_str()) {
+        return words.clone();
+    }
+    policy.report_text(words)
+}
+
 /// Immediate reports retain the recipe only in memory. Treat imported text,
 /// including a string that resembles a key, as an opaque display value.
 pub(crate) fn project_report_text(

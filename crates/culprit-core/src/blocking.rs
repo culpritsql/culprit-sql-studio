@@ -140,6 +140,14 @@ mod tests {
     fn chains_say_who_blocks_in_english() {
         let roster = culprit_portable_roster::builtin_roster();
         let mut out = Vec::new();
+        // Both sentences hold names and counts only, so a shared copy says the same.
+        let shared = |engine: &culprit_model::EngineId, chain: &super::BlockingChain| {
+            let policy =
+                culprit_model::disclosure::SqlDisclosure::redacted(crate::test_support::engine(&roster, engine));
+            for words in [&chain.headline, &chain.advice] {
+                assert_eq!(policy.report_text(words), words.as_str(), "{engine}");
+            }
+        };
         let pg_lock = |sid: &str| LockWait {
             session: sid.into(),
             mode: Some("ShareLock".into()),
@@ -185,11 +193,13 @@ mod tests {
                 }
                 let locks = if wait == "PAGELATCH" { vec![] } else { vec![lock("60")] };
                 let c = &crate::blocking::analyze_in(mssql, &sessions, &locks, &[]).unwrap().chains[0];
+                shared(&culprit_portable_roster::engine_ids::MSSQL, c);
                 out.push(format!("\nmssql {state} {elapsed:?} {waiters} {wait}\n{}\n{}", c.headline, c.advice));
             }
         }
         let c =
             &crate::blocking::analyze_in(mssql, &[session("61", "active", Some("99"))], &[], &[]).unwrap().chains[0];
+        shared(&culprit_portable_roster::engine_ids::MSSQL, c);
         out.push(format!("\nmssql unseen\n{}\n{}", c.headline, c.advice));
 
         // PostgreSQL & YugabyteDB: idle in transaction, active, idle (without tx); Lock: transactionid & IO wait.
@@ -214,6 +224,7 @@ mod tests {
                 }
                 let locks = if with_lock { vec![pg_lock("60")] } else { vec![] };
                 let c = &crate::blocking::analyze_in(spec, &sessions, &locks, &[]).unwrap().chains[0];
+                shared(&engine, c);
                 out.push(format!("\n{engine} {state} {wait}\n{}\n{}", c.headline, c.advice));
             }
         }
@@ -239,6 +250,7 @@ mod tests {
             }
             let locks = if with_lock { vec![mysql_lock("60")] } else { vec![] };
             let c = &crate::blocking::analyze_in(mysql, &sessions, &locks, &[]).unwrap().chains[0];
+            shared(&culprit_portable_roster::engine_ids::MYSQL, c);
             out.push(format!("\nmysql {state} {with_lock}\n{}\n{}", c.headline, c.advice));
         }
 
@@ -249,6 +261,7 @@ mod tests {
         let mut waiter = session("60", "active", Some("57"));
         waiter.wait = None;
         let c = &crate::blocking::analyze_in(sqlite, &[head, waiter], &[object_lock("60")], &[]).unwrap().chains[0];
+        shared(&culprit_portable_roster::engine_ids::SQLITE, c);
         out.push(format!("\nsqlite idle in transaction\n{}\n{}", c.headline, c.advice));
 
         let got = out.join("\n");

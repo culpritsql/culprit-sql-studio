@@ -61,7 +61,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
             relationships,
             blocking,
             maintenance: (maintenance.maintenance_observations > 0).then(|| Box::new(maintenance)),
-            title: t!("view.blocking.title"),
+            title: message!("view.blocking.title").into(),
             limitations,
             investigation: ReportText::from(message!("view.blocking.investigation")),
             verify: ReportText::from(message!("view.blocking.verify")),

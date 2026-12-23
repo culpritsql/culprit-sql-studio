@@ -117,7 +117,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
     let chains = live.chains;
 
     let (status, takeaway) = if let Some(chain) = chains.first() {
-        (chain.status, chain.headline.clone())
+        (chain.status, chain.headline.to_string())
     } else if let Some((id, ms)) = activity.oldest_idle.filter(|(_, ms)| *ms >= LONG_IDLE_MS) {
         (TileStatus::Watch, t!("view.dashboard.now.idle_transaction", session = id, duration = format::duration(ms)))
     } else if live.blocking_incomplete {
@@ -171,7 +171,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         .iter()
         .take(VISIBLE_ROWS_PER_GROUP)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Session, &c.head, &c.headline);
+            let mut item = TileItem::new(ItemKind::Session, &c.head, c.headline.to_string());
             item.value = Some(t!("view.dashboard.now.waiting", count = format::digits(c.waiters.to_string())));
             item.status = Some(c.status);
             item
