@@ -38,10 +38,9 @@
             "text": "…"
           },
           "cell": {
-            "kind": "text",
-            "text": {
-              "text": "[redacted]"
-            }
+            "kind": "private",
+            "identity": "database-name",
+            "value": "[redacted]"
           }
         },
         {
@@ -50,10 +49,8 @@
             "text": "…"
           },
           "cell": {
-            "kind": "text",
-            "text": {
-              "text": "3"
-            }
+            "kind": "counter",
+            "value": "3"
           }
         },
         {
@@ -62,10 +59,8 @@
             "text": "…"
           },
           "cell": {
-            "kind": "text",
-            "text": {
-              "text": "0"
-            }
+            "kind": "counter",
+            "value": "0"
           }
         }
       ],

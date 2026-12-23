@@ -13,7 +13,7 @@ test("retained page history disclosure preserves local clock, no fake health and
     if (state.report.status !== "ready") throw new Error("Settled report required");
     const history = suspectPageHistoryReport();
     history.body.values = history.body.values.map(entry => entry.key === "database"
-      ? sectionValue("database", entry.label.text, "<img src=x onerror=alert(1)>🧪")
+      ? sectionValue("database", entry.label.text, { kind: "private", identity: "database-name", value: "<img src=x onerror=alert(1)>🧪" })
       : entry);
     const report = structuredClone(state.report.report);
     replaceSection(report, { kind: "generic", ...history });

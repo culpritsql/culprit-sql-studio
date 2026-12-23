@@ -392,27 +392,22 @@ pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, mask
     }
 }
 
-pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     if policy.allows_original() {
         return;
     }
-    let identity = identity_kind_for_key(key);
     match cell {
-        SectionCell::Number { value, unit } => {
-            public(unit);
-            if identity.is_some() {
-                *value = None;
+        SectionCell::Missing => {}
+        SectionCell::Text { text } => mask_localized_text(text, policy, masker),
+        SectionCell::Number { value, unit } => public((value, unit)),
+        SectionCell::Counter { value: number } | SectionCell::Code { code: number } => public(number),
+        SectionCell::Time { at } => public(at),
+        SectionCell::LocalTime { at } => {
+            if !is_timestamp(at) {
+                *at = policy.opaque(at).to_owned();
             }
         }
-        SectionCell::Text { text } => {
-            if let Some(kind) = identity {
-                *text = LocalizedText::raw(masker.mask(kind, text.text()));
-            } else if text.source().is_some() {
-                mask_localized_text(text, policy, masker);
-            } else if !is_exact_measurement(text.text()) && !is_timestamp(text.text()) {
-                *text = LocalizedText::raw(policy.opaque(text.text()).to_owned());
-            }
-        }
+        SectionCell::Private { identity, value } => *value = masker.mask(*identity, value),
     }
 }
 
@@ -456,8 +451,9 @@ pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisc
 
 fn project_section_value(value: &mut SectionValue, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let SectionValue { key, label, cell } = value;
+    public(key);
     mask_localized_text(label, policy, masker);
-    mask_section_cell(key, cell, policy, masker);
+    mask_section_cell(cell, policy, masker);
 }
 
 fn project_section_entry(entry: &mut SectionEntry, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -501,8 +497,8 @@ pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosu
             mask_localized_text(label, policy, masker);
         }
         for row in rows {
-            for (col_key, cell) in row.iter_mut() {
-                mask_section_cell(col_key, cell, policy, masker);
+            for cell in row.values_mut() {
+                mask_section_cell(cell, policy, masker);
             }
         }
     }
@@ -742,24 +738,38 @@ mod tests {
     }
 
     #[test]
-    fn identity_columns_cannot_publish_typed_numbers_or_localized_measurements() {
-        let session = "731204";
-        let masker = IdentityMasker::unstamped();
+    fn a_shared_section_keeps_a_cell_by_its_type_whatever_its_key_says() {
+        use culprit_model::{Counter, Unit, UtcInstant, message};
+        let name = "731204";
         let policy = redacted_pg();
-        for cell in [
-            SectionCell::Number { value: Some(731204.0), unit: culprit_model::Unit::Count },
+        let token = IdentityMasker::unstamped().mask(SensitiveKind::SessionId, name);
+        let kept = [
+            SectionCell::Missing,
             SectionCell::Text {
-                text: culprit_model::message!("view.tuning.summary.rows", count = MessageValue::Digits(session.into()))
-                    .into(),
+                text: message!("view.tuning.summary.rows", count = MessageValue::Digits("42".into())).into(),
             },
-            SectionCell::Text { text: LocalizedText::raw(session) },
-        ] {
-            let mut hidden = cell.clone();
-            mask_section_cell("session_id", &mut hidden, policy, &masker);
-            assert!(!serde_json::to_string(&hidden).unwrap().contains(session));
-            let mut measured = cell.clone();
-            mask_section_cell("rows", &mut measured, policy, &masker);
-            assert_eq!(measured, cell);
+            SectionCell::Number { value: 0.5, unit: Unit::Ratio },
+            SectionCell::Counter { value: Counter::new(u64::MAX) },
+            SectionCell::Code { code: Counter::new(824) },
+            SectionCell::Time { at: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap() },
+            SectionCell::LocalTime { at: "2026-10-11T12:00:00.123".into() },
+        ];
+        let private = SectionCell::Private { identity: SensitiveKind::SessionId, value: name.into() };
+        let hidden = SectionCell::Private { identity: SensitiveKind::SessionId, value: token };
+        let withheld = SectionCell::Text { text: LocalizedText::raw("…") };
+        let cases = kept.into_iter().map(|cell| (cell.clone(), cell)).chain([
+            (private, hidden),
+            // A number or a time in untyped text says nothing about what it is.
+            (SectionCell::Text { text: LocalizedText::raw(name) }, withheld.clone()),
+            (SectionCell::Text { text: LocalizedText::raw("2026-10-11T12:00:00Z") }, withheld),
+            (SectionCell::LocalTime { at: name.into() }, SectionCell::LocalTime { at: "…".into() }),
+        ]);
+        for (cell, shared) in cases {
+            for key in ["session_id", "rows"] {
+                let mut value = SectionValue { key: key.into(), label: LocalizedText::raw("…"), cell: cell.clone() };
+                project_section_value(&mut value, policy, &IdentityMasker::unstamped());
+                assert_eq!(value.cell, shared, "{key}");
+            }
         }
     }
 

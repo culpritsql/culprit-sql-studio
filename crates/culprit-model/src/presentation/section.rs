@@ -58,7 +58,7 @@ impl Section<'_> {
                         let values = table
                             .columns
                             .iter()
-                            .map(|column| row.get(&column.key).map_or_else(unknown, cell_text))
+                            .map(|column| row.get(&column.key).map_or_else(unknown, SectionCell::shown))
                             .collect::<Vec<_>>();
                         lines.push(values.join(" | "));
                     }
@@ -94,6 +94,22 @@ impl Section<'_> {
     }
 }
 
+impl SectionCell {
+    /// The value as every front door writes it.
+    pub fn shown(&self) -> String {
+        match self {
+            Self::Missing => unknown(),
+            Self::Text { text } => escaped(text.text()),
+            Self::Number { value, unit } => number(*value, *unit),
+            Self::Counter { value } => format::digits(value.get().to_string()),
+            Self::Code { code } => code.get().to_string(),
+            Self::Time { at } => escaped(at.as_str()),
+            Self::LocalTime { at } => escaped(at),
+            Self::Private { value, .. } => escaped(value),
+        }
+    }
+}
+
 /// JSON carries the exact typed values and clocks. It never includes the database address from the receipt.
 pub fn public_generic(section: &GenericSection) -> GenericSection {
     let mut section = section.clone();
@@ -126,14 +142,7 @@ fn append_entry(lines: &mut Vec<String>, entry: &SectionEntry) {
 }
 
 fn value_line(value: &SectionValue) -> String {
-    t!("view.counter_ratios.cli.metric", label = escaped(value.label.text()), value = cell_text(&value.cell))
-}
-
-fn cell_text(cell: &SectionCell) -> String {
-    match cell {
-        SectionCell::Text { text } => escaped(text.text()),
-        SectionCell::Number { value, unit } => value.map_or_else(unknown, |value| number(value, *unit)),
-    }
+    t!("view.counter_ratios.cli.metric", label = escaped(value.label.text()), value = value.cell.shown())
 }
 
 fn metric_line(metric: &Metric) -> String {

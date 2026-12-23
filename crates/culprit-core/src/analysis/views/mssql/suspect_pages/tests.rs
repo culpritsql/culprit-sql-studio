@@ -55,7 +55,7 @@ fn explain(read: &SuspectPagesRead) -> Result<GenericSection> {
 }
 
 fn text(report: &GenericSection, key: &str) -> Option<String> {
-    report.text(key).map(ToString::to_string)
+    report.value(key).map(culprit_model::SectionCell::shown)
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn repaired_history_and_known_zero_remain_recorded_counts_without_an_integrity_v
                 .iter()
                 .any(|limit| limit.to_string() == t!("view.suspect_pages.limit.incarnation"))
         );
-        assert!(report.text("last_active_at").is_none());
+        assert!(report.value("last_active_at").is_none());
     }
 }
 #[test]
@@ -88,8 +88,8 @@ fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_his
         sources[0] = culprit_model::StateSourceCoverage::unavailable(READ.source.name.into(), code, None);
         let report = explain(&read).unwrap();
         assert_eq!(report.header.status, culprit_model::SectionStatus::Unavailable);
-        assert!(report.text("retained_rows").is_none());
-        assert!(report.text("active_rows").is_none());
+        assert!(report.value("retained_rows").is_none());
+        assert!(report.value("active_rows").is_none());
         assert_eq!(report.header.observed_rows, None);
         assert_eq!(report.header.unavailable_reasons.len(), 1);
     }
@@ -104,7 +104,7 @@ fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_his
     read.rows.clear();
     read.read_complete = false;
     let report = explain(&read).unwrap();
-    assert!(report.text("retained_rows").is_none());
+    assert!(report.value("retained_rows").is_none());
     assert_eq!(report.header.status, culprit_model::SectionStatus::Partial);
 }
 #[test]

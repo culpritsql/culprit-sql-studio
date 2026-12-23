@@ -1133,16 +1133,11 @@ impl SuspectPageHistoryCase {
             _ if !read_complete || self == Self::Partial => SourceState::Partial,
             _ => SourceState::Collected,
         };
-        let field = |key| {
-            section["body"]["values"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|value| value["key"] == key)
-                .map(|value| value["cell"]["text"].clone())
-                .unwrap_or(Value::Null)
+        let as_value = |key| {
+            let cell = section["body"]["values"].as_array().unwrap().iter().find(|value| value["key"] == key);
+            let field = |name| cell.and_then(|value| value["cell"].get(name));
+            field("value").or_else(|| field("at")).cloned().unwrap_or(Value::Null)
         };
-        let as_value = |key| field(key).get("text").cloned().unwrap_or(Value::Null);
         assert_eq!(header["id"], culprit_core::source_id::SUSPECT_PAGES);
         assert_eq!(header["status"], json!(source_state));
         assert_eq!(header["observed_rows"], json!(counts.map(|_| 1)));

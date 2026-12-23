@@ -230,7 +230,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
             SnapshotDataset::Sequences => {
                 assert_eq!(
                     entry("items").values[0].cell,
-                    culprit_model::SectionCell::Text { text: culprit_model::LocalizedText::raw("9007199254740993") },
+                    culprit_model::SectionCell::Counter { value: culprit_model::Counter::new(9_007_199_254_740_993) },
                 );
                 assert_sequence_replay(&archive, roster.clone());
                 fixture.remove_first_row(TelemetryStream::OperationalSamples);

@@ -1,7 +1,7 @@
 use culprit_check_kit::sections::{SectionDecl, generic};
 use culprit_model::{
-    Coverage, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionProvenance, SectionReason,
-    SectionValue, SourceOutcome, message,
+    Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
+    SensitiveKind, SourceOutcome, message,
 };
 use culprit_protocol::{CollectionStop, ObservationFrame};
 
@@ -26,24 +26,28 @@ pub fn build_section(
 
     let mut values = Vec::new();
     if let Some(point) = point {
+        let database = SectionCell::private(SensitiveKind::DatabaseName, &point.row.database);
+        let native_id = SectionCell::private(SensitiveKind::NativeIdentity, point.row.native_database_id.to_string());
         values.extend([
-            text("database", message!("view.suspect_pages.database"), point.row.database.clone()),
-            text(
-                "native_database_id",
-                message!("view.database_properties.native_database_id"),
-                point.row.native_database_id.to_string(),
-            ),
+            SectionValue::new("database", message!("view.suspect_pages.database"), database),
+            SectionValue::new("native_database_id", message!("view.database_properties.native_database_id"), native_id),
         ]);
     }
     if let Some(at) = words.observed_at {
-        values.push(text("observed_at", message!("view.database_properties.native_clock"), at.to_string()));
+        values.push(SectionValue::new("observed_at", message!("view.database_properties.native_clock"), at.clone()));
     }
     if let (Some(retained), Some(active)) = (words.retained_rows, words.active_rows) {
-        values.push(text("retained_rows", message!("view.suspect_pages.retained"), retained.get().to_string()));
-        values.push(text("active_rows", message!("view.suspect_pages.active"), active.get().to_string()));
+        values.extend([
+            SectionValue::new("retained_rows", message!("view.suspect_pages.retained"), retained),
+            SectionValue::new("active_rows", message!("view.suspect_pages.active"), active),
+        ]);
     }
     if let Some(at) = words.last_reported_time_without_offset {
-        values.push(text("last_active_at", message!("view.suspect_pages.last_active_time"), at));
+        values.push(SectionValue::new(
+            "last_active_at",
+            message!("view.suspect_pages.last_active_time"),
+            SectionCell::LocalTime { at },
+        ));
     }
 
     let mut section = generic(header, SectionBody { summary: Some(words.summary), values, ..Default::default() });
@@ -57,16 +61,16 @@ pub fn build_section(
         drop(section.body.values.splice(
             0..0,
             [
-                text("observed_from", message!("ui.jobs.execution.observed_from"), observed_from.to_string()),
-                text("observed_until", message!("ui.jobs.execution.observed_until"), observed_until.to_string()),
+                SectionValue::new("observed_from", message!("ui.jobs.execution.observed_from"), observed_from.clone()),
+                SectionValue::new(
+                    "observed_until",
+                    message!("ui.jobs.execution.observed_until"),
+                    observed_until.clone(),
+                ),
             ],
         ));
     }
     Ok(Some(section))
-}
-
-fn text(key: &str, label: impl Into<LocalizedText>, value: String) -> SectionValue {
-    SectionValue { key: key.into(), label: label.into(), cell: SectionCell::Text { text: LocalizedText::raw(value) } }
 }
 
 pub fn from_scan(origin: SectionProvenance, database_name: &str, read: &SuspectPagesRead) -> Result<GenericSection> {

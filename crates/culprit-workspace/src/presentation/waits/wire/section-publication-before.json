@@ -38,10 +38,9 @@
             "text": "Database selected for this read"
           },
           "cell": {
-            "kind": "text",
-            "text": {
-              "text": "culprit_demo"
-            }
+            "kind": "private",
+            "identity": "database-name",
+            "value": "culprit_demo"
           }
         },
         {
@@ -50,10 +49,8 @@
             "text": "All retained history entries"
           },
           "cell": {
-            "kind": "text",
-            "text": {
-              "text": "3"
-            }
+            "kind": "counter",
+            "value": "3"
           }
         },
         {
@@ -62,10 +59,8 @@
             "text": "Entries still marked with an error"
           },
           "cell": {
-            "kind": "text",
-            "text": {
-              "text": "0"
-            }
+            "kind": "counter",
+            "value": "0"
           }
         }
       ],

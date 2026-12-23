@@ -31,10 +31,9 @@
         "values": [
           {
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "culprit_demo"
-              }
+              "identity": "database-name",
+              "kind": "private",
+              "value": "culprit_demo"
             },
             "key": "database",
             "label": {
@@ -43,10 +42,8 @@
           },
           {
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "3"
-              }
+              "kind": "counter",
+              "value": "3"
             },
             "key": "retained_rows",
             "label": {
@@ -55,10 +52,8 @@
           },
           {
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "0"
-              }
+              "kind": "counter",
+              "value": "0"
             },
             "key": "active_rows",
             "label": {

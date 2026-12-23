@@ -1,5 +1,5 @@
 use culprit_model::presentation::section::Section;
-use culprit_model::{format, t};
+use culprit_model::{SectionCell, SensitiveKind, t};
 use culprit_workspace::fixture_admission::{
     cases::SuspectPageHistoryCase, recorded::suspect_page_history_section as report,
 };
@@ -14,8 +14,8 @@ fn human_original_history_preserves_counts_native_local_time_and_all_historical_
             assert!(text.contains(&limitation.to_string()));
         }
         for key in ["active_rows", "retained_rows"] {
-            if let Some(value) = report.text(key) {
-                assert!(text.contains(&format::digits(value.to_string())));
+            if let Some(value) = report.value(key) {
+                assert!(text.contains(&value.shown()));
             }
         }
         for private in ["private-member", "private-process", "private-database-guid", "manifest_sha256", "qualifiers"] {
@@ -27,7 +27,8 @@ fn human_original_history_preserves_counts_native_local_time_and_all_historical_
 fn native_database_labels_are_escaped_without_changing_the_original_report() {
     let mut report = report(SuspectPageHistoryCase::Active);
     let database = report.body.values.iter_mut().find(|value| value.key == "database").unwrap();
-    database.cell = culprit_model::SectionCell::Text { text: "shop\n\u{1b}[31m🧪".into() };
+    database.cell =
+        SectionCell::Private { identity: SensitiveKind::DatabaseName, value: "shop\n\u{1b}[31m🧪".into() };
     let before = serde_json::to_value(&report).unwrap();
     let text = Section::Generic(&report).text();
     assert!(!text.contains("shop\n"));
@@ -39,10 +40,10 @@ fn native_database_labels_are_escaped_without_changing_the_original_report() {
 #[test]
 fn point_utc_and_last_active_native_local_time_keep_separate_labels_and_values() {
     let report = report(SuspectPageHistoryCase::Active);
-    let point = report.text("observed_at").unwrap().to_string();
-    let local = report.text("last_active_at").unwrap().to_string();
-    let from = report.text("observed_from").unwrap().to_string();
-    let until = report.text("observed_until").unwrap().to_string();
+    let point = report.value("observed_at").unwrap().shown();
+    let local = report.value("last_active_at").unwrap().shown();
+    let from = report.value("observed_from").unwrap().shown();
+    let until = report.value("observed_until").unwrap().shown();
     assert_ne!(point, from);
     assert_ne!(point, until);
     let before = serde_json::to_value(&report).unwrap();
@@ -63,7 +64,7 @@ fn point_utc_and_last_active_native_local_time_keep_separate_labels_and_values()
 
 #[test]
 fn shared_sections_preserve_table_order_and_distinguish_zero_from_missing() {
-    use culprit_model::{SectionCell, SectionColumn, SectionTable, Unit};
+    use culprit_model::{SectionColumn, SectionTable, Unit};
     let mut section = report(SuspectPageHistoryCase::Active);
     section.body.tables = vec![SectionTable {
         columns: vec![
@@ -72,8 +73,8 @@ fn shared_sections_preserve_table_order_and_distinguish_zero_from_missing() {
         ],
         rows: vec![
             [
-                ("zero".into(), SectionCell::Number { value: Some(0.0), unit: Unit::Count }),
-                ("missing".into(), SectionCell::Number { value: None, unit: Unit::Count }),
+                ("zero".into(), SectionCell::Number { value: 0.0, unit: Unit::Count }),
+                ("missing".into(), SectionCell::Missing),
             ]
             .into(),
         ],

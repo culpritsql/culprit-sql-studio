@@ -134,11 +134,19 @@ function Values({ values }: { values: SectionValue[] }) {
     <NativeValue key={value.key} label={displayText(value.label.text)} value={cellText(value.cell)} />)}</dl>;
 }
 
-function cellText(cell: SectionCell | undefined) {
-  if (cell?.kind === "text") return displayText(cell.text.text);
-  return cell?.value != null ? metric(cell.value, cell.unit) : t("ui.common.unknown");
+/** The same words as `SectionCell::shown` in Rust. */
+function cellText(cell: SectionCell = { kind: "missing" }): string {
+  switch (cell.kind) {
+    case "missing": return t("ui.common.unknown");
+    case "text": return displayText(cell.text.text);
+    case "number": return metric(cell.value, cell.unit);
+    case "counter": return digits(cell.value);
+    case "code": return cell.code;
+    case "time":
+    case "local-time": return displayText(cell.at);
+    case "private": return displayText(cell.value);
+  }
 }
-
 
 function displayText(text: string) {
   return nativeTextPreview(text, SECTION_TEXT_LIMIT);

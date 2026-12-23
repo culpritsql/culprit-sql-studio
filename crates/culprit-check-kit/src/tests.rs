@@ -293,7 +293,7 @@ fn generic_sections_preserve_coverage_states_and_allowlisted_columns() {
         }
         let input = decl.header(LocalizedText::raw("sample"), provenance(), &coverage, None, Vec::new());
         let keys = ["runs", "private"];
-        let cell = SectionCell::Number { value: Some(0.0), unit: Unit::Count };
+        let cell = SectionCell::Number { value: 0.0, unit: Unit::Count };
         let section = generic(
             input,
             SectionBody {

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use culprit_model::{
     Counter, DatabaseIdentity, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionEntry,
-    SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SectionValue, SourceState,
-    StateSourceCoverage, UtcInstant, message, native_counters::NativeCounterSet,
+    SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SectionValue, SensitiveKind,
+    SourceState, StateSourceCoverage, UtcInstant, message, native_counters::NativeCounterSet,
 };
 
 use crate::{
@@ -210,13 +210,17 @@ fn object_entry(row: CatalogObject) -> SectionEntry {
     };
     let mut values = Vec::new();
     if matches!(row.kind, ObjectKind::Index | ObjectKind::Trigger) {
-        values.push(text_value("relation", message!("provider.sqlite.catalog_section.relation"), row.table));
+        values.push(SectionValue::new(
+            "relation",
+            message!("provider.sqlite.catalog_section.relation"),
+            object(row.table),
+        ));
     }
     if let Some(page) = row.root_page {
-        values.push(text_value(
+        values.push(SectionValue::new(
             "root-page",
             message!("provider.sqlite.catalog_section.root_page"),
-            page.get().to_string(),
+            SectionCell::Code { code: page },
         ));
     }
     entry(row.name, LocalizedText::new(kind), values)
@@ -225,42 +229,34 @@ fn object_entry(row: CatalogObject) -> SectionEntry {
 fn statistics_entry(row: Stat1Row) -> SectionEntry {
     let mut values = Vec::new();
     if let Some(index) = row.index {
-        values.push(text_value("index", message!("provider.sqlite.catalog_section.index"), index));
+        values.push(SectionValue::new("index", message!("provider.sqlite.catalog_section.index"), object(index)));
     }
     if let Some(first) = row.estimates.first() {
-        values.push(text_value(
+        values.push(SectionValue::new(
             "row-estimate",
             message!("provider.sqlite.catalog_section.row_estimate"),
-            first.get().to_string(),
+            *first,
         ));
     }
     for (offset, estimate) in row.estimates.iter().skip(1).enumerate() {
         let prefix = offset + 1;
-        values.push(text_value(
-            &format!("prefix-{prefix}"),
+        values.push(SectionValue::new(
+            format!("prefix-{prefix}"),
             message!("provider.sqlite.catalog_section.prefix_estimate", prefix = prefix),
-            estimate.get().to_string(),
+            *estimate,
         ));
     }
     entry(row.table, LocalizedText::new(message!("provider.sqlite.catalog_section.planner_estimate")), values)
 }
 
 fn sequence_entry(row: SequenceRow) -> SectionEntry {
-    let values = vec![text_value(
-        "last-rowid",
-        message!("provider.sqlite.catalog_section.high_water"),
-        row.last_rowid.get().to_string(),
-    )];
+    let values =
+        vec![SectionValue::new("last-rowid", message!("provider.sqlite.catalog_section.high_water"), row.last_rowid)];
     entry(row.table, LocalizedText::new(message!("provider.sqlite.catalog_section.sequence_scope")), values)
 }
 
-fn text_value(key: &str, label: culprit_model::i18n::Message, value: String) -> SectionValue {
-    // Decimal text carries all 64 bits through JSON and the generic renderer.
-    SectionValue {
-        key: key.into(),
-        label: LocalizedText::new(label),
-        cell: SectionCell::Text { text: LocalizedText::raw(value) },
-    }
+fn object(name: String) -> SectionCell {
+    SectionCell::private(SensitiveKind::NativeIdentity, name)
 }
 
 fn entry(title: String, explanation: LocalizedText, values: Vec<SectionValue>) -> SectionEntry {

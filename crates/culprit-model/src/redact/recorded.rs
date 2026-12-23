@@ -3,8 +3,8 @@
 use crate::i18n::{Message, MessageValue};
 use crate::{REDACTED_PLACEHOLDER, SensitiveKind};
 
-/// Identity roles shared by catalog arguments and section columns. Roles belong to the
-/// declared key, independent of how a saved value is represented or rendered.
+/// Identity roles of catalog arguments. A role belongs to the declared name, independent of how a saved value is
+/// represented or rendered.
 pub fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
     match key.to_ascii_lowercase().as_str() {
         "database" | "database_name" | "db" | "member_database" => Some(SensitiveKind::DatabaseName),

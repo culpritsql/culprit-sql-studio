@@ -321,13 +321,9 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
         let shown = &output["sections"][0];
         assert!(output["findings"].as_array().unwrap().is_empty());
         case.assert_public_section(shown, true);
-        let text = |id| {
-            shown["body"]["values"].as_array().unwrap().iter().find(|value| value["key"] == id).unwrap()["cell"]["text"]
-                ["text"]
-                .clone()
-        };
         for key in ["observed_from", "observed_until"] {
-            assert_eq!(text(key), history.text(key).unwrap().to_string());
+            let value = shown["body"]["values"].as_array().unwrap().iter().find(|value| value["key"] == key).unwrap();
+            assert_eq!(value["cell"], serde_json::to_value(history.value(key).unwrap()).unwrap());
         }
         assert!(shown["header"]["provenance"]["database"].is_null());
         for private in [
@@ -365,7 +361,10 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
     scan.findings.clear();
     let mut history = suspect_history(SuspectPageHistoryCase::Active);
     history.body.values.iter_mut().find(|value| value.key == "database").unwrap().cell =
-        culprit_model::SectionCell::Text { text: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into() };
+        culprit_model::SectionCell::Private {
+            identity: culprit_model::SensitiveKind::DatabaseName,
+            value: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into(),
+        };
     let original = serde_json::to_value(&history).unwrap();
     scan.set_generic(vec![history]);
     let output = markdown_report(&scan);
@@ -1285,7 +1284,8 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
 #[test]
 fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinement_ids() {
     use culprit_model::{
-        FileKind, FindingId, GenericSection, LocalizedText, SectionCell, SectionStatus, UtcInstant,
+        Counter, FileKind, FindingId, GenericSection, LocalizedText, SectionCell, SectionStatus, SensitiveKind,
+        UtcInstant,
         coverage::SourceState,
         finding::{CatalogObjectRef, Subject, SubjectKind},
         refinement::{RefinementDecision, RefinementOutcome},
@@ -1383,12 +1383,15 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
                 SectionValue {
                     key: "database".into(),
                     label: LocalizedText::raw("CANARY_DB_LABEL"),
-                    cell: SectionCell::Text { text: LocalizedText::raw("canary_section_db") },
+                    cell: SectionCell::Private {
+                        identity: SensitiveKind::DatabaseName,
+                        value: "canary_section_db".into(),
+                    },
                 },
                 SectionValue {
                     key: "retained_rows".into(),
                     label: LocalizedText::new(culprit_model::message!("view.suspect_pages.retained")),
-                    cell: SectionCell::Text { text: LocalizedText::raw("42") },
+                    cell: SectionCell::Counter { value: Counter::new(42) },
                 },
             ],
             entries: vec![SectionEntry {
@@ -1397,7 +1400,10 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
                 values: vec![SectionValue {
                     key: "table".into(),
                     label: LocalizedText::raw("CANARY_ENTRY_VAL_LABEL"),
-                    cell: SectionCell::Text { text: LocalizedText::raw("canary_entry_table") },
+                    cell: SectionCell::Private {
+                        identity: SensitiveKind::NativeIdentity,
+                        value: "canary_entry_table".into(),
+                    },
                 }],
                 investigation: vec![LocalizedText::raw("CANARY_ENTRY_INVESTIGATION")],
                 verification: vec![LocalizedText::raw("CANARY_ENTRY_VERIFICATION")],
@@ -1424,7 +1430,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     assert_ne!(published.snapshot.id, r.snapshot.id);
     assert_eq!(sec.header.provenance.scan_id.as_deref(), Some(published.snapshot.id.as_str()));
     // Exact count survives in section body.
-    assert_eq!(sec.body.values[1].cell, SectionCell::Text { text: LocalizedText::raw("42") });
+    assert_eq!(sec.body.values[1].cell, SectionCell::Counter { value: Counter::new(42) });
     assert_eq!(sec.body.values[1].label.text(), culprit_model::t!("view.suspect_pages.retained"));
 
     let raw_json = serde_json::to_string(&published).unwrap();

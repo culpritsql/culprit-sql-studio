@@ -167,11 +167,11 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
         assert_eq!(live.body.summary, replay.body.summary);
         assert_eq!(live.header.unavailable_reasons, replay.header.unavailable_reasons);
         for field in ["active_rows", "retained_rows", "observed_at", "last_active_at"] {
-            assert_eq!(live.text(field), replay.text(field), "{field}");
+            assert_eq!(live.value(field), replay.value(field), "{field}");
         }
         assert!(live.header.provenance.scan_id.is_some());
         assert!(replay.header.provenance.scan_id.is_none());
-        let count = replay.text("active_rows").map(|value| value.to_string());
+        let count = replay.value("active_rows").map(culprit_model::SectionCell::shown);
         assert_eq!(count, (native_error == 0).then(|| active.to_string()));
     }
 }

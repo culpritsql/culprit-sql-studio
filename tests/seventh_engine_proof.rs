@@ -525,8 +525,7 @@ mod evidence {
                 .iter()
                 .find(|section| section.header.id == "fixture-measurement")
                 .and_then(|section| section.body.values.iter().find(|value| value.key == MEASUREMENT));
-            let Some(SectionCell::Number { value: Some(rows), unit: Unit::Count }) =
-                measurement.map(|value| &value.cell)
+            let Some(SectionCell::Number { value: rows, unit: Unit::Count }) = measurement.map(|value| &value.cell)
             else {
                 return Ok(Vec::new());
             };
@@ -607,7 +606,7 @@ mod evidence {
                     SectionValue {
                         key: MEASUREMENT.into(),
                         label: LocalizedText::raw("Rows read"),
-                        cell: SectionCell::Number { value: Some(value), unit: Unit::Count },
+                        cell: SectionCell::Number { value, unit: Unit::Count },
                     },
                     SectionValue {
                         key: "private".into(),
