@@ -1,14 +1,9 @@
 use super::*;
-use async_trait::async_trait;
-use culprit_core::evidence::NativeRange;
-use culprit_core::evidence::{RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::originals::OriginalGroupHeads;
-use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::locate_error;
 
 #[async_trait]
-impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
+impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
     async fn checkpoint_head(&self) -> Result<Option<String>> {
         Ok(self.root().await?.0.head_id().map(str::to_owned))
     }
@@ -26,7 +21,7 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
         }
         if let Some(head) = &root.head {
             let manifest = self.manifest(head).await?;
-            if coverage_key(&manifest.source.captured_range()?)?.as_deref() == Some(range_key.as_str()) {
+            if coverage_key(&P::Domain::captured_range(&manifest.source)?)?.as_deref() == Some(range_key.as_str()) {
                 return Ok(Some(manifest.capture));
             }
         }
@@ -63,7 +58,12 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
         }
         OriginalHistoryLookup::new(keys, entries)
     }
-    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage> {
+    async fn pending_ranges(
+        &self,
+        cursor: Option<&str>,
+        limit: u32,
+        order: RecoveryOrder,
+    ) -> Result<RecoveryPage<P::Domain>> {
         if !(1..=128).contains(&limit) {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
@@ -77,7 +77,7 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
         }
         Ok(RecoveryPage { ranges, next_cursor, high_sequence: root.high_sequence })
     }
-    async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {
+    async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<P::Domain>> {
         let (root, _) = self.root().await?;
         let (ids, next_cursor) = root.pending.diagnostic_page(
             cursor,
@@ -92,21 +92,21 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
         }
         Ok(RecoveryPage { ranges, next_cursor, high_sequence: root.high_sequence })
     }
-    async fn diagnostic_input_pending(
-        &self,
-        input: &culprit_protocol::DiagnosticCaptureRef,
-        controller_version: u32,
-    ) -> Result<bool> {
+    async fn diagnostic_input_pending(&self, input: &DiagnosticCaptureRef, controller_version: u32) -> Result<bool> {
         let (root, _) = self.root().await?;
         let index = self
             .committed_index(&range_id_for(self.reader.contract(), &input.capture)?, &root)
             .await?
             .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let manifest = self.manifest(&index).await?;
-        super::super::diagnostic_recovery::validate_pending_input(&manifest, input, controller_version)?;
+        P::validate_pending_input(&manifest, input, controller_version)?;
         root.pending.diagnostic_input_pending(input)
     }
-    async fn retire(&self, fence: &Fence, publication: &super::super::sink::PublishedRange) -> Result<()> {
+    async fn retire(
+        &self,
+        fence: &Fence,
+        publication: &culprit_collector::delivery::sink::PublishedRange,
+    ) -> Result<()> {
         let receipt = publication.receipt();
         if publication.store_id() != self.reader.id() {
             return Err(locate_error!(
@@ -127,7 +127,7 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
         update.save().await?;
         Ok(())
     }
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {
+    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<P::Domain>> {
         if limit == 0 || limit > MAX_RECOVERY_PAGE {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
@@ -188,23 +188,23 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
         Ok(RecoveryPage { ranges, next_cursor, high_sequence: cursor.high_sequence })
     }
 }
-#[async_trait::async_trait]
-impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for ObjectRecoveryStore {
+#[async_trait]
+impl<P: RecoveryPolicy> RecoveryRead<P::Domain> for ObjectRecoveryStore<P> {
     fn id(&self) -> &str {
         self.reader.id()
     }
-    async fn load(&self, id: &str) -> Result<RangeManifest> {
+    async fn load(&self, id: &str) -> Result<RangeManifest<P::Domain>> {
         self.reader.load(id).await
     }
-    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest<P::Domain>> {
         self.reader.capture_manifest(capture).await
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
         self.reader.open_object(batch).await
     }
 }
-#[async_trait::async_trait]
-impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for ObjectRecoveryStore {
+#[async_trait]
+impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch> {
         validate_payload(batch)?;
         self.transport.put_file(&batch.object, path, batch.bytes).await?;
@@ -221,7 +221,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Objec
         &self,
         fence: &Fence,
         expected_head: Option<&str>,
-        manifest: &RangeManifest,
+        manifest: &RangeManifest<P::Domain>,
         staged: &[StagedBatch],
     ) -> Result<CommitReceipt> {
         manifest.validate()?;
@@ -255,7 +255,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Objec
         update.root.require_owner(fence)?;
         require_head(&update.root, index.previous.as_deref())?;
         update.root.original_groups = originals;
-        append(&mut update.root, manifest, &index)?;
+        append::<P>(&mut update.root, manifest, &index)?;
         let root = update.save().await?;
         // The root already authorizes recovery even if either index write is interrupted.
         self.repair_indexes(&root).await?;
@@ -270,7 +270,11 @@ fn require_head(root: &Root, expected: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn next_index(root: &Root, manifest: &RangeManifest, manifest_digest: String) -> Result<CommitIndex> {
+fn next_index<D: RangeDomain>(
+    root: &Root,
+    manifest: &RangeManifest<D>,
+    manifest_digest: String,
+) -> Result<CommitIndex> {
     let sequence = manifest
         .capture
         .revision
@@ -292,41 +296,28 @@ fn next_index(root: &Root, manifest: &RangeManifest, manifest_digest: String) ->
     })
 }
 
-fn append(root: &mut Root, manifest: &RangeManifest, index: &CommitIndex) -> Result<()> {
-    root.diagnostic_heads.observe(
-        manifest,
-        &index.manifest_digest,
-        culprit_core::evidence::diagnostic_completion(&manifest.source),
-    )?;
+fn append<P: RecoveryPolicy>(root: &mut Root, manifest: &RangeManifest<P::Domain>, index: &CommitIndex) -> Result<()> {
+    root.diagnostic_heads.observe(manifest, &index.manifest_digest, P::completion(manifest))?;
     for advance in &manifest.advances {
         if root.checkpoints.get(&advance.stream_key) != advance.previous.as_ref() {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         root.checkpoints.insert(advance.stream_key.clone(), advance.next.clone());
     }
-    root.pending.observe(
-        index.order,
-        manifest,
-        culprit_core::telemetry::diagnostic_custody::eligible_manifest(
-            &manifest.source,
-            manifest.investigation.as_ref(),
-            &manifest.reference_coverage,
-        )?,
-        culprit_core::evidence::settled_diagnostic_parent(&manifest.source),
-    )?;
+    root.pending.observe(index.order, manifest, P::eligible(manifest)?, P::settled_parent(manifest))?;
     root.indexed_order = index.order - 1;
     root.high_sequence = index.high_sequence;
     root.head = Some(index.clone());
     Ok(())
 }
 
-impl ObjectRecoveryStore {
+impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     async fn stage_originals(
         &self,
         mut originals: OriginalGroupHeads,
-        manifest: &RangeManifest,
+        manifest: &RangeManifest<P::Domain>,
     ) -> Result<OriginalGroupHeads> {
-        for pointer in super::super::diagnostic_recovery::validate_staged(self, manifest).await? {
+        for pointer in P::validate_staged(self, manifest).await? {
             let hash = originals.observe(&pointer)?;
             self.immutable(&format!("diagnostic-originals/{hash}.json"), pointer.bytes()?).await?;
         }
@@ -340,7 +331,7 @@ impl ObjectRecoveryStore {
             head: index.range_id.clone(),
         }
     }
-    async fn verify_staged(&self, manifest: &RangeManifest, staged: &[StagedBatch]) -> Result<()> {
+    async fn verify_staged(&self, manifest: &RangeManifest<P::Domain>, staged: &[StagedBatch]) -> Result<()> {
         if staged.len() != manifest.batches.len() {
             return Err(locate_error!(integrity(), "delivery.object_store.staged.batch_count"));
         }

@@ -1,11 +1,10 @@
 //! Local protocol destination for executable recovery tests. It does not establish cloud durability guarantees.
 use crate::failure::{io_failure, io_failure_at, journal_failure};
-use crate::{blocking_state::BlockingState, durable_fs};
+use crate::{blocking_state::BlockingState, durable_fs, object_store::RecoveryPolicy};
 use async_trait::async_trait;
 use culprit_collector::delivery::recovery::{RangeManifest, RecoveryStore};
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::{contract::*, coverage::coverage_key};
-use culprit_evidence::delivery::{heads::DiagnosticCompletion, originals::OriginalHistoryPointer};
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -19,26 +18,6 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-
-/// Native admission is supplied by the same composition that reads the manifest. The store
-/// retains ownership of ordering, acknowledgement, file custody and atomic publication.
-#[async_trait]
-pub trait RecoveryPolicy: Send + Sync + 'static {
-    type Domain: RangeDomain;
-
-    fn eligible(manifest: &RangeManifest<Self::Domain>) -> Result<bool>;
-    fn settled_parent(manifest: &RangeManifest<Self::Domain>) -> Option<&DiagnosticCaptureRef>;
-    fn completion(manifest: &RangeManifest<Self::Domain>) -> Option<DiagnosticCompletion<'_>>;
-    fn validate_pending_input(
-        manifest: &RangeManifest<Self::Domain>,
-        input: &DiagnosticCaptureRef,
-        controller_version: u32,
-    ) -> Result<()>;
-    async fn validate_staged(
-        store: &dyn RecoveryStore<Self::Domain>,
-        manifest: &RangeManifest<Self::Domain>,
-    ) -> Result<Vec<OriginalHistoryPointer>>;
-}
 
 const RECOVERY_PAGE_LIMIT: u32 = 128;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;

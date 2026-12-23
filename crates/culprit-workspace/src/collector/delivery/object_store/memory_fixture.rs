@@ -1,7 +1,17 @@
 //! In-memory transport with the same conditional writes and read counts as the recovery tests.
-use super::*;
 use async_trait::async_trait;
-use std::{collections::BTreeMap, sync::Mutex};
+use culprit_evidence::delivery::object_store::{state::ROOT_KEY, transport::*};
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+use tokio::io::AsyncReadExt;
+
+fn transport_error() -> culprit_model::Error {
+    DeliveryProblem::Transport.error()
+}
 
 #[derive(Clone)]
 pub(super) struct Object {
@@ -75,13 +85,13 @@ impl ObjectTransport for MemoryBlobs {
         let mut contents = Vec::new();
         file.take(bytes + 1).read_to_end(&mut contents).await.map_err(|_| transport_error())?;
         if contents.len() as u64 != bytes {
-            return Err(integrity());
+            return Err(DeliveryProblem::Integrity.error());
         }
         self.write(key, contents, WriteCondition::Absent)
     }
 }
 #[async_trait]
-impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport for MemoryBlobs {
+impl ObjectReadTransport for MemoryBlobs {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let mut state = self.0.lock().unwrap();
         *state.reads.entry(key.into()).or_default() += 1;

@@ -2,8 +2,13 @@ use super::super::tests::{contract, prepared, problem};
 pub(crate) use super::memory_fixture::MemoryBlobs;
 use super::memory_fixture::Pause;
 use super::*;
+use culprit_collector::delivery::recovery::stage_and_commit;
 use culprit_core::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+use culprit_evidence::delivery::recovery::*;
+use culprit_evidence::delivery::{contract::Contract, coverage::coverage_key, mutations::*, object_store::state::*};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use std::{path::Path, sync::Arc};
+use tokio::io::AsyncReadExt;
 
 async fn publish(
     directory: &Path,

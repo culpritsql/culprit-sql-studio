@@ -2294,7 +2294,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 integration.unlink()
 
     def test_collector_host_module_cycles_fail_closed(self):
-        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "file_store")
+        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "file_store", "object_store")
         base = "crates/culprit-workspace/collector-host"
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         lib = self.write(

@@ -3756,7 +3756,7 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
-COLLECTOR_HOST_CYCLE_MODULES = ("file_store", "fleet", "outbox")
+COLLECTOR_HOST_CYCLE_MODULES = ("file_store", "fleet", "object_store", "outbox")
 COLLECTOR_BINDING_CYCLE_MODULES = (
     "analytical",
     "capture",
