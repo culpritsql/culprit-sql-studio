@@ -129,6 +129,70 @@ pub use snapshot::{
     take_tempdb_metadata_memory, task_space, task_space_mut, tempdb_metadata_memory,
 };
 
+impl From<MssqlFact> for EngineFact {
+    fn from(fact: MssqlFact) -> Self {
+        Self::Mssql(fact)
+    }
+}
+
+impl EngineFact {
+    pub(crate) fn original_resource_condition(
+        &self,
+        source: crate::telemetry::DiagnosticSourceKind,
+        owner: &culprit_model::EngineId,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        let Self::Mssql(fact) = self else { return None };
+        if &self.engine() != owner {
+            return None;
+        }
+        let condition = fact.original_resource_condition()?;
+        (source == crate::telemetry::DiagnosticSourceKind::from(condition.resource_family()?))
+            .then_some(crate::telemetry::DiagnosticOriginalCondition::Mssql(condition))
+    }
+
+    /// The physical stream alone cannot distinguish tables from indexes or columns from keys.
+    pub(crate) fn require_catalog_dataset(
+        &self,
+        observed: Option<crate::telemetry::SnapshotDataset>,
+    ) -> culprit_model::Result<()> {
+        if let Self::Mssql(fact) = self
+            && let Some(required) = fact.catalog_dataset()
+            && observed.and_then(|dataset| dataset.try_map_native(crate::telemetry::NativeDataset::mssql))
+                != Some(required)
+        {
+            return Err(culprit_model::locate_error!(
+                culprit_model::error_detail::CollectionStop::InvalidPage.error(),
+                "telemetry.replay.catalog_dataset_matches"
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.scope_diagnostic_focus().map(crate::telemetry::DiagnosticFocus::Mssql)
+    }
+
+    pub(crate) fn selection_diagnostic_focus(
+        &self,
+        dataset: crate::telemetry::SnapshotDataset,
+    ) -> Option<crate::telemetry::DiagnosticFocus> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.selection_diagnostic_focus(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
+            .map(crate::telemetry::DiagnosticFocus::Mssql)
+    }
+
+    pub(crate) fn tuning_evidence(&self) -> Option<culprit_mssql::workload_advice::capture::TuningEvidence<'_>> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.tuning_evidence()
+    }
+
+    pub(super) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.log_file_reset()
+    }
+}
+
 /// Attach an owner-finished SQL Server plan to the native plan union.
 pub fn bind_plan(
     plan: culprit_model::plan::PlanWire<culprit_mssql_portable::plan::MssqlPlanFacts>,

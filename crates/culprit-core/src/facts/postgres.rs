@@ -31,6 +31,19 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeReplicationSample,
 >;
 
+impl From<PostgresFact> for EngineFact {
+    fn from(fact: PostgresFact) -> Self {
+        Self::Postgres(fact)
+    }
+}
+
+impl EngineFact {
+    pub fn as_multixact(&self) -> Option<&FreezeAge> {
+        let Self::Postgres(fact) = self else { return None };
+        fact.as_multixact()
+    }
+}
+
 impl Observation {
     pub(crate) fn retention_row(&self) -> Option<CleanupRow<'_>> {
         let ObservationBody::Engine(EngineFact::Postgres(fact)) = &self.body else { return None };

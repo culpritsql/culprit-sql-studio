@@ -2053,8 +2053,7 @@ def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dat
     # Trace the actual From impl into the verified native window. A sibling point or a
     # separately constructed record cannot authenticate the frame the provider returned.
     core = root / "crates/culprit-core/src"
-    module = re.sub(r"(?<!^)([A-Z])", r"_\1", dataset).lower()
-    source_owner = syntax(core / "telemetry" / f"{module}.rs")
+    source_owner = syntax(core / "telemetry" / (re.sub(r"(?<!^)([A-Z])", r"_\1", dataset).lower() + ".rs"))
     union_binding = syntax(core / "facts" / f"{engine}.rs")
     knowledge = syntax(root / "crates/engines" / engine / "knowledge/src/facts.rs")
     point_type = rf"crate::telemetry::{bound_point}"
@@ -2066,10 +2065,11 @@ def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dat
         return False
     owner = conversion[2]
     window = rust_function_body(source_owner, "recovery_window")
-    if not re.search(rf"Self::{owner}\((\w+)\)\s*=>\s*\1\.recovery_window\(\)", window):
+    if not re.search(r"\bask!\(recovery, self, \|(\w+)\| \1\.recovery_window\(\)", window) or not re.search(
+            rf"\(recovery, [^\n]*\[[\w ]*\b{owner}\b", syntax(core / "facts/ask.rs")):
         return False
-    native_window = rust_function_body(knowledge, "recovery_window")
-    if not re.search(rf"Self::{dataset}\((\w+)\)\s*=>\s*\1\.verified_window\(\)", native_window):
+    window = rust_function_body(knowledge, "recovery_window")
+    if not re.search(rf"Self::{dataset}\((\w+)\)\s*=>\s*\1\.verified_window\(\)", window):
         return False
     source = rust_function_body(source_owner, method)
     member = re.search(rf"\bfn {method}\(\s*(\w+):\s*impl Into<EngineFact>,", source_owner)

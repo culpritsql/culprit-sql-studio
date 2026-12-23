@@ -39,6 +39,12 @@ CORE = "culprit-core"
 ENGINE_FACT = re.compile(r"^impl(?:<.*?>)? (?:[^{\n]* for )?(?:crate::facts::)?EngineFact \{\n(.*?)^\}\n", re.M | re.S)
 METHOD = re.compile(r"^    (?:pub(?:\([a-z]+\))? )?fn (\w+)([^{]*?\bself\b[^{]*?) \{\n(.*?)^    \}\n", re.M | re.S)
 ENGINE = re.compile(r"\b(?:Self|EngineFact)::([A-Z]\w+)\((?!_\))")
+# Core asks a fact through `ask!`, which names the engines of each group once. What `RequiredAnswers` lists is asked of
+# every engine.
+ASKED = re.compile(r"\bask!\(\s*(\w+),\s*self,\s*\|fact\|\s*(?:RequiredAnswers::(\w+))?")
+GROUP = re.compile(r"\((\w+), \$\(\$ask:tt\)\+\) => \{ ask!\(@ \[([\w ]+)\]")
+REQUIRED = re.compile(r"^impl RequiredAnswers for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.*?)^\}\n", re.M | re.S)
+SAYS_NOTHING = ("", "None", "Ok(())", "FactShareDisposition::Keep")
 # Every answer whose nothing isn't clear from its type alone.
 NOTHING = {
     "FactShareDisposition": "FactShareDisposition::Keep",
@@ -193,32 +199,50 @@ def nothing(answer):
     return {"()": "()", "bool": "false", "culprit_model::EngineId": None, **NOTHING}[answer]
 
 
-def silence(source):
+def answered_by(sources):
+    """The engines in each group of questions, and the engines that have something to say to each required one."""
+    named = {}
+    for source in sources:
+        named.update((group, engines.split()) for group, engines in GROUP.findall(source))
+        for engine, answers in REQUIRED.findall(source):
+            for question, _, body in METHOD.findall(answers):
+                if body.strip() not in SAYS_NOTHING:
+                    named.setdefault(f"required {question}", []).append(engine)
+    return named
+
+
+def silence(source, named):
     """The source with a switch at the start of every answer, and the (engine, question) pairs it can silence."""
     pairs, edited = [], source
     for block in ENGINE_FACT.findall(source):
+        asked = block
         for question, signature, body in METHOD.findall(block):
-            engines = sorted(set(ENGINE.findall(body)))
+            engines = set(ENGINE.findall(body))
+            for group, required in ASKED.findall(body):
+                engines.update(named[f"required {required}" if required else group])
             answer = "()" if signature.endswith(")") else signature.rsplit(") -> ", 1)[1]
             if engines and (empty := nothing(answer)):
-                pairs += [(engine.lower(), question) for engine in engines]
+                pairs += [(engine.lower(), question) for engine in sorted(engines)]
                 switch = f'        if crate::silenced(self.engine(), "{question}") {{\n            return {empty};\n        }}\n'
                 start = f"fn {question}{signature} {{\n"
-                assert edited.count(start) == 1, f"two methods named {question}"
-                edited = edited.replace(start, start + switch)
+                assert asked.count(start) == 1, f"two methods named {question}"
+                asked = asked.replace(start, start + switch)
+        edited = edited.replace(block, asked)
     return edited, pairs
 
 
 def silent_answers(tree):
     """Every (engine, question) that Core's tests don't miss, and how many there are."""
     pairs = []
-    for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs")):
-        if not is_test(path.relative_to(tree).as_posix()):
-            edited, found = silence(path.read_text(encoding="utf-8"))
-            path.write_text(edited, encoding="utf-8")
-            pairs += found
-    with (tree / f"crates/{CORE}/src/lib.rs").open("a", encoding="utf-8") as core:
-        core.write(SWITCH)
+    core = {path: path.read_text(encoding="utf-8") for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs"))
+            if not is_test(path.relative_to(tree).as_posix())}
+    named = answered_by(core.values())
+    for path, source in core.items():
+        edited, found = silence(source, named)
+        path.write_text(edited, encoding="utf-8")
+        pairs += found
+    with (tree / f"crates/{CORE}/src/lib.rs").open("a", encoding="utf-8") as library:
+        library.write(SWITCH)
     notes = tree.parent / "notes"
     outcome, output = run_tests(tree, CORE, None, variables={"CULPRIT_ANSWER_NOTES": str(notes)})
     if outcome != "passed":

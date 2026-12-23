@@ -23,6 +23,21 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
 
+impl From<MysqlFact> for EngineFact {
+    fn from(fact: MysqlFact) -> Self {
+        Self::Mysql(fact)
+    }
+}
+
+impl EngineFact {
+    pub(super) fn statement_event_work(
+        &self,
+    ) -> Option<&culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation> {
+        let Self::Mysql(fact) = self else { return None };
+        fact.current_request_work()
+    }
+}
+
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;

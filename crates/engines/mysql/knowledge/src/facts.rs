@@ -162,7 +162,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
-        if let Some(point) = self.statement_event_work() {
+        if let Some(point) = self.current_request_work() {
             fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &point.statement);
         }
     }
@@ -174,7 +174,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn statement_event_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
+    pub fn current_request_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
         match self {
             Self::CurrentRequestWork(row) => Some(row),
             _ => None,

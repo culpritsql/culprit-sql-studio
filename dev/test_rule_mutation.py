@@ -98,17 +98,46 @@ FACTS = '''impl EngineFact {
     fn is_known(&self) -> bool {
         self.statement().is_some()
     }
+
+    fn has_jobs(&self) -> bool {
+        ask!(
+            jobs,
+            self,
+            |fact| fact.has_jobs(),
+            false
+        )
+    }
+
+    fn clear(&mut self) {
+        ask!(every, self, |fact| RequiredAnswers::clear(fact))
+    }
+}
+
+impl RequiredAnswers for MysqlFact {
+    fn clear(&mut self) {
+        self.names.clear();
+    }
+}
+
+impl RequiredAnswers for SqliteFact {
+    fn clear(&mut self) {}
+}
+
+macro_rules! ask {
+    (every, $($ask:tt)+) => { ask!(@ [Mssql Mysql Sqlite] $($ask)+) };
+    (jobs, $($ask:tt)+) => { ask!(@ [Mssql Mysql] $($ask)+) };
 }
 '''
 
 
 class Answers(unittest.TestCase):
     def test_every_engine_a_question_names_can_be_silenced_except_where_nothing_is_an_error(self):
-        edited, pairs = mutation.silence(FACTS)
-        self.assertEqual(pairs, [("mssql", "statement"), ("mysql", "statement"), ("postgres", "redact")])
+        edited, pairs = mutation.silence(FACTS, mutation.answered_by([FACTS]))
+        self.assertEqual(pairs, [("mssql", "statement"), ("mysql", "statement"), ("postgres", "redact"),
+                                 ("mssql", "has_jobs"), ("mysql", "has_jobs"), ("mysql", "clear")])
         self.assertIn('if crate::silenced(self.engine(), "statement") {\n            return None;', edited)
         self.assertIn('if crate::silenced(self.engine(), "redact") {\n            return ();', edited)
-        self.assertEqual(edited.count("crate::silenced"), 2)
+        self.assertEqual(edited.count("crate::silenced"), 4)
 
     def test_nothing_fits_the_type_of_the_answer(self):
         for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),
@@ -118,9 +147,10 @@ class Answers(unittest.TestCase):
             mutation.nothing("Verdict")
 
     def test_every_engine_in_core_has_answers_to_silence(self):
-        pairs = [pair for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
-                 if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())
-                 for pair in mutation.silence(path.read_text(encoding="utf-8"))[1]]
+        core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
+                if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())]
+        named = mutation.answered_by(core)
+        pairs = [pair for source in core for pair in mutation.silence(source, named)[1]]
         self.assertEqual({engine for engine, _ in pairs},
                          {"clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"})
         self.assertGreater(len(pairs), 100)

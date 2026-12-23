@@ -13,6 +13,12 @@ use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
+impl From<YugabyteFact<MaintenanceProgressSnapshot>> for EngineFact {
+    fn from(fact: YugabyteFact<MaintenanceProgressSnapshot>) -> Self {
+        Self::Yugabyte(fact)
+    }
+}
+
 impl ObservationBody {
     pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
         let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };

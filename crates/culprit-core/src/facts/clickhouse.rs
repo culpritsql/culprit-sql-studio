@@ -16,6 +16,26 @@ pub(crate) mod validation;
 
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
+impl From<ClickhouseFact> for EngineFact {
+    fn from(fact: ClickhouseFact) -> Self {
+        Self::Clickhouse(fact)
+    }
+}
+
+impl EngineFact {
+    pub(crate) fn is_recorded_execution_selection(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
+        matches!(self, Self::Clickhouse(fact) if fact.is_recorded_execution_selection(dataset))
+    }
+
+    pub(crate) fn matches_recorded_execution_scope(
+        &self,
+        dataset: crate::telemetry::SnapshotDataset,
+        scope: &crate::telemetry::DiagnosticScope,
+    ) -> bool {
+        matches!(self, Self::Clickhouse(fact) if fact.matches_recorded_execution_scope(dataset, scope))
+    }
+}
+
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.
 pub(super) trait CaptureEnvelope {
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
