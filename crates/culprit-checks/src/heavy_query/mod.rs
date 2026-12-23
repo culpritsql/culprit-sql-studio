@@ -134,8 +134,8 @@ impl Context<'_> {
             }
         }
         proof.kind = Some(statement_kind(&query.text, self.profile, plan));
-        proof.verb = culprit_check_kit::statement_handle::first_verb(culprit_model::sql::main_statement(&query.text))
-            .map(|(_, verb)| verb);
+        proof.verb =
+            culprit_check_kit::statement_handle::first_verb(&query.text, self.profile.grammar()).map(|(_, verb)| verb);
         proof.session_statement = culprit_model::sql::is_session_statement(&query.text);
         proof.material_index_work = plan.is_some()
             && culprit_check_kit::workload_finding::index_work_is_material(

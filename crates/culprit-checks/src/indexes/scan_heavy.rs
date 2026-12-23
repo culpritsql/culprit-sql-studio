@@ -5,12 +5,12 @@ use std::sync::LazyLock;
 use super::*;
 use culprit_check_kit::Tense;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
-use culprit_check_kit::statement_handle::{TableAccess, TableTarget, first_verb, mentions_word};
+use culprit_check_kit::statement_handle::{TableAccess, TableTarget, first_verb};
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingRole, QueryRef, WorkloadDependency};
 use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
-use culprit_model::{ReadUnit, format};
+use culprit_model::{GrammarProfile, ReadUnit, format};
 use filter_groups::PreparedScans;
 use wording::BetweenScans;
 
@@ -97,11 +97,11 @@ pub fn full_scans_measured(
 /// of it (SELECT, UPDATE, DELETE, MERGE) and name it. A statement that seeks the table through an index, or only
 /// inserts into it, isn't behind its full reads, so its time isn't theirs. The check sets apart those with no WHERE
 /// ([`reads_every_row`]), which read every row on purpose, and lists the rest; the index advisor lists what it lists.
-fn reading_in_full(touch: &QueryTouch<'_>) -> bool {
+fn reading_in_full(touch: &QueryTouch<'_>, grammar: &GrammarProfile) -> bool {
     match touch.access {
         TableAccess::PlanScan => true,
         TableAccess::OtherPlanStep => false,
-        TableAccess::Statement => first_verb(culprit_model::sql::main_statement(&touch.query.text))
+        TableAccess::Statement => first_verb(&touch.query.text, grammar)
             .is_some_and(|(_, verb)| matches!(verb, "select" | "update" | "delete" | "merge")),
     }
 }
@@ -217,16 +217,18 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             &t.name,
             base.fields().tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
         );
+        let grammar = profile.grammar();
         let mut touching = selected
             .full_scan_queries()
             .filter_map(|query| {
-                let access = target.access(&query.text, query.plan.as_ref(), profile.grammar())?;
+                let access = target.access(&query.text, query.plan.as_ref(), grammar)?;
                 Some(QueryTouch { query, access })
             })
             .peekable();
         let named = touching.peek().is_some();
-        let (whole, scanning): (Vec<_>, Vec<_>) =
-            touching.filter(reading_in_full).partition(|touch| !mentions_word(&touch.query.text, "where"));
+        let (whole, scanning): (Vec<_>, Vec<_>) = touching
+            .filter(|touch| reading_in_full(touch, grammar))
+            .partition(|touch| !culprit_model::sql::code_for_grammar(&touch.query.text, grammar).has("where"));
         let table_rows = t.rows.unwrap_or(0.0);
         let (by_plan, rest): (Vec<_>, Vec<_>) =
             scanning.iter().copied().partition(|touch| touch.access == TableAccess::PlanScan);

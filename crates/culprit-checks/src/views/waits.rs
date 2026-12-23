@@ -7,7 +7,7 @@ use culprit_check_kit::{engine_policy::PlanAnalysisPolicy, statement_handle::app
 use culprit_model::{
     Engine, Profile, ServerInfo, WaitPolicyPeriod, WaitScope, format,
     resources::Pressure,
-    sql::{leading_keyword, statement_body},
+    sql::{leading_keyword, statement_body_for_grammar},
     t,
     wait_categories::category_info_in,
     waits::{
@@ -211,8 +211,9 @@ fn wait_statements<'a, P, C, V, W>(
     profile: &'a Profile,
 ) -> impl Iterator<Item = &'a QueryStat<P, C, V, W>> + 'a {
     let queries = workload.map_or(&[][..], |w| w.queries.as_slice());
-    app_queries_with_profile(queries, profile)
-        .filter(|query| leading_keyword(statement_body(&query.text)).as_deref() != Some("explain"))
+    app_queries_with_profile(queries, profile).filter(|query| {
+        leading_keyword(statement_body_for_grammar(&query.text, profile.grammar())).as_deref() != Some("explain")
+    })
 }
 
 fn attribute<'a, P, C, V, W: WaitReading>(

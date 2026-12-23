@@ -1,6 +1,6 @@
 //! SQL Server statement inspection helpers built on the engine's own grammar profile.
 
-use culprit_model::sql::{lexer::readings_for_grammar, without_parameter_list};
+use culprit_model::sql::{lexer::readings_for_grammar, statement_body_for_grammar};
 
 #[cfg(test)]
 fn has_mssql_recompile_hint(text: &str) -> bool {
@@ -10,7 +10,12 @@ fn has_mssql_recompile_hint(text: &str) -> bool {
 }
 
 pub fn mssql_statistics_target(sql: &str) -> Option<String> {
-    let readings = readings_for_grammar(without_parameter_list(sql), crate::filter_grammar()).ok()?;
+    // The first word tells every other statement, however long it is.
+    let sql = statement_body_for_grammar(sql, crate::filter_grammar());
+    if !sql.get(.."update".len()).is_some_and(|verb| verb.eq_ignore_ascii_case("update")) {
+        return None;
+    }
+    let readings = readings_for_grammar(sql, crate::filter_grammar()).ok()?;
     crate::mssql_statistics_target_for_readings(&readings)
 }
 

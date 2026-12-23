@@ -869,7 +869,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
 
     let mut s = ten_days(snapshot("postgres-demo.json"));
     events_read_in_full(&mut s, 1000.0);
-    let mut q = events_statement(&s, "all-events", "SELECT count(*) FROM events", true, 10.0);
+    let mut q = events_statement(&s, "all-events", "SELECT count(*) FROM events -- no where", true, 10.0);
     s.workload.as_mut().unwrap().queries.retain(|q| q.id != "2885972271926804069");
     q.executions = 3.0;
     add(&mut s, q);

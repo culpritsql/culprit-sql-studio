@@ -15,7 +15,7 @@ pub enum ReadDestination {
 
 /// Trust only a single read with an unambiguous destination in every lexical mode.
 pub fn read_destination_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<ReadDestination> {
-    let statement = super::main_statement(text);
+    let statement = super::main_statement(text, grammar);
     let mut agreed = None;
     for &mode in grammar.modes {
         let tokens = super::lexer::lex_for_grammar(statement, grammar, mode).ok()?;
@@ -236,8 +236,8 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
 /// Keep each qualifier separate and require all lexical modes to resolve the
 /// same written relation. A joined relation alone cannot authorize write advice.
 pub fn write_relation_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<PlanRelationName> {
-    let body = super::statement_body(text);
-    let main = super::main_statement(body);
+    let body = super::statement_body_for_grammar(text, grammar);
+    let main = super::main_statement(body, grammar);
     if body.len() != main.len() {
         if let Some(base) = cte_write_target_for_grammar(body, grammar) {
             // The CTE reader admits only names whose parts contain no embedded dots.

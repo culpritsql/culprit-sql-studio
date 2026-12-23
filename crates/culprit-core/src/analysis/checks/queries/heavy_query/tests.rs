@@ -1920,7 +1920,9 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     crate::analysis::plan_fixture::edit(plan, |plan| guess(&mut plan.root, hot));
     add("lead/step-costed-highest", s, "5308963031944094559");
     add("lead/lookups-looks-up", lookups_for_nothing(), "7");
-    let s = measured_query_on(&culprit_portable_roster::engine_ids::MYSQL, lookups_for_nothing(), "7");
+    let mut s = measured_query_on(&culprit_portable_roster::engine_ids::MYSQL, lookups_for_nothing(), "7");
+    let q = query_mut(&mut s, "7");
+    q.text = q.text.replace(['[', ']'], "`");
     add("lead/lookups-rows-examined", s, "7");
     let mut s = lookups_for_nothing();
     crate::analysis::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {

@@ -9,11 +9,11 @@ pub use editor::{CapturedEditorQuery, PreparedEditorSql, prepare_captured_query,
 
 mod statement;
 pub use statement::{
-    leading_keyword, main_statement, statement_body, statement_body_for_grammar, without_parameter_list,
+    leading_keyword, main_statement, statement_body_for_grammar, statement_words, without_parameter_list,
 };
 
 mod code;
-pub use code::{SqlCode, code_for_grammar};
+pub use code::{SqlCode, code_for_grammar, search_code};
 pub mod fingerprint;
 mod inspect;
 pub mod lexer;
@@ -27,7 +27,7 @@ pub mod scanner;
 #[cfg(not(culprit_browser_catalog))]
 pub(crate) use inspect::table_refs_for_grammar;
 pub use inspect::{
-    StatementRelation, StatementTableRef, StatementTableRefs, creates_index_for_grammar,
+    StatementRelation, StatementTableRef, StatementTableRefs, bare_relation_name, creates_index_for_grammar,
     creates_unfiltered_index_for_grammar, identifier_without_escapes, references_table_for_grammar,
     statement_table_refs_for_grammar, table_aliases_for_grammar, table_aliases_for_reading, tables_in_for_grammar,
 };

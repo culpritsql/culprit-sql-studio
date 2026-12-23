@@ -2,9 +2,9 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::engine_access::{CheckPlans, PlanView};
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire};
 use culprit_model::sql::{
-    SqlCode, code_for_grammar, is_session_statement, main_statement, references_table_for_grammar,
+    SqlCode, bare_relation_name, code_for_grammar, is_session_statement, main_statement, references_table_for_grammar,
     scanner::{RawSpan, ScanOptions, scan_spanned},
-    statement_body, write_relation_for_grammar,
+    search_code, statement_body_for_grammar, statement_words, write_relation_for_grammar,
 };
 use culprit_model::workload::QueryStat;
 use culprit_model::{Profile, i18n::LabelPosition, t};
@@ -233,31 +233,20 @@ impl TableTarget {
     }
 }
 
-pub fn is_write_statement(text: &str) -> bool {
-    let verb = main_statement(text).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+pub fn is_write_statement(text: &str, grammar: &GrammarProfile) -> bool {
+    let verb = main_statement(text, grammar).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
     ["insert", "update", "delete", "merge", "copy", "replace", "upsert"]
         .iter()
         .any(|keyword| verb.eq_ignore_ascii_case(keyword))
 }
 
-/// Where a statement's first SELECT, INSERT, UPDATE, DELETE or MERGE is, as a whole word, and which it is: past any
-/// parameter declarations and comments the engine kept with the text (Query Store's `(@p0 int)UPDATE …`).
-pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
-    let lower = text.to_ascii_lowercase();
-    ["select", "insert", "update", "delete", "merge"]
-        .into_iter()
-        .filter_map(|k| {
-            lower
-                .match_indices(k)
-                .find(|(at, _)| {
-                    let before = lower[..*at].chars().next_back();
-                    let after = lower[at + k.len()..].chars().next();
-                    !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                        && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                })
-                .map(|(at, _)| (at, k))
-        })
-        .min_by_key(|(at, _)| *at)
+/// The first SELECT, INSERT, UPDATE, DELETE or MERGE of a statement, and where it is in the main one: behind a WITH list,
+/// and past the comments and the parameters that the engine kept with the text (Query Store's `(@p0 int)UPDATE …`).
+pub fn first_verb(text: &str, grammar: &GrammarProfile) -> Option<(usize, &'static str)> {
+    search_code(main_statement(text, grammar), grammar, |code| {
+        let verbs = ["select", "insert", "update", "delete", "merge"].into_iter();
+        verbs.filter_map(|verb| Some((code.position(verb)?, verb))).min()
+    })
 }
 
 /// Statement positions are local to the admitted workload. A later source
@@ -398,7 +387,7 @@ pub fn query_handle_of_with<P, C, V, W>(
         return Handle::InObject(object.clone());
     }
     if let Some(base) = &q.resolved_write_target {
-        let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v);
+        let verb = first_verb(&q.text, grammar).map(|(_, v)| v);
         let name = base.rsplit('.').next().unwrap_or(base).to_string();
         if verb == Some("update") {
             return Handle::Update(name);
@@ -407,16 +396,16 @@ pub fn query_handle_of_with<P, C, V, W>(
             return Handle::Delete(name);
         }
     }
-    let body = statement_body(&q.text);
-    let main = main_statement(body);
+    let body = statement_body_for_grammar(&q.text, grammar);
+    let main = main_statement(body, grammar);
     if body.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("with")) && main.len() != body.len() {
-        match first_verb(main).map(|(_, v)| v) {
+        match first_verb(main, grammar).map(|(_, v)| v) {
             Some("update") => return Handle::UpdateInWith,
             Some("delete") => return Handle::DeleteInWith,
             _ => {}
         }
     }
-    statement_handle_inner(&q.text, grammar, &statistics_maintenance)
+    statement_handle_of_with(&q.text, grammar, statistics_maintenance)
 }
 
 /// `query_handle` for bare statement text.
@@ -426,7 +415,7 @@ pub fn statement_handle(text: &str, grammar: &GrammarProfile) -> String {
 
 /// What [`statement_handle`] names a statement by.
 pub fn statement_handle_of(text: &str, grammar: &GrammarProfile) -> Handle {
-    statement_handle_inner(text, grammar, &|_| None)
+    statement_handle_of_with(text, grammar, |_| None)
 }
 
 /// [`statement_handle_of`] with an engine-supplied statistics-maintenance classifier.
@@ -435,82 +424,48 @@ pub fn statement_handle_of_with(
     grammar: &GrammarProfile,
     statistics_maintenance: impl Fn(&str) -> Option<String>,
 ) -> Handle {
-    statement_handle_inner(text, grammar, &statistics_maintenance)
-}
-
-fn statement_handle_inner(
-    text: &str,
-    grammar: &GrammarProfile,
-    statistics_maintenance: &dyn Fn(&str) -> Option<String>,
-) -> Handle {
     if let Some(table) = statistics_maintenance(text) {
         return Handle::StatisticsRefresh(table);
     }
-    let text = text.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+    let text = statement_words(text, grammar);
     // A driver's or a pool's statement (BEGIN, COMMIT, DISCARD ALL, SELECT 1) is named as it is: it is short, and
     // "a query" would hide what sends it.
-    if is_session_statement(text)
-        && text.len() <= 40
+    if text.len() <= 40
+        && is_session_statement(text)
         && let Some(line) = one_line(text, grammar)
     {
         return Handle::Session(line.trim_end_matches(';').trim_end().to_owned());
     }
     // A write behind a WITH list is named as the write.
-    let main = main_statement(text);
-    if main.len() != text.len() && !main.get(..6).is_some_and(|w| w.eq_ignore_ascii_case("select")) {
-        return statement_handle_inner(main, grammar, statistics_maintenance);
+    let main = main_statement(text, grammar);
+    let text = if main.get(..6).is_some_and(|w| w.eq_ignore_ascii_case("select")) { text } else { main };
+    if let Some(handle) = search_code(text, grammar, |code| named_table(code, grammar)) {
+        return handle;
     }
-    let (code, verb, table) = named_table(text, grammar);
-    match (verb, table) {
-        ("select" | "with", Some(t)) => Handle::Read(Some(t)),
-        ("insert", Some(t)) => Handle::Insert(t),
-        ("update", Some(t)) => Handle::Update(t),
-        ("delete", Some(t)) => Handle::Delete(t),
-        ("merge", Some(t)) => Handle::Merge(t),
-        // A read from something else (a subquery, VALUES) is still a read, not a call to its first function.
-        ("select" | "with", None) if code.after_from().is_some() => Handle::Read(None),
-        // Statements without a table still have a name people recognise: `SELECT SLEEP(?)`, `DO SLEEP(?)`, `CALL p(?)`.
-        _ => other_handle(&code, grammar).map_or(Handle::Query, Handle::Call),
+    let code = code_for_grammar(text, grammar);
+    // A read from something else (a subquery, VALUES) is still a read, not a call to its first function.
+    if ["select", "with"].iter().any(|verb| code.keywords().starts_with(verb)) && code.after_from().is_some() {
+        return Handle::Read(None);
     }
+    // Statements without a table still have a name people recognise: `SELECT SLEEP(?)`, `DO SLEEP(?)`, `CALL p(?)`.
+    other_handle(&code, grammar).map_or(Handle::Query, Handle::Call)
 }
 
 /// What a statement does and to which table. A word in a literal or in a comment is no table, and neither is one behind a
 /// literal that has no end.
-fn named_table(text: &str, grammar: &GrammarProfile) -> (SqlCode, &'static str, Option<String>) {
-    let mut length = 4_096;
-    loop {
-        // A statement can be megabytes long, and nearly each names its table at the start. A part of it names the same
-        // table as the whole or none.
-        let part = start_of(text, length);
-        let code = code_for_grammar(part, grammar);
-        let verb = ["select", "insert", "update", "delete", "merge", "with"]
-            .into_iter()
-            .find(|v| code.keywords().starts_with(v))
-            .unwrap_or("");
+fn named_table(code: &SqlCode, grammar: &GrammarProfile) -> Option<Handle> {
+    let verb = ["select", "insert", "update", "delete", "merge", "with"]
+        .into_iter()
+        .find(|verb| code.keywords().starts_with(verb))?;
+    let table = main_table(code, grammar, verb);
+    Some(match verb {
+        "insert" => Handle::Insert(table?),
+        "update" => Handle::Update(table?),
+        "delete" => Handle::Delete(table?),
+        "merge" => Handle::Merge(table?),
         // A read whose FROM is a subquery or a VALUES list names its first joined table instead.
-        let table = main_table(&code, grammar, verb)
-            .or_else(|| matches!(verb, "select" | "with").then(|| table_name(code.after("join")?, grammar)).flatten());
-        if table.is_some() || part.len() == text.len() {
-            return (code, verb, table);
-        }
-        length *= 4;
-    }
-}
-
-/// At most `length` bytes of a statement, which end between two words and never inside a name such as `shop . orders`.
-fn start_of(text: &str, length: usize) -> &str {
-    if text.len() <= length {
-        return text;
-    }
-    let mut end = length;
-    while let Some(blank) = text.as_bytes()[..end].iter().rposition(u8::is_ascii_whitespace) {
-        let start = text[..blank].trim_end();
-        if !start.ends_with('.') && !text[blank..].trim_start().starts_with('.') {
-            return start;
-        }
-        end = start.len();
-    }
-    ""
+        _ => Handle::Read(Some(table.or_else(|| table_name(code.after("join")?, grammar, READ_MODIFIERS))?)),
+    })
 }
 
 /// A short statement on one line and without its comments, which can hold a customer's value. Nothing when a literal, a
@@ -589,17 +544,44 @@ fn name_at<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<(Vec<String>, 
     }
 }
 
-/// The last part of the name that `text` starts with.
-fn table_name(text: &str, grammar: &GrammarProfile) -> Option<String> {
-    name_at(text, grammar)?.0.pop().filter(|name| !name.is_empty())
+/// `FROM ONLY orders`, `JOIN LATERAL (…)`.
+const READ_MODIFIERS: &[&str] = &["only", "lateral"];
+
+/// The last part of the name that `text` starts with. At most two of `modifiers` can stand in front of it, as in
+/// `UPDATE LOW_PRIORITY IGNORE orders`. One of them with no name behind it is the table's own name.
+fn table_name(mut text: &str, grammar: &GrammarProfile, modifiers: &[&str]) -> Option<String> {
+    let modifies = |name: &str| modifiers.iter().any(|word| name.eq_ignore_ascii_case(word));
+    for _ in 0..3 {
+        let (mut parts, rest) = name_at(text, grammar)?;
+        let name = parts.pop().filter(|name| !name.is_empty())?;
+        if !parts.is_empty() || text.starts_with(['"', '`', '[']) {
+            return Some(name);
+        }
+        let rest = rest.trim_start();
+        let named_behind = || {
+            rest.starts_with(['(', '"', '`', '['])
+                || name_at(rest, grammar)
+                    .is_some_and(|(parts, _)| parts.len() > 1 || modifies(&parts[0]) || bare_relation_name(&parts[0]))
+        };
+        if !modifies(&name) {
+            return bare_relation_name(&name).then_some(name);
+        }
+        if !named_behind() {
+            return Some(name);
+        }
+        text = rest;
+    }
+    None
 }
 
 fn main_table(code: &SqlCode, grammar: &GrammarProfile, verb: &str) -> Option<String> {
-    let mut rest = match verb {
-        "insert" | "merge" => code.after("into"),
-        "update" => code.after("update"),
-        _ => code.after_from(),
-    }?;
+    let (rest, modifiers): (_, &[&str]) = match verb {
+        "insert" => (code.after("into"), &[]),
+        "merge" => (code.after("into"), &["only"]),
+        "update" => (code.after("update"), &["only", "low_priority", "ignore"]),
+        _ => (code.after_from(), READ_MODIFIERS),
+    };
+    let mut rest = rest?;
     if verb == "update"
         && rest.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("top"))
         && rest[3..].starts_with(|c: char| c.is_whitespace() || c == '(')
@@ -620,7 +602,7 @@ fn main_table(code: &SqlCode, grammar: &GrammarProfile, verb: &str) -> Option<St
             }
         }
     }
-    table_name(rest, grammar)
+    table_name(rest, grammar, modifiers)
 }
 
 #[cfg(test)]
@@ -668,9 +650,69 @@ mod tests {
             for (from, name) in [("shop . orders o", "orders"), ("[Order Details]", "Order Details")] {
                 let read = format!("SELECT {columns}{} FROM {from} WHERE id = 1", " ".repeat(length % 3));
                 assert_eq!(statement_handle(&read), format!("a read from {name}"));
+                let delete = format!("WITH a AS (SELECT {columns} FROM b) DELETE FROM {from} WHERE id = 1");
+                assert_eq!(statement_handle(&delete), format!("a delete from {name}"));
+                assert_eq!(first_verb(&delete, &sqlite_grammar()), Some((0, "delete")));
             }
         }
         assert_eq!(statement_handle(&format!("SELECT '{}", "from alice ".repeat(2_000))), "a query");
+    }
+
+    /// A monitored database sends any text it likes, and a stack overflow ends the whole process.
+    #[test]
+    fn a_text_that_repeats_itself_neither_goes_deep_nor_takes_long() {
+        let names = || {
+            let handle = |start: &str, again: &str, end: &str| {
+                statement_handle(&format!("{start}{}{end}", again.repeat(200_000)))
+            };
+            [
+                handle("SELECT 1 FROM ", "only ", "orders"),
+                handle("UPDATE ", "ignore ", "orders SET a = 1"),
+                handle("", "WITH a AS (SELECT 1) ", "DELETE FROM orders"),
+                handle("", "(/**/", "DELETE FROM orders"),
+                handle("SELECT 1 FROM ", "a.", "orders"),
+            ]
+        };
+        let started = std::time::Instant::now();
+        let small = std::thread::Builder::new().stack_size(256 * 1024).spawn(names).unwrap();
+        assert_eq!(
+            small.join().unwrap(),
+            ["a read", "a query", "a delete from orders", "a delete from orders", "a read from orders"]
+        );
+        // Starting again at each repetition would take many minutes.
+        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_word_in_front_of_a_table_is_its_name_only_when_no_other_follows() {
+        for (statement, name) in [
+            ("SELECT 1 FROM only WHERE a = 1", "a read from only"),
+            ("SELECT 1 FROM \"only\" o", "a read from only"),
+            ("SELECT 1 FROM only", "a read from only"),
+            ("SELECT 1 FROM ignore i", "a read from ignore"),
+            ("UPDATE ignore SET a = 1", "an update of ignore"),
+            ("UPDATE low_priority ignore SET a = 1", "an update of ignore"),
+            ("UPDATE LOW_PRIORITY IGNORE orders SET a = 1", "an update of orders"),
+            ("UPDATE LOW_PRIORITY IGNORE ignore orders SET a = 1", "a query"),
+            ("INSERT INTO ignore (a) VALUES (1)", "an insert into ignore"),
+            ("MERGE INTO ONLY orders USING b ON a = b", "a merge into orders"),
+        ] {
+            assert_eq!(statement_handle(statement), name, "{statement}");
+        }
+    }
+
+    #[test]
+    fn a_verb_is_read_from_the_main_statement() {
+        for (text, verb) in [
+            ("-- it's an update\nDELETE FROM jobs", Some((0, "delete"))),
+            ("(@p0 int)UPDATE jobs SET a = 1", Some((0, "update"))),
+            ("WITH a AS (SELECT 1 /* it's */) INSERT INTO jobs SELECT 1", Some((0, "insert"))),
+            ("EXPLAIN /* delete */ SELECT 1", Some((21, "select"))),
+            ("DECLARE @note varchar(9) = 'delete'; SELECT 1", Some((37, "select"))),
+            ("VACUUM \"update\"", None),
+        ] {
+            assert_eq!(first_verb(text, &sqlite_grammar()), verb, "{text}");
+        }
     }
 
     /// Statements and what a title names each by. A shared copy of the title shows neither "4217" nor "alice".

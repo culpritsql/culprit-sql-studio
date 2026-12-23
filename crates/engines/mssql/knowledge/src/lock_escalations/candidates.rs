@@ -10,7 +10,7 @@ use culprit_check_kit::{
     index_findings::enforced_foreign_keys,
     statement_handle::{first_verb, write_destination},
 };
-use culprit_model::{ResetMarker, catalog::ForeignKey, sql::main_statement};
+use culprit_model::{ResetMarker, catalog::ForeignKey};
 use std::collections::BTreeMap;
 
 impl TableEscalations {
@@ -30,8 +30,8 @@ impl TableEscalations {
 }
 
 impl BulkWrite {
-    fn for_statement(statement: &str) -> Self {
-        match first_verb(main_statement(statement)).map(|(_, verb)| verb) {
+    fn for_statement(statement: &str, grammar: &culprit_model::GrammarProfile) -> Self {
+        match first_verb(statement, grammar).map(|(_, verb)| verb) {
             Some("delete") => Self::Delete,
             Some("update") => Self::Update,
             _ => Self::Other,
@@ -128,7 +128,7 @@ impl<'a, 'q> TableWrites<'a, 'q> {
             .filter_map(|row| {
                 let text = &row.query.text;
                 let target = write_destination(text, row.plan, row.grammar, |name| Some(name.clone()))?;
-                Some((row.position, target, BulkWrite::for_statement(text)))
+                Some((row.position, target, BulkWrite::for_statement(text, row.grammar)))
             })
             .collect();
         Self { workload, writes }

@@ -451,7 +451,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: Check the caller first. If it polls for work, back off after empty results, coordinate pollers, or have the writer wake them (a queue or notification). For request-driven checks, reuse an answer only while it remains valid. Keep necessary checks and their correctness guarantees.\n\
                 verify: It ran 30K times in 2 hours. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there unnecessary calls and total database time should fall while the useful work stays the same. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running.\n\
                 caveat: Some frequent checks are legitimate (a lease or a lock checked on every request). Check the calling code before changing how often it asks.",
-            "An update of shop runs 30K times in 2 hours, one row each time · Medium · Medium\n\
+            "An update of sessions runs 30K times in 2 hours, one row each time · Medium · Medium\n\
                 Its runs are 44% of all statement runs, and each run changes about 1 row. Frequent small updates can be independent requests, row-by-row loops, heartbeats or status changes; each call can add a round trip, and each committing transaction can flush the log (9% of database time in all). The counters do not show whether calls already share a transaction.\n\
                 impact: 44% of executions\n\
                 metric: Share of executions\n\
@@ -459,7 +459,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: Where the application changes many rows the same way, update them in one statement (an UPDATE over a list of keys (`IN (…)`), or joined to a temporary table of the changes) inside one transaction; for a heartbeat or lease, renew less often.\n\
                 verify: It ran 30K times in 2 hours. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all while the useful work stays the same. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running.\n\
                 caveat: Some frequent single-row updates are legitimate (a status that changes as its work progresses). Check the calling code before batching.",
-            "An update of shop runs 30K times in 2 hours, about 1.6 rows each time · Medium · Medium\n\
+            "An update of sessions runs 30K times in 2 hours, about 1.6 rows each time · Medium · Medium\n\
                 Its runs are 44% of all statement runs, and each run changes about 1.6 rows. Frequent small updates can be independent requests, row-by-row loops, heartbeats or status changes; each call can add a round trip, and each committing transaction can flush the log (9% of database time in all). The counters do not show whether calls already share a transaction.\n\
                 impact: 44% of executions\n\
                 metric: Share of executions\n\
@@ -467,7 +467,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: Where the application changes many rows the same way, update them in one statement (an UPDATE over a list of keys (`IN (…)`), or joined to a temporary table of the changes) inside one transaction; for a heartbeat or lease, renew less often.\n\
                 verify: It ran 30K times in 2 hours. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all while the useful work stays the same. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running.\n\
                 caveat: Some frequent single-row updates are legitimate (a status that changes as its work progresses). Check the calling code before batching.",
-            "A delete from shop runs 30K times in 2 hours, one row each time · Medium · Medium\n\
+            "A delete from sessions runs 30K times in 2 hours, one row each time · Medium · Medium\n\
                 Its runs are 44% of all statement runs, and each run changes about 1 row. Frequent small deletes can be independent removals or a row-by-row loop; each call can add a round trip, and each committing transaction can flush the log (9% of database time in all). The counters do not show whether calls already share a transaction.\n\
                 impact: 44% of executions\n\
                 metric: Share of executions\n\
@@ -475,7 +475,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: If the caller already has independent removals that can safely be grouped, delete many rows per statement (an DELETE over a list of keys (`IN (…)`), or joined to a temporary table of the changes, or by a condition the rows share) inside one transaction.\n\
                 verify: It ran 30K times in 2 hours. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all while the useful work stays the same. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running.\n\
                 caveat: Some frequent single-row deletes are legitimate (a row removed as its work completes). Check the calling code before batching.",
-            "An insert into shop runs 30K times in 2 hours, one row each time · Medium · Medium\n\
+            "An insert into events runs 30K times in 2 hours, one row each time · Medium · Medium\n\
                 Its runs are 44% of all statement runs, and each run changes about 1 row. Frequent small writes can be individual events, heartbeats or a row-by-row loop; each call can add a round trip, and each committing transaction can flush the log (9% of database time in all). The counters do not show whether calls already share a transaction.\n\
                 impact: 44% of executions\n\
                 metric: Share of executions\n\
@@ -483,7 +483,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: If the caller already has independent rows that can safely be grouped, write many rows per statement (a multi-row VALUES, or LOAD DATA) inside one transaction; for a heartbeat or lease, renew less often.\n\
                 verify: It ran 30K times in 2 hours. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all while the useful work stays the same. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running.\n\
                 caveat: Some frequent single-row writes are legitimate (each event recorded as it happens). Check the calling code before batching.",
-            "An update of shop runs 30K times in 2 hours, one row each time · Medium · Medium\n\
+            "An update of counters runs 30K times in 2 hours, one row each time · Medium · Medium\n\
                 Its runs are 44% of all statement runs. Each run adds to n in one row of counters and returns the new value. It may allocate numbers or maintain other application state; the SQL alone does not establish its business purpose or a removable call. Each call can add a round trip, and the row stays locked until its transaction commits, so callers that need the next number of the same row can wait for each other. In all it takes 9% of database time. At least 12 ms of lock waits were observed; wait coverage is incomplete.\n\
                 impact: 44% of executions\n\
                 metric: Share of executions\n\
@@ -491,7 +491,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: If the caller confirms that this is solely a number allocator, consider an AUTO_INCREMENT column only if a database-wide allocator, gaps and allocation order satisfy the application's requirements. It does not preserve gapless or per-parent numbering or commit order. Otherwise keep the atomic UPDATE. Check whether the caller can combine work without losing filters, returned values or transaction guarantees; the SQL alone does not establish a removable call.\n\
                 verify: It ran 30K times in 2 hours. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare total time and any avoidable calls, while checking that numbering, metadata updates and returned values remain correct. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running.\n\
                 caveat: A sequence can have gaps, allocates outside transaction commit order and does not provide per-parent numbering. Check the application's numbering and atomicity requirements before considering one.",
-            "An update of shop runs 30K times in 2 hours, one row each time · Medium · Medium\n\
+            "An update of counters runs 30K times in 2 hours, one row each time · Medium · Medium\n\
                 Its runs are 44% of all statement runs. Each run adds to n in one row of counters and returns the new value. It may allocate numbers or maintain other application state; the SQL alone does not establish its business purpose or a removable call. Each call can add a round trip, and the row stays locked until its transaction commits, so callers that need the next number of the same row can wait for each other. In all it takes 9% of database time.\n\
                 impact: 44% of executions\n\
                 metric: Share of executions\n\
@@ -550,7 +550,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
             said(two_days, "7", read, 30_000.0, None, burst),
         ],
         [
-            "A query runs 30K times in 5 hours, one row each time · Medium · Medium\n\
+            "An update of conversations runs 30K times in 5 hours, one row each time · Medium · Medium\n\
                 Its runs are 30% of all statement runs. Each run adds to last_seq in one row of conversations and returns the new value. It may allocate numbers or maintain other application state; the SQL alone does not establish its business purpose or a removable call. Each call can add a round trip, and the row stays locked until its transaction commits, so callers that need the next number of the same row can wait for each other. In all it takes 10% of database time.\n\
                 impact: 30% of executions\n\
                 metric: Share of executions\n\
@@ -558,7 +558,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
                 fix: The SQL does not establish an isolated counter-only operation: preserve every assignment, returned value, row filter and transaction guarantee. Check the caller before changing it. If it already has independent work that can safely share a call, consider batching that work; per-parent numbering and metadata updates may require this atomic UPDATE. A sequence is not a replacement for the whole statement.\n\
                 verify: It ran 30K times in 5 hours; after the change compare total time and any avoidable calls, while checking that numbering, metadata updates and returned values remain correct.\n\
                 caveat: A sequence can have gaps, allocates outside transaction commit order and does not provide per-parent numbering. Check the application's numbering and atomicity requirements before considering one.",
-            "A query runs 30K times in 5 hours, one row each time · Medium · Medium\n\
+            "An update of conversations runs 30K times in 5 hours, one row each time · Medium · Medium\n\
                 Its runs are 30% of all statement runs. Each run adds to last_seq in one row of conversations and returns the new value. It may allocate numbers or maintain other application state; the SQL alone does not establish its business purpose or a removable call. Each call can add a round trip, and the row stays locked until its transaction commits, so callers that need the next number of the same row can wait for each other. In all it takes 10% of database time. At least 40 ms of lock waits were observed; wait coverage is incomplete.\n\
                 impact: 30% of executions\n\
                 metric: Share of executions\n\

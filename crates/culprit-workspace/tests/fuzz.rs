@@ -630,7 +630,7 @@ mod leak {
     /// statement by its table.
     fn plant_titles(snapshot: &mut SnapshotDraft) {
         plant_title(snapshot, 1, format!("-- x\n{}", session_statement()));
-        for (at, statement) in value_after_from().into_iter().enumerate() {
+        for (at, statement) in value_like_a_table().into_iter().enumerate() {
             plant_title(snapshot, 2 + at, statement);
         }
     }
@@ -652,11 +652,13 @@ mod leak {
         format!("SET app.tenant = {VALUE}")
     }
 
-    /// The value follows FROM in a literal and in a comment, where it reads like the name of a table.
-    fn value_after_from() -> [String; 2] {
+    /// The value follows FROM in a literal and in a comment, and UPDATE behind a WITH list, where it reads like the name
+    /// of a table.
+    fn value_like_a_table() -> [String; 3] {
         [
             format!("SELECT 'gift from {VALUE}' AS note\nFROM {TABLE}"),
             format!("SELECT /* sent from {VALUE} */ {COLUMN} FROM {TABLE}"),
+            format!("WITH a AS (SELECT 1 /* it's */) SELECT ') update {VALUE} set' AS note FROM {TABLE}"),
         ]
     }
 
@@ -1114,7 +1116,7 @@ mod leak {
             assert!(full.contains(&session_statement()), "{}: {full}", engine.as_str());
             let shared_title = title(&shared, 1).unwrap();
             assert_eq!(shared_title, full.replace(&session_statement(), &safe), "{}", engine.as_str());
-            for at in [2, 3] {
+            for at in [2, 3, 4] {
                 let full = title(&report, at).unwrap();
                 assert!(full.contains(&format!("read from {TABLE}")), "{}: {full}", engine.as_str());
                 assert_eq!(title(&shared, at).unwrap(), full, "{}", engine.as_str());

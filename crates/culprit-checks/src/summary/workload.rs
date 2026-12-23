@@ -179,7 +179,8 @@ impl StatementInputs<'_> {
 
     fn log(&self, runs: f64, rows: Option<f64>) -> Option<StatementMetric> {
         let bytes_per_run = ratio(self.costs?.log_bytes?, runs)?;
-        if bytes_per_run < SHOW_LOG_BYTES_PER_RUN && !culprit_check_kit::statement_handle::is_write_statement(self.text)
+        if bytes_per_run < SHOW_LOG_BYTES_PER_RUN
+            && !culprit_check_kit::statement_handle::is_write_statement(self.text, self.profile.grammar())
         {
             return None;
         }

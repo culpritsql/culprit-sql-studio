@@ -5,7 +5,7 @@ use culprit_model::{
     catalog::Setting,
     i18n::Message,
     plan::PortablePlan,
-    sql::{lexer::lex_with_spans, statement_body},
+    sql::{lexer::lex_with_spans, statement_body_for_grammar},
     waits::{RecordedWait, WaitClass},
     workload::{QueryStat, Workload},
 };
@@ -27,7 +27,7 @@ pub fn row_versioning_candidate(text: &str, plan: Option<&PortablePlan>, profile
 
 /// Versioning advice needs a positive reading of a statement without a locking hint.
 pub fn locking_syntax(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork) -> Option<bool> {
-    let text = statement_body(text);
+    let text = statement_body_for_grammar(text, grammar);
     if let Some(hint) = work.locking_table_hint {
         return hint(text);
     }

@@ -43,7 +43,7 @@ impl Insert {
     pub(crate) fn observe(text: &str, grammar: &GrammarProfile) -> Option<Self> {
         let statements = try_split_statement_spans(text, grammar).ok()?;
         let [statement] = statements.as_slice() else { return None };
-        let tokens = try_tokenize(main_statement(&statement.statement), grammar).ok()?;
+        let tokens = try_tokenize(main_statement(&statement.statement, grammar), grammar).ok()?;
         if !tokens.first()?.eq_ignore_ascii_case("insert") {
             return None;
         }

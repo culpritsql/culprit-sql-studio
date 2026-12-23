@@ -329,6 +329,7 @@ struct StatementsBelow {
 fn statements_below<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     statements: &[&QueryStat<P, C, V, W>],
+    grammar: &culprit_model::GrammarProfile,
 ) -> Option<StatementsBelow> {
     if statements.is_empty() {
         return None;
@@ -337,7 +338,7 @@ fn statements_below<P, C, V, W>(
     let reads: Vec<f64> = statements.iter().filter_map(|entry| entry.logical_reads).collect();
     let writes = statements
         .iter()
-        .filter(|query| query.text.len() <= MAX_REFINE_SQL_BYTES && is_write_statement(&query.text))
+        .filter(|query| query.text.len() <= MAX_REFINE_SQL_BYTES && is_write_statement(&query.text, grammar))
         .count();
     let one = statements.len() == 1;
     let verb = match (writes, one) {
@@ -508,7 +509,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     if let Some(dead) = large.dead {
         summary.push(t!("check.large_rows.summary.dead", share = format::percent(dead)));
     }
-    if let Some(below) = statements_below(large.workload, &large.statements) {
+    if let Some(below) = statements_below(large.workload, &large.statements, large.profile.grammar()) {
         summary.push(match below.pages.zip(page_bytes(large.profile)) {
             Some((pages, page)) => t!(
                 "check.large_rows.summary.statements_pages",

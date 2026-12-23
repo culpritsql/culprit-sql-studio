@@ -21,13 +21,32 @@ impl SqlCode {
     }
 
     pub fn has(&self, word: &str) -> bool {
-        self.after(word).is_some()
+        self.position(word).is_some()
     }
 
-    /// What follows the first `word`, which is in lower case.
+    /// Where the first `word` is, which is in lower case.
+    pub fn position(&self, word: &str) -> Option<usize> {
+        self.keywords.match_indices(word).map(|(at, _)| at).find(|&at| self.is_word(at, word))
+    }
+
+    /// What follows the first `word`.
     pub fn after(&self, word: &str) -> Option<&str> {
-        let (at, _) = self.keywords.match_indices(word).find(|(at, _)| self.is_word(*at, word))?;
-        Some(self.text[at + word.len()..].trim_start())
+        Some(self.text[self.position(word)? + word.len()..].trim_start())
+    }
+
+    /// Where the statement behind a WITH list starts: at the first verb outside the parentheses.
+    pub(super) fn behind_with(&self) -> Option<usize> {
+        let mut depth = 0i32;
+        let mut characters = self.keywords.char_indices();
+        let verb = |at| ["select", "insert", "update", "delete", "merge", "values"].iter().any(|v| self.is_word(at, v));
+        characters.find_map(|(at, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0 && verb(at)).then_some(at)
+        })
     }
 
     /// What follows the first FROM that reads from something. `trim(x FROM y)` and `x IS DISTINCT FROM y` don't: a value
@@ -59,6 +78,36 @@ impl SqlCode {
             && !self.keywords[..at].ends_with(part)
             && !self.keywords[at + word.len()..].starts_with(part)
     }
+}
+
+/// What `find` sees in the start of a statement, or else in more and more of it. A statement can be megabytes long, and
+/// nearly each says at the start what it does. A part of one shows nothing that the whole doesn't.
+pub fn search_code<T>(text: &str, grammar: &GrammarProfile, find: impl Fn(&SqlCode) -> Option<T>) -> Option<T> {
+    let mut length = 4_096;
+    loop {
+        let part = start_of(text, length);
+        let found = find(&code_for_grammar(part, grammar));
+        if found.is_some() || part.len() == text.len() {
+            return found;
+        }
+        length *= 4;
+    }
+}
+
+/// At most `length` bytes of a statement, which end between two words and never inside a name such as `shop . orders`.
+fn start_of(text: &str, length: usize) -> &str {
+    if text.len() <= length {
+        return text;
+    }
+    let mut end = length;
+    while let Some(blank) = text.as_bytes()[..end].iter().rposition(u8::is_ascii_whitespace) {
+        let start = text[..blank].trim_end();
+        if !start.ends_with('.') && !text[blank..].trim_start().starts_with('.') {
+            return start;
+        }
+        end = start.len();
+    }
+    ""
 }
 
 /// Read a statement in every mode that a session of its engine can have.

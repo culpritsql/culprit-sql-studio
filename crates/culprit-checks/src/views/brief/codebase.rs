@@ -10,7 +10,6 @@ use culprit_model::finding::{
     AdviceDisposition, ApplicationAdvice, BriefRules, Category, Finding, FindingRole, FixActionKind, FixStatementClass,
     StatementQuote, SubjectKind, VerificationBasis,
 };
-use culprit_model::sql::main_statement;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Profile, format};
 use culprit_plans::insights::PlanInput;
@@ -883,7 +882,7 @@ fn slow_run_tables<'a, P, C, V, W>(input: &BriefInput<'a, P, C, V, W>, app: &[&'
             }
             StatementTables::Write(target) => {
                 record(&mut written, culprit_model::plan::format_plan_relation_for_grammar(&target, grammar));
-                if !matches!(first_verb(main_statement(&query.text)), Some((0, "insert"))) {
+                if !matches!(first_verb(&query.text, grammar), Some((0, "insert"))) {
                     continue;
                 }
                 for key in input.foreign_keys {

@@ -18,7 +18,6 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, FindingRole, QueryRef, Subject, SubjectKind,
 };
 use culprit_model::plan::{NodeKind, PortablePlan};
-use culprit_model::sql::main_statement;
 use culprit_model::{
     Capability, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit, format,
     key, t,
@@ -136,7 +135,7 @@ impl<'a> StaleStatsDiagnosis<'a> {
             let Some(impact) = query_impact(workload, &[query]) else { return false };
             let material = impact.share >= crate::plan_insights::MIN_SHARE
                 && amount_severity_of(Some(workload), &[query], impact.share) >= Severity::Medium;
-            if !material || !matches!(first_verb(main_statement(&query.text)), Some((_, "select"))) {
+            if !material || !matches!(first_verb(&query.text, scan.engine().grammar()), Some((_, "select"))) {
                 return false;
             }
             let plan = admitted_query_plan(query, Some(self.plans));

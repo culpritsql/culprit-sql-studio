@@ -1,7 +1,7 @@
 //! Captured SQL may carry a parameter declaration and compiled values from a native plan.
 //! Expand only complete placeholder tokens and literal values. The user still reviews the text.
 use super::{RawSpan, ScanOptions, scan_spanned};
-use crate::{PlanPolicy, sql::main_statement};
+use crate::{GrammarProfile, PlanPolicy, sql::main_statement};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_EDITABLE_PLACEHOLDERS: usize = 10;
@@ -63,12 +63,12 @@ pub fn prepare_captured_query(
         parameters: parameters.or(leading).map(str::to_owned),
         substituted,
         placeholders,
-        can_open: placeholders <= MAX_EDITABLE_PLACEHOLDERS && !(parameterized && is_write(statement)),
+        can_open: placeholders <= MAX_EDITABLE_PLACEHOLDERS && !(parameterized && is_write(statement, policy.grammar)),
     }
 }
 
-fn is_write(text: &str) -> bool {
-    let verb = main_statement(text).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+fn is_write(text: &str, grammar: &GrammarProfile) -> bool {
+    let verb = main_statement(text, grammar).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
     ["DELETE", "UPDATE", "INSERT", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP"]
         .iter()
         .any(|write| verb.eq_ignore_ascii_case(write))

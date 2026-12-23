@@ -379,7 +379,7 @@ pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, tex
     let (parent, child) = (fk.ref_table.to_lowercase(), fk.table.to_lowercase());
     let tables = culprit_model::sql::tables_in_for_grammar(text, grammar);
     // A delete or an update whose target is the parent.
-    let main = culprit_model::sql::main_statement(text).trim_start().to_lowercase();
+    let main = culprit_model::sql::main_statement(text, grammar).trim_start().to_lowercase();
     if (main.starts_with("delete") || main.starts_with("update") || main.starts_with("merge"))
         && tables.first().is_some_and(|t| leaf(t) == parent)
     {

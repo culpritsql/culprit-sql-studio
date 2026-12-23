@@ -47,7 +47,8 @@ const NOT_NAMES: &[&str] = &[
     "with",
 ];
 
-pub(super) fn bare_relation_name(word: &str) -> bool {
+/// Whether an unquoted word can name a table.
+pub fn bare_relation_name(word: &str) -> bool {
     !word.starts_with('@') && !NOT_NAMES.iter().any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 

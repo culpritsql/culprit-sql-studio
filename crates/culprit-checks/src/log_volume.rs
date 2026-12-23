@@ -6,7 +6,6 @@ use crate::indexes::AdmittedCatalog;
 use crate::large_rows::{large_values, page_bytes};
 use crate::refine::admitted_query_plan;
 use crate::table_catalog::TableCatalogIndex;
-use culprit_model::sql::main_statement;
 use std::cell::OnceCell;
 
 use culprit_check_kit::{
@@ -80,9 +79,9 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
         let usage = self.catalog.usage();
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
-        let observed =
-            scan.application_queries().map(|(_, query)| query).filter(|query| is_write_statement(&query.text));
         let grammar = scan.engine().grammar();
+        let observed =
+            scan.application_queries().map(|(_, query)| query).filter(|query| is_write_statement(&query.text, grammar));
         let tables = OnceCell::new();
         let target = |query: &QueryStat| {
             let catalog = tables.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
@@ -347,7 +346,7 @@ fn cases<'s>(
                     (_, Some(ImageCompression::Enabled)) => ImagesFix::Compressed,
                     _ => ImagesFix::Unknown,
                 })
-            } else if first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "insert") {
+            } else if first_verb(&q.text, profile.grammar()).is_some_and(|(_, verb)| verb == "insert") {
                 // An insert logs the rows it adds: nothing in them is "unchanged columns" to leave out.
                 LogFix::Insert
             } else {

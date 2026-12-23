@@ -34,7 +34,6 @@ use culprit_model::finding::{
 use culprit_model::plan::{NativePlanFacts, PlanWire, PortablePlan};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::resources::SizeBaseline;
-use culprit_model::sql::main_statement;
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
@@ -771,7 +770,7 @@ impl TableCatalogIndex {
         if query.text.len() > MAX_REFINE_SQL_BYTES {
             return Err(RefineLimitation::SqlTooLarge { bytes: query.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
         }
-        let Some((_, verb)) = first_verb(main_statement(&query.text)) else { return Ok(None) };
+        let Some((_, verb)) = first_verb(&query.text, grammar) else { return Ok(None) };
         let destination =
             write_destination(&query.text, plan, grammar, |name| self.plan_relation(database, name, grammar));
         Ok(destination.map(|table| WriteTarget { verb, table }))

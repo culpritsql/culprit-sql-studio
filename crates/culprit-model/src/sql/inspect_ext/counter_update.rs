@@ -7,7 +7,7 @@ use crate::dialect::{
 };
 use crate::sql::{
     lexer::{Token, lex_for_grammar},
-    statement_body,
+    statement_body_for_grammar,
 };
 use crate::{PlanRelationName, SqlIdent};
 
@@ -30,7 +30,7 @@ pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile,
 /// separately requires every reading to prove the same isolated operation.
 pub fn returned_update_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<ReturnedUpdate> {
     let output = grammar.counter_return?;
-    let text = statement_body(text);
+    let text = statement_body_for_grammar(text, grammar);
     let read = |mode| returned_update(&lex_for_grammar(text, grammar, mode).ok()?, grammar, output);
     let string_fallback = |mode: &crate::dialect::SqlMode| {
         grammar.unambiguous_double_quoted_identifiers && mode.double_quote == DoubleQuote::String

@@ -702,6 +702,7 @@ fn a_statement_is_told_apart_by_what_it_does() {
     for write in ["insert into t values (1)", "UPDATE t SET a = 1", "DELETE FROM t", "MERGE INTO t", "REPLACE INTO t"] {
         assert_eq!(kind(write), StatementKind::Write, "{write}");
     }
+    assert_eq!(kind("WITH x AS (SELECT 1 /* it's */) DELETE FROM t"), StatementKind::Write);
     assert_eq!(kind("VACUUM t"), StatementKind::Other);
     assert_eq!(kind("SELECT a FROM t"), StatementKind::Read);
     assert_eq!(kind("WITH x AS (SELECT 1) SELECT a FROM x"), StatementKind::Read);
@@ -711,6 +712,7 @@ fn a_statement_is_told_apart_by_what_it_does() {
         assert_eq!(kind(aggregate), StatementKind::Aggregate, "{aggregate}");
     }
     assert_eq!(kind("SELECT discount(a) FROM t"), StatementKind::Read);
+    assert_eq!(kind("SELECT 'count(a)' /* group by b */ FROM t"), StatementKind::Read);
     assert!(calls("select sum(a)", "sum(") && calls("sum(a)", "sum("));
     for longer in ["checksum(a)", "x_sum(a)", "app.sum(a)", "2sum(a)"] {
         assert!(!calls(longer, "sum("), "{longer}");

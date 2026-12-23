@@ -508,8 +508,7 @@ pub(crate) fn returned_increment(text: &str, grammar: &GrammarProfile) -> Option
 }
 
 fn write_kind(text: &str, grammar: &GrammarProfile) -> WriteKind {
-    let main = culprit_model::sql::main_statement(text);
-    match culprit_check_kit::statement_handle::first_verb(main).map(|(_, verb)| verb) {
+    match culprit_check_kit::statement_handle::first_verb(text, grammar).map(|(_, verb)| verb) {
         Some("update") => match returned_increment(text, grammar) {
             Some(update) => WriteKind::Counter {
                 isolated: update.isolated,
