@@ -1,5 +1,43 @@
 use super::*;
+use crate::catalog_scan::{SizeRead, table_query};
+use culprit_protocol::text_query::Row;
 use serde_json::json;
+
+/// No option set and options nobody read are different answers: only the first says that autovacuum is on.
+#[test]
+fn a_table_keeps_its_own_storage_options_through_the_table_read() {
+    for sizes in [SizeRead::Physical, SizeRead::CatalogEstimate] {
+        let sql = table_query(170_000, sizes, None);
+        assert!(sql.contains("coalesce(array_to_string(c.reloptions, ','), '') AS options"), "{sql}");
+    }
+    let options = |recorded: Option<Option<&str>>| {
+        let row = Row::from_fields(
+            [
+                ("relation_id", Some("24576")),
+                ("native_stats", Some("{}")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("events")),
+            ]
+            .into_iter()
+            .chain(recorded.map(|value| ("options", value)))
+            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let table = relations::project(&relations::table(&row, "16384").unwrap());
+        table.storage.map(|storage| {
+            assert_eq!((storage.hot_updates, storage.bloat_bytes, storage.fillfactor), (None, None, None));
+            storage.options
+        })
+    };
+    assert_eq!(
+        options(Some(Some("autovacuum_enabled=off,fillfactor=70"))).unwrap(),
+        ["autovacuum_enabled=off", "fillfactor=70"]
+    );
+    assert_eq!(options(Some(Some(""))).unwrap(), [""; 0]);
+    let endless = format!("fillfactor={}", "7".repeat(3_000));
+    assert_eq!(options(Some(Some(&endless))), None, "too long to record");
+    assert_eq!(options(Some(None)), None);
+    assert_eq!(options(None), None);
+}
 
 #[test]
 fn native_json_oid_preserves_exact_positive_32_bit_string_identity() {

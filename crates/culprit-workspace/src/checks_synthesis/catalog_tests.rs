@@ -704,6 +704,57 @@ async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_ch
     assert!(sealed.files.iter().any(|file| file.stream == TelemetryStream::DerivedChanges && file.rows == 1));
 }
 
+/// A sealed table capture of one PostgreSQL database that holds this table alone.
+async fn postgres_table(table: NativeCounterSet) -> EvidenceCapture {
+    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "orders_db", "pg.internal", 5432, None);
+    pg_db.incarnation = Some("16384".into());
+    let pg_source = CollectionDescription {
+        target: CollectionTarget::Database(pg_db),
+        partition: SourcePartition::Target,
+        source: "pg_stat_user_tables".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Tables,
+            observed_from: "2020-01-01T10:00:00Z".into(),
+            observed_until: "2020-01-01T10:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected("pg_stat_user_tables".into(), 1)],
+        }),
+    };
+    let pg_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_user_tables",
+        table.key().unwrap(),
+        culprit_core::ObservationBody::CounterSet(Box::new(table)),
+    ));
+    capture(pg_source, vec![pg_row], 240, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await
+}
+
+/// The collector's own decoder reads the row, so this covers the way from the statement's columns to the finding.
+#[tokio::test]
+async fn a_collected_postgres_table_with_autovacuum_off_reports_high() {
+    use culprit_model::Severity;
+    for (options, severity) in
+        [(Some("autovacuum_enabled=off"), Severity::High), (Some(""), Severity::Low), (None, Severity::Low)]
+    {
+        let row = culprit_protocol::text_query::Row::from_fields(
+            [
+                ("relation_id", Some("24576")),
+                ("native_stats", Some(r#"{"n_dead_tup":150000}"#)),
+                ("rows", Some("100000")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("events")),
+                ("options", options),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let table = culprit_postgres_knowledge::reads::native::relations::table(&row, "16384").unwrap();
+        let captured = postgres_table(table).await;
+        let synthesized = policy().synthesize_captures(&captured, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
+        let found = synthesized.findings.iter().find(|row| row.finding.check == "dead-rows").unwrap();
+        assert_eq!(found.finding.severity, severity, "{options:?}");
+    }
+}
+
 #[tokio::test]
 async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_findings_without_query_history() {
     // 1. Standalone SQL Server catalog sweep (primary = CheckConstraints, context = Tables + Columns + ForeignKeys)
@@ -755,8 +806,6 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
     // 2. Standalone PostgreSQL `Tables` capture with severe dead-tuple bloat synthesizes `dead-rows`
     //    without requiring pg_stat_statements.
-    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "orders_db", "pg.internal", 5432, None);
-    pg_db.incarnation = Some("16384".into());
     let pg_set = NativeCounterSet {
         ratios: vec![],
         ratio_gaps: vec![],
@@ -804,26 +853,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             ("size_basis".into(), "catalog-estimate".into()),
         ]),
     };
-    let pg_source = CollectionDescription {
-        target: CollectionTarget::Database(pg_db),
-        partition: SourcePartition::Target,
-        source: "pg_stat_user_tables".into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Tables,
-            observed_from: "2020-01-01T10:00:00Z".into(),
-            observed_until: "2020-01-01T10:00:01Z".into(),
-            records: 1,
-            sources: vec![StateSourceCoverage::collected("pg_stat_user_tables".into(), 1)],
-        }),
-    };
-    let pg_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
-        "pg_stat_user_tables",
-        pg_set.key().unwrap(),
-        culprit_core::ObservationBody::CounterSet(Box::new(pg_set)),
-    ));
-    let pg_capture =
-        capture(pg_source, vec![pg_row], 240, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
+    let pg_capture = postgres_table(pg_set).await;
     let pg_gold = policy().synthesize_captures(&pg_capture, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
     pg_gold.validate().unwrap();
     assert_eq!(pg_gold.description.finding_evaluations.assessments[0].scope, DerivedFindingScope::Catalog);

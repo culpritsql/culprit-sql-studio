@@ -264,6 +264,11 @@ pub fn legacy_file_io_sql() -> String {
     )
 }
 
+/// Storage parameters hold no commas; their values are numbers and booleans.
+pub(crate) fn storage_options(joined: &str) -> Vec<String> {
+    joined.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
+}
+
 pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_model::Result<HeapStorage> {
     use crate::row_helpers::{integer, invalid, list, number, opt_text, text};
     let optional = |alias| row.value(alias).ok_or_else(invalid);
@@ -284,12 +289,7 @@ pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_mo
         planner_rows: real("planner_rows")?,
         fillfactor: real("fillfactor")?,
         counter_hours: number(row, "counter_hours").filter(|hours| *hours > 0.0),
-        // Storage parameters hold no commas; their values are numbers and booleans.
-        options: opt_text(row, "options")
-            .map(|options| {
-                options.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
-            })
-            .unwrap_or_default(),
+        options: opt_text(row, "options").as_deref().map(storage_options).unwrap_or_default(),
         partition_bound: opt_text(row, "partition_bound").filter(|value| !value.is_empty()),
         triggers: list(row, "triggers").into_iter().filter(|value| !value.is_empty()).collect(),
         last_autovacuum: None,

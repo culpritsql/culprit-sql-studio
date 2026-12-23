@@ -64,6 +64,7 @@ impl MeasurementValue {
 
 /// The existing generic set ceiling also bounds each native performance-counter acquisition.
 pub const MAX_NATIVE_COUNTERS: usize = 128;
+pub const MAX_NATIVE_PROPERTY_BYTES: usize = 2048;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -196,7 +197,7 @@ impl NativeCounterSet {
                 .iter()
                 .all(|counter| counter.is_valid() && counter.scope == self.scope && keys.insert(&counter.key))
             && self.properties.len() <= MAX_NATIVE_QUALIFIERS
-            && self.properties.iter().all(|(name, value)| valid_key(name) && value.len() <= 2048)
+            && self.properties.iter().all(|(name, value)| valid_key(name) && value.len() <= MAX_NATIVE_PROPERTY_BYTES)
             && ratios::valid(self)
             && (!self.counters.is_empty() || !self.properties.is_empty() || !self.ratio_gaps.is_empty())
     }
