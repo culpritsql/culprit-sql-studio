@@ -6,7 +6,9 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 #[cfg(any(test, feature = "test-support"))]
 use culprit_protocol::DiagnosticAnalysisStatus;
-use culprit_protocol::{DiagnosticEvidenceRef, capture_digest, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef, capture_digest, collector_fleet::DiagnosticAnalysisIssue,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn set_analysis(
@@ -89,22 +91,29 @@ async fn update_analysis(
     episode_id: &str,
     change: AnalysisChange,
 ) -> Result<()> {
-    outbox
+    let refused = outbox
         .files
         .run(|| {
             let parent = parent.clone();
             let episode_id = episode_id.to_owned();
             move |files| change_incident(files, &parent, &episode_id, change)
         })
-        .await
+        .await?;
+    if let Some((connection, target, refusal)) = refused {
+        outbox.refused_diagnosis(&connection, &target, refusal);
+    }
+    Ok(())
 }
+
+/// The connection, its database and why nothing was saved.
+type Refused = (String, CollectionTarget, DiagnosisRefusal);
 
 fn change_incident(
     files: &mut Files,
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
     change: AnalysisChange,
-) -> Result<()> {
+) -> Result<Option<Refused>> {
     files.finish_leftovers()?;
     let input = files.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
     if input.parent != parent.capture_ref() {
@@ -115,9 +124,9 @@ fn change_incident(
         .iter()
         .find(|row| row.reference == *parent)
         .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(()) };
+    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
     let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
-        return Ok(());
+        return Ok(None);
     };
     let task_question = if let Some(task) = episode.signal.task_point() {
         if task.parent != parent {
@@ -169,7 +178,7 @@ fn change_incident(
     }
     let revision = change.revision(episode, &culprit_collector::clock::now().to_rfc3339())?;
     let Some(revision) = revision else {
-        return Ok(());
+        return Ok(None);
     };
     *episode = revision.episode.clone();
     checkpoint.input = input.parent.clone();
@@ -182,6 +191,6 @@ fn change_incident(
         revisions: vec![revision],
         checkpoint,
     };
-    files.commit_diagnostics(input, update)?;
-    Ok(())
+    let refused = files.commit_change(&input, update)?;
+    Ok(refused.map(|refusal| (input.connection, input.source.target, refusal)))
 }

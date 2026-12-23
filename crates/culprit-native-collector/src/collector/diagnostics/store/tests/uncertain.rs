@@ -11,8 +11,12 @@ use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn before_the_restart(seen: &DiagnosticEpisode, index: i64) -> DiagnosticEpisode {
+    in_epoch(seen, index, "before-the-restart")
+}
+
+fn in_epoch(seen: &DiagnosticEpisode, index: i64, epoch: &str) -> DiagnosticEpisode {
     let mut scope = seen.scope.clone();
-    scope.native_epoch = Some("before-the-restart".into());
+    scope.native_epoch = Some(epoch.into());
     if let culprit_protocol::SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition {
         epoch.clone_from(&scope.native_epoch);
     }
@@ -27,36 +31,57 @@ pub(super) fn before_the_restart(seen: &DiagnosticEpisode, index: i64) -> Diagno
     incident
 }
 
-#[tokio::test]
-async fn the_oldest_uncertain_incidents_leave_when_a_new_one_finds_no_room() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("outbox");
-    let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+fn bytes(value: &impl serde::Serialize) -> usize {
+    json_size(value, MAX_CHECKPOINT_BYTES).unwrap()
+}
+
+/// One incident that was just seen, and older ones until hardly a byte is free. Returns the sample that saw it, and the
+/// older ones.
+async fn full_state(path: &std::path::Path, lifecycle: DiagnosticLifecycle) -> (String, Vec<DiagnosticEpisode>) {
+    let mut files = Files::create(test_capture_admission(), path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
-    baseline(&mut files, vec![activity("42")], true, 1);
+    let latest = baseline(&mut files, vec![activity("42")], true, 1).observation_id;
     drop(files);
-    let policies = DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default());
-    let policies = policies.unwrap();
-    let mut outbox = Outbox::open(test_capture_admission(), &path).unwrap();
+    let mut outbox = Outbox::open(test_capture_admission(), path).unwrap();
     outbox.recover().await.unwrap();
-    assert_eq!(analyze_pending(&mut outbox, &policies, &CancellationToken::new(), 2, None).await.unwrap(), 2);
+    assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 2, None).await.unwrap(), 2);
     let mut full =
         outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap().checkpoints.remove(0);
     drop(outbox);
 
-    let mut room = MAX_CHECKPOINT_BYTES - json_size(&full, MAX_CHECKPOINT_BYTES).unwrap();
-    let mut uncertain = vec![];
+    let seen = full.episodes[0].clone();
+    let older = |index: usize, epoch: &str| {
+        let mut incident = in_epoch(&seen, index as i64, epoch);
+        incident.lifecycle = lifecycle;
+        incident
+    };
+    let mut room = MAX_CHECKPOINT_BYTES - bytes(&full);
+    let mut incidents = vec![];
     for index in 0.. {
-        let incident = before_the_restart(&full.episodes[0], index);
-        let bytes = json_size(&incident, MAX_CHECKPOINT_BYTES).unwrap() + 1;
+        let incident = older(index, "before-the-restart");
+        let bytes = bytes(&incident) + 1;
         if bytes > room {
             break;
         }
         room -= bytes;
-        uncertain.push(incident);
+        incidents.push(incident);
     }
-    assert!(uncertain.len() < MAX_DIAGNOSTIC_EPISODES, "the size is what ends first");
-    full.episodes.extend(uncertain.iter().cloned());
+    assert!(incidents.len() < MAX_DIAGNOSTIC_EPISODES, "the size is what ends first");
+    // Longer names of the old epoch use up what is left.
+    'full: for dashes in 1..100 {
+        let epoch = format!("before-the-restart{}", "-".repeat(dashes));
+        for (index, incident) in incidents.iter_mut().enumerate() {
+            let longer = older(index, &epoch);
+            let more = bytes(&longer) - bytes(incident);
+            if more > room {
+                break 'full;
+            }
+            room -= more;
+            *incident = longer;
+        }
+    }
+    assert!(room < 16, "{room} bytes are free");
+    full.episodes.extend(incidents.iter().cloned());
     let key = full.key().unwrap();
     let mut files = Files::open(test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
@@ -65,12 +90,27 @@ async fn the_oldest_uncertain_incidents_leave_when_a_new_one_finds_no_room() {
         stored::replace_checkpoint(tx, &key, &full, &receipt)
     });
     filled.unwrap();
+    drop(files);
+    (latest, incidents)
+}
+
+fn policies() -> DiagnosticPolicies {
+    DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default()).unwrap()
+}
+
+#[tokio::test]
+async fn the_oldest_uncertain_incidents_leave_when_a_new_one_finds_no_room() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let (_, uncertain) = full_state(&path, DiagnosticLifecycle::Uncertain).await;
+    let mut files = Files::open(test_capture_admission(), &path).unwrap();
+    files.recover().unwrap();
     baseline(&mut files, vec![activity("42"), activity("43")], true, 2);
     drop(files);
 
     let mut outbox = Outbox::open(test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
-    assert_eq!(analyze_pending(&mut outbox, &policies, &CancellationToken::new(), 1, None).await.unwrap(), 1);
+    assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 1, None).await.unwrap(), 1);
     assert!(outbox.delivery().refused_diagnoses().is_empty());
     let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap();
     let (kept, seen) = page.checkpoints[0]
@@ -84,4 +124,48 @@ async fn the_oldest_uncertain_incidents_leave_when_a_new_one_finds_no_room() {
         incidents.map(|incident| incident.id.clone()).collect::<BTreeSet<_>>()
     };
     assert_eq!(ids(&mut kept.into_iter()), ids(&mut uncertain[gone..].iter()), "only the oldest are gone");
+}
+
+/// A question changes one incident, and a few bytes more are too many. Without an old incident that may leave, only
+/// this change is lost.
+#[tokio::test]
+async fn a_question_makes_room_like_a_diagnosis_and_never_ends_the_run() {
+    for lifecycle in [DiagnosticLifecycle::Uncertain, DiagnosticLifecycle::Active] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("outbox");
+        let (latest, older) = full_state(&path, lifecycle).await;
+        let mut files = Files::open(test_capture_admission(), &path).unwrap();
+        files.recover().unwrap();
+        let input = files.diagnostic_input(&latest, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+        let before = input.checkpoint.clone().unwrap();
+        let mut next = before.episodes[0].clone();
+        next.analysis = DiagnosticAnalysisStatus::Unresolved;
+        next.issue = Some(DiagnosticAnalysisIssue::SourceUnavailable {
+            code: Some(culprit_model::ErrorCode::PermissionDenied),
+            stopped: Some(culprit_model::error_detail::CollectionStop::SourceUnavailable),
+        });
+        let at = culprit_collector::clock::now().to_rfc3339();
+        let revision = DiagnosticRevision::between(Some(&before.episodes[0]), next, &at).unwrap().unwrap();
+        let mut checkpoint = DiagnosticCheckpoint { input: input.parent.clone(), ..before.clone() };
+        checkpoint.episodes[0] = revision.episode.clone();
+        let change = DiagnosticUpdate {
+            historical_episodes: vec![],
+            step_id: digest(b"one question"),
+            analyzed_at: revision.analyzed_at.clone(),
+            revisions: vec![revision.clone()],
+            checkpoint,
+        };
+        let refused = files.commit_change(&input, change).unwrap();
+        let after = files.diagnostic_input(&latest, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().checkpoint.unwrap();
+        if lifecycle == DiagnosticLifecycle::Uncertain {
+            assert_eq!(refused, None);
+            assert_eq!(after.episodes[0], revision.episode);
+            let gone = older.len() + 1 - after.episodes.len();
+            assert!(gone >= older.len() / 5 && gone <= older.len() / 3, "{gone} of {}", older.len());
+        } else {
+            let rule = Some("diagnostic.commit.size".into());
+            assert_eq!(refused, Some(culprit_protocol::DiagnosisRefusal::Content { rule }));
+            assert_eq!(after, before);
+        }
+    }
 }

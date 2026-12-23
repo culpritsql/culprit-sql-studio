@@ -135,10 +135,7 @@ impl Files {
         input: &DiagnosticInput,
         mut diagnosis: Diagnosis,
     ) -> Result<HistoryStep<Option<DiagnosisRefusal>>> {
-        let mut tried = self.commit(input, &diagnosis)?;
-        if matches!(tried, Commit::Refused(_)) && make_room(&mut diagnosis.update) {
-            tried = self.commit(input, &diagnosis)?;
-        }
+        let mut tried = self.commit_with_room(input, &mut diagnosis)?;
         if let Commit::Refused(error) = &tried {
             let at = diagnosis.update.analyzed_at;
             diagnosis = refuse(input, broken_rule(error), at.as_str())?;
@@ -152,6 +149,28 @@ impl Files {
             HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusal),
             HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
         })
+    }
+
+    /// What a question changes in one incident. Over a fixed limit nothing is saved: the incident stays as it was, and
+    /// the refusal says so.
+    pub(crate) fn commit_change(
+        &mut self,
+        input: &DiagnosticInput,
+        update: DiagnosticUpdate,
+    ) -> Result<Option<DiagnosisRefusal>> {
+        match self.commit_with_room(input, &mut update.into())? {
+            Commit::Step(step) => step.saved().map(|_| None),
+            Commit::Refused(error) => Ok(Some(broken_rule(&error))),
+        }
+    }
+
+    /// Incidents that never end fill the state in the long run, so the oldest of them leave when there is no room.
+    fn commit_with_room(&mut self, input: &DiagnosticInput, diagnosis: &mut Diagnosis) -> Result<Commit> {
+        let tried = self.commit(input, diagnosis)?;
+        if matches!(tried, Commit::Refused(_)) && make_room(&mut diagnosis.update) {
+            return self.commit(input, diagnosis);
+        }
+        Ok(tried)
     }
 
     fn commit(&mut self, input: &DiagnosticInput, diagnosis: &Diagnosis) -> Result<Commit> {
