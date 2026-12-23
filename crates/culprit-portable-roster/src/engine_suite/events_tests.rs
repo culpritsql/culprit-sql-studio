@@ -13,6 +13,7 @@ mod tests {
         ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryChange, QueryPeriods,
     };
     use culprit_model::events::{EventAction, EventKind, EventSource, EventTable};
+    use culprit_model::i18n::ReportText;
     use culprit_model::workload::TimelineSource;
 
     fn stats(runs: f64, mean: f64) -> PeriodStats {
@@ -294,7 +295,7 @@ mod tests {
                                     what: None,
                                 }),
                                 same_plan: false,
-                                headline: String::new(),
+                                headline: ReportText::display_only(""),
                                 reason: None,
                                 context: vec![],
                             };
@@ -327,8 +328,8 @@ mod tests {
             correlate_in(&mut c, vec![dropped(EventTable::new("public", "orders"), "2026-10-11T12:00:00Z")], owner)
                 .unwrap()
         };
-        out.push(c.queries[0].headline.clone());
-        out.push(c.summary.clone());
+        out.push(c.queries[0].headline.to_string());
+        out.push(c.summary.to_string());
         let got = out.join("\n");
         assert_eq!(
             got,
