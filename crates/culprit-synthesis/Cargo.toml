@@ -14,4 +14,3 @@ doctest = false
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 culprit-evidence.workspace = true
-chrono.workspace = true

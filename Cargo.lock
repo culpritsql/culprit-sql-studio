@@ -1077,7 +1077,6 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
- "tempfile",
  "tokio",
  "ureq",
 ]
@@ -1217,7 +1216,6 @@ dependencies = [
  "culprit-portable-roster",
  "serde",
  "serde_json",
- "tempfile",
  "tokio",
  "ts-rs",
 ]
@@ -1266,7 +1264,6 @@ dependencies = [
 name = "culprit-core"
 version = "0.7.1"
 dependencies = [
- "async-trait",
  "chrono",
  "culprit-check-kit",
  "culprit-checks",
@@ -1288,7 +1285,6 @@ dependencies = [
  "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
  "flate2",
- "futures-util",
  "serde",
  "serde_json",
  "tokio",
@@ -1350,7 +1346,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
- "culprit-check-kit",
  "culprit-checks",
  "culprit-clickhouse-knowledge",
  "culprit-cloud",
@@ -1485,7 +1480,6 @@ dependencies = [
  "mysql_async",
  "rustls",
  "serde_json",
- "tempfile",
  "tokio",
  "tokio-util",
 ]
@@ -1855,7 +1849,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "tempfile",
  "tokio",
  "ureq",
  "zeroize",
@@ -1875,7 +1868,6 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
- "tempfile",
  "tokio",
  "ureq",
 ]
@@ -1900,7 +1892,6 @@ dependencies = [
 name = "culprit-synthesis"
 version = "0.7.1"
 dependencies = [
- "chrono",
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
@@ -2039,7 +2030,6 @@ dependencies = [
 name = "culprit-yugabyte-portable"
 version = "0.7.1"
 dependencies = [
- "chrono",
  "culprit-model",
  "culprit-postgres-family-portable",
  "serde",

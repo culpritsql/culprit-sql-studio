@@ -32,5 +32,4 @@ ureq.workspace = true
 culprit-evidence = { workspace = true, features = ["test-support"] }
 base64.workspace = true
 ring.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }

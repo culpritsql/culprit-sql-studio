@@ -35,11 +35,9 @@ serde_json.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 chrono.workspace = true
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-mssql = { workspace = true, features = ["native-test-support"] }
-futures-util.workspace = true
 tokio.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
