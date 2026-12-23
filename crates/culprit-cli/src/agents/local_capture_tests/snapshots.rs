@@ -216,6 +216,31 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
     assert!(section_forms.iter().all(|form| form == &section_forms[0]), "{section_forms:?}");
 }
 
+/// These sections hold no value from a table or a statement, so an agent sees them before it may see queries.
+#[tokio::test]
+async fn labels_and_values_reach_an_agent_without_the_query_grant() {
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+    let mut seen = std::collections::HashSet::new();
+    for case in local_snapshot_evidence_cases() {
+        let kind: LocalCaptureAnalysisKind = serde_json::from_value(json!(case.analysis)).unwrap();
+        let LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(section)) = kind else { continue };
+        seen.insert(section);
+        let mut fixture = LocalCaptureFixture::snapshot(case.source, case.records).await;
+        drop(fixture.outbox.take());
+        let id = &fixture.manifest.capture.observation_id;
+        let mut answers = Vec::new();
+        for access in [AgentAccess::Stats, AgentAccess::Query] {
+            let roster = Arc::new(culprit_portable_roster::builtin_roster());
+            let (server, _) = server_and_workspace(&fixture, Arc::new(AtomicUsize::new(0)), roster, access);
+            let (error, answer) = analyze(&server, id, kind).await;
+            assert!(!error, "{section:?} with {access:?}: {answer}");
+            answers.push(answer);
+        }
+        assert_eq!(answers[0], answers[1], "{section:?}: the grant for queries adds nothing here");
+    }
+    assert_eq!(seen, culprit_mssql_portable::capture::LabelledSection::ALL.iter().copied().collect());
+}
+
 #[tokio::test]
 async fn compact_performance_and_property_reports_keep_native_unavailable_and_partial_states() {
     for (kind, (source, rows)) in [

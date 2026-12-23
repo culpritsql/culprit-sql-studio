@@ -198,7 +198,10 @@ fn native_null_and_unsupported_usage_semantics_preserve_known_reservation_withou
         sample.properties.insert("native_used_bytes".into(), "4096".into());
         let rows = rows(vec![feature(Some(true)), sample]);
         let report = report(&rows, true);
-        assert_eq!(report.body.entries[0].title, culprit_model::LocalizedText::engine(name));
+        assert_eq!(
+            report.body.entries[0].title,
+            message!("view.tempdb_metadata_memory.entry.title", native = name).into()
+        );
         assert_eq!(report.body.entries[0].value("allocated_bytes").unwrap().shown(), "8192");
         assert_eq!(report.body.entries[0].value("used_bytes"), Some(&SectionCell::Missing));
         assert_eq!(

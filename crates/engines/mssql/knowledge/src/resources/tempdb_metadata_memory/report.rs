@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
-    Counter, ErrorCode, GenericSection, LocalizedText, ObservationBounds, Result, SectionBody, SectionCell,
-    SectionEntry, SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant,
-    catalog_key, locate_error, message, native_counters::NativeCounterSet,
+    Counter, ErrorCode, GenericSection, ObservationBounds, Result, SectionBody, SectionCell, SectionEntry,
+    SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant, catalog_key,
+    locate_error, message, native_counters::NativeCounterSet,
 };
 use culprit_protocol::NativeReadContext;
 
@@ -190,7 +190,11 @@ fn entry(native: &TempdbMetadataConsumer<'_>) -> Result<SectionEntry> {
     };
     let private = |value: &String| SectionCell::private(SensitiveKind::NativeIdentity, value);
     Ok(SectionEntry {
-        title: LocalizedText::engine(&sample.properties["memory_consumer_type_desc"]),
+        title: message!(
+            "view.tempdb_metadata_memory.entry.title",
+            native = sample.properties["memory_consumer_type_desc"].as_str()
+        )
+        .into(),
         explanation: explanation.into(),
         values: vec![
             SectionValue::new(

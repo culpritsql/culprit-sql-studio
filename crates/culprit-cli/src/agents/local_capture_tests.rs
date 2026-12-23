@@ -115,7 +115,8 @@ fn server_and_workspace(
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
     let workspace = Workspace::create_in(
-        fixture.directory.parent().unwrap().join("workspace"),
+        // The process remembers the grants of each folder, so a second grant for this capture needs another one.
+        fixture.directory.parent().unwrap().join(format!("workspace-{access:?}")),
         roster.clone(),
         Arc::new(culprit_workspace::secrets::Memory::default()),
     )
