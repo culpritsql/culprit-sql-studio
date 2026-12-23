@@ -411,10 +411,14 @@ impl CaptureStore {
         authenticated: Option<artifacts::AuthenticatedManifest>,
         observer: &mut dyn artifacts::VerificationObserver,
     ) -> Result<artifacts::ValidatedCapture> {
+        let id = &capture.identity.observation_id;
+        if capture.state == OutboxCaptureState::Quarantined {
+            return Err(artifacts::damaged(locate_error!(problem(OutboxProblem::Integrity)), id, None));
+        }
         if capture.state != OutboxCaptureState::Ready {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        let directory = self.directory(&capture.identity.observation_id)?;
+        let directory = self.directory(id)?;
         let verified = match authenticated {
             Some(manifest) => artifacts::validate_authenticated_payload(
                 self.capture_admission.as_ref(),
@@ -451,7 +455,7 @@ impl CaptureStore {
                     capture.charged_bytes,
                     crate::collector::quarantine::code_rule(&error).as_ref(),
                 )?;
-                Err(error)
+                Err(artifacts::damaged(error, id, None))
             }
         }
     }

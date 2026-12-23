@@ -821,7 +821,14 @@ async fn corruption_quarantines_the_capture_and_removes_its_cursor() {
     bytes[position] = b'8';
     assert!(serde_json::from_slice::<ExportedRecord>(&bytes).is_ok());
     fs::write(&file, bytes).unwrap();
-    assert_eq!(kind(&outbox.verify(&manifest.capture.observation_id).await.unwrap_err()), OutboxProblem::Integrity);
+    let id = &manifest.capture.observation_id;
+    for damaged in [format!("captures/{id}/runtime.ndjson"), format!("captures/{id}")] {
+        let error = outbox.verify(id).await.unwrap_err();
+        assert_eq!(kind(&error), OutboxProblem::Integrity);
+        let text = &error.message;
+        assert!(text.contains(&format!("{damaged} in the telemetry outbox")), "{text}");
+        assert!(text.contains("`culprit collect outbox discard`") && text.contains("`--quarantined`"), "{text}");
+    }
     assert!(outbox.captured_range(&range).await.unwrap().is_none());
     assert!(file.exists());
     assert_eq!(outbox.status(10, None).await.unwrap().entries[0].state, OutboxCaptureState::Quarantined);

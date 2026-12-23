@@ -280,7 +280,8 @@ pub(super) fn validate_authenticated_payload(
             &mut verification,
             observer,
             RECORD_FILE_ERRORS,
-        )?;
+        )
+        .map_err(|error| damaged(error, &capture.identity.observation_id, Some(&file.file)))?;
     }
     let references = verification.into_references();
     if references.coverage(true, Some(source)) != manifest.references {
@@ -296,6 +297,15 @@ pub(super) fn validate_authenticated_payload(
         diagnostic_checkpoint: references.diagnostic_checkpoint(),
         diagnostic_revisions: references.diagnostic_revisions,
     })
+}
+
+/// Says which file of the capture is damaged, unless the check of one file has said it already.
+pub(super) fn damaged(error: Error, capture: &str, file: Option<&str>) -> Error {
+    if error.message_source() != integrity().message_source() {
+        return error;
+    }
+    let file = file.map_or_else(|| format!("captures/{capture}"), |file| format!("captures/{capture}/{file}"));
+    error.with_message(culprit_model::message!("outbox.damaged", file = file, observation = capture))
 }
 
 fn integrity() -> culprit_model::Error {

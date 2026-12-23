@@ -6154,6 +6154,7 @@
   "outbox.cli.status_result": "Captures: {captures}. Ready: {ready}. Quarantined: {quarantined}. Unconfirmed database work: {debts}.",
   "outbox.cli.verified": "Capture {observation} passed its integrity checks.",
   "outbox.cli.verify": "Verify a committed capture and quarantine it if integrity checks fail.",
+  "outbox.damaged": "{file} in the telemetry outbox is damaged, so the collector stops. To go on without this capture, run `culprit collect outbox discard` for {observation} with `--quarantined`, then start the collector again.",
   "outbox.diagnosis_refused_clock": "The server clock of {connection} went back. This sample stays in the archive but changes no incident. Ongoing incidents continue once the clock has caught up.",
   "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",
   "outbox.diagnosis_refused_history": "Earlier history of {connection} is missing or damaged in the archive. Incidents that need it become uncertain, and later samples are diagnosed without it.",

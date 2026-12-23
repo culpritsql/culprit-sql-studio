@@ -1808,6 +1808,7 @@ keys = [
   "outbox.bytes_full",
   "outbox.capacity",
   "outbox.captures_full",
+  "outbox.damaged",
   "outbox.diagnosis_refused_clock",
   "outbox.diagnosis_refused_content",
   "outbox.diagnosis_refused_history",
