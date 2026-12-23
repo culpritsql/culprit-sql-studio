@@ -1280,6 +1280,9 @@ The setting accepts 10 to 1,800 seconds and changes nothing in ADX. A window bel
 ends. A window above five minutes moves the next attempt to a minute after it ends, and a shorter one leaves it at six
 minutes.
 
+On `/metrics`, `culprit_collector_delivery_pending_ranges` stays level while delivery keeps up, and grows for as long as
+it falls behind.
+
 To keep the Event Grid route, configure its staging identity and container explicitly:
 
 ```json
