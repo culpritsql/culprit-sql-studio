@@ -8,7 +8,7 @@ use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::write_store::BatchUpload;
+use culprit_evidence::analytical::write_store::{BatchUpload, TableColumns, declared_columns};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
@@ -126,5 +126,8 @@ impl AnalyticalStore for Warehouse {
         *self.publications.lock().unwrap() =
             vec![self.catalog.publication().columns().iter().map(|column| fields[&column.name].clone()).collect()];
         Ok(())
+    }
+    async fn table_columns(&self) -> Result<TableColumns> {
+        Ok(declared_columns(self.catalog.as_ref()))
     }
 }

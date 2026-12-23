@@ -53,6 +53,7 @@ reason_codes! {
     ReadsLate, "reads-late", false;
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
+    ColumnsMissing, "columns-missing", false;
     DeliveryBehind, "delivery-behind", false;
     DeliverySetAside, "delivery-set-aside", false;
     ArchiveBehind, "archive-behind", false;
@@ -112,6 +113,7 @@ impl State {
             None => reasons.push(Reason::new(ReasonCode::Starting, t!("collector.ready.starting"))),
         }
         reasons.extend(self.outbox_reasons(now));
+        reasons.extend(self.missing_columns.clone().map(|text| Reason::new(ReasonCode::ColumnsMissing, text)));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::reason));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::set_aside));
         reasons.extend(self.held_groups(now));

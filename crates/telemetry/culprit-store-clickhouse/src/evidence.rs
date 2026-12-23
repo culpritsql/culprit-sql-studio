@@ -200,6 +200,8 @@ fn invalid() -> culprit_model::Error {
 mod fleet;
 mod incidents;
 mod resources;
+#[cfg(feature = "write")]
+pub(crate) mod tables;
 
 #[cfg(test)]
 mod tests {

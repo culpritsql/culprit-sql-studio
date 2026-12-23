@@ -1,6 +1,7 @@
 //! Destination-independent recovery and analytical publication protocol.
 mod archive_driver;
 mod archive_worker;
+pub mod columns;
 pub mod committed_cache;
 pub mod driver;
 pub mod evidence;

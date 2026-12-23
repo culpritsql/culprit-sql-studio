@@ -192,6 +192,66 @@ async fn a_range_that_was_set_aside_is_sent_again_after_the_journal_forgets_it()
     assert!(left.range_ids.is_empty(), "the archive still waits for {:?}", left.range_ids);
 }
 
+/// Rows that arrive without a column never match the archive, so their range would be given up for good.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_sent_until_the_warehouse_has_every_column_and_no_restart_is_needed() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=3);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let lacks = |columns: &[&str]| {
+        *warehouse.missing.lock().unwrap() = Some(columns.iter().map(|name| (*name).into()).collect());
+    };
+    lacks(&["Findings", "Published.Purpose"]);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let missing = worker.missing_columns();
+    let reported = std::sync::Mutex::new(vec![]);
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        reported.lock().unwrap().extend(result.err().map(|error| error.message));
+        Ok(())
+    };
+    outbox.finish(ranges.clone());
+    let sent = || ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
+    let script = async {
+        sleep(secs(600)).await;
+        assert_eq!(sent(), [0, 0, 0]);
+        assert!(outbox.is_empty(), "the archive goes on");
+        let text = missing.text().expect("the reason");
+        assert!(text.contains("Findings, Published.Purpose"), "{text}");
+        let told = std::mem::take(&mut *reported.lock().unwrap());
+        assert!((2..=10).contains(&told.len()) && told.iter().all(|told| *told == text), "{told:?}");
+        // No answer isn't a new one, so what was missing still is.
+        *warehouse.missing.lock().unwrap() = None;
+        sleep(secs(300)).await;
+        assert_eq!((sent(), missing.text()), (vec![0, 0, 0], Some(text)));
+        lacks(&[]);
+        sleep(secs(600)).await;
+    };
+    run_reporting(&mut worker, &report, script).await.0.unwrap();
+    assert_eq!((sent(), missing.text()), (vec![1, 1, 1], None));
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_warehouse_that_does_not_say_which_columns_it_has_gets_its_ranges() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=3);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    *warehouse.missing.lock().unwrap() = None;
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    run(&mut worker, sleep(secs(200))).await.0.unwrap();
+    assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
+    assert_eq!(worker.missing_columns().text(), None);
+}
+
 /// Without a pause such a range would be due again at once, and the test's clock would never move on.
 #[tokio::test(start_paused = true)]
 async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved_pauses() {

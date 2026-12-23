@@ -1,10 +1,15 @@
 //! Physical warehouse writes. Recovery and publication policy stay with the delivery host.
-use super::read_store::AnalyticalReadStore;
+use super::{ProjectionCatalog, read_store::AnalyticalReadStore};
 use crate::delivery::recovery::RangeProof;
 use async_trait::async_trait;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::Arc};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 /// A store's write registration shares its kind with the corresponding read registration.
 pub trait StoreWriteProvider: Send + Sync {
@@ -94,6 +99,27 @@ pub trait BatchUpload: Send + Sync {
     fn sha256(&self) -> &str;
 }
 
+/// The names of the columns of each table.
+pub type TableColumns = BTreeMap<String, BTreeSet<String>>;
+
+/// The declaration that also prints the schema.
+pub fn declared_columns(catalog: &dyn ProjectionCatalog) -> TableColumns {
+    let tables = catalog.streams().into_iter().map(|(_, table)| table).chain([catalog.publication()]);
+    tables
+        .map(|table| (table.table().into(), table.columns().iter().map(|column| column.name.clone()).collect()))
+        .collect()
+}
+
+/// From rows of a table's name and one of its columns. None if a row holds anything else.
+pub fn columns_by_table(rows: &[Vec<Value>]) -> Option<TableColumns> {
+    let mut tables = TableColumns::new();
+    for row in rows {
+        let [table, column] = row.as_slice() else { return None };
+        tables.entry(table.as_str()?.into()).or_default().insert(column.as_str()?.into());
+    }
+    Some(tables)
+}
+
 /// Native warehouse operations. Implementations own wire/query details; no lifecycle or receipt policy is delegated.
 #[async_trait]
 pub trait AnalyticalStore: AnalyticalReadStore {
@@ -104,4 +130,18 @@ pub trait AnalyticalStore: AnalyticalReadStore {
         batch: Arc<dyn BatchUpload>,
     ) -> Result<Submission>;
     async fn publish(&self, range: &dyn RangeProof, attempt: &DeliveryAttempt, id: &str, bytes: Vec<u8>) -> Result<()>;
+    /// What the warehouse shows now, in one read. A table that isn't there has no entry.
+    async fn table_columns(&self) -> Result<TableColumns>;
+    /// As `Table` or `Table.Column`.
+    async fn missing_columns(&self) -> Result<Vec<String>> {
+        let found = self.table_columns().await?;
+        let mut missing = Vec::new();
+        for (table, columns) in declared_columns(self.catalog().as_ref()) {
+            match found.get(&table) {
+                Some(found) => missing.extend(columns.difference(found).map(|column| format!("{table}.{column}"))),
+                None => missing.push(table),
+            }
+        }
+        Ok(missing)
+    }
 }

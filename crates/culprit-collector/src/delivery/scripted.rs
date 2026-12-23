@@ -322,6 +322,8 @@ pub struct ScriptedWarehouse {
     /// When it refuses every call as one too many, and how many seconds it asks the caller to wait.
     pub busy: Option<(std::ops::Range<Duration>, Option<u32>)>,
     pub refusals: AtomicUsize,
+    /// What its tables lack. None means that it doesn't answer the question.
+    pub missing: Mutex<Option<Vec<String>>>,
     started: Instant,
     arrival_ms: i64,
     calls: Mutex<Calls>,
@@ -342,6 +344,7 @@ impl ScriptedWarehouse {
             refused: BTreeSet::new(),
             busy: None,
             refusals: AtomicUsize::new(0),
+            missing: Mutex::new(Some(vec![])),
             started: Instant::now(),
             arrival_ms,
             calls: Mutex::default(),
@@ -394,6 +397,9 @@ impl Drop for Call<'_> {
 impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
     async fn validate_contract(&self, _: &Contract) -> Result<()> {
         Ok(())
+    }
+    async fn missing_columns(&self) -> Result<Vec<String>> {
+        self.missing.lock().unwrap().clone().ok_or_else(|| DeliveryProblem::Transport.error())
     }
     async fn dispatch(
         &self,

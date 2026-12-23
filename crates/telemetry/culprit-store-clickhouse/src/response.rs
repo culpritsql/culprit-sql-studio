@@ -50,7 +50,7 @@ pub fn parse(bytes: &[u8], columns: &[Column], row_limit: usize, byte_limit: usi
 }
 /// It says nothing about the range that was asked for. A gateway can answer like this during an outage, so the question
 /// is asked again as after any failed request.
-fn unreadable() -> culprit_model::Error {
+pub(crate) fn unreadable() -> culprit_model::Error {
     locate_error!(DeliveryProblem::Transport.error(), "delivery.clickhouse.answer_readable")
 }
 #[cfg(test)]

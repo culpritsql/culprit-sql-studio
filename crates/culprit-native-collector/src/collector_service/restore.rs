@@ -4,7 +4,7 @@ use super::{CollectorConfig, ServiceRun, recovery, synthesis};
 use crate::collector::{
     capture::CaptureAdmission,
     delivery::{
-        journal::DeliveryJournal,
+        journal::{DeliveryHealthReader, DeliveryJournal},
         object_store::ObjectRecoveryStore,
         recovery::RecoveryStore,
         restore::{restore_diagnostic_inputs_page, restore_diagnostics_page},
@@ -34,6 +34,11 @@ impl RecoveredOutbox {
     }
 }
 
+pub struct Backlogs {
+    pub archive: DeliveryHealthReader,
+    pub analytical: DeliveryHealthReader,
+}
+
 pub struct Journals {
     pub archive: DeliveryJournal,
     pub analytical: DeliveryJournal,
@@ -60,6 +65,11 @@ impl Journals {
     async fn bind(&self, store_id: &str) -> Result<()> {
         self.archive.bind_store(store_id).await?;
         self.analytical.bind_store(store_id).await
+    }
+
+    /// Taken before the writers, which borrow the journals for as long as delivery runs.
+    pub fn backlogs(&self) -> Backlogs {
+        Backlogs { archive: self.archive.health_reader(), analytical: self.analytical.health_reader() }
     }
 
     pub fn writers(&mut self) -> DeliveryJournals<'_> {

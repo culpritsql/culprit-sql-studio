@@ -562,10 +562,13 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
 }
 
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
-    error_fields(
-        serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail}),
-        error,
-    )
+    let mut fields =
+        serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail});
+    if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)) {
+        // Only the text names the tables and columns that somebody has to add.
+        fields["message"] = serde_json::json!(error.message);
+    }
+    error_fields(fields, error)
 }
 
 fn output_failed() -> culprit_model::error::Error {
@@ -710,6 +713,14 @@ mod tests {
                 [format!("Rule: {rule}")]
             );
         }
+    }
+
+    #[test]
+    fn the_log_names_the_columns_that_the_warehouse_lacks() {
+        use super::*;
+        let lacks = DeliveryProblem::UnsupportedSchema.error();
+        assert_eq!(delivery_error(None, &lacks)["message"], lacks.message);
+        assert!(delivery_error(None, &DeliveryProblem::Transport.error()).get("message").is_none());
     }
 
     #[tokio::test]

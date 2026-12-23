@@ -60,6 +60,8 @@ struct State {
     stale_input: Option<StaleInput>,
     refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
     undelivered: Option<Undelivered>,
+    /// What the warehouse lacks for the rows, in words.
+    missing_columns: Option<String>,
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
@@ -250,6 +252,7 @@ impl CollectorHealth {
                 stale_input: None,
                 refused_diagnoses: BTreeMap::new(),
                 undelivered: None,
+                missing_columns: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
@@ -419,6 +422,9 @@ impl CollectorHealth {
     /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
     pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
         self.with(|state| state.undelivered = Some(Undelivered { store, count: undelivered, backlog }))
+    }
+    pub fn missing_columns(&self, text: Option<String>) -> Result<()> {
+        self.with(|state| state.missing_columns = text)
     }
     pub fn archive_backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.archive_backlog = Some(backlog))

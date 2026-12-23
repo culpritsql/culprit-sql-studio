@@ -257,8 +257,9 @@ async fn run_configured<H: SourceHost>(
         None => publication,
     };
     let outbox = &mut recovered.outbox;
-    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), &journals, store);
+    let backlogs = journals.backlogs();
     let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
+    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), backlogs, delivery.missing_columns(), store);
     let health = run.observed.health;
     health.initialized()?;
     let background = with_background(

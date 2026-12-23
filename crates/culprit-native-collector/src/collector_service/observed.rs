@@ -1,8 +1,8 @@
 //! Service health combines durable backlogs and live collection and delivery events.
 
-use super::restore::Journals;
+use super::restore::Backlogs;
 use crate::collector::{
-    delivery::{journal::DeliveryHealthReader, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
+    delivery::{columns::MissingColumns, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
     health::CollectorHealth,
     outbox::{OutboxDelivery, RefusedDiagnoses},
     service::{ArchiveOutage, ServiceReporter},
@@ -102,8 +102,8 @@ impl ServiceReporter for ObservedReporter<'_> {
 pub(super) struct HealthSources {
     outbox: OutboxDelivery,
     recovery: Arc<ObjectRecoveryStore>,
-    archive: DeliveryHealthReader,
-    analytical: DeliveryHealthReader,
+    backlogs: Backlogs,
+    columns: MissingColumns,
     store: &'static str,
 }
 
@@ -111,16 +111,11 @@ impl HealthSources {
     pub fn new(
         outbox: OutboxDelivery,
         recovery: Arc<ObjectRecoveryStore>,
-        journals: &Journals,
+        backlogs: Backlogs,
+        columns: MissingColumns,
         store: &'static str,
     ) -> Self {
-        Self {
-            outbox,
-            recovery,
-            archive: journals.archive.health_reader(),
-            analytical: journals.analytical.health_reader(),
-            store,
-        }
+        Self { outbox, recovery, backlogs, columns, store }
     }
 
     pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
@@ -152,8 +147,9 @@ impl HealthSources {
             for (observation, rule) in self.outbox.take_quarantined() {
                 observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
             }
-            health.archive_backlog(self.archive.backlog().await?)?;
-            health.backlog(self.store, self.analytical.backlog().await?, self.recovery.undelivered())?;
+            health.archive_backlog(self.backlogs.archive.backlog().await?)?;
+            health.missing_columns(self.columns.text())?;
+            health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())?;
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),

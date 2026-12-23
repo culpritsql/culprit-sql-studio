@@ -1,5 +1,6 @@
 //! Native archiving and analytical delivery own separate progress journals and independent I/O futures.
 use super::archive_worker::ArchiveWorker;
+use super::columns::{ColumnCheck, MissingColumns};
 use super::committed_cache::CommittedRangeCache;
 use super::driver::DeliveryDriver;
 use super::driver::DeliveryPolicy;
@@ -49,6 +50,7 @@ struct AnalyticalWorker<'a, D: RangeDomain + PartialEq> {
     fence: Fence,
     policy: DeliveryPolicy,
     capabilities: CommittedRangeCache<D>,
+    columns: ColumnCheck,
     queue: Mutex<Queue>,
 }
 impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
@@ -87,10 +89,15 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 fence,
                 policy,
                 capabilities: CommittedRangeCache::default(),
+                columns: ColumnCheck::default(),
                 queue: Mutex::new(queue),
             },
             scans: Scans::new(analytical, recovery, policy),
         })
+    }
+    /// For whoever reports why nothing is sent.
+    pub fn missing_columns(&self) -> MissingColumns {
+        self.analytical.columns.missing()
     }
     pub async fn run(&mut self, cancellation: &CancellationToken, report: &ReportDelivery<'_>) -> Result<()> {
         self.run_by(&|| crate::clock::now().timestamp_millis(), cancellation, report).await
@@ -152,6 +159,9 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         }
         let scanned = self.scans.step(now, cancellation, report).await;
         if scanned.as_ref().err().is_some_and(fatal) {
+            return scanned;
+        }
+        if !self.analytical.allows_sending(report).await? {
             return scanned;
         }
         self.analytical.queue.get_mut().look(self.analytical.journal, now).await?;
@@ -223,8 +233,14 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
         }
         Ok(())
     }
+    async fn allows_sending(&self, report: &Report<'_>) -> Result<bool> {
+        self.columns.allows_sending(self.sink, self.policy, report).await
+    }
     /// The next range for a free place, or none while nothing is due.
     async fn next(&self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<Option<Place>> {
+        if !self.allows_sending(report).await? {
+            return Ok(None);
+        }
         let mut queue = self.queue.lock().await;
         if cancellation.is_cancelled() || queue.is_slowed() {
             return Ok(None);

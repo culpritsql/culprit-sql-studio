@@ -76,6 +76,9 @@ impl<D: EvidenceDomain> TelemetrySink<D> for AnalyticalSink<D> {
         }
         Ok(())
     }
+    async fn missing_columns(&self) -> Result<Vec<String>> {
+        self.store.missing_columns().await
+    }
     async fn dispatch(
         &self,
         range: &CommittedRange<D>,

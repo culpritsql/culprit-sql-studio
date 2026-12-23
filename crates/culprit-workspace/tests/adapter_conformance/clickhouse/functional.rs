@@ -8,6 +8,7 @@ use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
+use culprit_evidence::analytical::write_store::AnalyticalStore as _;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_native_collector::collector::analytical::sink::AnalyticalSink;
 use culprit_native_collector::collector::delivery::sink::DeliveryAttempt;
@@ -21,6 +22,7 @@ use culprit_store_clickhouse::{
     deployment::DeploymentAssets,
     ingestion::{ClickHouseIngestor, IngestionTransport, WritePolicy},
     response::Column,
+    sink::ClickHouseStore,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -184,6 +186,7 @@ impl Scenario {
 async fn functional_contract_and_canonical_sets() {
     let server = Server::new();
     server.deploy();
+    missing_tables_and_columns(&server).await;
     let catalog = SchemaCatalog::new().unwrap();
     query_helpers::run(&server, &catalog).await;
     native_scalar_roundtrip(&server).await;
@@ -195,6 +198,19 @@ async fn functional_contract_and_canonical_sets() {
     pool_history(&server, &catalog).await;
     observed_wait_resources(&server, &catalog).await;
     native_compilation_memory(&server, &catalog).await;
+}
+
+/// The statements that `docs/collector.md` gives for the upgrade to 0.7.2 add the two columns again.
+async fn missing_tables_and_columns(server: &Server) {
+    let store = ClickHouseStore::new(server.client.clone(), server.ingestion.clone()).unwrap();
+    assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
+    server.execute("ALTER TABLE CulpritCollectorConnectionsV1 DROP COLUMN Purpose");
+    server.execute("RENAME TABLE CulpritFindingsV1 TO SetAsideFindings");
+    let missing = store.missing_columns().await.unwrap();
+    assert_eq!(missing, ["CulpritCollectorConnectionsV1.Purpose", "CulpritFindingsV1"]);
+    server.execute("ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String");
+    server.execute("RENAME TABLE SetAsideFindings TO CulpritFindingsV1");
+    assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
 }
 
 async fn pool_history(server: &Server, catalog: &SchemaCatalog) {

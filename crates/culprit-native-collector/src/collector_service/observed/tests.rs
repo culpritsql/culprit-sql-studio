@@ -43,7 +43,7 @@ async fn an_operator_reads_once_a_day_that_a_database_has_diagnoses_without_an_a
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_next_look_at_a_full_outbox_names_it_in_the_health_state() {
+async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_health_state() {
     let root = tempfile::tempdir().unwrap();
     let admission = crate::collector::capture::test_capture_admission();
     let mut outbox = Outbox::create(admission, &root.path().join("outbox"), Default::default()).unwrap();
@@ -54,8 +54,8 @@ async fn the_next_look_at_a_full_outbox_names_it_in_the_health_state() {
     let sources = HealthSources {
         outbox: outbox.delivery(),
         recovery: Arc::new(ObjectRecoveryStore::create(archive, contract()).await.unwrap()),
-        archive: journal("archive"),
-        analytical: journal("analytical"),
+        backlogs: Backlogs { archive: journal("archive"), analytical: journal("analytical") },
+        columns: MissingColumns::known("Published.Purpose"),
         store: "ADX",
     };
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
@@ -68,6 +68,7 @@ async fn the_next_look_at_a_full_outbox_names_it_in_the_health_state() {
         assert!(outbox.refused_for_room(&OutboxProblem::CapturesFull.error()));
         tokio::time::sleep(HEALTH_REFRESH_INTERVAL).await;
         assert!(names_it());
+        assert!(health.readiness().unwrap().1.contains(&"columns-missing: Published.Purpose\n".to_owned()));
         stop.cancel();
     };
     tokio::join!(sources.refresh(&observed, &stop), watch).0.unwrap();

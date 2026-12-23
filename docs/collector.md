@@ -2523,6 +2523,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
+| `columns-missing` | 200 | The warehouse lacks a table or a column that delivery writes, so nothing is sent. The text names them. Reads and the archive go on. Delivery asks again after at most five minutes, so add them and leave the collector running. |
 | `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
 | `delivery-set-aside` | 200 | Delivery has given up archived captures, and it doesn't come back to them by itself. The text gives their number and the command that sends them again. |
 | `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
@@ -2814,8 +2815,8 @@ fresh recovery prefix. Keep both values unchanged on later restarts.
 
 **Update the warehouse before the first start.** Two tables have a new column: `Purpose` in
 `CulpritCollectorConnectionsV1` and `DatabaseIdentified` in `CulpritPublishedRangesV1`. The collector never changes the
-warehouse, and it doesn't check these columns when it starts. Without them every range fails with a `delivery-error`
-event and is tried again, so nothing is published.
+warehouse. Without them it sends nothing, and `/ready` names them as `columns-missing`. Delivery goes on by itself once
+they are there.
 
 `collect schema --store adx` prints commands for an empty database. For an existing one, turn them into commands that add
 what is missing, and run the result as a database admin:
@@ -2827,8 +2828,9 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --sto
     | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
 ```
 
-Existing rows stay, and the new columns are empty in them. The ingestion mappings belong to the change: a row that ADX
-accepts without its new column never matches the archive, so its range is quarantined for good. The generated functions
+Existing rows stay, and the new columns are empty in them. The ingestion mappings belong to the change, and the collector
+can't see whether they are up to date: a row that ADX accepts without its new column never matches the archive, so its
+range is quarantined. The generated functions
 return only rows that were written with the current tables. Read older rows from the tables themselves.
 
 ClickHouse needs both columns too. The printed `CREATE TABLE IF NOT EXISTS` leaves an existing table as it is, so add them
