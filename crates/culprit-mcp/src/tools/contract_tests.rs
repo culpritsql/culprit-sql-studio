@@ -121,7 +121,7 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
             assert_eq!(body(&result)["error"]["code"], "invalid_input", "{name}: missing {key}");
             assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none(), "{name}: missing {key}");
         }
-        for field in ["connection", "a", "b"].into_iter().filter(|key| minimal.contains_key(*key)) {
+        for field in CONNECTION_FIELDS.into_iter().filter(|key| minimal.contains_key(*key)) {
             let mut invalid_name = minimal.clone();
             invalid_name.insert(field.into(), json!(format!("/{PRIVATE}")));
             assert_private_refusal(&server, name, Value::Object(invalid_name)).await;
@@ -932,6 +932,11 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     host.assert_source_free();
 }
 
+/// The arguments that name a saved connection.
+const CONNECTION_FIELDS: [&str; 3] = ["connection", "a", "b"];
+
+/// Puts another connection in the place of "shop" right after the tool selected it. The tool must select each connection
+/// it is asked for once, and then answer as if there were none.
 async fn assert_replacement_is_never_opened(
     host: &Host,
     tool: &str,
@@ -944,9 +949,11 @@ async fn assert_replacement_is_never_opened(
     };
 
     let args = arguments.as_object().unwrap().clone();
-    let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+    let named = CONNECTION_FIELDS.into_iter().filter(|field| args.contains_key(*field)).count();
+    let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default())
+        .with_local_captures(local_captures::tests::refused_reader());
     let missing = server.handle("contract", tool, args.clone()).await;
-    assert_eq!(body(&missing), json!({"error": hidden_connection("shop")}));
+    assert_eq!(body(&missing), json!({"error": hidden_connection("shop")}), "{tool}");
     add_shop(&server);
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     let selected = Arc::new(AtomicUsize::new(0));
@@ -954,7 +961,9 @@ async fn assert_replacement_is_never_opened(
     let ws = server.ws.clone();
     let original = ws.connections().get("shop").unwrap();
     server.after_agent_route_selected = Some(Arc::new(move || {
-        assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 0);
+        if calls.fetch_add(1, Ordering::SeqCst) > 0 {
+            return;
+        }
         ws.connections()
             .replace(NewConnection {
                 name: "shop".into(),
@@ -970,7 +979,7 @@ async fn assert_replacement_is_never_opened(
     let stale = server.handle("contract", tool, args).await;
     assert_eq!(body(&stale), body(&missing), "{tool}");
     assert_eq!(stale.is_error, missing.is_error);
-    assert_eq!(selected.load(Ordering::SeqCst), 1);
+    assert_eq!(selected.load(Ordering::SeqCst), named, "{tool}");
     assert_ne!(server.ws.connections().get("shop").unwrap().host, original.host);
     host.assert_source_free();
 }
@@ -992,21 +1001,22 @@ async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
     assert_eq!(host.factory_calls(), 1);
 }
 
-#[tokio::test]
-async fn saved_plan_tools_do_not_fetch_from_a_replacement_after_selection() {
-    for tool in ["query_plan", "plan_insights", "last_actual_plan"] {
-        assert_replacement_is_never_opened(
-            &Host::new(),
-            tool,
-            json!({"connection":"shop", "query_id":"7", "plan_id":"15"}),
-            |_| {},
-        )
-        .await;
-    }
-}
+/// Tools that take no saved connection, so nobody can put another one in its place. Every other tool must be asked.
+const WITHOUT_A_CONNECTION: &[(ToolId, &str)] = &[
+    (ToolId::ListConnections, "lists them all"),
+    (ToolId::Window, "reads the warehouse"),
+    (ToolId::Artifacts, "reads the warehouse"),
+    (ToolId::Incident, "reads the warehouse"),
+    (ToolId::Resources, "reads the warehouse"),
+    (ToolId::FleetAttention, "reads the warehouse"),
+    (ToolId::WarehousePlanInsights, "reads the warehouse"),
+    (ToolId::WarehousePlanCompare, "reads the warehouse"),
+    (ToolId::NativeEvents, "reads the events it is sent"),
+    (ToolId::NativeEventsXel, "reads the events it is sent"),
+];
 
 #[tokio::test]
-async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() {
+async fn no_tool_opens_a_connection_that_replaced_the_selected_one() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1032,21 +1042,34 @@ async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() 
         }
     }
 
-    for tool in ["what_changed", "events", "cloud_metrics"] {
-        let cloud = Arc::new(CloudCalls::default());
-        let host = Host::new_with_metrics(Some(cloud.clone()));
-        assert_replacement_is_never_opened(&host, tool, json!({"connection":"shop"}), |_| {}).await;
-        assert_eq!(cloud.0.load(Ordering::SeqCst), 0, "{tool}");
+    let mut asked = std::collections::BTreeSet::new();
+    for tool in definitions(ToolMode::Standard, true, true, &culprit_portable_roster::builtin_roster()) {
+        let name = tool.name.as_ref();
+        let accepts = |field: &str| tool.input_schema.get("properties").is_some_and(|all| all.get(field).is_some());
+        if WITHOUT_A_CONNECTION.iter().any(|(excused, _)| excused.name() == name) {
+            assert!(!CONNECTION_FIELDS.into_iter().any(accepts), "{name} takes a connection, so it must be asked");
+            continue;
+        }
+        let mut arguments = valid_arguments(&tool, &Host::new());
+        for field in CONNECTION_FIELDS {
+            arguments.entry(field).and_modify(|connection| *connection = json!("shop"));
+        }
+        let mut requests = vec![arguments.clone()];
+        if accepts("now") {
+            // Without it the tool answers from a saved scan.
+            arguments.insert("now".into(), json!(true));
+            requests.push(arguments);
+        }
+        for arguments in requests {
+            let cloud = Arc::new(CloudCalls::default());
+            let host = Host::new_with_metrics(Some(cloud.clone()));
+            assert_replacement_is_never_opened(&host, name, Value::Object(arguments), |_| {}).await;
+            assert_eq!(cloud.0.load(Ordering::SeqCst), 0, "{name}");
+        }
+        asked.insert(name.to_owned());
     }
-}
-
-#[tokio::test]
-async fn live_waits_and_deadlocks_do_not_open_the_replacement() {
-    for (tool, args) in
-        [("deadlocks", json!({"connection":"shop"})), ("waits", json!({"connection":"shop", "now":true, "seconds":1}))]
-    {
-        assert_replacement_is_never_opened(&Host::new(), tool, args, |_| {}).await;
-    }
+    asked.extend(WITHOUT_A_CONNECTION.iter().map(|(tool, _)| tool.name().to_owned()));
+    assert_eq!(asked, ToolId::ALL.iter().map(|tool| tool.name().to_owned()).collect());
 }
 
 #[tokio::test]
