@@ -2406,8 +2406,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
     def test_collector_bindings_do_not_recreate_cycles_or_the_host_repository(self):
-        scope = "culprit-workspace::collector"
-        base = "crates/culprit-workspace/src/collector"
+        scope = "culprit-native-collector::collector"
+        base = "crates/culprit-native-collector/src/collector"
         modules = BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES
         lib = self.write(f"{base}/mod.rs", "".join(f"pub mod {name};\n" for name in modules))
         files = {name: self.write(f"{base}/{name}.rs", "") for name in modules}
@@ -5766,14 +5766,16 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "directly depends on native engine"):
                         BOUNDARIES.verify_front_door_ownership(root)
                 manifest.write_text('[dev-dependencies]\nmeaning.workspace = true\n')
-            for path in BOUNDARIES.RETIRED_RENDERER_DIRECTORIES:
-                renderer = root / path / "rows.rs"
-                renderer.parent.mkdir(parents=True)
-                renderer.write_text("pub fn render() {}")
-                with self.assertRaisesRegex(RuntimeError, "shared presentation"):
-                    BOUNDARIES.verify_front_door_ownership(root)
-                renderer.unlink()
-                renderer.parent.rmdir()
+            for paths, owner in ((BOUNDARIES.RETIRED_RENDERER_DIRECTORIES, "shared presentation"),
+                                 (BOUNDARIES.RETIRED_COLLECTOR_DIRECTORIES, "crates/culprit-native-collector")):
+                for path in paths:
+                    stray = root / path / "rows.rs"
+                    stray.parent.mkdir(parents=True)
+                    stray.write_text("pub fn render() {}")
+                    with self.assertRaisesRegex(RuntimeError, owner):
+                        BOUNDARIES.verify_front_door_ownership(root)
+                    stray.unlink()
+                    stray.parent.rmdir()
 
     def test_archive_adapter_alias_and_feature_gated_desktop_product_are_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -5922,7 +5924,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_selected_capture_host_cannot_restore_sqlite_policy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            host = root / "crates/culprit-workspace/src/collector/native_capture.rs"
+            host = root / "crates/culprit-native-collector/src/collector/native_capture.rs"
             host.parent.mkdir(parents=True)
             for condition in ("engine_ids::SQLITE == owner.id()", 'source == "sqlite-file-metadata"'):
                 with self.subTest(condition=condition):
@@ -6212,7 +6214,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_selected_capture_host_cannot_reintroduce_clickhouse_source_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            host = root / "crates/culprit-workspace/src/collector/native_capture.rs"
+            host = root / "crates/culprit-native-collector/src/collector/native_capture.rs"
             host.parent.mkdir(parents=True)
             host.write_text("fn check() { DeclaredOperationalCapture::admit(source, owner); }")
             BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
@@ -7587,7 +7589,7 @@ class OwnershipRatchetTests(unittest.TestCase):
                 "couples Workspace native_logs/file_feeds",
             ),
             (
-                "crates/culprit-workspace/src/collector/diagnostics/store/writer.rs",
+                "crates/culprit-native-collector/src/collector/diagnostics/store/writer.rs",
                 "fn bad() { let _ = plan_page_task_holder_focus; }\n",
                 "hardcodes MSSQL page-wait coupling",
             ),

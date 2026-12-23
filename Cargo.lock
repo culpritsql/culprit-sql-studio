@@ -1487,6 +1487,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-native-collector"
+version = "0.7.1"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "culprit-admission",
+ "culprit-auth",
+ "culprit-checks",
+ "culprit-clickhouse-knowledge",
+ "culprit-collector",
+ "culprit-collector-host",
+ "culprit-core",
+ "culprit-evidence",
+ "culprit-model",
+ "culprit-mssql",
+ "culprit-mssql-portable",
+ "culprit-mysql-knowledge",
+ "culprit-native-collector",
+ "culprit-plans",
+ "culprit-portable-roster",
+ "culprit-postgres-knowledge",
+ "culprit-postgres-portable",
+ "culprit-process",
+ "culprit-protocol",
+ "culprit-read",
+ "culprit-store-registry",
+ "culprit-synthesis",
+ "culprit-yugabyte-knowledge",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "winapi-util",
+]
+
+[[package]]
 name = "culprit-notify"
 version = "0.7.1"
 dependencies = [
@@ -1923,6 +1962,7 @@ dependencies = [
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
  "culprit-mysql-provider",
+ "culprit-native-collector",
  "culprit-notify",
  "culprit-notify-github",
  "culprit-notify-pagerduty",
@@ -1970,7 +2010,6 @@ dependencies = [
  "toml",
  "ts-rs",
  "ureq",
- "winapi-util",
  "zeroize",
 ]
 

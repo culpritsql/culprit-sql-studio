@@ -201,7 +201,7 @@ shows every required and optional workspace dependency. Refresh it with
 | [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse) | Durable schemas, verification and read-side replay. |
 | [`culprit-collector`](../crates/culprit-collector), [`culprit-collector-host`](../crates/culprit-workspace/collector-host) | Source-independent capture and publication, plus the engine-independent journals and recovery store. See [Collector](collector.md). |
 | [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
-| [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [Workspace collector bindings](../crates/culprit-workspace/src/collector) | Feature-gated read and write store registration, native collection, recovery and analysis. |
+| [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [`culprit-native-collector`](../crates/culprit-native-collector) | Feature-gated read and write store registration, and the background service that collects, recovers, delivers and analyzes native captures for a host. |
 | [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
 | [HTTP](../crates/culprit-http), [Process](../crates/culprit-process) | Shared HTTP clients and bounded child processes. |
 | [CLI](../crates/culprit-cli), [MCP](../crates/culprit-mcp), [archive web](../crates/culprit-archive-web), [desktop](../app) | Terminal, tool server, read-only archive viewer and desktop presentation. |
@@ -577,9 +577,10 @@ artifact completion. The requested collection determines its streams. Native int
 current activity have distinct typed range identities. Resource metrics carry stable keys, scope, units, aggregation,
 native period and limit basis. A sample, a cumulative counter and an event each need their own evidence contract.
 
-With the `collector` feature, [Workspace](../crates/culprit-workspace/src/collector) supplies authenticated
-sources through `SourceFactory` and binds the native request, manifest, investigation and recovery types to
-Collector Host. Workspace validates native evidence and chooses diagnostic and synthesis work. The
+With the `collector` feature, Workspace supplies authenticated sources through `SourceFactory` to the
+[native collector](../crates/culprit-native-collector/src/collector). That package binds the native request,
+manifest, investigation and recovery types to Collector Host, validates native evidence and chooses diagnostic
+and synthesis work. The
 [capture repository](../crates/culprit-workspace/collector-host/src/outbox/repository.rs) owns the SQLite
 connection, capture tables, revision ordering and retention pins. The [participating stores](../crates/culprit-workspace/collector-host/src/outbox/records)
 own their respective diagnostic, qualification and synthesis records. A read view supports preflight. A
@@ -606,7 +607,7 @@ which can retain an authenticated reader. Other trait objects, procedural macros
 requires `copy_secret`. Each crate has a separate production call-site ceiling for each method.
 
 `collector_service` asks its host for saved connections, providers, approvals and workers through
-[`SourceHost`](../crates/culprit-workspace/src/collector_service/host.rs), which
+[`SourceHost`](../crates/culprit-native-collector/src/collector_service/host.rs), which
 [Workspace implements](../crates/culprit-workspace/src/source_host.rs). The service selects named credential
 profiles independently for source access, recovery storage, warehouse queries and ADX staging uploads. Explicitly reusing a profile shares its credential owner; different profiles never
 inherit another role's identity. Offline validation checks references and credential kinds without acquiring tokens or
@@ -887,16 +888,16 @@ diagnostic analysis and the current working-set state have independent recovery 
 metadata is compacted only after publication and local eviction. Failed, incomplete and quarantined captures retain their local quota and cannot be deleted by
 this path. Exact remote native-range receipts prevent eviction from causing historical SQL recollection.
 
-Workspace [recovery](../crates/culprit-workspace/src/collector_service/restore.rs) checks the recovery
+Service [recovery](../crates/culprit-native-collector/src/collector_service/restore.rs) checks the recovery
 namespace of every surviving outbox, archive journal and delivery journal before creating missing state.
 It checks saved outbox limits before replaying unfinished captures. Recovery acquires the writer fence,
 restores the verified diagnostic working set and sealed native inputs still owed analysis, and starts a
 diagnostic-only allocation epoch at the recovered sequence high-water mark.
 
-[Source activation](../crates/culprit-workspace/src/collector_service/sources.rs) binds database credentials
+[Source activation](../crates/culprit-native-collector/src/collector_service/sources.rs) binds database credentials
 only after recovery permits native work. Only a live enrollment with work can promote that same epoch to
 native allocation. The storage fence cannot establish that earlier database work stopped. Unsettled native
-work blocks bounded runs and pauses collection in a long-running service. [Delivery](../crates/culprit-workspace/src/collector_service/destination.rs)
+work blocks bounded runs and pauses collection in a long-running service. [Delivery](../crates/culprit-native-collector/src/collector_service/destination.rs)
 and offline analysis can continue without database credentials while paused or in delivery-only mode.
 Total volume loss requires an independent source-quiescence check before collection resumes. Recovered labels
 authorize no native route. Recovery can hydrate an exact focused-result parent after local loss. Corrupt local

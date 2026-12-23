@@ -99,8 +99,10 @@ NOTIFICATIONS = {
 WAREHOUSE_FORBIDDEN_ADAPTERS = STORES | RECOVERY | AUTHENTICATION | NOTIFICATIONS
 # Replay receives the registered projection from its caller. It must not run a separate check registry.
 SYNTHESIS_FORBIDDEN_CHECKS = {"culprit-checks", "culprit-check-kit"}
+NATIVE_COLLECTOR = "culprit-native-collector"
 COLLECTION_HOSTS = {"culprit-collector", "culprit-collector-host"}
-FLEET = STORES | RECOVERY | COLLECTION_HOSTS
+COLLECTION = COLLECTION_HOSTS | {NATIVE_COLLECTOR}
+FLEET = STORES | RECOVERY | COLLECTION
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
@@ -260,10 +262,10 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 def default_rules():
     lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = COLLECTION_HOSTS | {"culprit-read", DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
+    archive_host_forbidden = COLLECTION | {"culprit-read", DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
-        "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
+        "culprit-app": COLLECTION | NOTIFICATIONS,
         "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-warehouse": archive_host_forbidden | {"culprit-process", "process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | WAREHOUSE_FORBIDDEN_ADAPTERS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
@@ -279,7 +281,7 @@ def default_rules():
         sibling_sources = SOURCES - {package}
         extra_wire = set() if package in PGWIRE_CONSUMERS else PGWIRE_SHARED
         rules[package] = sibling_sources | extra_wire | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
-    rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY})
+    rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY | {NATIVE_COLLECTOR}})
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
                   for package in ("culprit-read", DRIVER_STREAM)})
@@ -307,8 +309,8 @@ def default_rules():
         STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS
         | lower_than_synthesis | {"culprit-core", "culprit-portable-roster", "culprit-process", "process-wrap"}
     )
-    rules["culprit-collector"] = collector_forbidden | {"culprit-collector-host"}
-    rules["culprit-collector-host"] = collector_forbidden
+    rules["culprit-collector"] = collector_forbidden | {"culprit-collector-host", NATIVE_COLLECTOR}
+    rules["culprit-collector-host"] = collector_forbidden | {NATIVE_COLLECTOR}
     discovery_forbidden = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-core"}
     rules["culprit-cloud"] = discovery_forbidden
     rules["culprit-querylog"] = discovery_forbidden | CLOUD | {"culprit-auth", "culprit-process", "process-wrap"}
@@ -330,7 +332,7 @@ def default_rules():
 
 
 def engine_compositions():
-    read_only = COLLECTION_HOSTS | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
+    read_only = COLLECTION | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
     return [
         ("store-clickhouse,recovery-s3", {"culprit-store-adx", "culprit-blob-azure"} | NOTIFICATIONS),
         ("store-adx,recovery-azure", {"culprit-store-clickhouse", "culprit-blob-s3"} | NOTIFICATIONS),
@@ -341,7 +343,7 @@ def engine_compositions():
 
 def read_adapter_rules():
     forbidden = (
-        COLLECTION_HOSTS | {"culprit-read", DRIVER_STREAM, "culprit-workspace"}
+        COLLECTION | {"culprit-read", DRIVER_STREAM, "culprit-workspace"}
         | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
     )
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
@@ -431,9 +433,12 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | {"culprit-workspace", "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers["culprit-read"] = SOURCES | {"culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
+    # Workspace can name neither the journals nor the capture loop, so collector code cannot come back to it.
+    allowed_consumers |= {NATIVE_COLLECTOR: {"culprit-workspace"}, "culprit-collector-host": {NATIVE_COLLECTOR},
+                          "culprit-collector": {"culprit-collector-host", NATIVE_COLLECTOR}}
     for application in NATIVE_APPLICATIONS:
         allowed_consumers[application] = {"culprit-cli"} if application == "culprit-mcp" else set()
     for owner in workspace.packages:
@@ -458,7 +463,7 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
 PROCESS_FORBIDDEN_PACKAGES = {
     "culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence",
     "culprit-synthesis", "culprit-read", DRIVER_STREAM, "culprit-checks",
-} | AUTHENTICATION | COLLECTION_HOSTS
+} | AUTHENTICATION | COLLECTION
 
 
 def final_forbidden_dependencies(package, knowledge_rules):
@@ -2552,6 +2557,7 @@ CHECK_ID_CEILINGS = {
     "culprit-checks": (0, 0),
     "culprit-synthesis": (0, 0),
     "culprit-workspace": (0, 0),
+    NATIVE_COLLECTOR: (0, 0),
 }
 ENGINE_REFERENCE_CEILINGS = {
     "culprit-plans/src/insights": 0,
@@ -2559,6 +2565,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-synthesis": 0,
     "culprit-warehouse": 0,
     "culprit-collector": 0,
+    NATIVE_COLLECTOR: 0,
     "culprit-evidence": 0,
     "authentication/culprit-auth": 0,
     "authentication/culprit-auth-aws": 0,
@@ -3485,6 +3492,8 @@ FRONT_DOOR_MANIFESTS = (
 RETIRED_RENDERER_DIRECTORIES = (
     "crates/culprit-cli/src/output/observations", "crates/culprit-mcp/src/waits_view",
 )
+# A rebase can leave a new file here, where no package compiles or tests it.
+RETIRED_COLLECTOR_DIRECTORIES = ("crates/culprit-workspace/src/collector", "crates/culprit-workspace/src/collector_service")
 
 
 NATIVE_ENGINE_OR_PRODUCT = re.compile(
@@ -3497,9 +3506,10 @@ NATIVE_ENGINE_OR_PRODUCT = re.compile(
 
 
 def verify_front_door_ownership(root, rust=None):
-    for relative in RETIRED_RENDERER_DIRECTORIES:
+    for relative in RETIRED_RENDERER_DIRECTORIES + RETIRED_COLLECTOR_DIRECTORIES:
         if (root / relative).exists():
-            raise RuntimeError(f"{relative}: native report sections belong in the shared presentation module")
+            raise RuntimeError(f"{relative}: collector code belongs to crates/{NATIVE_COLLECTOR}" if "collector" in relative
+                               else f"{relative}: native report sections belong in the shared presentation module")
     engines = root / "crates/engines"
     concrete = {file: "native engine" for layer in ("portable", "knowledge", "provider")
                 for file in engines.glob(f"*/{layer}/Cargo.toml")}
@@ -3757,19 +3767,8 @@ ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
 COLLECTOR_HOST_CYCLE_MODULES = ("fleet", "object_store", "outbox")
 COLLECTOR_BINDING_CYCLE_MODULES = (
-    "analytical",
-    "capture",
-    "collection_files",
-    "delivery",
-    "diagnostics",
-    "fleet",
-    "outbox",
-    "qualifications",
-    "record_verification",
-    "service",
-    "store_wiring",
-    "synthesis",
-    "verified_original",
+    "analytical", "capture", "collection_files", "delivery", "diagnostics", "fleet", "outbox", "qualifications",
+    "record_verification", "service", "store_wiring", "synthesis", "verified_original",
 )
 COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
 COLLECTOR_CAPTURE_TABLES = frozenset({
@@ -4640,8 +4639,8 @@ def _load_collector_host_modules(lib):
 
 
 def _collector_root(root, bindings):
-    workspace = root / "crates/culprit-workspace"
-    return workspace / ("src/collector/mod.rs" if bindings else "collector-host/src/lib.rs")
+    return root / (f"crates/{NATIVE_COLLECTOR}/src/collector/mod.rs" if bindings
+                   else "crates/culprit-workspace/collector-host/src/lib.rs")
 
 
 def collector_host_module_edges(root, rust, loaded=None, *, workspace_bindings=False):
@@ -4855,7 +4854,7 @@ def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False
 
 
 def collector_host_ceilings(root, rust):
-    for scope, bindings in (("culprit-collector-host", False), ("culprit-workspace::collector", True)):
+    for scope, bindings in (("culprit-collector-host", False), (f"{NATIVE_COLLECTOR}::collector", True)):
         loaded = _load_collector_host_modules(_collector_root(root, bindings))
         edges = collector_host_module_edges(root, rust, loaded, workspace_bindings=bindings)
         yield "module cycle", scope, COLLECTOR_HOST_MODULE_CYCLE_CEILING, _collector_cycle_sites(edges)
@@ -5101,7 +5100,7 @@ def verify_clickhouse_read_ownership(root, rust):
 
 
 def verify_registered_capture_host(root, rust, engine, spelling):
-    route = root / "crates/culprit-workspace/src/collector/native_capture.rs"
+    route = root / "crates/culprit-native-collector/src/collector/native_capture.rs"
     if route.is_file():
         code = rust.read(route).code
         # Build feature selection can name the warehouse destination. It says nothing about a native read.
@@ -6103,7 +6102,7 @@ def verify_native_variant_owners(root, rust):
     native_alias = re.compile(rf"\btype\s+\w+\s*=\s*(?:\w+::)*{engine_name}{catalog_name}\b")
     native_fact = re.compile(rf"\b{engine_name}(Fact)\b")
     for crate in ("culprit-core", "culprit-checks", "culprit-evidence", "culprit-collector",
-                  "culprit-synthesis", "culprit-warehouse", "culprit-cli", "culprit-mcp", "culprit-workspace"):
+                  "culprit-synthesis", "culprit-warehouse", "culprit-cli", "culprit-mcp", "culprit-workspace", NATIVE_COLLECTOR):
         source = root / "crates" / crate / "src"
         # Core and Checks also enforce their own model and check-registration constraints below.
         patterns = [native_variant, native_alias]
@@ -6376,8 +6375,7 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
     check_forbidden(
         (
             "crates/culprit-workspace/src/native_logs",
-            "crates/culprit-workspace/src/collector_service/file_feeds.rs",
-            "crates/culprit-workspace/src/collector_service/file_feeds",
+            "crates/culprit-native-collector/src/collector_service/file_feeds",
         ),
         re.compile(r"\b(?:culprit_[a-z0-9_]+_provider|EngineFact)\b"),
         "{rel}:{lineno} couples Workspace native_logs/file_feeds to {token}",
@@ -6386,9 +6384,9 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
     # Collector diagnostics writer and investigation planner stay free of hardcoded MSSQL page-wait coupling.
     check_forbidden(
         (
-            "crates/culprit-workspace/src/collector/diagnostics/store/writer.rs",
-            "crates/culprit-workspace/src/collector/fleet/investigations/planning.rs",
-            "crates/culprit-workspace/src/collector/fleet/investigations/planning",
+            "crates/culprit-native-collector/src/collector/diagnostics/store/writer.rs",
+            "crates/culprit-native-collector/src/collector/fleet/investigations/planning.rs",
+            "crates/culprit-native-collector/src/collector/fleet/investigations/planning",
         ),
         re.compile(r"\b(?:focused_page_wait|page_wait_writers|plan_page_task_holder_focus)\b"),
         "{rel}:{lineno} hardcodes MSSQL page-wait coupling {token} in collector diagnostics/fleet",

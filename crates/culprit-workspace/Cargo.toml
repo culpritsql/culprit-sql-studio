@@ -18,15 +18,15 @@ default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "au
 auth-aws = ["dep:culprit-auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq"]
 mssql = ["dep:culprit-mssql-provider"]
-postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host"]
+postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host", "culprit-native-collector?/postgres"]
 yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
 mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider", "dep:culprit-clickhouse-portable"]
-collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", "dep:winapi-util", "tokio/fs"]
+collector = ["dep:culprit-native-collector", "evidence"]
 # Offline test captures bind portable engine facts. They never turn on a provider or a collector.
 test-support = [
-    "culprit-collector?/test-support", "culprit-collector-host?/test-support",
+    "culprit-native-collector?/test-support",
     "culprit-core/test-support", "dep:tempfile",
 ]
 evidence = ["dep:tokio-util", "dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
@@ -44,7 +44,7 @@ connection-tls-tests = [
     "mssql", "culprit-mssql-provider/native-test-support",
     "clickhouse", "culprit-clickhouse-provider/native-test-support",
 ]
-analytical-delivery = ["collector", "culprit-store-registry/analytical-delivery"]
+analytical-delivery = ["collector", "culprit-native-collector/analytical-delivery", "culprit-store-registry/analytical-delivery"]
 store-adx = ["analytical-delivery", "culprit-store-registry/store-adx", "warehouse-adx", "culprit-store-adx/write", "dep:culprit-blob-azure", "culprit-blob-azure/write"]
 store-clickhouse = ["analytical-delivery", "culprit-store-registry/store-clickhouse", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
 recovery-azure = ["collector", "evidence-azure", "culprit-blob-azure/write"]
@@ -101,8 +101,7 @@ culprit-auth-aws = { workspace = true, optional = true }
 culprit-auth-azure = { workspace = true, optional = true }
 async-trait.workspace = true
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
-culprit-collector = { workspace = true, optional = true }
-culprit-collector-host = { workspace = true, optional = true }
+culprit-native-collector = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-http = { workspace = true, optional = true }
@@ -145,14 +144,12 @@ zeroize.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[target.'cfg(windows)'.dependencies]
-winapi-util = { version = "0.1", optional = true }
-
 [dev-dependencies]
 flate2.workspace = true
 tokio-util.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-collector.workspace = true
+culprit-collector-host.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
 culprit-warehouse = { workspace = true, features = ["test-support"] }

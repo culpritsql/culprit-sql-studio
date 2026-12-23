@@ -1163,9 +1163,9 @@ def main():
         with tempfile.TemporaryDirectory() as directory:
             with Database(replace(fixture, options=postgres_log_rotation.OPTIONS)) as database:
                 postgres_log_rotation.capture(database, Path(directory))
-            for crate, selection in args.test or [("culprit-workspace", postgres_log_rotation.TEST)]:
+            for crate, selection in args.test or [("culprit-native-collector", postgres_log_rotation.TEST)]:
                 run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
-                          test_features=("store-clickhouse",))
+                          test_features=("analytical-delivery", "postgres"))
         count += 1
     if "postgres-short-blocker" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")

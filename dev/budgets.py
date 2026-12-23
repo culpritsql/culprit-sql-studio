@@ -64,7 +64,7 @@ def clock_files(root):
 
 
 def name_lookups(root):
-    return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace"))
+    return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace", "crates/culprit-native-collector"))
 
 
 def engines(root):

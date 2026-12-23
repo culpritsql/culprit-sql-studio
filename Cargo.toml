@@ -94,6 +94,7 @@ culprit-mysql-provider = { path = "crates/engines/mysql/provider" }
 culprit-sqlite-provider = { path = "crates/engines/sqlite/provider" }
 culprit-querylog = { path = "crates/culprit-querylog" }
 culprit-workspace = { path = "crates/culprit-workspace" }
+culprit-native-collector = { path = "crates/culprit-native-collector" }
 culprit-mcp = { path = "crates/culprit-mcp" }
 culprit-notify = { path = "crates/notify/culprit-notify" }
 culprit-notify-slack = { path = "crates/notify/culprit-notify-slack" }
