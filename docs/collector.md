@@ -1469,6 +1469,10 @@ start preserves the batch size and the next pending definition.
    five minutes before the next expected close. Once the following interval has closed, catch-up
    work gets up to 12 minutes per turn even when Query Store uses short intervals.
    A recompile can trigger one further pass within the original deadline.
+5. Look for a new interval as soon as one of 30 minutes or more has closed, even if an older one still has
+   definitions to read. After its costliest queries, the newest interval makes way for older ones that have
+   not published theirs yet. An interval that leaves the reconciliation window unfinished keeps its
+   counters, and its last capture marks every definition that is missing.
 
 The workload view separates application queries from internal and monitoring statements. For each
 query and plan it weights average logical reads by the execution count of each fragment. Physical

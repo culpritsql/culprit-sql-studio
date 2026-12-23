@@ -26,6 +26,11 @@ impl Reconciliations {
         Ok(self.0.get(&capture_digest(range)?).is_some_and(|last| last.retry.is_none_or(|retry| now < retry)))
     }
 
+    /// Whether the interval's costliest queries were published since it closed.
+    pub(super) fn knows(&self, range: &CapturedRange) -> Result<bool> {
+        Ok(self.0.contains_key(&capture_digest(range)?))
+    }
+
     pub(super) fn record(
         &mut self,
         range: &CapturedRange,

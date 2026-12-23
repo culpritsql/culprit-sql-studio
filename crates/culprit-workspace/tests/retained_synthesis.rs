@@ -301,6 +301,32 @@ async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_e
     let newest_first = analyze_window(&[&new, &old, &new], &window(6, 7)).unwrap();
     assert_eq!(serde_json::to_value(newest_first).unwrap(), serde_json::to_value(result).unwrap());
 }
+
+/// The collector publishes an hour once it has the SQL and plans of the costliest queries, and again with the rest. A
+/// reader takes only the newer capture, so either of them alone has to count every execution.
+#[tokio::test]
+async fn an_hour_published_before_all_its_plans_arrived_counts_every_execution_once() {
+    let (source, complete) = case(6, Some("controlled-native-database-epoch"));
+    let mut early = complete.clone();
+    let mut awaited = 0;
+    for row in &mut early {
+        if let TelemetryRecord::PlanDefinition(plan) = row {
+            plan.plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+            awaited += 1;
+        }
+    }
+    assert!(awaited > 0);
+    let early = capture(source.clone(), early, 1).await;
+    let complete = capture(source, complete, 2).await;
+    for captures in [&[&early][..], &[&complete], &[&early, &complete], &[&complete, &early]] {
+        let result = analyze_window(captures, &window(6, 7)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        assert_eq!(section.analysis.runtime_totals.as_ref().unwrap().executions, "50");
+        assert_eq!(section.analysis.workload.as_ref().unwrap().queries[0].plans.len(), 2);
+        let superseded = result.superseded.iter().map(|pair| &pair.previous.capture).collect::<Vec<_>>();
+        assert_eq!(superseded, if captures.len() == 2 { vec![early.capture()] } else { vec![] });
+    }
+}
 #[tokio::test]
 async fn native_epoch_and_unknown_identity_never_become_one_time_window_total() {
     for epoch in [Some("another-native-database-epoch"), None] {

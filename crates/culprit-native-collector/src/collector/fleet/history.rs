@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_PAGE_ROWS: u32 = 8;
+/// Shorter intervals can close faster than they are read. Always starting from the newest would lose the older ones.
+const SHORTEST_NEWEST_FIRST: TimeDelta = TimeDelta::minutes(30);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +104,23 @@ impl Scan {
         Ok(())
     }
 
+    /// Whether an interval has closed since this scan looked for them. Both times are this machine's, so a source that
+    /// has nothing new is asked once.
+    fn is_outdated(&self, now: DateTime<Utc>) -> Result<bool> {
+        let Some(newest) = self.page.as_ref().and_then(|page| page.intervals.last()) else { return Ok(false) };
+        // The newest interval's own turn ends before the next one closes, and only its last capture may be left.
+        if self.request.cursor.is_none() && self.next == 0 && matches!(self.stage, Stage::Definitions(_)) {
+            return Ok(false);
+        }
+        let end = parse_time(&newest.until)?;
+        let length = end - parse_time(&newest.from)?;
+        if length < SHORTEST_NEWEST_FIRST {
+            return Ok(false);
+        }
+        let closed_by = |at: DateTime<Utc>| (at - end).num_seconds().div_euclid(length.num_seconds());
+        Ok(closed_by(now) > closed_by(parse_time(&self.request.until)?))
+    }
+
     fn next_discovery(&self) -> Option<IntervalDiscoveryRequest> {
         match &self.page {
             None => Some(self.request.clone()),
@@ -136,8 +155,14 @@ pub(super) async fn step(
         checkpoint.history = Some(Scan::new(job, &policy));
         journal.save(&job.key, checkpoint).await?;
     }
-    let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+    let mut scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     scan.validate(job, checkpoint.target.as_ref(), &policy)?;
+    if job.lane == HistoryLane::Current && scan.is_outdated(policy.now)? {
+        // Definitions that were read stay in the cache, and an interval that is not finished gets another turn.
+        checkpoint.history = Some(Scan::new(job, &policy));
+        journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
+        scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+    }
     if let Some(request) = scan.next_discovery() {
         if cancellation.is_cancelled() {
             return metadata_failure(
@@ -150,9 +175,12 @@ pub(super) async fn step(
     }
     let page = scan.page.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     // Current work serves the latest closed hour first. Explicit backfill advances oldest first.
-    let position = match job.lane {
-        HistoryLane::Current => page.intervals.len() - scan.next - 1,
-        HistoryLane::Backfill => scan.next,
+    let (position, older) = match job.lane {
+        HistoryLane::Current => {
+            let position = page.intervals.len() - scan.next - 1;
+            (position, &page.intervals[..position])
+        }
+        HistoryLane::Backfill => (scan.next, &[][..]),
     };
     let interval = page.intervals.get(position).ok_or_else(|| locate_error!(state_failed()))?;
     if let Stage::Definitions(pending) = &scan.stage
@@ -167,7 +195,7 @@ pub(super) async fn step(
         }
         return definitions::step(backend, journal, job, checkpoint, interval.clone()).await;
     }
-    let current = capture::Interval::new(page, interval, &policy)?;
+    let current = capture::Interval::new(page, interval, older, &policy)?;
     current.collect(backend, journal, storage, job, cancellation, checkpoint).await
 }
 
@@ -246,3 +274,6 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
         refused: None,
     }
 }
+
+#[cfg(test)]
+mod tests;

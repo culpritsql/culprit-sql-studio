@@ -1,0 +1,58 @@
+use super::*;
+use culprit_model::{DatabaseIdentity, TelemetryInterval};
+use culprit_protocol::{CollectionBudget, SourcePartition};
+
+fn at(time: &str) -> DateTime<Utc> {
+    parse_time(&format!("2026-12-01T{time}Z")).unwrap()
+}
+
+/// A scan that asked for intervals at `until` and got the two that ended last by `end`. The older one is next.
+fn scan(until: &str, end: &str, length: TimeDelta) -> Scan {
+    let end = at(end);
+    let interval = |back: i32| TelemetryInterval {
+        native_id: (10 - back).to_string(),
+        from: (end - length * (back + 1)).to_rfc3339(),
+        until: (end - length * back).to_rfc3339(),
+    };
+    let engine = culprit_portable_roster::engine_ids::MSSQL;
+    Scan {
+        request: IntervalDiscoveryRequest {
+            from: (at(until) - TimeDelta::hours(4)).to_rfc3339(),
+            until: at(until).to_rfc3339(),
+            cursor: None,
+            limit: DISCOVERY_PAGE_ROWS,
+            budget: CollectionBudget::default(),
+        },
+        page: Some(IntervalDiscoveryPage {
+            database: DatabaseIdentity::server(engine, "db", "original.invalid", 1433, None),
+            partition: SourcePartition::Target,
+            source: "query-store".into(),
+            observed_at: at(until).to_rfc3339(),
+            metadata_from: None,
+            intervals: vec![interval(1), interval(0)],
+            next_cursor: None,
+        }),
+        next: 1,
+        stage: Stage::Ready,
+    }
+}
+
+#[test]
+fn an_hour_that_closes_is_looked_for_before_the_rest_of_an_older_page() {
+    let older = scan("10:05:00", "10:00:00", TimeDelta::hours(1));
+    assert!(!older.is_outdated(at("10:59:59")).unwrap());
+    assert!(older.is_outdated(at("11:00:00")).unwrap());
+}
+
+#[test]
+fn a_source_without_a_new_hour_is_asked_for_it_once() {
+    let quiet = scan("11:00:30", "10:00:00", TimeDelta::hours(1));
+    assert!(!quiet.is_outdated(at("11:59:00")).unwrap());
+    assert!(quiet.is_outdated(at("12:00:00")).unwrap());
+}
+
+#[test]
+fn intervals_that_close_faster_than_they_are_read_keep_their_order() {
+    let short = scan("10:05:00", "10:05:00", TimeDelta::minutes(5));
+    assert!(!short.is_outdated(at("11:30:00")).unwrap());
+}

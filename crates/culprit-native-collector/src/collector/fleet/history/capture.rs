@@ -1,6 +1,6 @@
 //! The selected interval owns receipt checks, manifest identity and committing a verified revision.
 use super::{
-    AdmittedBackend, Checkpoint, FleetJournal, Job, Outcome, Policy, Stage, WorkResult, advance,
+    AdmittedBackend, Checkpoint, FleetJournal, Job, NextBatch, Outcome, Policy, Stage, WorkResult, advance,
     definitions::{Pending, Queue},
     metadata_result, parse_time, state_failed, work,
 };
@@ -19,21 +19,35 @@ pub(super) struct Interval {
     source: String,
     partition: SourcePartition,
     range: CapturedRange,
+    /// What this scan reads after this interval.
+    older: Vec<CapturedRange>,
     discovered_at: DateTime<Utc>,
     cutoff: DateTime<Utc>,
     now: DateTime<Utc>,
 }
 
 impl Interval {
-    pub fn new(page: &IntervalDiscoveryPage, interval: &TelemetryInterval, policy: &Policy) -> Result<Self> {
+    pub fn new(
+        page: &IntervalDiscoveryPage,
+        interval: &TelemetryInterval,
+        older: &[TelemetryInterval],
+        policy: &Policy,
+    ) -> Result<Self> {
         let observed = parse_time(&page.observed_at)?;
+        let cutoff = observed - TimeDelta::seconds(i64::from(policy.reconcile_seconds));
+        let range = |interval| page.partition.captured_interval(&page.database, &page.source, interval);
         Ok(Self {
             interval: interval.clone(),
             source: page.source.clone(),
             partition: page.partition.clone(),
-            range: page.partition.captured_interval(&page.database, &page.source, interval)?,
+            range: range(interval)?,
+            older: older
+                .iter()
+                .filter(|interval| parse_time(&interval.until).is_ok_and(|end| end >= cutoff))
+                .map(range)
+                .collect::<Result<_>>()?,
             discovered_at: observed,
-            cutoff: observed - TimeDelta::seconds(i64::from(policy.reconcile_seconds)),
+            cutoff,
             now: policy.now,
         })
     }
@@ -130,6 +144,7 @@ impl Interval {
             .as_ref()
             .and_then(|description| description.query_history())
             .ok_or_else(|| locate_error!(state_failed()))?;
+        let older = self.older.iter().map(|range| checkpoint.recent.knows(range)).collect::<Result<Vec<_>>>()?;
         let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
         let previous = match &scan.stage {
             Stage::Definitions(pending) => Some(pending.as_ref()),
@@ -144,8 +159,24 @@ impl Interval {
                 Some(Queue { turn, alone: 0 })
             }
         };
+        let queue = queue.filter(|queue| queue.turn.within_deadline(self.now));
+        let unfinished = previous.is_some_and(|pending| !pending.complete());
+        let next = queue.as_ref().map(|queue| queue.turn.next_batch());
         let owner = history.acquisition_owner.as_deref().filter(|_| history.uses_versioned_definitions());
-        if let Some(queue) = queue.filter(|queue| queue.turn.within_deadline(self.now)) {
+        if let Some(owner) = owner
+            && next != Some(NextBatch::TopQueries)
+        {
+            // Discovery can precede this verified counter read by many batches.
+            // Use the source clock at the start of the actual acquisition.
+            let acquired_at = parse_time(&owner.observed_from)?;
+            checkpoint.recent.record(&self.range, &self.interval, acquired_at, self.cutoff, all_resolved)?;
+        }
+        // The counters and top queries of every interval in reach come before the rest of any. Otherwise a long rest
+        // would keep an older interval waiting until nobody looks for it any more.
+        let makes_way = next == Some(NextBatch::Rest) && older.contains(&false);
+        if let Some(queue) = queue
+            && !makes_way
+        {
             let next = queue.turn.next_batch();
             let owner = owner.ok_or_else(|| locate_error!(state_failed()))?;
             let route = route.ok_or_else(|| locate_error!(state_failed()))?;
@@ -153,13 +184,6 @@ impl Interval {
             scan.stage = Stage::Definitions(Box::new(pending));
             journal.queue_definitions(&job.key, checkpoint, missing).await?;
             return Ok(Outcome::ContinueBatch(next));
-        }
-        let unfinished = previous.is_some_and(|pending| !pending.complete());
-        if let Some(owner) = owner {
-            // Discovery can precede this verified counter read by many batches.
-            // Use the source clock at the start of the actual acquisition.
-            let acquired_at = parse_time(&owner.observed_from)?;
-            checkpoint.recent.record(&self.range, &self.interval, acquired_at, self.cutoff, all_resolved)?;
         }
         let more = advance(checkpoint)?;
         if unfinished {
