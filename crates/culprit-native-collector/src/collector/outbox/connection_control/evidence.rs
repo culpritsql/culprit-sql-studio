@@ -1,4 +1,4 @@
-//! Eligibility for retiring a failed preidentity attempt after its exact control is archived.
+//! Whether a failed attempt read anything from its database, for the record that reports it.
 //! The failed API result, sealed manifest and local inventory are independent witnesses.
 use super::*;
 use culprit_core::telemetry::ReadWorkMetrics;
@@ -48,12 +48,6 @@ impl<'a> Original<'a> {
             _ => CollectorConnectionOriginalEvidence::MayContainNativeEvidence,
         }
     }
-}
-
-/// The journal freezes the owner verdict alongside the original digest. Reopening verifies that
-/// digest before we repeat the settlement and file checks, even after the output itself has retired.
-pub(super) fn still_empty(directory: &Path, recorded: &attempts::RecordedManifest, work: SourceWorkState) -> bool {
-    recorded.sealed && !matches!(inspect(directory, &recorded.manifest, work), Contents::Retain)
 }
 
 fn inspect<'a>(directory: &Path, manifest: &'a CollectionManifest, source_work: SourceWorkState) -> Contents<'a> {

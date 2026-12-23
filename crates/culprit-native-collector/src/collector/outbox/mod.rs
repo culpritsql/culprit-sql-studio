@@ -29,6 +29,7 @@ pub use completed_snapshot::CompletedSnapshot;
 pub(crate) mod artifacts;
 mod attempts;
 mod connection_control;
+pub use connection_control::AttemptPurpose;
 pub(crate) mod diagnostic_types;
 pub(crate) mod extensions;
 mod metadata;
@@ -153,11 +154,7 @@ fn reserve_capture(
         },
         |tx, identity| {
             if let Some(control) = control {
-                records::connection_control::enroll(
-                    tx,
-                    &identity.observation_id,
-                    &connection_control::enrolled(control)?,
-                )?;
+                connection_control::enroll(tx, &identity.observation_id, control)?;
             }
             connection_control::allocated_output(tx, request, identity)?;
             repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(request))?;
@@ -267,11 +264,12 @@ impl Files {
     ) -> Result<Self> {
         let owner = lock(&path.join("owner.lock"))?;
         let identity = read_identity(path)?;
-        let journal = repository::Journal::open(
+        let mut journal = repository::Journal::open(
             &path.join(crate::collector::journal_open::CAPTURE_JOURNAL_FILENAME),
             &identity.id,
             true,
         )?;
+        journal.with_tx(records::connection_control::release_results)?;
         Ok(Self {
             store: CaptureStore {
                 capture_admission,
@@ -524,7 +522,10 @@ impl Files {
         if prepared.manifest().capture_manifest_sha256 != validated.manifest_sha {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        Ok(prepared)
+        match self.partial_capture(&validated.manifest)? {
+            Some(partial) => prepared.with_partial(partial),
+            None => Ok(prepared),
+        }
     }
     pub fn captured_range(&self, key: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         self.journal.head(key)

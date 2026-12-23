@@ -30,8 +30,13 @@ pub trait ServiceReporter: Sync {
     fn synthesis(&self, _turn: &crate::synthesis_health::SynthesisTurn) -> Result<()> {
         Ok(())
     }
-    /// New work waits until delivery frees room. The error names the limit that was reached.
-    fn outbox_full(&self, _error: &Error) -> Result<()> {
+    /// New work waits until delivery frees room. The error names the limit that was reached. The `_unconfirmed`
+    /// captures don't leave with it.
+    fn outbox_full(&self, _error: &Error, _unconfirmed: u32) -> Result<()> {
+        Ok(())
+    }
+    /// So many captures stay until an operator confirms that their database work has stopped.
+    fn outbox_unconfirmed(&self, _captures: u32) -> Result<()> {
         Ok(())
     }
     fn saved_outbox_quarantines(

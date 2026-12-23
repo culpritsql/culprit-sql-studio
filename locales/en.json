@@ -6127,6 +6127,7 @@
   "outbox.recovery_required": "Recover the interrupted telemetry capture before collecting again.",
   "outbox.source_unconfirmed": "Database work from an earlier capture is unconfirmed. Verify it has stopped, then acknowledge source quiescence before collecting again.",
   "outbox.storage": "The telemetry outbox could not be read or updated.",
+  "outbox.unconfirmed": "Captures that stay in the telemetry outbox until you confirm that their database work has stopped: {count}. `culprit collect outbox status` lists them. Check the server, stop the collector, then run `culprit collect outbox acknowledge` for each one.",
   "outbox.unsupported_format": "This telemetry outbox or export uses an unsupported format.",
   "pipeline.not_collected": "{capability} was not collected",
   "pipeline.note.mariadb_lock_time": "{n, plural, one {MariaDB counts the whole run of a statement the slow query log writes to its table as lock time, so the lock time of {count} statement is left out as unknown rather than read as waiting.} other {MariaDB counts the whole run of a statement the slow query log writes to its table as lock time, so the lock time of {count} statements is left out as unknown rather than read as waiting.}}",

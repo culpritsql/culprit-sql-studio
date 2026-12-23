@@ -191,7 +191,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
         })],
     }
 }
-async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
+pub(super) async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
     seal_records(lease, records).await
 }
 

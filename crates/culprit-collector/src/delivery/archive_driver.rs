@@ -85,13 +85,12 @@ pub(super) async fn advance<D: RangeDomain + PartialEq>(
             Err(error) => return Err(error),
         }
     } else {
-        if entry.state.staged.len() > entry.manifest.batches.len() {
+        let payloads = entry.prepared().payloads();
+        if entry.state.staged.len() > payloads.len() {
             return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.staged.batch_count"));
         }
-        if let Some(batch) = entry.manifest.batches.get(entry.state.staged.len()) {
-            let receipt =
-                culprit_evidence::delivery::mutations::stage_batch(store, batch, &entry.prepared().batch_path(batch))
-                    .await?;
+        if let Some((payload, path)) = payloads.get(entry.state.staged.len()) {
+            let receipt = culprit_evidence::delivery::mutations::stage_payload(store, payload, path).await?;
             entry.state.staged.push(receipt);
             journal.save(entry).await?;
             return Ok(None);

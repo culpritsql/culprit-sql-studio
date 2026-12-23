@@ -41,6 +41,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
+      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -84,5 +85,6 @@
   "outbox.recovery_required": "Recupere a captura de telemetria interrompida antes de coletar novamente.",
   "outbox.source_unconfirmed": "Há trabalho no banco de dados de uma captura anterior ainda não confirmado. Verifique se ele parou e confirme a quiescência da origem antes de coletar novamente.",
   "outbox.storage": "Não foi possível ler ou atualizar a caixa de saída de telemetria.",
+  "outbox.unconfirmed": "Capturas que permanecem na caixa de saída de telemetria até você confirmar que o trabalho delas no banco de dados parou: {count}. `culprit collect outbox status` as lista. Verifique o servidor, pare o coletor e execute `culprit collect outbox acknowledge` para cada uma.",
   "outbox.unsupported_format": "Esta caixa de saída ou exportação de telemetria usa um formato sem suporte."
 }

@@ -192,6 +192,7 @@ impl<F: FixtureBinding> Recovery<F> {
         let mut manifest = RangeManifest::<F::Domain> {
             capture_manifest_sha256: digest(b"fixture-manifest"),
             investigation: None,
+            partial: None,
             range_id: range_id_for(&contract, &capture)?,
             contract,
             capture,

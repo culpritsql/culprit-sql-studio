@@ -275,6 +275,7 @@ impl FixtureRecovery {
             read_metrics: None,
             batches: vec![batch],
             advances: vec![],
+            partial: None,
         };
         manifest.validate()?;
         Ok(Self { manifest, row, store_id: digest(b"fixture-store"), bytes })

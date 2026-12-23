@@ -41,6 +41,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
+      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -84,5 +85,6 @@
   "outbox.recovery_required": "Récupérez la capture de télémétrie interrompue avant de relancer la collecte.",
   "outbox.source_unconfirmed": "L’arrêt du travail sur la base de données d’une capture précédente n’est pas confirmé. Vérifiez son arrêt, puis confirmez-le avant de relancer la collecte.",
   "outbox.storage": "Impossible de lire ou de mettre à jour le tampon de sortie de télémétrie.",
+  "outbox.unconfirmed": "Captures qui restent dans le tampon de sortie de télémétrie jusqu’à ce que vous confirmiez l’arrêt de leur travail sur la base de données : {count}. `culprit collect outbox status` les affiche. Vérifiez le serveur, arrêtez le collecteur, puis exécutez `culprit collect outbox acknowledge` pour chacune.",
   "outbox.unsupported_format": "Ce tampon de sortie de télémétrie ou cet export utilise un format non pris en charge."
 }

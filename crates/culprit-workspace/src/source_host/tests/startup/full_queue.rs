@@ -7,11 +7,13 @@ use culprit_evidence::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
 use culprit_model::ErrorCode;
-use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
+use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::capture::{self, SourceFactory};
 use culprit_native_collector::collector::{delivery::recovery::RecoveryStore as _, outbox::CaptureLease};
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{ArchiveOutbox as _, CollectionStatus, connection_control::CollectorCaptureOutcome};
+use culprit_protocol::{
+    ArchiveOutbox as _, CollectionStatus, OutboxCaptureState, connection_control::CollectorCaptureOutcome,
+};
 use std::sync::atomic::AtomicBool;
 
 const WATCHDOG: Duration = Duration::from_secs(60);
@@ -49,6 +51,8 @@ impl ObjectTransport for HeldUploads {
 struct Progress {
     collected: AtomicUsize,
     full: std::sync::Mutex<Vec<OutboxProblem>>,
+    paused: std::sync::Mutex<Vec<culprit_model::Error>>,
+    unconfirmed: std::sync::Mutex<Vec<u32>>,
 }
 
 impl ServiceReporter for Progress {
@@ -56,15 +60,21 @@ impl ServiceReporter for Progress {
         self.collected.fetch_add(usize::from(event.status == CollectionStatus::Complete), Ordering::SeqCst);
         Ok(())
     }
-    fn outbox_full(&self, error: &culprit_model::Error) -> Result<()> {
+    fn outbox_full(&self, error: &culprit_model::Error, unconfirmed: u32) -> Result<()> {
+        assert_eq!(unconfirmed, 0, "the archive can free this whole queue");
         let Some(culprit_model::ErrorDetail::Outbox(problem)) = error.detail else {
             panic!("not a full queue: {error:?}")
         };
         self.full.lock().unwrap().push(problem);
         Ok(())
     }
-    fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
-        panic!("a full queue is not a fenced source")
+    fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
+        self.unconfirmed.lock().unwrap().push(captures);
+        Ok(())
+    }
+    fn source_paused(&self, error: &culprit_model::Error) -> Result<()> {
+        self.paused.lock().unwrap().push(error.clone());
+        Ok(())
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
         Ok(())
@@ -217,6 +227,7 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
     };
     let told = progress.full.lock().unwrap();
     assert!(told.iter().all(|problem| *problem == expected), "{limit:?}, {fills:?}: {told:?}");
+    assert!(progress.paused.lock().unwrap().is_empty(), "a full queue is not a fenced source");
 }
 
 async fn until<T: Future<Output = bool>>(ready: impl Fn() -> T) {
@@ -243,4 +254,112 @@ async fn a_diagnosis_that_finds_no_capture_slot_waits_for_the_archive() {
 #[tokio::test]
 async fn a_read_that_finds_no_free_bytes_resumes_when_the_archive_frees_them() {
     survives_a_full_queue(Limit::Bytes, Fills::WhileRunning).await;
+}
+
+/// Reads that failed after they had reached the database. Before a record carried them out, each kept its slot.
+#[tokio::test]
+async fn a_queue_of_failed_reads_empties_itself_and_names_the_one_that_needs_an_operator() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = external_config(root.path());
+    config.health_listen.set_port(0);
+    config.limits = OutboxLimits { max_captures: 8, ..OutboxLimits::default() };
+    let (uploads, service) = (HeldUploads::default(), ActivityService::new());
+    let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_recovery_provider(Arc::new(ExternalRecovery::new(uploads.clone())))
+        .unwrap()
+        .with_provider(engine_ids::MSSQL, super::super::monitoring::activity_registration(&service.fixture))
+        .unwrap()
+        .with_credentials(Arc::new(LocalProfiles::default()))
+        .unwrap();
+    let local = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &runtime)
+        .unwrap()
+        .open(RecoveryStart::Initialize)
+        .await
+        .unwrap();
+    let (owner, _) = local.recovery.root().await.unwrap();
+    let unconfirmed = {
+        let mut outbox = create_outbox(&config, &local.host, &owner.store_id);
+        outbox.recover().await.unwrap();
+        let fence = local.recovery.acquire().await.unwrap();
+        outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
+        for _ in 0..3 {
+            failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Cancelled).await;
+        }
+        let unconfirmed = failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Unconfirmed).await;
+        let status = outbox.status(10, None).await.unwrap();
+        assert_eq!(status.captures + status.connection_controls_pending, config.limits.max_captures);
+        unconfirmed
+    };
+
+    let (progress, cancellation) = (Progress::default(), CancellationToken::new());
+    let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);
+    let path = config.state.join("outbox");
+    let drained = async {
+        for _ in 0..2 {
+            uploads.refused.notified().await;
+            let held = Outbox::inspect(&path, 10, None).await.unwrap().entries;
+            let failed = held.iter().filter(|entry| entry.state == OutboxCaptureState::Incomplete);
+            assert_eq!(failed.count(), 4, "nothing may leave before the archive has it");
+        }
+        uploads.released.store(true, Ordering::SeqCst);
+        until(|| async {
+            let status = Outbox::inspect(&path, 10, None).await;
+            status.is_ok_and(|status| status.captures == 1 && status.connection_controls_pending == 0)
+        })
+        .await;
+    };
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        result = &mut run => panic!("the collector stopped: {result:?}"),
+        outcome = tokio::time::timeout(WATCHDOG, drained) => outcome.expect("the failed reads never left"),
+    }
+    cancellation.cancel();
+    _ = run.await;
+    assert_eq!(progress.collected.load(Ordering::SeqCst), 0);
+    let told = progress.paused.lock().unwrap().pop().expect("the operator must learn why nothing is collected");
+    assert_eq!(told.detail, CollectionStop::CancellationUnconfirmed.error().detail);
+    assert_eq!(*progress.unconfirmed.lock().unwrap(), [1]);
+
+    let mut outbox = Outbox::open(local.host.capture_admission(), &path).unwrap();
+    outbox.recover().await.unwrap();
+    let status = outbox.status(10, None).await.unwrap();
+    assert_eq!((status.unconfirmed_sources, &status.entries[0].capture), (1, &unconfirmed));
+    outbox.acknowledge_source_quiescence(&unconfirmed.observation_id).await.unwrap();
+    drop(outbox);
+
+    let (progress, cancellation) = (Progress::default(), CancellationToken::new());
+    let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        result = &mut run => panic!("the collector stopped: {result:?}"),
+        outcome = tokio::time::timeout(WATCHDOG, until(|| async { progress.collected.load(Ordering::SeqCst) > 0 })) => {
+            outcome.expect("collection must resume after the operator's answer");
+        }
+    }
+    cancellation.cancel();
+    run.await.unwrap();
+    assert!(progress.unconfirmed.lock().unwrap().is_empty());
+}
+
+async fn failed_read(
+    outbox: &mut Outbox,
+    source: &QualificationFixture,
+    case: QualificationFixtureCase,
+) -> culprit_model::CaptureIdentity {
+    let mut source = source.clone();
+    source.case = case;
+    let request = source.request();
+    let mut lease = outbox.reserve_connection("fixture", &request, &"a".repeat(64), engine_ids::MSSQL).await.unwrap();
+    let identity = lease.identity().clone();
+    let outcome = match read(&source, request, &mut lease).await {
+        Ok(manifest) => {
+            assert_ne!(manifest.status, CollectionStatus::Complete);
+            CollectorCaptureOutcome::Returned
+        }
+        Err(error) => CollectorCaptureOutcome::Failed { code: error.code },
+    };
+    lease.finish_observed(outcome, 1.0).await.unwrap();
+    identity
 }

@@ -274,6 +274,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
     let manifest = RangeManifest {
         capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest"),
         investigation: None,
+        partial: None,
         contract,
         range_id,
         capture,

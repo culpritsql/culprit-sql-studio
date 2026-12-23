@@ -41,6 +41,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
+      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -84,5 +85,6 @@
   "outbox.recovery_required": "再収集する前に、中断されたテレメトリキャプチャを復旧してください。",
   "outbox.source_unconfirmed": "以前のキャプチャによるデータベース処理が未確認です。処理が停止していることを確認し、ソースの静止状態を確認応答してから再収集してください。",
   "outbox.storage": "テレメトリアウトボックスの読み取りまたは更新ができませんでした。",
+  "outbox.unconfirmed": "データベース処理の停止が確認されるまでテレメトリアウトボックスに残るキャプチャ: {count} 件。一覧は `culprit collect outbox status` で表示できます。サーバーを確認し、コレクターを停止してから、それぞれに `culprit collect outbox acknowledge` を実行してください。",
   "outbox.unsupported_format": "このテレメトリアウトボックスまたはエクスポートはサポートされていない形式を使用しています。"
 }

@@ -84,6 +84,7 @@ async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
         capture,
         contract,
         investigation: None,
+        partial: None,
         source: "source".into(),
         reference_coverage: ReferenceCoverage { integrity_complete: true, complete: true, ..Default::default() },
         collected_from: "2020-01-01T00:00:00Z".into(),

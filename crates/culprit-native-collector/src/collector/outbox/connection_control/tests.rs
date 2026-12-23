@@ -22,6 +22,8 @@ use std::sync::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod failed_reads;
+
 #[derive(Clone, PartialEq, Eq)]
 enum Case {
     Probe { statements: Vec<String>, code: culprit_model::ErrorCode },
@@ -413,7 +415,7 @@ async fn a_control_record_that_does_not_fit_leaves_the_archive_running() {
     assert_eq!(delivery.status(10, None).await.unwrap().connection_controls_pending, 1);
 }
 #[tokio::test]
-async fn control_archive_expires_only_positively_empty_preidentity_and_keeps_partial_native_originals() {
+async fn an_archived_record_frees_every_settled_failure_and_keeps_an_unconfirmed_one() {
     use crate::collector::delivery::recovery::stage_and_commit;
     for case in [Case::FactoryFailure, Case::Partial, Case::Unconfirmed] {
         let root = tempfile::tempdir().unwrap();
@@ -425,17 +427,15 @@ async fn control_archive_expires_only_positively_empty_preidentity_and_keeps_par
         let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
         outbox.delivery().mark_archived(&committed).await.unwrap();
         let status = outbox.status(10, None).await.unwrap();
-        if case == Case::FactoryFailure {
+        if case == Case::Unconfirmed {
+            assert_eq!((status.captures, status.source_debts), (1, 1));
+            assert_eq!(status.entries[0].capture, original);
+        } else {
             assert_eq!(status.captures, 0);
             assert!(!root.path().join("outbox/captures").join(original.observation_id).exists());
-        } else {
-            assert_eq!(status.captures, 1);
-            assert_eq!(status.entries[0].capture, original);
-            if case == Case::Partial {
-                assert_eq!(row.original_evidence, CollectorConnectionOriginalEvidence::MayContainNativeEvidence);
-            } else {
-                assert_eq!(status.source_debts, 1);
-            }
+        }
+        if case == Case::Partial {
+            assert_eq!(row.original_evidence, CollectorConnectionOriginalEvidence::MayContainNativeEvidence);
         }
     }
 }
@@ -517,7 +517,7 @@ async fn cancelled_baseline_records_the_existing_stop_without_opening_any_native
 }
 
 #[tokio::test]
-async fn positive_empty_proof_cannot_expire_an_original_that_gained_unverified_native_bytes() {
+async fn a_failed_read_whose_files_changed_after_their_upload_stays() {
     use crate::collector::delivery::recovery::stage_and_commit;
     for case in [Case::FactoryFailure, Case::ChargedConnectionFailure] {
         let root = tempfile::tempdir().unwrap();
@@ -527,9 +527,9 @@ async fn positive_empty_proof_cannot_expire_an_original_that_gained_unverified_n
         let original_path = root.path().join("outbox/captures").join(&original.observation_id);
         let manifest: CollectionManifest =
             serde_json::from_slice(&fs::read(original_path.join("manifest.json")).unwrap()).unwrap();
-        fs::write(original_path.join(&manifest.files[0].file), b"unverified-native-bytes").unwrap();
         let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
         let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
+        fs::write(original_path.join(&manifest.files[0].file), b"unverified-native-bytes").unwrap();
         assert!(outbox.delivery().mark_archived(&committed).await.is_err());
         assert_eq!(fs::read(original_path.join(&manifest.files[0].file)).unwrap(), b"unverified-native-bytes");
         assert_eq!(outbox.status(10, None).await.unwrap().captures, 2);
@@ -585,16 +585,6 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     assert!(metrics.templates.is_empty());
     assert!(metrics.native_session_work.is_some());
     assert!(metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    let recorded = attempts::RecordedManifest {
-        manifest: manifest.clone(),
-        sha256: digest(&fs::read(directory.join("manifest.json")).unwrap()),
-        intent_key: None,
-        sealed: true,
-    };
-    assert!(evidence::still_empty(&directory, &recorded, SourceWorkState::Quiescent));
-    for work in [SourceWorkState::NotStarted, SourceWorkState::Active, SourceWorkState::Unconfirmed] {
-        assert!(!evidence::still_empty(&directory, &recorded, work), "{work:?}");
-    }
     assert_eq!(outbox.delivery().eviction_candidate(&original.observation_id).await.unwrap(), Some(false));
     let id = original.observation_id.clone();
     let frozen = outbox
@@ -650,7 +640,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
 }
 
 #[tokio::test]
-async fn only_the_owners_settled_profile_checks_retire_after_archive() {
+async fn only_the_owners_settled_profile_checks_count_as_no_native_evidence() {
     use crate::collector::delivery::recovery::stage_and_commit;
     use culprit_model::ErrorCode;
     use culprit_mssql::query_store::reads::catalog_sql::EDITION;
@@ -717,7 +707,7 @@ async fn only_the_owners_settled_profile_checks_retire_after_archive() {
         let remote = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
         assert!(directory.exists());
         outbox.delivery().mark_archived(&remote).await.unwrap();
-        assert_eq!(directory.exists(), !eligible);
+        assert!(!directory.exists());
         assert_eq!(calls.describes.load(Ordering::SeqCst), 1);
     }
 }
@@ -766,9 +756,6 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
             CollectorConnectionOriginalEvidence::MayContainNativeEvidence
         );
     }
-    recorded.sealed = false;
-    assert!(!evidence::still_empty(&directory, &recorded, SourceWorkState::Quiescent));
-    recorded.sealed = true;
     let clean = recorded.manifest.clone();
     let mut reject = |reason: &str, change: fn(&mut CollectionManifest)| {
         recorded.manifest = clean.clone();

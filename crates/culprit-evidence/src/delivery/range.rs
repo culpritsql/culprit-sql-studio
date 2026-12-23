@@ -2,13 +2,48 @@
 use super::{
     contract::*,
     evidence::{BatchManifest, RowReceipt, StreamAdvance, range_id_for},
+    recovery::PayloadObject,
 };
 use culprit_model::{CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, plan::digest, valid_digest};
-use culprit_protocol::{MAX_CURSOR_BYTES, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, batch_id};
+use culprit_protocol::{
+    MAX_CURSOR_BYTES, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, TelemetryStream, batch_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub use culprit_protocol::RangeDomain;
+
+/// The files a failed read left behind. They travel with the record of the attempt, because on their own they
+/// are no evidence: nothing says that the rows are complete.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PartialCapture {
+    pub observation_id: String,
+    pub files: Vec<PartialFile>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PartialFile {
+    pub name: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+impl PartialCapture {
+    fn is_valid(&self) -> bool {
+        let names = self.files.iter().map(|file| &file.name).collect::<BTreeSet<_>>();
+        bounded_id(&self.observation_id)
+            && !self.files.is_empty()
+            && names.len() == self.files.len()
+            && self.files.iter().all(|file| {
+                bounded_id(&file.name) && !file.name.contains('/') && valid_digest(&file.sha256) && file.bytes > 0
+            })
+    }
+}
+impl From<&PartialFile> for PayloadObject {
+    fn from(file: &PartialFile) -> Self {
+        Self { object: format!("payloads/{}.ndjson", file.sha256), sha256: file.sha256.clone(), bytes: file.bytes }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, bound = "")]
@@ -30,6 +65,9 @@ pub struct RangeManifest<D: RangeDomain> {
     pub read_metrics: Option<D::ReadMetrics>,
     pub batches: Vec<BatchManifest>,
     pub advances: Vec<StreamAdvance>,
+    /// Only on the record of a connection attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<PartialCapture>,
 }
 impl<D: RangeDomain> RangeManifest<D> {
     pub fn receipts_digest(&self) -> Result<String> {
@@ -147,6 +185,15 @@ impl<D: RangeDomain> RangeManifest<D> {
                 }
             }
         }
+        if let Some(partial) = &self.partial {
+            if !partial.is_valid() || streams != [TelemetryStream::CollectorConnections] {
+                return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.partial"));
+            }
+            for file in &partial.files {
+                bytes =
+                    bytes.checked_add(file.bytes).ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
+            }
+        }
         if bytes > MAX_RANGE_BYTES || rows.len() > MAX_RANGE_RECORDS {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
@@ -179,6 +226,11 @@ impl<D: RangeDomain> RangeManifest<D> {
         Ok(digest(&serde_json::to_vec(self).map_err(|_| {
             locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.digest_serialize")
         })?))
+    }
+    /// Every object to store before this manifest is committed, in the order it is staged.
+    pub fn payloads(&self) -> impl Iterator<Item = PayloadObject> {
+        let partial = self.partial.iter().flat_map(|partial| &partial.files);
+        self.batches.iter().map(PayloadObject::from).chain(partial.map(PayloadObject::from))
     }
     pub fn expected_receipts(&self) -> impl Iterator<Item = &RowReceipt> {
         self.batches.iter().filter(|batch| batch.delivery_required).flat_map(|batch| batch.rows.iter())

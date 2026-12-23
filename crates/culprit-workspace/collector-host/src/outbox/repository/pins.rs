@@ -43,6 +43,14 @@ pub fn unpin_owner(tx: &CaptureTx<'_>, owner: &str) -> Result<()> {
     Ok(())
 }
 
+/// Releases everything that owners with this prefix hold.
+pub(in crate::outbox) fn unpin_owners(tx: &CaptureTx<'_>, prefix: &str) -> Result<()> {
+    tx.db()
+        .execute("DELETE FROM diagnostic_pins WHERE substr(owner,1,length(?1))=?1", [prefix])
+        .map_err(failed_here!())?;
+    Ok(())
+}
+
 pub(in crate::outbox) fn unpin_pair(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2", params![owner, observation_id])
@@ -55,6 +63,20 @@ pub fn is_pinned(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
         .query_row("SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)", [observation_id], |row| {
             row.get(0)
         })
+        .map_err(failed_here!())
+}
+
+pub(in crate::outbox) fn is_pinned_by_another(
+    conn: &JournalRead<'_>,
+    owner: &str,
+    observation_id: &str,
+) -> Result<bool> {
+    conn.db()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner<>?1 AND observation_id=?2)",
+            params![owner, observation_id],
+            |row| row.get(0),
+        )
         .map_err(failed_here!())
 }
 

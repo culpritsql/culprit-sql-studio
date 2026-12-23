@@ -325,10 +325,11 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         }
     }
     async fn verify_staged(&self, manifest: &RangeManifest<P::Domain>, staged: &[StagedBatch]) -> Result<()> {
-        if staged.len() != manifest.batches.len() {
+        let payloads = manifest.payloads().collect::<Vec<_>>();
+        if staged.len() != payloads.len() {
             return Err(locate_error!(integrity(), "delivery.object_store.staged.batch_count"));
         }
-        for (batch, receipt) in manifest.batches.iter().zip(staged) {
+        for (batch, receipt) in payloads.iter().zip(staged) {
             if receipt.store_id != self.reader.id()
                 || receipt.object != batch.object
                 || receipt.sha256 != batch.sha256
@@ -336,7 +337,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             {
                 return Err(locate_error!(integrity(), "delivery.object_store.staged.receipt_matches"));
             }
-            self.verify_payload(&PayloadObject::from(batch)).await?;
+            self.verify_payload(batch).await?;
         }
         Ok(())
     }

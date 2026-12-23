@@ -117,7 +117,7 @@ impl Files {
             let capture = self.journal.capture(&id)?;
             if !matches!(self.authority, RevisionAuthority::Recovery { .. })
                 || (capture.source_work != SourceWorkState::Quiescent
-                    && !connection_control::preidentity_expiry(&self.journal, &capture)?)
+                    && !self.journal.with_conn(|conn| records::connection_control::is_archived(conn, &id))?)
             {
                 return Err(locate_error!(problem(OutboxProblem::Integrity)));
             }

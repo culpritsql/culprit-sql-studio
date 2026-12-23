@@ -1,6 +1,9 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
 
-use super::{Files, OutboxQuarantines, Reservation, extensions, problem, room::Room};
+use super::{
+    AttemptPurpose, Files, OutboxQuarantines, Reservation, extensions, problem, records::connection_control as record,
+    room::Room,
+};
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
     capture::CaptureAdmission,
@@ -238,6 +241,11 @@ impl Outbox {
             })
             .await
     }
+    /// The investigation has written down what became of this capture, so a failed one may leave with its record.
+    pub(crate) async fn release_attempt(&self, capture: &CaptureIdentity) -> Result<()> {
+        let id = capture.observation_id.clone();
+        self.files.run(|| move |files| files.journal.with_tx(|tx| record::release_result(tx, &id))).await
+    }
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
     pub async fn reserve_connection(
         &mut self,
@@ -246,7 +254,7 @@ impl Outbox {
         route_revision: &str,
         engine: culprit_model::EngineId,
     ) -> Result<CaptureLease<'_>> {
-        self.reserve_bound(label, request, None, Some((route_revision, engine))).await
+        self.reserve_bound(label, request, None, Some((route_revision, engine, AttemptPurpose::Baseline))).await
     }
 
     pub async fn reserve_saved_connection(
@@ -256,11 +264,12 @@ impl Outbox {
         route: super::CaptureRoute<'_>,
         native_revision: &str,
         engine: culprit_model::EngineId,
+        purpose: AttemptPurpose,
     ) -> Result<CaptureLease<'_>> {
-        self.reserve_bound(label, request, Some(route), Some((native_revision, engine))).await
+        self.reserve_bound(label, request, Some(route), Some((native_revision, engine, purpose))).await
     }
 
-    /// An admitted saved route without connection-control instrumentation.
+    /// A read that its caller settles by hand. A failed one stays until it is discarded.
     pub async fn reserve_saved(
         &mut self,
         label: &str,
@@ -275,12 +284,12 @@ impl Outbox {
         label: &str,
         request: &CollectionRequest,
         route: Option<super::CaptureRoute<'_>>,
-        control: Option<(&str, culprit_model::EngineId)>,
+        control: Option<(&str, culprit_model::EngineId, AttemptPurpose)>,
     ) -> Result<CaptureLease<'_>> {
         let label = label.to_owned();
         let request = request.clone();
         let route = route.map(|route| (route.id.to_owned(), route.generation.to_owned()));
-        let control = control.map(|(revision, engine)| (revision.to_owned(), engine));
+        let control = control.map(|(revision, engine, purpose)| (revision.to_owned(), engine, purpose));
         let reservation = self
             .files
             .run(move || {
@@ -294,13 +303,12 @@ impl Outbox {
                         })
                         .transpose()?;
                     let control = control
-                        .map(|(revision, engine)| {
-                            if request.collection().is_local_output()
-                                || request.selection.requires_authenticated_parent()
-                            {
+                        .map(|(revision, engine, purpose)| {
+                            if request.collection().is_local_output() {
                                 return Err(locate_error!(super::problem(OutboxProblem::Integrity)));
                             }
-                            super::connection_control::registration(files.journal.id(), &revision, &label, engine)
+                            let namespace = files.journal.id();
+                            super::connection_control::registration(namespace, &revision, &label, engine, purpose)
                         })
                         .transpose()?;
                     files.reserve_with_connection(&label, &request, control.as_ref(), route.as_ref())
@@ -453,7 +461,12 @@ impl
     }
 
     async fn next_eviction(&self) -> Result<Option<ArchivedCapture>> {
-        self.files.run(|| |files| files.journal.next_eviction()).await
+        let work = |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction()?));
+        let (retired, next) = self.files.run(|| work).await?;
+        if retired {
+            self.room.free();
+        }
+        Ok(next)
     }
 
     async fn evict(&self, range: &culprit_core::evidence::CommittedRange) -> Result<bool> {

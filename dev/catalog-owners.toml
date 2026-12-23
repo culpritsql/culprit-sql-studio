@@ -1805,6 +1805,7 @@ keys = [
   "outbox.bytes_full",
   "outbox.capacity",
   "outbox.captures_full",
+  "outbox.unconfirmed",
   "outbox.integrity",
   "outbox.invalid_limits",
   "outbox.journal.unsupported_format",

@@ -14,12 +14,15 @@ use culprit_admission::SourceAdmission;
 use culprit_core::telemetry::{
     CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
 };
-use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, OutboxProblem},
+};
 use culprit_native_collector::collector::capture;
 use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_native_collector::collector::fleet::FleetSourceAdmission;
 use culprit_native_collector::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
-use culprit_native_collector::collector::outbox::Outbox;
+use culprit_native_collector::collector::outbox::{AttemptPurpose, Outbox};
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
@@ -302,17 +305,19 @@ impl Workspace {
             let connections = self.connections();
             let admission = connections.acquire_saved_source(&route, admitted.is_some()).await?;
             connections.require_current_route(&route)?;
-            let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
-                && !request.collection().is_local_output()
-                && !request.selection.requires_authenticated_parent();
+            let purpose = admitted.filter(|_| !request.collection().is_local_output()).and_then(|admission| {
+                match admission.investigation {
+                    Some(_) => Some(AttemptPurpose::Investigation),
+                    None => (!request.selection.requires_authenticated_parent()).then_some(AttemptPurpose::Baseline),
+                }
+            });
             let binding = culprit_native_collector::collector::outbox::CaptureRoute {
                 id: &route.stored.id,
                 generation: &route.stored.generation,
             };
-            let mut lease = if observe_connection {
-                outbox
-                    .reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine.clone())
-                    .await?
+            let mut lease = if let Some(purpose) = purpose {
+                let engine = route.stored.engine.clone();
+                outbox.reserve_saved_connection(name, &request, binding, &route.revision, engine, purpose).await?
             } else {
                 outbox.reserve_saved(name, &request, binding).await?
             };
@@ -350,7 +355,12 @@ impl Workspace {
                 lease.finish_observed_in(outcome, capture_started.elapsed().as_secs_f64() * 1000.0, authority).await;
             // Even failed collection/storage leaves an allocated identity. Only the exact existing manifest can
             // add its digest; an invalid artifact must not erase that identity or native shutdown uncertainty.
-            attempt = Some(outbox.attempt_receipt(&identity, investigation.as_ref()).await?);
+            match outbox.attempt_receipt(&identity, investigation.as_ref()).await {
+                // The archive has already taken this failed read, with its record.
+                Err(error)
+                    if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {}
+                receipt => attempt = Some(receipt?),
+            }
             settlement?;
             finished?;
             result.map(|capture| {

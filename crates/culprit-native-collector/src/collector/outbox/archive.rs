@@ -43,23 +43,17 @@ impl Files {
         if expected.manifest() != manifest || manifest.digest()? != committed.manifest_digest() {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        let empty_candidate = self.connection_original_expiry_candidate(manifest)?;
         let extensions = self.extensions.as_ref();
-        let empty_original = self.store.journal.commit_archive(
+        self.store.journal.commit_archive(
             &capture.identity.observation_id,
             &manifest.range_id,
             committed.manifest_digest(),
-            |tx| {
-                extensions.on_capture_archived(tx, &capture)?;
-                connection_control::archived(tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())
-            },
+            |tx| extensions.on_capture_archived(tx, &capture),
         )?;
-        if let Some(original) = empty_original {
-            self.remove_capture(&original)?;
-        }
         // No await or other Files owner can change the immutable capture between its canonical audit
         // above and this deletion decision. Carry that same prepared range; independent evict still audits.
         self.evict_prepared(committed, expected)?;
+        self.retire_attempts()?;
         Ok(())
     }
     pub(super) fn quarantine_archive(

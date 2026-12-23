@@ -1,7 +1,6 @@
 //! Explicit recovery mutation capability; read-only callers receive only RecoveryRead.
 use super::{
     contract::*,
-    evidence::BatchManifest,
     range::{RangeDomain, RangeManifest},
     recovery::*,
 };
@@ -60,16 +59,16 @@ pub trait RecoveryWrite<D: RangeDomain>: RecoveryRead<D> {
         staged: &[StagedBatch],
     ) -> Result<CommitReceipt>;
 }
-pub async fn stage_batch<D: RangeDomain>(
+pub async fn stage_payload<D: RangeDomain>(
     store: &dyn RecoveryWrite<D>,
-    batch: &BatchManifest,
+    payload: &PayloadObject,
     path: &Path,
 ) -> Result<StagedBatch> {
-    let receipt = store.stage(&PayloadObject::from(batch), path).await?;
-    check_staged(store.id(), batch, &receipt)?;
+    let receipt = store.stage(payload, path).await?;
+    check_staged(store.id(), payload, &receipt)?;
     Ok(receipt)
 }
-fn check_staged(store: &str, batch: &BatchManifest, receipt: &StagedBatch) -> Result<()> {
+fn check_staged(store: &str, batch: &PayloadObject, receipt: &StagedBatch) -> Result<()> {
     if receipt.store_id != store
         || receipt.object != batch.object
         || receipt.sha256 != batch.sha256
@@ -90,10 +89,11 @@ pub async fn commit_staged<D: RangeDomain>(
     if store.id() != fence.store_id() {
         return Err(locate_error!(DeliveryProblem::Fenced.error()));
     }
-    if staged.len() != manifest.batches.len() {
+    let payloads = manifest.payloads().collect::<Vec<_>>();
+    if staged.len() != payloads.len() {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.staged_commit.batch_count"));
     }
-    for (batch, receipt) in manifest.batches.iter().zip(staged) {
+    for (batch, receipt) in payloads.iter().zip(staged) {
         check_staged(store.id(), batch, receipt)?;
     }
     let digest = manifest.digest()?;

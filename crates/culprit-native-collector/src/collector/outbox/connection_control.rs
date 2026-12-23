@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 mod evidence;
 pub(super) use evidence::Original;
 mod writer;
-pub(super) use writer::{archived, complete_output, preidentity_expiry};
+pub(super) use writer::complete_output;
 #[cfg(test)]
 mod tests;
 
@@ -34,6 +34,18 @@ const PENDING_ALLOWANCE: u64 = OUTPUT_ALLOWANCE + METADATA_BYTES as u64;
 pub(super) struct Registration {
     target: ConfiguredConnectionIdentity,
     started_at: String,
+    purpose: AttemptPurpose,
+}
+
+/// A failed read always leaves a record, because the record frees its slot. This decides what else is recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AttemptPurpose {
+    /// A scheduled read of a connection also records its success.
+    Baseline,
+    /// A failed capture stays until the investigation that asked for it has written down the result.
+    Investigation,
+    FileFeed,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,33 +69,26 @@ struct Pending {
     snapshot: Option<CollectorConnectionObservation>,
     output: Option<CaptureIdentity>,
 }
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Receipt {
-    output: CaptureIdentity,
-    snapshot_sha256: String,
-    archive: Option<ArchiveReceipt>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ArchiveReceipt {
-    range_id: String,
-    manifest_sha256: String,
-}
 
 pub(super) fn registration(
     namespace: &str,
     revision: &str,
     name: &str,
     engine: culprit_model::EngineId,
+    purpose: AttemptPurpose,
 ) -> Result<Registration> {
     Ok(Registration {
         target: ConfiguredConnectionIdentity::new(namespace, revision, name, engine)?,
         started_at: chrono::Utc::now().to_rfc3339(),
+        purpose,
     })
 }
-pub(super) fn enrolled(registration: &Registration) -> Result<String> {
-    encode(&Pending { registration: registration.clone(), completion: None, snapshot: None, output: None })
+pub(super) fn enroll(tx: &CaptureTx<'_>, id: &str, registration: &Registration) -> Result<()> {
+    if registration.purpose == AttemptPurpose::Investigation {
+        record::hold_result(tx, id)?;
+    }
+    let pending = Pending { registration: registration.clone(), completion: None, snapshot: None, output: None };
+    record::enroll(tx, id, &encode(&pending)?)
 }
 fn encode(value: &impl Serialize) -> Result<String> {
     let mut buffer = durable_fs::LimitedBuffer::new(METADATA_BYTES);
@@ -147,6 +152,9 @@ pub(super) fn seal(
     if let Some(snapshot) = &pending.snapshot {
         return if snapshot.original.capture == capture.identity { Ok(()) } else { Err(locate_error!(integrity())) };
     }
+    if state == OutboxCaptureState::Ready && pending.registration.purpose != AttemptPurpose::Baseline {
+        return record::withdraw(tx, &capture.identity.observation_id);
+    }
     let original = original.filter(|attempt| attempt.manifest.finished_at.is_some());
     let (outcome, elapsed) = pending
         .completion
@@ -187,11 +195,6 @@ pub(super) fn seal(
     };
     if !snapshot.is_valid() {
         return Err(locate_error!(integrity()));
-    }
-    if snapshot.original_evidence == CollectorConnectionOriginalEvidence::NoNativeEvidence
-        && matches!(snapshot.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-    {
-        record::mark_empty(tx, &capture.identity.observation_id)?;
     }
     pending.snapshot = Some(snapshot);
     save_pending(tx, &capture.identity.observation_id, &pending)
@@ -243,7 +246,7 @@ pub(super) fn allocated_output(
         return Err(locate_error!(integrity()));
     }
     pending.output = Some(output.clone());
-    save_pending(tx, &attempt.observation_id, &pending)
+    record::allocate(tx, &attempt.observation_id, &output.observation_id, &encode(&pending)?)
 }
 
 pub(super) fn is_observed(journal: &Journal, id: &str) -> Result<bool> {

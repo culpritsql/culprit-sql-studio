@@ -1,8 +1,10 @@
 //! Projection runs on the existing Files worker/lease. The bounded source record was already frozen at settlement.
 
 use super::*;
+use crate::collector::failure::io_failure_at;
+use culprit_evidence::delivery::range::{PartialCapture, PartialFile};
 use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, time::SourceContinuity, valid_digest};
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, time::SourceContinuity};
 use culprit_protocol::connection_control::{
     COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription, MAX_CONNECTION_CONTROL_BYTES,
 };
@@ -10,6 +12,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxCaptureState, SourcePartition,
     SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
 };
+use sha2::{Digest, Sha256};
 
 pub(super) fn request(pending: &Pending) -> Result<CollectionRequest> {
     let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?;
@@ -135,100 +138,75 @@ pub(in crate::collector::outbox) fn complete_output(
     {
         return Err(locate_error!(integrity()));
     }
-    let receipt = Receipt {
-        output: validated.manifest.capture.clone(),
-        snapshot_sha256: header.snapshot_sha256.clone(),
-        archive: None,
-    };
-    record::complete(tx, id, &encode(&receipt)?)
-}
-
-/// Acknowledging a control output never authorizes deleting partial native evidence or clearing native debt.
-pub(in crate::collector::outbox) fn archived(
-    tx: &CaptureTx<'_>,
-    manifest: &culprit_core::evidence::RangeManifest,
-    digest: &str,
-    empty_candidate: Option<&str>,
-) -> Result<Option<String>> {
-    let SourceObservation::CollectorConnection(header) = &manifest.source.observation else { return Ok(None) };
-    let id = &header.attempt.observation_id;
-    let Some(encoded) = record::receipt(tx, id)? else { return Ok(None) };
-    let mut receipt: Receipt = repository::decode(&encoded)?;
-    if receipt.output != manifest.capture || receipt.snapshot_sha256 != header.snapshot_sha256 {
-        return Err(locate_error!(integrity()));
-    }
-    receipt.archive = Some(ArchiveReceipt { range_id: manifest.range_id.clone(), manifest_sha256: digest.into() });
-    record::save_receipt(tx, id, &encode(&receipt)?)?;
-    // Only an original positively proven empty at freeze can retire. No manifest/unknown/partial is never eligible.
-    let eligible = record::is_empty(tx, id)?;
-    let (state, work) = Journal::lifecycle(tx, id)?;
-    if empty_candidate != Some(id.as_str())
-        || !eligible
-        || !matches!(state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
-        || !matches!(work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-        || repository::is_pinned(tx, id)?
-    {
-        return Ok(None);
-    }
-    Journal::retire_unarchived(tx, id, state)?;
-    Ok(Some(id.clone()))
-}
-
-pub(in crate::collector::outbox) fn preidentity_expiry(
-    journal: &Journal,
-    capture: &repository::Capture,
-) -> Result<bool> {
-    if capture.state != OutboxCaptureState::Evicting
-        || !matches!(capture.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-    {
-        return Ok(false);
-    }
-    let id = &capture.identity.observation_id;
-    let Some(encoded) = journal.with_conn(|conn| record::receipt(conn, id))? else { return Ok(false) };
-    let receipt: Receipt = repository::decode(&encoded)?;
-    Ok(journal.with_conn(|conn| record::is_empty(conn, id))?
-        && receipt.output.is_valid()
-        && valid_digest(&receipt.snapshot_sha256)
-        && receipt
-            .archive
-            .is_some_and(|archive| valid_digest(&archive.range_id) && valid_digest(&archive.manifest_sha256)))
+    record::complete(tx, id, &validated.manifest.capture.observation_id)
 }
 
 impl Files {
-    pub(in crate::collector::outbox) fn connection_original_expiry_candidate(
+    /// What a failed read left behind goes with the record of its attempt, so that its slot can be freed.
+    pub(in crate::collector::outbox) fn partial_capture(
         &self,
-        manifest: &culprit_core::evidence::RangeManifest,
-    ) -> Result<Option<String>> {
-        let SourceObservation::CollectorConnection(header) = &manifest.source.observation else { return Ok(None) };
-        let original = match self.journal.capture(&header.attempt.observation_id) {
+        manifest: &CollectionManifest,
+    ) -> Result<Option<PartialCapture>> {
+        let Some(SourceObservation::CollectorConnection(header)) =
+            manifest.description.as_ref().map(|source| &source.observation)
+        else {
+            return Ok(None);
+        };
+        let id = &header.attempt.observation_id;
+        let original = match self.journal.capture(id) {
             Ok(original) => original,
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
                 return Ok(None);
             }
             Err(error) => return Err(error),
         };
-        if !matches!(original.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
-            || !matches!(original.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-        {
+        if !matches!(original.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted) {
             return Ok(None);
         }
-        if !self.connection_original_is_empty(&original.identity.observation_id)? {
-            return Ok(None);
-        }
-        Ok(Some(original.identity.observation_id))
+        let files = retained_files(&self.directory(id)?)?;
+        Ok((!files.is_empty()).then(|| PartialCapture { observation_id: id.clone(), files }))
     }
-    pub(in crate::collector::outbox) fn connection_original_is_empty(&self, id: &str) -> Result<bool> {
-        let frozen = self.journal.with_conn(|conn| record::is_empty(conn, id))?;
-        if !frozen {
-            return Ok(false);
+
+    /// Removes the failed reads that have nothing left to do here. True when that freed a slot.
+    pub(in crate::collector::outbox) fn retire_attempts(&mut self) -> Result<bool> {
+        let mut retired = false;
+        while let Some(id) = self.journal.begin_retirement()? {
+            self.remove_capture(&id)?;
+            retired = true;
         }
-        let original = self.journal.capture(id)?;
-        let recorded =
-            attempts::read_manifest(&self.root, &self.journal, &original)?.ok_or_else(|| locate_error!(integrity()))?;
-        let directory = self.directory(id)?;
-        if !evidence::still_empty(&directory, &recorded, original.source_work) {
-            return Err(locate_error!(integrity()));
+        Ok(retired)
+    }
+}
+
+/// Every file with content, in one order, so that preparing the record again gives the same manifest.
+fn retained_files(directory: &Path) -> Result<Vec<PartialFile>> {
+    // Refuses links and unknown names before anything is opened.
+    if measure(directory)? == 0 {
+        return Ok(vec![]);
+    }
+    let mut files = vec![];
+    for entry in fs::read_dir(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))? {
+        let path = entry.map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?.path();
+        let (bytes, sha256) = digest_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
+        if bytes > 0 {
+            let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| locate_error!(integrity()))?;
+            files.push(PartialFile { name: name.into(), sha256, bytes });
         }
-        Ok(true)
+    }
+    files.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(files)
+}
+
+fn digest_file(path: &Path) -> std::io::Result<(u64, String)> {
+    use std::io::Read as _;
+    let mut file = durable_fs::regular_file(path)?;
+    let (mut hash, mut bytes, mut buffer) = (Sha256::new(), 0, vec![0; 64 * 1024]);
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok((bytes, hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()));
+        }
+        hash.update(&buffer[..read]);
+        bytes += read as u64;
     }
 }

@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+const FULL_REMINDER: Duration = Duration::from_secs(600);
 
 pub struct ObservedReporter<'a> {
     pub health: &'a CollectorHealth,
@@ -30,8 +31,11 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.health.source_refused(error)?;
         self.delegate.source_paused(error)
     }
-    fn outbox_full(&self, error: &culprit_model::error::Error) -> Result<()> {
-        self.delegate.outbox_full(error)
+    fn outbox_full(&self, error: &culprit_model::error::Error, unconfirmed: u32) -> Result<()> {
+        self.delegate.outbox_full(error, unconfirmed)
+    }
+    fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
+        self.delegate.outbox_unconfirmed(captures)
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         self.health.collection(event)?;
@@ -56,16 +60,22 @@ impl HealthSources {
 
     pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
         let health = observed.health;
-        let mut reported = None;
+        let (mut reported, mut unconfirmed) = (None::<(_, tokio::time::Instant)>, 0);
         while !cancellation.is_cancelled() {
-            // Once per limit: a queue that stays full for an hour is one message, not one for each refused write.
-            let refusal = self.outbox.refusal();
-            let limit = refusal.as_ref().and_then(|error| error.detail.clone());
-            if let Some(error) = refusal.filter(|_| limit != reported) {
-                observed.outbox_full(&error)?;
+            let status = self.outbox.status(1, None).await?;
+            if status.unconfirmed_sources > 0 && status.unconfirmed_sources != unconfirmed {
+                observed.outbox_unconfirmed(status.unconfirmed_sources)?;
             }
-            reported = limit;
-            health.outbox(&self.outbox.status(1, None).await?)?;
+            unconfirmed = status.unconfirmed_sources;
+            if let Some(error) = self.outbox.refusal() {
+                let state = (error.detail.clone(), unconfirmed);
+                // A queue near its limit is refused and freed many times a minute, which is still one message.
+                if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= FULL_REMINDER) {
+                    observed.outbox_full(&error, unconfirmed)?;
+                    reported = Some((state, tokio::time::Instant::now()));
+                }
+            }
+            health.outbox(&status)?;
             health.archive_backlog(self.archive.backlog().await?)?;
             health.backlog(self.analytical.backlog().await?)?;
             tokio::select! {

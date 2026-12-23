@@ -152,9 +152,12 @@ Incident history links to the original measurements. A complete reading at or be
 Scheduled baseline collection also retains **Culprit's own configured-connection attempts** in the
 `collector-connections` family and `CulpritCollectorConnectionsV1` table. It observes the same bounded reader,
 factory, setup and shutdown already used by that baseline. It adds no connection, ping, `SELECT 1`, retry, native
-query or timer, and creates no new source schedule. Manual scans/probes, qualification experiments and focused
-investigation reads are not this periodic population. Missing instrumentation, including an unhooked provider or
-file-reader path, stays unknown.
+query or timer, and creates no new source schedule. Manual scans/probes and qualification experiments are not
+included. Missing instrumentation, including an unhooked provider or file-reader path, stays unknown.
+
+A focused investigation read or a file read is recorded here only when it fails, because the record carries the
+failed read out of the outbox. Do not compute a failure rate over the whole table: these reads add failures
+without adding the successes beside them.
 
 The subject is a configured connection: its saved name, configured engine, opaque connection ID and frozen route
 revision. It is not a native database/member identity. These records are deliberately excluded from published
@@ -196,15 +199,18 @@ live-provider fallback. Warehouse access can still fail even if a connection-con
 
 The original attempt is pinned until its local canonical control is Ready. That snapshot and its output
 allocation survive restart without regenerating the attempt's clocks or body. Missing terminal manifests retain
-an unknown original-proof state. A remotely acknowledged control can retire only a positively empty preidentity
-original whose work is confirmed quiescent/not started and which has no independent pin. Partial/described or
-unknown-work originals retain their existing owner, and control delivery never clears native cancellation debt.
+an unknown original-proof state.
+
+A failed read frees its outbox slot when three things are true: its record is archived, its database work is
+settled and no investigation refers to it. Whatever the read wrote before it failed is archived with the record, in
+the `partial` part of the range manifest. These files are kept for inspection and are never read as evidence. A read
+whose database work is unconfirmed keeps its slot until you acknowledge that the work has stopped.
+
 SQL Server recognizes the edition check and the statements it uses to establish database identity.
 Azure SQL may deny the identity read or return no visible row for the current database. The collector
 records a missing row separately from an explicit denial. Neither is evidence of an idle database.
-To retire an empty attempt, its sealed receipt must match a known sequence of checks with no native
-session measurement and no saved rows. An unexpected statement, missing receipt or unexplained
-query failure keeps the original on disk.
+`OriginalEvidence` says that a read is empty only when its sealed receipt matches a known sequence of checks with no
+native session measurement and no saved rows.
 
 Both deployment generators include the table, mapping and the same publication/membership-checked `Eligible`
 and `Rows` helpers used by other analytical families. This append-only control family has no native `Current`
@@ -2341,6 +2347,11 @@ Monitor both outbox limits. Subtract `culprit_collector_outbox_captures` and
 `culprit_collector_outbox_connection_controls_pending` from `culprit_collector_outbox_limit_captures`
 to get free slots. A baseline read needs one slot for the capture and one for its connection receipt.
 When fewer than two slots remain, check archive failures and pinned evidence even if byte usage is low.
+A full outbox does not stop the collector. Work that finds no room waits until a capture is archived, and the service
+reports the event `outbox-full` with the limit that ran out: `captures-full`, `bytes-full` or `analysis-full`.
+Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
+have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
+not full. Check the server, stop the collector and run `culprit collect outbox acknowledge` for each of them.
 
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON

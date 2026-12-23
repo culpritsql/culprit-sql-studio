@@ -145,5 +145,6 @@ fn empty_range(
         read_metrics: None,
         batches,
         advances: vec![StreamAdvance { stream_key: "db/resource-history".into(), previous: None, next: "1".into() }],
+        partial: None,
     }
 }

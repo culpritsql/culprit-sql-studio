@@ -354,12 +354,19 @@ async fn record_attempt(
     let waits = attempt.is_some() && storage.recovery.is_some();
     let event = intent.record_attempt(attempt, source_work, outcome)?;
     let mut freed = storage.outbox.room_freed();
+    let captured = event.attempt.as_ref().map(|attempt| attempt.capture.clone());
     loop {
         match record_investigation(storage.outbox, event.clone()).await {
             Err(error) if waits && !cancellation.is_cancelled() && storage.outbox.refused_for_room(&error) => {
                 tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
             }
-            result => return result,
+            result => {
+                result?;
+                return match captured {
+                    Some(capture) => storage.outbox.release_attempt(&capture).await,
+                    None => Ok(()),
+                };
+            }
         }
     }
 }

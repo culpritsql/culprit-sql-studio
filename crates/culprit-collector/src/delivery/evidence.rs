@@ -1,6 +1,7 @@
 //! Local sealed-file preparation; the shared crate owns immutable manifest and receipt semantics.
 use crate::failure::{io_failure, io_failure_at};
-use culprit_evidence::delivery::range::{RangeDomain, RangeManifest as TypedRangeManifest};
+use culprit_evidence::delivery::range::{PartialCapture, RangeDomain, RangeManifest as TypedRangeManifest};
+use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::{contract::*, evidence::*};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -160,11 +161,28 @@ impl<D: RangeDomain> PreparedRange<D> {
             read_metrics: manifest.read_metrics.clone(),
             batches,
             advances,
+            partial: None,
         };
         value.validate()?;
         Ok(Self { manifest: Arc::new(value), directory: directory.into() })
     }
+    /// Adds what the failed read itself left behind to the record of its attempt.
+    pub fn with_partial(mut self, partial: PartialCapture) -> Result<Self> {
+        Arc::make_mut(&mut self.manifest).partial = Some(partial);
+        self.manifest.validate()?;
+        Ok(self)
+    }
     pub fn batch_path(&self, batch: &BatchManifest) -> PathBuf {
         self.directory.join(batch.stream.file_name())
+    }
+    /// Every file to upload, in the manifest's order. A failed read keeps its files in its own directory, beside
+    /// that of its record.
+    pub(crate) fn payloads(&self) -> Vec<(PayloadObject, PathBuf)> {
+        let batches = self.manifest.batches.iter().map(|batch| self.batch_path(batch));
+        let partial = self.manifest.partial.iter().flat_map(|partial| {
+            let directory = self.directory.with_file_name(&partial.observation_id);
+            partial.files.iter().map(move |file| directory.join(&file.name))
+        });
+        self.manifest.payloads().zip(batches.chain(partial)).collect()
     }
 }

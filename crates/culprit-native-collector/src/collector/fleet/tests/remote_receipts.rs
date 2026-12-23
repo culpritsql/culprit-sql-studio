@@ -81,6 +81,7 @@ fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contra
             read_metrics: None,
             batches,
             advances: vec![],
+            partial: None,
         },
         directory,
     )

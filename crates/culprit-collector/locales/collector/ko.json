@@ -41,6 +41,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
+      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -84,5 +85,6 @@
   "outbox.recovery_required": "다시 수집하기 전에 중단된 텔레메트리 캡처를 복구하세요.",
   "outbox.source_unconfirmed": "이전 캡처의 데이터베이스 작업 중지 여부가 확인되지 않았습니다. 작업이 중지되었는지 확인한 뒤 소스 유휴 상태(quiescence)를 승인하고 다시 수집하세요.",
   "outbox.storage": "텔레메트리 아웃박스를 읽거나 업데이트할 수 없습니다.",
+  "outbox.unconfirmed": "데이터베이스 작업의 중지를 확인할 때까지 텔레메트리 아웃박스에 남는 캡처: {count}개. `culprit collect outbox status`로 목록을 볼 수 있습니다. 서버를 확인하고 수집기를 중지한 다음 각 캡처에 대해 `culprit collect outbox acknowledge`를 실행하세요.",
   "outbox.unsupported_format": "이 텔레메트리 아웃박스 또는 내보내기 파일은 지원되지 않는 형식을 사용합니다."
 }

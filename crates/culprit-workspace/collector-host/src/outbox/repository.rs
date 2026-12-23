@@ -63,7 +63,7 @@ pub struct Inventory<D: CaptureDomain> {
     pub next_cursor: Option<String>,
 }
 
-const JOURNAL_VERSION: i64 = 41;
+const JOURNAL_VERSION: i64 = 42;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);
@@ -78,10 +78,9 @@ CREATE TABLE captures(observation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,seq
   source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,quarantine_rule TEXT,
   manifest_sha TEXT,range_json TEXT,archive_range TEXT,archive_digest TEXT,
   connection_pending_json TEXT CHECK(length(CAST(connection_pending_json AS BLOB))<=69632),
-  connection_empty_original INTEGER NOT NULL DEFAULT 0 CHECK(connection_empty_original IN(0,1)),
-  connection_result_json TEXT CHECK(length(CAST(connection_result_json AS BLOB))<=69632),
+  connection_output TEXT,
   CHECK(saved_id IS NOT NULL OR saved_generation IS NULL),
-  CHECK(connection_pending_json IS NULL OR connection_result_json IS NULL), UNIQUE(epoch,sequence));
+  UNIQUE(epoch,sequence));
 CREATE TABLE batches(batch_id TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id),
   stream TEXT NOT NULL,file TEXT NOT NULL,sha TEXT NOT NULL,rows INTEGER NOT NULL,bytes INTEGER NOT NULL);
 CREATE TABLE range_heads(range_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id));
@@ -1131,7 +1130,6 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 "SELECT archive_range IS NOT NULL OR archive_digest IS NOT NULL
                  OR EXISTS(SELECT 1 FROM batches WHERE observation_id=?1)
                  OR EXISTS(SELECT 1 FROM range_heads WHERE observation_id=?1)
-                 OR EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)
              FROM captures WHERE observation_id=?1",
                 [id],
                 |row| row.get(0),
@@ -1140,7 +1138,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if !matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
             || D::collection(&capture.request).is_local_output()
             || referenced
-            || connection_control::is_enrolled(&JournalRead(&self.conn), id)?
+            || !connection_control::is_discardable(&JournalRead(&self.conn), id)?
         {
             return Err(locate_error!(
                 problem(OutboxProblem::Integrity),
@@ -1165,6 +1163,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if recorded != 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
+        connection_control::discard(&CaptureTx::new(&tx), id)?;
         let removed = tx.execute("DELETE FROM captures WHERE observation_id=?1", [id]).map_err(failed_here!())?;
         if removed != 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
@@ -1209,25 +1208,16 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         tx.commit().map_err(failed_here!())
     }
 
-    pub fn lifecycle(tx: &CaptureTx<'_>, id: &str) -> Result<(OutboxCaptureState, SourceWorkState)> {
-        let (state, work): (String, String) = tx
-            .db()
-            .query_row("SELECT state,source_work FROM captures WHERE observation_id=?1", [id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .map_err(failed_here!())?;
-        Ok((decode(&state)?, decode(&work)?))
-    }
-
-    /// An original without evidence has no archive of its own to wait for.
-    pub fn retire_unarchived(tx: &CaptureTx<'_>, id: &str, state: OutboxCaptureState) -> Result<()> {
-        tx.db()
+    /// The next failed read whose slot can be freed, now marked for removal.
+    pub fn begin_retirement(&mut self) -> Result<Option<String>> {
+        let Some(id) = connection_control::next_archived(&JournalRead(&self.conn))? else { return Ok(None) };
+        self.conn
             .execute(
-                "UPDATE captures SET state=?1 WHERE observation_id=?2 AND state=?3",
-                params![encode(&OutboxCaptureState::Evicting)?, id, encode(&state)?],
+                "UPDATE captures SET state=?1 WHERE observation_id=?2",
+                params![encode(&OutboxCaptureState::Evicting)?, id],
             )
             .map_err(failed_here!())?;
-        Ok(())
+        Ok(Some(id))
     }
 
     pub fn is_capture_pinned(&self, observation_id: &str) -> Result<bool> {

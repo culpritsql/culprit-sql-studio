@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, FileFeedRange, SourcePartition, SourceWorkState,
-    collector_fleet::MonitoringPolicy,
+    collector_fleet::MonitoringPolicy, connection_control::CollectorCaptureOutcome,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
@@ -23,7 +23,7 @@ use super::{
 };
 use crate::collector::{
     fleet::{FleetCaptureOutcome, FleetSourceAdmission},
-    outbox::Outbox,
+    outbox::{AttemptPurpose, Outbox},
 };
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
@@ -256,7 +256,11 @@ impl BoundFeed {
         }
         let previous = outbox.file_feed_position(&self.id).await?;
         let route = crate::collector::outbox::CaptureRoute { id: &self.route.id, generation: &self.route.generation };
-        let lease = outbox.reserve_saved(connection, request, route).await?;
+        let started = std::time::Instant::now();
+        let (revision, engine) = (&self.route.revision, self.route.engine.clone());
+        let lease = outbox
+            .reserve_saved_connection(connection, request, route, revision, engine, AttemptPurpose::FileFeed)
+            .await?;
         let limits = limits(&request.budget);
         let window = admission.window;
         let feed = self.clone();
@@ -286,8 +290,10 @@ impl BoundFeed {
                 lease.finish_file_page(source, records, authority).await
             }
             other => {
-                lease.finish().await?;
-                Err(other.err().unwrap_or_else(|| CollectionStop::Cancelled.error()))
+                let error = other.err().unwrap_or_else(|| CollectionStop::Cancelled.error());
+                let outcome = CollectorCaptureOutcome::Failed { code: error.code };
+                lease.finish_observed(outcome, started.elapsed().as_secs_f64() * 1000.0).await?;
+                Err(error)
             }
         }
     }

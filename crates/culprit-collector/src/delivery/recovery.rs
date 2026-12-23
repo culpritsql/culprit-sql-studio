@@ -70,9 +70,9 @@ pub async fn stage_and_commit<D: RangeDomain>(
     if store.id() != fence.store_id() {
         return Err(locate_error!(DeliveryProblem::Fenced.error()));
     }
-    let mut staged = Vec::with_capacity(manifest.batches.len());
-    for batch in &manifest.batches {
-        staged.push(stage_batch(store, batch, &prepared.batch_path(batch)).await?);
+    let mut staged = vec![];
+    for (payload, path) in prepared.payloads() {
+        staged.push(stage_payload(store, &payload, &path).await?);
     }
     commit_staged(store, fence, expected_head, prepared.manifest.clone(), &staged).await
 }
