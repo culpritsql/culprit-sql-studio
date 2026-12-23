@@ -168,11 +168,11 @@ fn assert_saved_wait_ranking(highest_wait_sql: &str, include_highest: bool) {
         let rows = with_retained(&admitted, policy, |view| Ok(view.rows(200).unwrap())).unwrap();
         assert_eq!(ranking(&rows), expected);
         let compact = report_in(&admitted, policy).unwrap();
-        let actual = compact["categories"][0]["queries"]
+        let actual = compact["waits"]["categories"][0]["queries"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|q| (q["id"].as_str().unwrap().to_owned(), q["recorded_ms"].as_f64().unwrap()))
+            .map(|q| (q["id"].as_str().unwrap().to_owned(), q["wait_ms"].as_f64().unwrap()))
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
         for body in [json!(rows), compact] {
@@ -197,8 +197,8 @@ fn admitted_waits_keep_the_saved_connection_and_source() {
     let source = waits.source.clone();
     let reply = report_in(&admitted, SqlDisclosure::redacted(snapshot.engine())).unwrap();
     assert_eq!(reply["connection"], "mssql-demo");
-    assert_eq!(reply["source"], source);
-    assert!(reply["categories"].is_array());
+    assert_eq!(reply["waits"]["source"], source);
+    assert!(reply["waits"]["categories"].is_array());
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
     let admitted = crate::resolve_report(&saved, &roster).unwrap();
     let owner = admitted.snapshot().engine();
     let granted = report_in(&admitted, granted_policy_for(owner)).unwrap();
-    let granted_sig = granted["signals"]
+    let granted_sig = granted["pressure"]["signals"]
         .as_array()
         .unwrap()
         .iter()
@@ -235,7 +235,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
     assert_eq!(granted_sig["healthy"], "raw-saved-healthy-canary");
 
     let redacted = report_in(&admitted, SqlDisclosure::redacted(owner)).unwrap();
-    let redacted_sig = redacted["signals"]
+    let redacted_sig = redacted["pressure"]["signals"]
         .as_array()
         .unwrap()
         .iter()
@@ -286,16 +286,16 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     };
     pressure.replicas = vec![private, public];
     let granted = render_granted_fixture_report(&saved).unwrap();
-    assert_eq!(granted["oldest_open_transaction"]["state"], marker);
-    assert_eq!(granted["replication"][0]["sync"], marker);
-    assert_eq!(granted["replication"][0]["error"], marker);
+    assert_eq!(granted["pressure"]["oldest_transaction"]["state"], marker);
+    assert_eq!(granted["pressure"]["replicas"][0]["sync"], marker);
+    assert_eq!(granted["pressure"]["replicas"][0]["error"], marker);
     let redacted = render_redacted_fixture_report(&saved).unwrap();
     assert!(!redacted.to_string().contains(marker));
-    assert_eq!(redacted["oldest_open_transaction"]["open_for"], format::duration(45_000.0));
-    assert_eq!(redacted["replication"][0]["lag_bytes"], 128.0);
-    assert_eq!(redacted["replication"][1]["state"], "SYNCHRONIZED");
-    assert_eq!(redacted["replication"][1]["sync"], "SYNCHRONOUS_COMMIT");
-    assert_eq!(redacted["replication"][1]["lag_seconds"], 17.0);
+    assert_eq!(redacted["pressure"]["oldest_transaction"]["seconds"], 45.0);
+    assert_eq!(redacted["pressure"]["replicas"][0]["lag_bytes"], 128.0);
+    assert_eq!(redacted["pressure"]["replicas"][1]["state"], "SYNCHRONIZED");
+    assert_eq!(redacted["pressure"]["replicas"][1]["sync"], "SYNCHRONOUS_COMMIT");
+    assert_eq!(redacted["pressure"]["replicas"][1]["lag_seconds"], 17.0);
 }
 
 #[test]
@@ -955,41 +955,30 @@ fn accumulated_parallel_waits_keep_native_totals_without_an_elapsed_share() {
         tasks: None,
     }];
     let rendered = render_granted_fixture_report(&data).unwrap();
-    let category = rendered["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
+    let category = rendered["waits"]["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
     let query = &category["queries"][0];
-    assert_eq!(query["recorded_ms"], 4000.0);
+    assert_eq!(query["wait_ms"], 4000.0);
     assert_eq!(query["mean_recorded_ms"], 2000.0);
     assert!(query.get("share_of_query_time").is_none());
     assert!(query.get("share_of_category").is_none(), "independently captured category totals are not a denominator");
 }
 
 #[test]
-fn file_averages_share_storage_precision_and_leave_untimed_operations_unknown() {
+fn a_file_without_timings_says_so() {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
     let source = &mut report.snapshot.pressure.as_mut().unwrap().files[0];
-    source.name = "private-storage-name".into();
     source.reads = 100.0;
     source.read_ms = Some(50.0);
-    source.writes = 100.0;
-    source.write_ms = Some(0.0);
-    let rendered = file(source);
-    assert_eq!(rendered["avg_read"], "500 µs");
-    assert_eq!(rendered["avg_write"], "0 ms");
-    assert_eq!(rendered["file"], "private-storage-name");
-    let redacted = &render_redacted_fixture_report(&report).unwrap()["storage"][0];
-    assert_eq!(redacted["avg_read"], "500 µs");
-    assert_eq!(redacted["avg_write"], "0 ms");
-    assert_eq!(redacted["file"], culprit_model::REDACTED_PLACEHOLDER);
-    let source = &mut report.snapshot.pressure.as_mut().unwrap().files[0];
-    source.read_ms = None;
-    source.writes = 0.0;
-    let rendered = file(source);
-    assert!(rendered["avg_read"].is_null());
-    assert!(rendered["avg_write"].is_null());
+    source.write_ms = None;
+    for answer in [render_granted_fixture_report(&report).unwrap(), render_redacted_fixture_report(&report).unwrap()] {
+        let file = &answer["pressure"]["files"][0];
+        assert_eq!((&file["reads"], &file["read_ms"]), (&json!(100.0), &json!(50.0)));
+        assert_eq!(file.get("write_ms"), Some(&Value::Null));
+    }
 }
 
 #[test]
@@ -1126,8 +1115,8 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
     )
     .unwrap();
     let result = render_granted_fixture_report(&data).unwrap();
-    assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
-    let category = &result["activity"]["categories"][0];
+    assert!(result["waits"]["activity"]["period"]["partial"].as_bool().unwrap());
+    let category = &result["waits"]["activity"]["categories"][0];
     assert_eq!(category["events"].as_array().unwrap().len(), 8);
     assert_eq!(category["queries"].as_array().unwrap().len(), 5);
     assert_eq!(category["weighted_observations"], 20_000.0);
@@ -1164,7 +1153,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
         };
         let engine = culprit_portable_roster::builtin_roster().require(&sampled.engine).unwrap();
         for response in [
-            render_granted_fixture_report(&report_data).unwrap(),
+            render_granted_fixture_report(&report_data).unwrap()["pressure"].take(),
             records::wait_sample(&LiveSample::new(&sampled, engine).unwrap().shared()).unwrap(),
         ] {
             assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));

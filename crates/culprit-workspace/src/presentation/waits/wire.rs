@@ -12,14 +12,9 @@ use crate::presentation::{
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{ResolvedReport, ResolvedSnapshot, SnapshotDraft, WaitSample};
+use culprit_model::waits::{WaitSampleCategory, WaitsReport};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
-use culprit_model::{
-    format,
-    resources::{FileIo, Signal},
-    waits::{WaitSampleCategory, WaitsReport},
-};
 use serde_json::{Value, json};
-use std::borrow::Cow;
 
 const COMPILATION_ENTRIES: usize = 5;
 const COMPILER_ADMISSION_ENTRIES: usize = 5;
@@ -27,10 +22,8 @@ const CLEANUP_ENTRIES: usize = 5;
 const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
 const PARTICIPANT_ENTRIES: usize = 5;
 const REPLICATION_ENTRIES: usize = 16;
-const QUERY_ENTRIES: usize = 5;
 const JOB_ENTRY_LIMIT: usize = 5;
-const RECORDED_QUERY_TEXT: usize = 140;
-const ACTIVITY_QUERY_TEXT: usize = 200;
+const QUERY_TEXT: usize = 160;
 
 pub mod completed_spills;
 pub mod connection_outcomes;
@@ -183,34 +176,6 @@ pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEv
     json!({"context": collected_context(context), "report": report})
 }
 
-fn signal(s: &Signal) -> Value {
-    json!({
-        "key": s.key,
-        "label": s.label,
-        "value": s.value,
-        "unit": s.unit,
-        "scope": s.scope,
-        "status": s.status,
-        "healthy": s.healthy,
-    })
-}
-
-/// One file's average latency since startup, in words an agent can quote.
-fn file(f: &FileIo) -> Value {
-    json!({
-        "file": f.name,
-        "kind": f.kind,
-        "database": f.database,
-        "scope": f.scope,
-        "read_accounting": f.context.read,
-        "write_accounting": f.context.write,
-        "reads": f.reads,
-        "avg_read": f.avg_read_ms().map(format::storage_latency),
-        "writes": f.writes,
-        "avg_write": f.avg_write_ms().map(format::storage_latency),
-    })
-}
-
 /// A displayable row may reveal text only from its full, matching workload statement.
 /// Apply the owner policy before any shortening or whitespace normalization.
 fn query_preview(
@@ -320,88 +285,11 @@ pub fn report_in_with(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {
-    with_retained(admitted, policy, |view| compact_report(view, masker))
-}
-
-fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culprit_model::error::Result<Value> {
-    let admitted = view.admitted;
-    let policy = view.policy;
-    let snapshot = admitted.snapshot().wire();
-    let overview = view.overview();
-    let waits = view.waits.as_ref();
-    let notes = match waits {
-        Some(report) => Cow::Borrowed(report.notes.as_slice()),
-        None => {
-            let mut notes = vec![culprit_model::t!("mcp.waits.none_note")];
-            notes.extend(overview.activity_unavailable().map(str::to_owned));
-            Cow::Owned(notes)
-        }
-    };
-    let activity = waits.and_then(|w| w.activity.as_ref()).map(|a| {
-        json!({
-            "period":a.period,
-            "categories":a.categories.iter().take(12).map(|c|json!({
-                "key":c.key,"label":c.label,"share_of_sample_weight":c.share,
-                "observations":c.observations,"weighted_observations":c.weighted_observations,
-                "events":c.events.iter().take(8).collect::<Vec<_>>(),
-                "events_retained":c.events.len(),"queries":c.queries.iter().take(QUERY_ENTRIES).map(|q| json!({
-                    "id": q.id,
-                    "text": query_preview(snapshot, &q.id, q.text.as_deref(), ACTIVITY_QUERY_TEXT, policy),
-                    "observations": q.observations,
-                    "weighted_observations": q.weighted_observations,
-                    "share_of_category": q.share_of_category,
-                })).collect::<Vec<_>>()
-            })).collect::<Vec<_>>()
-        })
-    });
-    let categories: Vec<Value> = waits
-        .map(|w| {
-            w.categories
-                .iter()
-                .map(|c| {
-                    json!({
-                        "category": c.label,
-                        "key": c.key,
-                        "share": format::percent(c.share),
-                        "time": format::duration(c.wait_ms),
-                        "top_wait": c.top_wait,
-                        "meaning": c.meaning,
-                        "detail": c.detail,
-                        "queries": c.queries.iter().take(QUERY_ENTRIES).map(|q| json!({
-                            "id": q.id,
-                            "recorded_ms": q.wait_ms,
-                            "mean_recorded_ms": q.mean_recorded_ms,
-                            "text": query_preview(snapshot, &q.id, Some(&q.text), RECORDED_QUERY_TEXT, policy),
-                        })).collect::<Vec<_>>(),
-                        "not_attributed": c.attribution,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let pressure = view.pressure();
-    let mut response = json!({
-        "connection": snapshot.connection,
-        "source": waits.map(|w| &w.source),
-        "categories": categories,
-        "notes": notes,
-        "signals": pressure.map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
-        "storage": pressure.map(|p| p.files.iter().take(12).map(file).collect::<Vec<_>>()).unwrap_or_default(),
-        "replication": pressure.map(|p| p.replicas.as_slice()).unwrap_or_default(),
-        "operations": overview.operations(),
-        "oldest_open_transaction": pressure.and_then(|p| p.oldest_transaction.as_ref()).map(|t| json!({
-            "session": t.session,
-            "open_for": format::duration(t.seconds * 1000.0),
-            "state": t.state_words(),
-            "program": t.program,
-        })),
-    });
-    view.write_json(&mut response, masker)?;
-    ReportSections::retained(admitted)?.projected(policy, masker).write_json(&mut response, Some(JOB_ENTRY_LIMIT));
-    if let Some(activity) = activity {
-        response["activity"] = activity;
-    }
-    Ok(response)
+    with_retained(admitted, policy, |view| {
+        let mut record = view.record(masker, Some(JOB_ENTRY_LIMIT))?;
+        crate::presentation::records::list_waits(&mut record);
+        Ok(record)
+    })
 }
 
 /// Publish the engine-qualified sections of a saved waits report, including coverage and original clocks.
@@ -415,6 +303,23 @@ pub fn write_retained(
 }
 
 impl RetainedWaits<'_> {
+    /// What a saved scan says about waiting: the one JSON of `culprit waits` and of MCP, which cuts its longest lists.
+    pub fn record(&self, masker: &IdentityMasker<'_>, job_rows: Option<usize>) -> culprit_model::error::Result<Value> {
+        let mut record = json!({
+            "connection": self.admitted.wire().snapshot.connection,
+            "waits": self.rows(QUERY_TEXT),
+            "pressure": self.pressure().map(|pressure| &pressure.base),
+            "operations": self.overview.operations(),
+        });
+        self.write_json(&mut record, masker)?;
+        ReportSections::retained(self.admitted)?.projected(self.policy, masker).write_json(&mut record, job_rows);
+        let notes: Vec<_> = self.overview.notes().collect();
+        if !notes.is_empty() {
+            record["notes"] = json!(notes);
+        }
+        Ok(record)
+    }
+
     pub fn write_json(&self, response: &mut Value, masker: &IdentityMasker<'_>) -> culprit_model::error::Result<()> {
         let admitted = self.admitted;
         let policy = self.policy;

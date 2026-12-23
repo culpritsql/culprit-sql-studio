@@ -352,13 +352,13 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert_eq!(cli.get(key), mcp.get(key), "{key}");
             assert_eq!(granted.get(key), mcp.get(key), "{key}");
         }
-        for shared in [&cli["waits"], &mcp] {
-            let preview = &shared["categories"][0]["queries"][0];
+        for shared in [&cli, &mcp] {
+            let preview = &shared["waits"]["categories"][0]["queries"][0];
             assert_eq!(preview["id"], query_id);
             assert_eq!(preview["text"], "SELECT '?' AS sample");
             assert!(!shared.to_string().contains("wait-query-canary"));
         }
-        let preview = &granted["categories"][0]["queries"][0];
+        let preview = &granted["waits"]["categories"][0]["queries"][0];
         assert_eq!(preview["id"], query_id);
         assert_eq!(preview["text"], sql);
         let text = saved.publish(&["--format", "text", "waits", name]).await;

@@ -96,7 +96,6 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 
 fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
     const TEXT_WIDTH: usize = 70;
-    const JSON_WIDTH: usize = 160;
     let original = admitted.snapshot();
     let name = match target {
         ReportTarget::Saved(name) => name,
@@ -104,29 +103,14 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
     };
     let policy = SqlDisclosure::redacted(original.engine());
     let masker = IdentityMasker::from_snapshot(original.wire());
-    let width = if out.format() == Format::Json { JSON_WIDTH } else { TEXT_WIDTH };
     let sections = ReportSections::retained(admitted)?.projected(policy, &masker);
     wire::with_retained(admitted, policy, |view| {
-        let waits = view.rows(width);
+        let waits = view.rows(TEXT_WIDTH);
         let pressure = view.pressure();
         let overview = view.overview();
         let history = RetainedHistory::from_report(admitted);
         match out.format() {
-            Format::Json => {
-                let mut value = json!({
-                    "connection": name,
-                    "waits": waits,
-                    "pressure": pressure.map(|p| &p.base),
-                    "operations": overview.operations(),
-                });
-                view.write_json(&mut value, &masker)?;
-                sections.write_json(&mut value, None);
-                let notes = overview.notes().collect::<Vec<_>>();
-                if !notes.is_empty() {
-                    value["notes"] = json!(notes);
-                }
-                out.value(&value);
-            }
+            Format::Json => out.value(&view.record(&masker, None)?),
             format => out.document(|writer| {
                 write_body(writer, format, &report_text(name, target, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {

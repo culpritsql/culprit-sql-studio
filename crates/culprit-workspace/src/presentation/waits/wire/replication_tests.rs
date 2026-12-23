@@ -107,7 +107,7 @@ fn native_replication_is_bounded_after_all_states_are_examined_and_keeps_exact_r
     assert!(body.contains("bin.000007") && body.contains("261115 01:02:03"));
     assert!(!body.contains("stale-derived-report-canary") && !body.contains("private-error-sql-password-canary"));
     assert_eq!(before, serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().native.replication).unwrap());
-    assert!(value["replication"].is_array());
+    assert!(value["pressure"]["replicas"].is_array());
 }
 
 #[test]

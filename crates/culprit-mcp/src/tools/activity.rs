@@ -7,7 +7,7 @@ use super::{
 };
 use culprit_model::{RedactionToken, Result, SensitiveKind, disclosure::SqlDisclosure};
 use culprit_workspace::presentation::{records, waits::wire};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 impl ToolRead<'_> {
     pub(super) async fn live(
@@ -97,7 +97,15 @@ impl ToolRead<'_> {
         let report = culprit_workspace::resolve_report(&report, self.server.roster())?;
         let policy = self.policy_for(&report)?;
         let masker = IdentityMasker::for_report(report.wire());
-        let projected = wire::report_in_with(&report, policy, &masker);
+        let projected = wire::report_in_with(&report, policy, &masker).map(|mut answer| {
+            for part in ["waits", "pressure"] {
+                records::shorten(&mut answer[part], policy, view::TEXT_SHORT);
+            }
+            if answer["waits"].is_null() {
+                answer["next"] = json!(culprit_model::t!("mcp.waits.none_note"));
+            }
+            answer
+        });
         #[cfg(test)]
         if let Some(probe) = &self.server.saved_report_probe {
             probe();

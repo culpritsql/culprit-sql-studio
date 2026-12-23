@@ -379,17 +379,17 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     let reply = server.handle("contract", "waits", args.clone()).await;
     let mut expected = body(&reply);
     assert_ne!(reply.is_error, Some(true), "{expected}");
-    assert_eq!(expected["activity"]["period"]["source"]["text"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(expected["waits"]["activity"]["period"]["source"]["text"], culprit_model::REDACTED_PLACEHOLDER);
     assert!(!expected.to_string().contains("Fixture activity"));
-    let recorded = &mut expected["categories"][0]["queries"][0];
+    let recorded = &mut expected["waits"]["categories"][0]["queries"][0];
     assert_eq!(recorded["id"], id);
-    assert_eq!(recorded["recorded_ms"].as_f64(), Some(75.0));
-    assert_eq!(recorded["text"], sql.chars().take(140).collect::<String>());
+    assert_eq!(recorded["wait_ms"].as_f64(), Some(75.0));
+    assert_eq!(recorded["text"], sql.chars().take(160).collect::<String>());
     recorded["text"] = json!("SELECT '?' AS sample");
-    let activity = &mut expected["activity"]["categories"][0]["queries"][0];
+    let activity = &mut expected["waits"]["activity"]["categories"][0]["queries"][0];
     assert_eq!(activity["id"], id);
     assert_eq!(activity["weighted_observations"].as_f64(), Some(2.0));
-    assert_eq!(activity["text"], sql.chars().take(200).collect::<String>());
+    assert_eq!(activity["text"], sql.chars().take(160).collect::<String>());
     activity["text"] = json!("SELECT '?' AS sample");
 
     server.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
@@ -438,10 +438,10 @@ async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
     let reply = server.handle("contract", "waits", args.clone()).await;
     let available_waits = body(&reply);
     assert_ne!(reply.is_error, Some(true), "{available_waits}");
-    let wait = &available_waits["categories"][0];
+    let wait = &available_waits["waits"]["categories"][0];
     assert_eq!(wait["top_wait"], "data file reads and writes");
     let original_ms = report.snapshot.waits[0].wait_ms.unwrap();
-    assert_eq!(wait["time"], culprit_model::format::duration(original_ms));
+    assert!((wait["wait_ms"].as_f64().unwrap() - original_ms).abs() < 0.001);
     let jobs = &available_waits["job_section"];
     assert_eq!(jobs["header"]["status"], "unavailable");
     assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_model::t!("view.jobs.invalid"));
@@ -470,7 +470,7 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
         let connection = args["connection"].as_str().unwrap();
         let visible = server.handle("contract", "waits", args.clone()).await;
         assert_ne!(visible.is_error, Some(true), "{}", body(&visible));
-        assert_eq!(body(&visible)["categories"][0]["top_wait"], "data file reads and writes");
+        assert_eq!(body(&visible)["waits"]["categories"][0]["top_wait"], "data file reads and writes");
 
         let entered = Arc::new(AtomicBool::new(false));
         let observe = entered.clone();

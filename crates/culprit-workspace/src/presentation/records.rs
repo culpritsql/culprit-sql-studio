@@ -67,15 +67,17 @@ pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
     let rows = |rows: Vec<Result<Value>>, fields: &[&str]| {
         rows.into_iter().map(|row| Ok(Value::Object(keep(row?, fields)))).collect::<Result<Vec<_>>>()
     };
-    Ok(json!({
+    let mut record = json!({
         "taken_at": live.taken_at,
         "waiting": waiting(live),
         "incomplete": live.blocking_incomplete(),
         "notes": live.notes,
         "sessions_total": live.sessions.len(),
         "sessions": rows(sessions.into_iter().take(limit).map(value).collect(), SESSION)?,
-        "waits": rows(live.waits.iter().take(10).map(value).collect(), &["category", "wait_type", "wait_ms"])?,
-    }))
+        "waits": rows(live.waits.iter().map(value).collect(), &["category", "wait_type", "wait_ms"])?,
+    });
+    cut(&mut record, "/waits", 10);
+    Ok(record)
 }
 
 /// Who blocks whom now. `incomplete` says that someone may be missing, so no chains then doesn't mean that nobody waits.
@@ -116,14 +118,58 @@ fn node(node: &BlockNode) -> Result<Value> {
     }))
 }
 
-/// A live sample of the waits, without the messages that translate its signals.
+/// A measured signal, without the messages that translate it.
+const SIGNAL: &[&str] = &["key", "label", "value", "unit", "scope", "healthy", "status", "measurement_scope"];
+
+/// A live sample of the waits.
 pub fn wait_sample(sample: &super::waits::wire::PublishedSample) -> Result<Value> {
-    const SIGNAL: &[&str] = &["key", "label", "value", "unit", "scope", "healthy", "status", "measurement_scope"];
     let mut record = value(sample)?;
-    for signal in record["signals"].as_array_mut().into_iter().flatten() {
-        *signal = Value::Object(keep(signal.take(), SIGNAL));
-    }
+    keep_in_rows(&mut record, "/signals", SIGNAL);
     Ok(record)
+}
+
+/// Cuts the longest lists of a saved scan's waits, with what a reader needs of each row.
+pub fn list_waits(record: &mut Value) {
+    const CLASS: &[&str] =
+        &["key", "label", "wait_ms", "share", "top_wait", "meaning", "detail", "queries", "attribution"];
+    const FILE: &[&str] = &["name", "kind", "database", "scope", "context", "reads", "read_ms", "writes", "write_ms"];
+    const SAMPLED: &[&str] = &["key", "label", "observations", "weighted_observations", "share", "events", "queries"];
+    keep_in_rows(record, "/waits/categories", CLASS);
+    keep_in_rows(record, "/waits/activity/categories", SAMPLED);
+    cut(record, "/waits/activity/categories", 12);
+    for list in ["/waits/categories", "/waits/activity/categories"] {
+        for class in record.pointer_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+            cut(class, "/queries", 5);
+            cut(class, "/events", 8);
+        }
+    }
+    if let Some(Value::Object(pressure)) = record.get_mut("pressure") {
+        *pressure =
+            keep(Value::Object(std::mem::take(pressure)), &["signals", "files", "replicas", "oldest_transaction"]);
+    }
+    keep_in_rows(record, "/pressure/signals", SIGNAL);
+    keep_in_rows(record, "/pressure/files", FILE);
+    cut(record, "/pressure/files", 12);
+}
+
+/// Keeps `fields` of every row of a list.
+fn keep_in_rows(record: &mut Value, list: &str, fields: &[&str]) {
+    for row in record.pointer_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+        *row = Value::Object(keep(row.take(), fields));
+    }
+}
+
+/// Keeps the first `limit` rows of a list. If that leaves rows out, `<list>_total` beside the list says how many there
+/// were, so that nobody takes a short list for the whole one.
+pub fn cut(record: &mut Value, list: &str, limit: usize) {
+    let Some((holder, name)) = list.rsplit_once('/') else { return };
+    let Some(Value::Object(holder)) = record.pointer_mut(holder) else { return };
+    let Some(rows) = holder.get_mut(name).and_then(Value::as_array_mut) else { return };
+    let total = rows.len();
+    rows.truncate(limit);
+    if total > limit {
+        holder.insert(format!("{name}_total"), json!(total));
+    }
 }
 
 /// What changed between two periods, without each side's totals. The caller adds the events.
@@ -471,7 +517,7 @@ fn fewer_digits(exact: f64) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{fewer_digits, hottest_operator};
+    use super::{cut, fewer_digits, hottest_operator};
     use serde_json::{Value, json};
 
     #[test]
@@ -551,6 +597,16 @@ mod tests {
     fn mark(step: &mut culprit_model::plan::PlanNode) {
         step.predicate = Some(PRIVATE.into());
         step.children.iter_mut().for_each(mark);
+    }
+
+    #[test]
+    fn a_list_says_how_many_rows_it_had_only_when_some_are_left_out() {
+        let mut record = json!({ "tables": [1, 2, 3], "pressure": { "files": [1, 2, 3], "signals": [1, 2] } });
+        for list in ["/tables", "/pressure/files", "/pressure/signals", "/pressure/replicas"] {
+            cut(&mut record, list, 2);
+        }
+        let pressure = json!({ "files": [1, 2], "files_total": 3, "signals": [1, 2] });
+        assert_eq!(record, json!({ "tables": [1, 2], "tables_total": 3, "pressure": pressure }));
     }
 
     #[test]
