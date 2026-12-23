@@ -29,7 +29,8 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.pending": "観測 {observation} により、{connection} として記録された保存済み接続の収集が停止しています。",
@@ -60,5 +61,6 @@
   "resources.cli.scope": "{as_of} 以前に取得された公開済みデータベース観測データです。このページはフリート全体や現在のデータベースの健全性を示すものではありません。",
   "resources.cli.summary": "{n, plural, other {認証済み観測データ {count} 件}}。",
   "resources.cli.unavailable": "選択された一部の候補は公開済み原本として認証できなかったため、識別情報を利用できません。",
-  "resources.cli.until": "UTC 取得期間の終了時刻（--from が必要です）。"
+  "resources.cli.until": "UTC 取得期間の終了時刻（--from が必要です）。",
+  "resources.request.invalid_field": "フィールド {field} が無効なため、アーカイブはこのリクエストに応答できません。"
 }

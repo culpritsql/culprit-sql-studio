@@ -29,7 +29,8 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.pending": "观察 {observation} 阻止了对记录名称为 {connection} 的已保存连接进行采集。",
@@ -60,5 +61,6 @@
   "resources.cli.scope": "在 {as_of} 或之前采集并发布的数据库观测记录。本页不代表完整的数据库集群或当前健康状态。",
   "resources.cli.summary": "{n, plural, other {{count} 条经认证的观测记录}}。",
   "resources.cli.unavailable": "部分选定候选项无法验证为已发布的原始记录；其身份信息不可用。",
-  "resources.cli.until": "UTC 采集窗口结束时间（需配合 --from）。"
+  "resources.cli.until": "UTC 采集窗口结束时间（需配合 --from）。",
+  "resources.request.invalid_field": "归档无法响应此请求，因为字段 {field} 无效。"
 }

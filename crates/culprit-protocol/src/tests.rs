@@ -819,3 +819,51 @@ fn focused_headers_distinguish_a_missing_profile_from_an_explicit_null() {
     assert_eq!(serde_json::from_value::<Header>(wire).unwrap(), header);
     assert!(serde_json::from_value::<Header>(json!({ "result": "observed" })).is_err());
 }
+
+#[test]
+fn an_archive_request_names_the_field_that_breaks_it() {
+    let database = DatabaseIdentity::server(FIRST, "orders", "fixture.invalid", 1, None);
+    let resource = PublishedResourceSelector {
+        namespace_id: "c".repeat(64),
+        database: IncidentDatabaseSelector::from_route(&database).unwrap(),
+    };
+    let hour = |from: &str, until: &str| PublishedResourceWindow {
+        from: format!("2020-01-01T{from}:00:00Z"),
+        until: format!("2020-01-01T{until}:00:00Z"),
+    };
+    let named = |result: culprit_model::Result<()>| result.err().map(|error| error.message);
+    let says = |field: &'static str| Some(invalid_request_field(field).message);
+    assert!(says("as_of").unwrap().contains("as_of"));
+
+    let published = PublishedResourceRequest { as_of: "2020-01-01T12:00:00Z".into(), ..Default::default() };
+    assert_eq!(named(published.validate()), None);
+    assert_eq!(named(PublishedResourceRequest { page_rows: 0, ..published.clone() }.validate()), says("page_rows"));
+    let backwards = Some(hour("09", "08"));
+    assert_eq!(named(PublishedResourceRequest { window: backwards, ..published }.validate()), says("window"));
+
+    let comparison = WarehouseWindowComparisonQuery {
+        resource: resource.clone(),
+        baseline: hour("08", "09"),
+        recent: hour("09", "10"),
+        as_of: "2020-01-01T12:00:00Z".into(),
+    };
+    assert_eq!(named(comparison.validate()), None);
+    let recent = WarehouseWindowComparisonQuery { recent: hour("10", "09"), ..comparison.clone() };
+    assert_eq!(named(recent.validate()), says("recent"));
+    let unknown = PublishedResourceSelector { namespace_id: "orders".into(), ..resource.clone() };
+    let unknown = WarehouseWindowComparisonQuery { resource: unknown, ..comparison };
+    assert_eq!(named(unknown.validate()), says("namespace_id"));
+
+    let artifacts = WarehouseArtifactQuery {
+        resource,
+        references: Vec::new(),
+        full_payloads: false,
+        text: WarehouseArtifactTextRead::Inventory { chunk_chars: 0 },
+        expected_sql_sha256: None,
+    };
+    assert_eq!(named(artifacts.validate()), says("text"));
+    let artifacts = WarehouseArtifactQuery { text: WarehouseArtifactTextRead::Complete, ..artifacts };
+    assert_eq!(named(artifacts.validate()), says("references"));
+    let fleet = WarehouseFleetRequest { max_age_seconds: 0, ..Default::default() };
+    assert_eq!(named(fleet.validate()), says("max_age_seconds"));
+}

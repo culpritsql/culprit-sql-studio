@@ -2,6 +2,7 @@
 use crate::{
     CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
     PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
+    published_resources::field,
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
@@ -44,12 +45,8 @@ pub struct WarehouseWindowQuery {
 impl WarehouseWindowQuery {
     pub fn validate(&self) -> Result<()> {
         self.resource.validate()?;
-        if self.page_rows == 0
-            || self.page_rows > MAX_WAREHOUSE_WINDOW_PAGE_ROWS
-            || self.view != WarehouseWindowView::PublishedAnswers && self.after.is_some()
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
+        field("page_rows", (1..=MAX_WAREHOUSE_WINDOW_PAGE_ROWS).contains(&self.page_rows))?;
+        field("after", self.view == WarehouseWindowView::PublishedAnswers || self.after.is_none())?;
         PublishedResourceRequest {
             as_of: self.as_of.clone(),
             window: Some(self.window.clone()),
@@ -86,6 +83,8 @@ impl WarehouseWindowComparisonQuery {
     }
 
     pub fn validate(&self) -> Result<()> {
+        field("baseline", self.baseline.is_valid())?;
+        field("recent", self.recent.is_valid())?;
         self.windows().iter().try_for_each(WarehouseWindowQuery::validate)
     }
 }

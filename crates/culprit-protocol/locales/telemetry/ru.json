@@ -29,7 +29,8 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.pending": "Наблюдение {observation} блокирует сбор для сохранённого подключения, записанного как {connection}.",
@@ -60,5 +61,6 @@
   "resources.cli.scope": "Опубликованные наблюдения баз данных, собранные не позднее {as_of}. Эта страница не описывает весь парк баз данных или их текущее состояние.",
   "resources.cli.summary": "{n, plural, one {{count} проверенное наблюдение} few {{count} проверенных наблюдения} many {{count} проверенных наблюдений} other {{count} проверенного наблюдения}}.",
   "resources.cli.unavailable": "Некоторые выбранные кандидаты не прошли проверку подлинности как опубликованные оригиналы; их идентификаторы недоступны.",
-  "resources.cli.until": "Конец окна сбора в UTC (требует --from)."
+  "resources.cli.until": "Конец окна сбора в UTC (требует --from).",
+  "resources.request.invalid_field": "Архив не может ответить на этот запрос, потому что поле {field} некорректно."
 }

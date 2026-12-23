@@ -15,8 +15,8 @@
   "archive_web.cli.public_origin": "Accept this public HTTP or HTTPS origin. Repeat the option for each address.",
   "archive_web.cli.shutdown_incomplete": "Archive requests did not finish before the shutdown deadline.",
   "archive_web.cli.task_failed": "An archive request stopped unexpectedly.",
+  "archive_web.http.invalid_request": "The request could not be read: {reason}",
   "archive_web.http.read_only": "This web viewer is read-only and has no live database connections.",
   "archive_web.http.refused_host": "Archive viewer refused a Host header. Use --public-origin to configure accepted names.",
-  "archive_web.http.unauthorized": "Sign-in header from the reverse proxy is required to read this archive.",
-  "archive_web.plan.invalid_request": "The plan request could not be read: {reason}"
+  "archive_web.http.unauthorized": "Sign-in header from the reverse proxy is required to read this archive."
 }

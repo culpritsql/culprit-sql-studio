@@ -1,11 +1,9 @@
 //! Bounded archive artifacts whose portable locators never authorize a native lookup.
 use crate::{
     CollectedEvidenceMetrics, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector,
-    PublishedResourceSelector, WindowNativeClock,
+    PublishedResourceSelector, WindowNativeClock, invalid_request_field, published_resources::field,
 };
-use culprit_model::{
-    EngineId, Result, SharedResourceKind, error_detail::DeliveryProblem, plan::DefinitionPayload, valid_digest,
-};
+use culprit_model::{EngineId, Result, SharedResourceKind, plan::DefinitionPayload, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 pub const MAX_WAREHOUSE_ARTIFACT_REFERENCES: usize = 16;
@@ -32,23 +30,20 @@ impl WarehouseArtifactQuery {
         self.text.validate()?;
         let mut unique = std::collections::BTreeSet::new();
         for reference in &self.references {
-            if !unique.insert(reference.key()?) {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
+            let key = reference.key().map_err(|_| invalid_request_field("references"))?;
+            field("references", unique.insert(key))?;
         }
-        if matches!(&self.text, WarehouseArtifactTextRead::Chunk {cursor}
-            if !self.references.iter().any(|reference| reference.capture_ref().key().ok().as_ref()==Some(&cursor.capture_key)))
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        if self.references.is_empty()
-            || self.references.len() > MAX_WAREHOUSE_ARTIFACT_REFERENCES
-            || self.references.iter().any(|reference| !reference.is_valid())
-            || self.expected_sql_sha256.as_deref().is_some_and(|value| !valid_digest(value))
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        Ok(())
+        let is_referenced = |cursor: &WarehouseArtifactTextCursor| {
+            let mut captures = self.references.iter().map(|reference| reference.capture_ref().key().ok());
+            captures.any(|key| key.as_ref() == Some(&cursor.capture_key))
+        };
+        field("text", !matches!(&self.text, WarehouseArtifactTextRead::Chunk { cursor } if !is_referenced(cursor)))?;
+        field(
+            "references",
+            (1..=MAX_WAREHOUSE_ARTIFACT_REFERENCES).contains(&self.references.len())
+                && self.references.iter().all(DiagnosticEvidenceRef::is_valid),
+        )?;
+        field("expected_sql_sha256", self.expected_sql_sha256.as_deref().is_none_or(valid_digest))
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -71,7 +66,7 @@ impl WarehouseArtifactTextRead {
             Self::Complete => Ok(()),
             Self::Inventory { chunk_chars } if (1..=MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS).contains(chunk_chars) => Ok(()),
             Self::Chunk { cursor } => cursor.validate(),
-            _ => Err(DeliveryProblem::InvalidContract.error()),
+            Self::Inventory { .. } => Err(invalid_request_field("text")),
         }
     }
 }
@@ -97,20 +92,16 @@ impl WarehouseArtifactTextCursor {
             None => self.next_character == 0,
             Some(previous) => previous < self.next_character && self.next_character - previous == self.chunk_chars,
         };
-        if !valid_digest(&self.binding)
-            || !valid_digest(&self.reference_key)
-            || !valid_digest(&self.capture_key)
-            || !valid_digest(&self.payload_sha256)
-            || self.location.is_empty()
-            || self.location.len() > 1024
-            || !self.location.starts_with("/record/")
-            || self.location.chars().any(char::is_control)
-            || !(1..=MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS).contains(&self.chunk_chars)
-            || !progress
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        Ok(())
+        let digests = [&self.binding, &self.reference_key, &self.capture_key, &self.payload_sha256];
+        field(
+            "text",
+            digests.into_iter().all(|digest| valid_digest(digest))
+                && self.location.len() <= 1024
+                && self.location.starts_with("/record/")
+                && !self.location.chars().any(char::is_control)
+                && (1..=MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS).contains(&self.chunk_chars)
+                && progress,
+        )
     }
 }
 #[derive(Clone, Debug, Serialize, TS)]

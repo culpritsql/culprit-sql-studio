@@ -1,6 +1,6 @@
 //! Source-free triage of authenticated archive publications.
-use crate::{CollectedEvidenceMetrics, PublishedResourceSelector, PublishedResourceWindow};
-use culprit_model::{EngineId, Result, SharedResourceKind, error_detail::DeliveryProblem, valid_digest};
+use crate::{CollectedEvidenceMetrics, PublishedResourceSelector, PublishedResourceWindow, published_resources::field};
+use culprit_model::{EngineId, Result, SharedResourceKind, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -83,16 +83,12 @@ impl Default for WarehouseFleetRequest {
 
 impl WarehouseFleetRequest {
     pub fn validate(&self) -> Result<()> {
-        if utc(&self.as_of).is_none()
-            || self.window.as_ref().is_some_and(|window| !window.is_valid())
-            || !(1..=MAX_WAREHOUSE_FLEET_AGE_SECONDS).contains(&self.max_age_seconds)
-            || !self.filter.is_valid()
-            || !(1..=MAX_WAREHOUSE_FLEET_PAGE_ROWS).contains(&self.page_rows)
-            || self.after.as_ref().is_some_and(|cursor| !cursor.is_valid())
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        Ok(())
+        field("as_of", utc(&self.as_of).is_some())?;
+        field("window", self.window.as_ref().is_none_or(PublishedResourceWindow::is_valid))?;
+        field("max_age_seconds", (1..=MAX_WAREHOUSE_FLEET_AGE_SECONDS).contains(&self.max_age_seconds))?;
+        field("filter", self.filter.is_valid())?;
+        field("page_rows", (1..=MAX_WAREHOUSE_FLEET_PAGE_ROWS).contains(&self.page_rows))?;
+        field("after", self.after.as_ref().is_none_or(WarehouseFleetCursor::is_valid))
     }
 
     pub fn accepts_acquisition(&self, from: &str, until: &str) -> bool {

@@ -174,7 +174,7 @@ impl ArchiveApi {
             }
             ("POST", "/api/archive/resources") => {
                 let query: PublishedResourceRequest = request.archive()?;
-                query.validate()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
                 let report = self.incidents.resources(&query, cancellation).await?;
                 for resource in &report.resources {
                     self.roster.require(&resource.engine)?;
@@ -184,6 +184,8 @@ impl ArchiveApi {
             ("POST", "/api/archive/incident") => {
                 let (resource, around) = request.incident()?;
                 resource.validate().map_err(ApiFailure::BadRequest)?;
+                culprit_model::parse_utc_instant(&around)
+                    .map_err(|_| ApiFailure::BadRequest(culprit_protocol::invalid_request_field("around")))?;
                 let mut report = self.incidents.incident(&resource, &around, cancellation).await?;
                 disclosure::incident_report(&mut report, &resource.database, &self.roster, &[])?;
                 let view = WarehouseIncidentView::new(report);
@@ -195,7 +197,7 @@ impl ArchiveApi {
             }
             ("POST", "/api/archive/window") => {
                 let query: WarehouseWindowQuery = request.archive()?;
-                query.validate()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
                 let mut report = self.incidents.window(&query, cancellation).await?;
                 let database = &query.resource.database;
                 self.roster.admit_value(&report).map_err(Error::from)?;
@@ -230,7 +232,7 @@ impl ArchiveApi {
             }
             ("POST", "/api/archive/artifacts") => {
                 let query: WarehouseArtifactQuery = request.archive()?;
-                query.validate()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
                 let mut report = self.incidents.artifacts(&query, cancellation).await?;
                 for record in &mut report.records {
                     disclosure::artifact_plans(&mut record.artifacts, &record.engine, &self.roster)?;
@@ -434,11 +436,12 @@ struct ExportDiffBody {
     options: ExportOptions,
 }
 
-fn parse_plan_json<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
+/// Say where a request stops being readable. JSON's own words would repeat what the caller sent.
+fn parse_request<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
     serde_json::from_slice(body).map_err(|error| {
         culprit_model::i18n::scope(lang, || {
             Error::invalid(culprit_model::message!(
-                "archive_web.plan.invalid_request",
+                "archive_web.http.invalid_request",
                 reason = culprit_plans::json_parse_message(&error, Some(body))
             ))
         })
@@ -750,7 +753,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
-                let request: DiffPlansBody = parse_plan_json(body.as_bytes(), "en").unwrap();
+                let request: DiffPlansBody = parse_request(body.as_bytes(), "en").unwrap();
                 let roster = culprit_portable_roster::builtin_roster();
                 let plans = plan_scope(&roster);
                 let [a, b] = decode_plan_pair(&plans, &request.a, &request.b).unwrap();
@@ -908,7 +911,7 @@ mod tests {
         tampered["insights"]["items"] = json!([forged]);
         tampered["view"] = json!({"note": "FORGED_VIEW"});
         let pair = json!({"a":parsed,"b":tampered,"nameA":"before","nameB":"after"});
-        let request: DiffPlansBody = parse_plan_json(&serde_json::to_vec(&pair).unwrap(), "en").unwrap();
+        let request: DiffPlansBody = parse_request(&serde_json::to_vec(&pair).unwrap(), "en").unwrap();
         let [before, after] = decode_plan_pair(&scope, &request.a, &request.b).unwrap();
         assert!(before.insights.is_some() && before.view.is_some());
         assert_eq!(before.encode_wire().unwrap(), after.encode_wire().unwrap());
@@ -1242,6 +1245,39 @@ mod tests {
             assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 409, "{path}");
             body["connection"] = json!(app.api.connection.reference);
             assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 400, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_archive_request_is_answered_with_its_field_and_without_its_value() {
+        use serde_json::json;
+
+        const PRIVATE: &str = "payroll-host";
+        let app = test_app(test_options());
+        let connection = json!(app.api.connection.reference);
+        let query = json!(window_comparison::query());
+        let resource = &query["resource"];
+        let window = |request: &str| {
+            json!({"resource": resource, "window": query[request], "as_of": PRIVATE, "view": "query-history",
+                "page_rows": 1, "after": null})
+        };
+        let artifacts = json!({"resource": resource, "references": [], "full_payloads": false,
+            "text": {"kind": "complete"}, "expected_sql_sha256": PRIVATE});
+        let resources = json!({"as_of": PRIVATE, "window": null, "after": null, "page_rows": 1});
+        let envelope = |request| json!({"connection": connection, "request": request});
+        for (path, body, named) in [
+            ("resources", envelope(resources), "as_of"),
+            ("window", envelope(window("recent")), "as_of"),
+            ("artifacts", envelope(artifacts), "references"),
+            ("incident", json!({"connection": connection, "resource": resource, "around": PRIVATE}), "around"),
+            ("resources", envelope(json!({ PRIVATE: PRIVATE })), "line 1"),
+        ] {
+            let body = serde_json::to_vec(&body).unwrap();
+            let reply =
+                app.api.dispatch("POST", &format!("/api/archive/{path}"), None, &body, &Default::default()).await;
+            let said = String::from_utf8(reply.body).unwrap();
+            assert_eq!(reply.status, 400, "{path}: {said}");
+            assert!(said.contains(named) && !said.contains(PRIVATE), "{path}: {said}");
         }
     }
 

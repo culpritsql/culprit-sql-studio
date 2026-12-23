@@ -100,5 +100,6 @@
   "resources.cli.scope": "Published database observations acquired at or before {as_of}. This page does not describe a complete fleet or current database health.",
   "resources.cli.summary": "{n, plural, one {{count} authenticated observation} other {{count} authenticated observations}}.",
   "resources.cli.unavailable": "Some selected candidates could not be authenticated as published originals; their identities are unavailable.",
-  "resources.cli.until": "End of the UTC acquisition window (requires --from)."
+  "resources.cli.until": "End of the UTC acquisition window (requires --from).",
+  "resources.request.invalid_field": "The archive cannot answer this request because its field {field} is not valid."
 }

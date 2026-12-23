@@ -29,7 +29,8 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.pending": "A observação {observation} bloqueia a coleta para a conexão salva registrada como {connection}.",
@@ -60,5 +61,6 @@
   "resources.cli.scope": "Observações publicadas de bancos de dados adquiridas até {as_of}. Esta página não descreve uma frota completa nem a saúde atual do banco de dados.",
   "resources.cli.summary": "{n, plural, one {{count} observação autenticada} other {{count} observações autenticadas}}.",
   "resources.cli.unavailable": "Alguns candidatos selecionados não puderam ser autenticados como originais publicados; suas identidades estão indisponíveis.",
-  "resources.cli.until": "Fim da janela de aquisição em UTC (requer --from)."
+  "resources.cli.until": "Fim da janela de aquisição em UTC (requer --from).",
+  "resources.request.invalid_field": "O arquivo não pode responder a esta solicitação porque o campo {field} não é válido."
 }

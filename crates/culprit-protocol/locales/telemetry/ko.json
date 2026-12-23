@@ -29,7 +29,8 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.pending": "관측 {observation} 때문에 {connection}(으)로 기록된 저장된 연결의 수집이 차단되었습니다.",
@@ -60,5 +61,6 @@
   "resources.cli.scope": "{as_of} 이전에 수집되어 게시된 데이터베이스 관측치입니다. 이 페이지는 전체 플릿이나 현재 데이터베이스 상태를 나타내지 않습니다.",
   "resources.cli.summary": "{n, plural, other {인증된 관측치 {count}개}}.",
   "resources.cli.unavailable": "선택된 일부 후보를 게시된 원본으로 인증할 수 없어 식별 정보를 확인할 수 없습니다.",
-  "resources.cli.until": "UTC 수집 시간 창의 종료 시각(--from 필요)."
+  "resources.cli.until": "UTC 수집 시간 창의 종료 시각(--from 필요).",
+  "resources.request.invalid_field": "{field} 필드가 유효하지 않아 아카이브가 이 요청에 응답할 수 없습니다."
 }

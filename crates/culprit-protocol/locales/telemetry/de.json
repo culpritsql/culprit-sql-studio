@@ -85,7 +85,8 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.about": "Sicherheitsstatus der Erfassung des Arbeitsbereichs prüfen oder bestätigen.",
@@ -172,5 +173,6 @@
   "resources.cli.scope": "Veröffentlichte Datenbankbeobachtungen, die spätestens zu {as_of} erfasst wurden. Diese Seite beschreibt weder einen vollständigen Bestand noch den aktuellen Zustand der Datenbanken.",
   "resources.cli.summary": "{n, plural, one {{count} authentifizierte Beobachtung} other {{count} authentifizierte Beobachtungen}}.",
   "resources.cli.unavailable": "Einige ausgewählte Kandidaten konnten nicht als veröffentlichte Originale authentifiziert werden; ihre Identitäten sind nicht verfügbar.",
-  "resources.cli.until": "Ende des UTC-Erfassungsfensters (erfordert --from)."
+  "resources.cli.until": "Ende des UTC-Erfassungsfensters (erfordert --from).",
+  "resources.request.invalid_field": "Das Archiv kann diese Anfrage nicht beantworten, weil das Feld {field} ungültig ist."
 }
