@@ -1040,15 +1040,14 @@ has a stable name, a catalog description and the capabilities it delivers. `Cove
 a source failure as a note and explains which capabilities are unavailable. A failed detail read
 limits the claims a check can make.
 
-[Built-in source IDs](../crates/culprit-core/src/coverage.rs) are stored in snapshots and archive
-references. Keep the original spelling, including spaces or underscores in historical IDs.
-[Coverage](../crates/culprit-model/src/coverage.rs) compares those two separators alike and ignores
-ASCII case. A hyphen remains distinct. New logical names use lowercase words joined by hyphens.
-Qualified native identifiers keep their engine spelling, as in `system.query_log`.
-[SourceId](../crates/culprit-model/src/ids.rs) also accepts custom provider names.
-The [source-catalog check](../dev/check-source-catalog.py) follows aliases to their declarations
-and rejects unknown and duplicate IDs. The [archive test](../crates/culprit-core/tests/all.rs)
-also checks historical order.
+Source names are stored in snapshots and archive references. Core's
+[catalog of names](../crates/culprit-core/src/coverage.rs) is the union of what the engines declare in their `SCAN_SOURCES`,
+sorted by name, so a new source is added in its engine only. In a shared report, a name that isn't in the catalog is hidden.
+New logical names use lowercase words joined by hyphens. Qualified native identifiers keep their engine spelling,
+as in `system.query_log`. [Coverage](../crates/culprit-model/src/coverage.rs) compares spaces and underscores alike and
+ignores ASCII case. A hyphen remains distinct. [SourceId](../crates/culprit-model/src/ids.rs) also accepts custom provider
+names. A list that names a source twice [doesn't compile](../crates/culprit-protocol/src/scan_sources.rs), and the
+[source check](../dev/check-source-catalog.py) finds a declared source that its engine's list leaves out.
 
 Each read also records a typed `SourceOutcome` in `Snapshot.sources`: `Collected`, `Empty`, `Partial`,
 `Unavailable`, or `NotApplicable`, with a reason where needed. `Coverage::read_rows` distinguishes a successful empty
@@ -1754,8 +1753,8 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   Correct only what the data contradicts, such as a plan older than its table.
 - **A source** has one stable ID. Put the declaration, SQL, typed rows and interpretation in the
   engine's Knowledge crate. The provider binds acquisition and projects the owner declaration into
-  its source inventory. The [source-catalog check](../dev/check-source-catalog.py) validates the
-  inventory. Keep unavailable counters as `None`.
+  its source inventory. The [source check](../dev/check-source-catalog.py) fails if the engine's list
+  leaves it out. Keep unavailable counters as `None`.
 - **A runtime provider** implements `culprit_workspace::ProviderReads` for observations and `culprit_workspace::Provider`
   for interactive work. Return one `Box<dyn Provider>` from the registered factory. Use `Workspace::with_provider`
   with the engine ID and its `ProviderRegistration`. The [plugin test](../crates/culprit-workspace/tests/plugin.rs)

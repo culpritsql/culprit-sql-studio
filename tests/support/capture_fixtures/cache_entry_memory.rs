@@ -1,7 +1,6 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
-use culprit_core::source_id;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
@@ -16,6 +15,7 @@ use culprit_mssql::plan_cache::{
     },
     runtime::CachedStatementContext,
 };
+use culprit_mssql::read_sources::query_store::CACHE_ENTRY_MEMORY;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryRange;
 
@@ -112,7 +112,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
             .into_iter()
             .map(|entry| {
                 TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    source_id::CACHE_ENTRY_MEMORY,
+                    CACHE_ENTRY_MEMORY.id,
                     entry.key().unwrap(),
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(Box::new(entry)),
@@ -122,15 +122,15 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
             .collect()
     };
     let coverage = if case == CacheEntryMemoryCase::UnavailableSource {
-        StateSourceCoverage::unavailable(source_id::CACHE_ENTRY_MEMORY.into(), ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(CACHE_ENTRY_MEMORY.id.into(), ErrorCode::PermissionDenied, None)
     } else {
         StateSourceCoverage::observed(
-            source_id::CACHE_ENTRY_MEMORY.into(),
+            CACHE_ENTRY_MEMORY.id.into(),
             records.len() as u32,
             case != CacheEntryMemoryCase::Partial,
         )
     };
-    source.source = source_id::CACHE_ENTRY_MEMORY.into();
+    source.source = CACHE_ENTRY_MEMORY.id.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory)),

@@ -5,8 +5,8 @@ use culprit_model::{Result, measurement::CounterUnit};
 pub const SOURCE: &str = "postgres-replication";
 pub const MIN_REPLICATION_VERSION: u32 = 100_000;
 
-const PRIMARY: &str = "pg_stat_replication";
-const STANDBY: &str = "pg_recovery";
+pub(crate) const PRIMARY: &str = "pg_stat_replication";
+pub(crate) const STANDBY: &str = "pg_recovery";
 
 pub mod slot;
 
@@ -17,11 +17,6 @@ pub fn slot_source() -> &'static str {
 pub fn sources(standby: bool) -> Vec<String> {
     let source = if standby { STANDBY } else { PRIMARY };
     vec![source.into(), slot_source().into()]
-}
-
-/// These are source identifiers, independent of the database and individual replication slots.
-pub fn declares_source(name: &str) -> bool {
-    name == SOURCE || view_owner(name).is_some()
 }
 
 /// Coverage names the measured native view, independently of the capture route.

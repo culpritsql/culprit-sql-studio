@@ -144,13 +144,18 @@ impl Availability {
     }
 }
 
-/// Ordinary reads supply only the catalog and workload archive placeholders. Node health is not a shared-resource opt-in.
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources {
-        scan: &[],
-        independent: &[],
-        additional: &[super::source_id::TABLES, super::source_id::COLUMNS, super::source_id::WORKLOAD],
-    },
+/// Ordinary reads supply only the catalog and workload archive placeholders.
+const ARCHIVE: ArchiveSources = ArchiveSources {
+    scan: &[],
+    independent: &[],
+    additional: &[super::source_id::TABLES, super::source_id::COLUMNS, super::source_id::WORKLOAD],
+};
+
+/// Node health is not a shared-resource opt-in.
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: super::SOURCES,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[],
     retained_plans: None,
     optional: OptionalSources::NONE,
 };

@@ -544,7 +544,7 @@ pub fn topology_coverage_valid(source: &culprit_model::StateSourceCoverage, has_
     !is_topology_source(&source.source) || (!source.complete_scope && (source.records == 0 || has_topology_scope))
 }
 
-pub fn is_topology_source(source: &str) -> bool {
+pub(crate) fn is_topology_source(source: &str) -> bool {
     matches!(source, MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE)
 }
 

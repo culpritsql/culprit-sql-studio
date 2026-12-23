@@ -246,8 +246,13 @@ pub const SOURCES: &[Source] =
     &[CATALOG_SOURCE, STATISTICS_SOURCE, SIZES_SOURCE, SETTINGS_SOURCE, Source::QUERY_LOG, WAL_SOURCE];
 
 /// The host accounts for the application query log.
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources { scan: SOURCES, independent: &[Source::QUERY_LOG.name], additional: &[] },
+const ARCHIVE: ArchiveSources =
+    ArchiveSources { scan: SOURCES, independent: &[Source::QUERY_LOG.name], additional: &[] };
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: SOURCES,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[],
     retained_plans: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],

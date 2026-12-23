@@ -9,11 +9,6 @@ pub trait NativeSourceVocabulary: Send + Sync {
         None
     }
 
-    /// Native read identifiers outside the portable coverage catalog.
-    fn declares_native_source(&self, _source: &str) -> bool {
-        false
-    }
-
     fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }

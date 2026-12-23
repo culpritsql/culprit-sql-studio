@@ -6,14 +6,9 @@ use culprit_protocol::redact::{SourceLabelPolicy, SourceLabelProjector, SourceLa
 
 /// Shared by snapshot redaction and every display projection of a source reference.
 pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
-    registered_source(owner, crate::engines::native_spec_for_id(owner).source_vocabulary(), source)
-}
-
-fn registered_source(owner: &EngineId, vocabulary: &dyn NativeSourceVocabulary, source: &str) -> bool {
     source == owner.as_str()
         || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
         || crate::source_id::ALL.iter().any(|id| culprit_model::coverage::same_source(id, source))
-        || vocabulary.declares_native_source(source)
 }
 
 pub(crate) struct CoreSourceLabelPolicy<'a> {
@@ -25,7 +20,7 @@ pub(crate) struct CoreSourceLabelPolicy<'a> {
 
 impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
     fn is_registered_source(&self, source: &str) -> bool {
-        registered_source(self.owner, self.vocabulary, source)
+        public_source_name(self.owner, source)
     }
 
     fn grammar(&self) -> &'static GrammarProfile {

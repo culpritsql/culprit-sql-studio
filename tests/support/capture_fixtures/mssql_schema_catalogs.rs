@@ -147,9 +147,9 @@ impl CatalogFacts {
             ),
             (
                 SnapshotDataset::Triggers,
-                culprit_core::source_id::TRIGGERS,
+                culprit_mssql::read_sources::catalog::TRIGGERS.id,
                 vec![record(
-                    culprit_core::source_id::TRIGGERS,
+                    culprit_mssql::read_sources::catalog::TRIGGERS.id,
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(self.trigger)),
                     )),
@@ -157,12 +157,12 @@ impl CatalogFacts {
             ),
             (
                 SnapshotDataset::Objects,
-                culprit_core::source_id::OBJECTS,
+                culprit_mssql::read_sources::catalog::OBJECTS.id,
                 self.objects
                     .into_iter()
                     .map(|object| {
                         record(
-                            culprit_core::source_id::OBJECTS,
+                            culprit_mssql::read_sources::catalog::OBJECTS.id,
                             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                                 culprit_core::facts::MssqlFact::MssqlObject(Box::new(object)),
                             )),
@@ -172,12 +172,12 @@ impl CatalogFacts {
             ),
             (
                 SnapshotDataset::Partitions,
-                culprit_core::source_id::PARTITIONS,
+                culprit_mssql::read_sources::catalog::PARTITIONS.id,
                 self.boundaries
                     .into_iter()
                     .map(|value| {
                         record(
-                            culprit_core::source_id::PARTITIONS,
+                            culprit_mssql::read_sources::catalog::PARTITIONS.id,
                             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                                 culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(value)),
                             )),

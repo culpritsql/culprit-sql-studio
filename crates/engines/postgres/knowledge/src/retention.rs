@@ -383,16 +383,6 @@ pub(crate) fn declares_cleanup_row(name: &str) -> bool {
     name == RetentionCoverage::SOURCE || read::Kind::declared(name).is_some()
 }
 
-/// Exact source identifiers produced by the native cleanup and transaction readers.
-pub fn declares_source(name: &str) -> bool {
-    declares_cleanup_row(name)
-        || matches!(
-            name,
-            crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE
-                | crate::paged_capture::POSTGRES_CLEANUP_SOURCE
-        )
-}
-
 /// The holders eligible to be diagnosed, tied to the native horizon and original row key.
 pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::maintenance::RetainedCleanup> {
     use culprit_check_kit::maintenance::RetainedCleanup;

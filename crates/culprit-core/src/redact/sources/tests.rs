@@ -72,7 +72,7 @@ fn every_source_keeps_its_name() {
     let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
     let mut labels = SourceLabels::for_test(&owner, &lookup);
-    for id in crate::source_id::ALL {
+    for id in crate::source_id::ALL.iter() {
         assert_eq!(labels.name(id), *id);
     }
     for id in [

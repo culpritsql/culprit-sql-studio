@@ -216,6 +216,7 @@ macro_rules! reads {
         )+
 
         pub const READS: &[Read] = &[$($marker::READ),+];
+        pub const SOURCES: &[Source] = &[$($marker::READ.source),+];
     };
 }
 
@@ -311,10 +312,6 @@ impl DeclaredRead for Activity {
         target: Target::ProcessList,
         ..LiveProcesses::READ
     };
-}
-
-pub fn sources() -> impl ExactSizeIterator<Item = &'static Source> {
-    READS.iter().map(|read| &read.source)
 }
 
 /// Only the selected declaration's native decoder sees these bytes. Page limits and session settlement

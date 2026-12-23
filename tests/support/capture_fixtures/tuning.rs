@@ -220,7 +220,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         snapshot.sources = [
             source_id::FORCED_PLANS,
             source_id::TUNING_RECOMMENDATIONS,
-            source_id::TUNING_OPTIONS,
+            culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id,
             source_id::QUERY_HINTS,
         ]
         .into_iter()
@@ -264,7 +264,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     records.push(TelemetryRecord::Tuning(TuningObservation {
-        source: source_id::TUNING_OPTIONS.into(),
+        source: culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id.into(),
         fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlTuningAutomaticOption(
                 culprit_mssql::workload_advice::AutomaticTuningOption {
@@ -333,26 +333,26 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     }
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;
-    snapshot.sources =
-        [source_id::FORCED_PLANS, source_id::TUNING_RECOMMENDATIONS, source_id::TUNING_OPTIONS, source_id::QUERY_HINTS]
-            .into_iter()
-            .map(|source| {
-                if case == TuningCase::UnavailableSource && source == source_id::FORCED_PLANS {
-                    return StateSourceCoverage::unavailable(
-                        source.into(),
-                        culprit_model::ErrorCode::PermissionDenied,
-                        None,
-                    );
-                }
-                let count = records
-                    .iter()
-                    .filter(|record| matches!(record, TelemetryRecord::Tuning(row) if row.source == source))
-                    .count() as u32;
-                let complete = case != TuningCase::UnavailableDefinitions
-                    || !matches!(source, source_id::TUNING_RECOMMENDATIONS | source_id::QUERY_HINTS);
-                StateSourceCoverage::observed(source.into(), count, complete)
-            })
-            .collect();
+    snapshot.sources = [
+        source_id::FORCED_PLANS,
+        source_id::TUNING_RECOMMENDATIONS,
+        culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id,
+        source_id::QUERY_HINTS,
+    ]
+    .into_iter()
+    .map(|source| {
+        if case == TuningCase::UnavailableSource && source == source_id::FORCED_PLANS {
+            return StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None);
+        }
+        let count = records
+            .iter()
+            .filter(|record| matches!(record, TelemetryRecord::Tuning(row) if row.source == source))
+            .count() as u32;
+        let complete = case != TuningCase::UnavailableDefinitions
+            || !matches!(source, source_id::TUNING_RECOMMENDATIONS | source_id::QUERY_HINTS);
+        StateSourceCoverage::observed(source.into(), count, complete)
+    })
+    .collect();
     (source, records)
 }
 

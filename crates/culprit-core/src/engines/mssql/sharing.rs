@@ -75,11 +75,6 @@ impl NativeSnapshotRedaction for Mssql {
 }
 
 impl crate::engines::NativeSourceVocabulary for Mssql {
-    fn declares_native_source(&self, source: &str) -> bool {
-        source == culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE
-            || culprit_mssql::replication::samples::is_topology_source(source)
-    }
-
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
         culprit_mssql::redact::replica_statuses(role)
     }

@@ -14,7 +14,7 @@ pub enum Kind {
 }
 impl Kind {
     pub const ALL: [Self; 3] = [Self::Session, Self::Slot, Self::Prepared];
-    fn holder(self) -> CleanupHolder {
+    const fn holder(self) -> CleanupHolder {
         match self {
             Self::Session => CleanupHolder::Session,
             Self::Slot => CleanupHolder::ReplicationSlot,
@@ -26,12 +26,12 @@ impl Kind {
         Self::ALL.into_iter().find(|reader| reader.source() == source)
     }
 
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         native_source(self.holder())
     }
 }
 
-pub(super) fn native_source(holder: CleanupHolder) -> &'static str {
+pub(super) const fn native_source(holder: CleanupHolder) -> &'static str {
     match holder {
         CleanupHolder::Session => "pg_stat_activity",
         CleanupHolder::ReplicationSlot => "pg_replication_slots",

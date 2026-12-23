@@ -205,8 +205,8 @@ impl super::NativeRetainedSettings for Yugabyte {
 }
 
 impl super::NativeScan for Yugabyte {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES
     }
 }
 impl super::NativeSourceVocabulary for Yugabyte {}

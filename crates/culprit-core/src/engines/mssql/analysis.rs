@@ -8,8 +8,8 @@ use crate::engines::{
 use culprit_model::key;
 
 impl NativeScan for Mssql {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_mssql::sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_mssql::sources::SCAN_SOURCES
     }
 
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {

@@ -211,8 +211,8 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
 impl super::NativeCheckEvidence for Mysql {}
 
 impl super::NativeScan for Mysql {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_mysql_knowledge::reads::sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_mysql_knowledge::reads::sources::SCAN_SOURCES
     }
 
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
@@ -227,10 +227,6 @@ impl super::NativeScan for Mysql {
 impl super::NativeSourceVocabulary for Mysql {
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
         culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
-    }
-
-    fn declares_native_source(&self, source: &str) -> bool {
-        source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {

@@ -3,7 +3,7 @@
 //! detail some checks use (a table's HOT updates, a replica's lag); without it those checks say less, never something
 //! wrong.
 
-use crate::{PostgresRead, family::FamilyRead};
+use crate::{PostgresRead, family::FamilyRead, retention::read::Kind};
 use culprit_model::{Capability, Source};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const MULTIXACTS: Source = PostgresRead::Freeze.source();
@@ -136,12 +136,23 @@ pub const ALL: &[Source] = &[
     REPLICATION,
 ];
 
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources {
-        scan: ALL,
-        independent: &[],
-        additional: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
-    },
+const ARCHIVE: ArchiveSources =
+    ArchiveSources { scan: ALL, independent: &[], additional: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE] };
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[
+        crate::paged_capture::POSTGRES_CLEANUP_SOURCE,
+        crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
+        crate::replication::SOURCE,
+        crate::replication::PRIMARY,
+        crate::replication::STANDBY,
+        crate::retention::RetentionCoverage::SOURCE,
+        Kind::Session.source(),
+        Kind::Slot.source(),
+        Kind::Prepared.source(),
+    ],
     retained_plans: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],

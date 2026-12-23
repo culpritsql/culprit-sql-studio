@@ -76,8 +76,12 @@ pub const ALL: &[Source] = &[
     INDEX_USAGE,
 ];
 
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources { scan: ALL, independent: &[], additional: &[] },
+const ARCHIVE: ArchiveSources = ArchiveSources { scan: ALL, independent: &[], additional: &[] };
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[],
     retained_plans: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],

@@ -162,8 +162,8 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
 impl super::NativeCheckEvidence for Sqlite {}
 
 impl super::NativeScan for Sqlite {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_sqlite_knowledge::reads::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_sqlite_knowledge::reads::SCAN_SOURCES
     }
 }
 impl super::NativeSourceVocabulary for Sqlite {}

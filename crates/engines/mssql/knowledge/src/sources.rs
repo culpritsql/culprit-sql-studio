@@ -569,18 +569,29 @@ pub const CPU_HISTORY: Source = Source {
 };
 
 /// The availability and geo-replication reports carry independent coverage.
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources {
-        scan: ALL,
-        independent: &[AVAILABILITY_GROUP_STATE.name, GEO_REPLICATION_LINKS.name],
-        additional: &[
-            crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
-            culprit_model::coverage::sources::DEADLOCKS,
-            culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-            culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
-            culprit_model::coverage::sources::WORKLOAD,
-        ],
-    },
+pub(crate) const ARCHIVE: ArchiveSources = ArchiveSources {
+    scan: ALL,
+    independent: &[AVAILABILITY_GROUP_STATE.name, GEO_REPLICATION_LINKS.name],
+    additional: &[
+        crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
+        culprit_model::coverage::sources::DEADLOCKS,
+        culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
+        culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
+        culprit_model::coverage::sources::WORKLOAD,
+    ],
+};
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[
+        crate::activity::blocking::SOURCE,
+        crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+        crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
+        crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+        crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
+        crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+    ],
     retained_plans: Some(RETAINED_PLANS),
     optional: OptionalSources {
         request_memory: &[CURRENT_REQUEST_MEMORY.name],

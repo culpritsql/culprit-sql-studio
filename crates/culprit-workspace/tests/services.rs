@@ -500,41 +500,30 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
 }
 
 #[test]
-fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
+fn an_installed_provider_lists_the_sources_its_engine_declares() {
     use culprit_core::{SnapshotOptIn, source_id};
-    use culprit_model::coverage::{Source, same_source};
+    use culprit_model::coverage::Source;
     for (key, id) in source_id::exported_catalog() {
-        assert!(source_id::ALL.contains(&id), "UI source {key} has no canonical ID {id}");
-    }
-    for (i, a) in source_id::ALL.iter().enumerate() {
-        for b in &source_id::ALL[i + 1..] {
-            assert!(!same_source(a, b), "duplicate canonical source id: {a} vs {b}");
-        }
+        assert!(source_id::ALL.contains(id), "UI source {key} has no declared ID {id}");
     }
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let engine = owner.id();
         let sources = culprit_workspace::registry::sources(engine.clone());
+        let declared = culprit_core::native_spec(owner).scan().sources();
         if sources.is_empty() {
             assert!(
                 matches!(culprit_workspace::registry::registration(engine.clone()), Err(error) if error.code == ErrorCode::Unsupported),
                 "{engine:?} has a registered provider without source declarations"
             );
-        }
-        for source in sources {
-            assert!(
-                source_id::ALL.iter().any(|canonical| same_source(canonical, source.name)),
-                "provider source {:?} is missing from culprit_core::source_id::ALL",
-                source.name
-            );
+        } else {
+            assert_eq!(sources, declared.described, "{engine:?}");
         }
         for &opt_in in SnapshotOptIn::ALL {
-            assert!(source_id::ALL.contains(&opt_in.fallback_source()), "{opt_in:?}");
+            assert!(source_id::ALL.contains(opt_in.fallback_source()), "{opt_in:?}");
             for id in culprit_core::native_spec(owner).scan().opt_in_sources(opt_in) {
-                assert!(source_id::ALL.contains(id), "{engine:?} {opt_in:?}: {id}");
                 assert!(
-                    sources.is_empty()
-                        || sources.iter().any(|source| source.name == *id)
+                    declared.described.iter().any(|source| source.name == *id)
                         || [Source::SHARED_RESOURCE_DETAILS.name, Source::CURRENT_REQUEST_MEMORY.name].contains(id),
                     "{engine:?} lists an opt-in source it does not declare: {id}"
                 );
@@ -555,7 +544,7 @@ fn generated_ui_source_maps_only_contain_canonical_ids() {
                 serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
             assert!(!sources.is_empty(), "{name} has no sources");
             for (key, id) in sources {
-                assert!(culprit_core::source_id::ALL.contains(&id.as_str()), "{name}: {key} has no canonical ID {id}");
+                assert!(culprit_core::source_id::ALL.contains(id.as_str()), "{name}: {key} has no declared ID {id}");
             }
             maps.insert(name);
         }
@@ -676,10 +665,8 @@ fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_th
 #[test]
 fn denied_clickhouse_table_statistics_name_the_native_table() {
     let mut coverage = culprit_model::coverage::Coverage::default();
-    coverage.source_failed(
-        &culprit_clickhouse_provider::sources::TABLES,
-        &Error::new(ErrorCode::PermissionDenied, "denied"),
-    );
+    let tables = culprit_clickhouse_provider::sources::ALL.iter().find(|source| source.name == "tables").unwrap();
+    coverage.source_failed(tables, &Error::new(ErrorCode::PermissionDenied, "denied"));
     let (_, missing, _) = coverage.finish();
     let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
     assert_eq!(lock.capability, culprit_model::Capability::TableStats);

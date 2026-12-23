@@ -4,7 +4,7 @@ use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 
 pub trait NativeScan: Send + Sync {
     /// The same declaration accounts for the live scan and archived coverage.
-    fn sources(&self) -> &'static ScanSources<&'static [&'static str]>;
+    fn sources(&self) -> &'static ScanSources;
 
     fn opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         opt_in.sources(&self.sources().optional)
@@ -16,8 +16,21 @@ pub trait NativeScan: Send + Sync {
     }
 }
 
+impl dyn NativeScan {
+    /// What each built-in engine declares.
+    pub(crate) fn every_engine() -> impl Iterator<Item = &'static ScanSources> {
+        super::registry::builtin().entries().map(|owner| owner.spec.scan().sources())
+    }
+}
+
 impl NativeScan for super::Portable {
-    fn sources(&self) -> &'static ScanSources<&'static [&'static str]> {
-        &ScanSources { archive: &[], retained_plans: None, optional: OptionalSources::NONE }
+    fn sources(&self) -> &'static ScanSources {
+        &ScanSources {
+            described: &[],
+            archive: &[],
+            others: &[],
+            retained_plans: None,
+            optional: OptionalSources::NONE,
+        }
     }
 }

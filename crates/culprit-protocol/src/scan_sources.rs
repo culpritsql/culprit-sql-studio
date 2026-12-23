@@ -1,13 +1,27 @@
-//! Declare the reads that account for a scan beside the engine's source catalog.
-//! Archives use a common wire order regardless of the collector's execution order.
+//! Each engine declares the sources its reads record beside those reads. Core joins the declarations, so a new
+//! source has no second list to be added to.
 use culprit_model::Source;
 
+/// The host accounts for these in the archive of every engine's scan.
 pub const ARCHIVE_FRAMEWORK_SOURCES: [&str; 2] = [Source::QUERY_LOG.name, Source::SHARED_RESOURCE_DETAILS.name];
 
-pub struct ScanSources<Archive> {
-    pub archive: Archive,
+pub struct ScanSources {
+    /// Every source with a description, as `culprit sources` lists them.
+    pub described: &'static [Source],
+    /// What an archive of the engine's scan keeps a place for. [`ArchiveSources::names`] builds the list.
+    pub archive: &'static [&'static str],
+    /// Sources that a read outside the scan records, and that have no description.
+    pub others: &'static [&'static str],
     pub retained_plans: Option<Source>,
     pub optional: OptionalSources,
+}
+
+impl ScanSources {
+    /// The names this engine records coverage under. One can come up more than once.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let described = self.described.iter().map(|source| source.name);
+        described.chain(self.archive.iter().copied()).chain(self.others.iter().copied())
+    }
 }
 
 /// The reports that can satisfy each explicit request. An empty list leaves the
@@ -48,10 +62,9 @@ impl ArchiveSources {
         self.scan.len() - self.independent.len() + self.additional.len() + ARCHIVE_FRAMEWORK_SOURCES.len()
     }
 
-    /// Reject drift at registration time. An absent, duplicate, or misspelled
-    /// source cannot silently shrink an archived evidence inventory.
-    pub const fn ordered<const N: usize>(&self, canonical: &[&'static str]) -> [&'static str; N] {
-        assert!(self.count() == N, "expected the declared archive size");
+    /// The archive's inventory, sorted by name. An engine builds it as a constant, so one that names a source twice or
+    /// leaves out a source it doesn't have fails to compile instead of losing a place in the archive.
+    pub const fn names<const N: usize>(&self) -> [&'static str; N] {
         let mut index = 0;
         while index < self.independent.len() {
             assert!(self.in_scan(self.independent[index]), "separate coverage must refer to a declared scan source");
@@ -61,23 +74,30 @@ impl ArchiveSources {
             );
             index += 1;
         }
-        let mut sources = [""; N];
+        let mut names = [""; N];
         let mut next = 0;
         index = 0;
-        while index < canonical.len() {
-            let source = canonical[index];
-            if contains_id(&ARCHIVE_FRAMEWORK_SOURCES, source)
-                || contains_id(self.additional, source)
-                || (self.in_scan(source) && !contains_id(self.independent, source))
-            {
-                assert!(next < N, "overlapping or unknown coverage exclusions");
-                sources[next] = source;
+        while index < self.scan.len() {
+            if !contains_id(self.independent, self.scan[index].name) {
+                insert(&mut names, next, self.scan[index].name);
                 next += 1;
             }
             index += 1;
         }
-        assert!(next == N, "archive sources must be distinct canonical IDs");
-        sources
+        index = 0;
+        while index < self.additional.len() {
+            insert(&mut names, next, self.additional[index]);
+            next += 1;
+            index += 1;
+        }
+        index = 0;
+        while index < ARCHIVE_FRAMEWORK_SOURCES.len() {
+            insert(&mut names, next, ARCHIVE_FRAMEWORK_SOURCES[index]);
+            next += 1;
+            index += 1;
+        }
+        assert!(next == N, "expected the declared archive size");
+        names
     }
 
     /// Whether an archive of this engine keeps a place for the source.
@@ -97,7 +117,32 @@ impl ArchiveSources {
     }
 }
 
-const fn contains_id(sources: &[&str], source: &str) -> bool {
+/// Put a name in its place among the first `held` names.
+const fn insert(names: &mut [&'static str], held: usize, name: &'static str) {
+    assert!(held < names.len(), "a source with independent coverage is listed twice");
+    let mut index = held;
+    while index > 0 && !comes_before(names[index - 1], name) {
+        assert!(!same_id(names[index - 1], name), "a source is declared twice");
+        names[index] = names[index - 1];
+        index -= 1;
+    }
+    names[index] = name;
+}
+
+const fn comes_before(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let mut index = 0;
+    while index < left.len() && index < right.len() {
+        if left[index] != right[index] {
+            return left[index] < right[index];
+        }
+        index += 1;
+    }
+    left.len() < right.len()
+}
+
+/// Look an ID up while a list of them compiles.
+pub const fn contains_id(sources: &[&str], source: &str) -> bool {
     let mut index = 0;
     while index < sources.len() {
         if same_id(sources[index], source) {
@@ -126,28 +171,40 @@ pub const fn same_id(left: &str, right: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ARCHIVE_FRAMEWORK_SOURCES, ArchiveSources, Source};
+    use super::{ArchiveSources, Source};
+
+    const MEMORY: Source = Source::CURRENT_REQUEST_MEMORY;
+    const WAITS: Source = Source { name: "waits", ..MEMORY };
+
+    #[test]
+    fn an_archive_lists_its_sources_by_name() {
+        let names: [&str; 5] =
+            ArchiveSources { scan: &[WAITS, MEMORY], independent: &[], additional: &["backups"] }.names();
+        assert_eq!(names, ["backups", "current request memory", "query log", "shared-resource-details", "waits"]);
+    }
 
     #[test]
     #[should_panic(expected = "separate coverage must refer to a declared scan source")]
     fn an_unknown_independent_source_cannot_suppress_an_archive_placeholder() {
-        let catalog = ArchiveSources {
-            scan: &[Source::CURRENT_REQUEST_MEMORY],
-            independent: &[Source::QUERY_LOG.name],
-            additional: &[],
-        };
-        catalog.ordered::<2>(&ARCHIVE_FRAMEWORK_SOURCES);
+        ArchiveSources { scan: &[MEMORY], independent: &[Source::QUERY_LOG.name], additional: &[] }.names::<2>();
     }
 
     #[test]
     #[should_panic(expected = "a source with independent coverage cannot supply an additional placeholder")]
     fn independent_coverage_cannot_reappear_through_an_additional_archive_source() {
-        let catalog = ArchiveSources {
-            scan: &[Source::CURRENT_REQUEST_MEMORY],
-            independent: &[Source::CURRENT_REQUEST_MEMORY.name],
-            additional: &[Source::CURRENT_REQUEST_MEMORY.name],
-        };
-        let [log, resources] = ARCHIVE_FRAMEWORK_SOURCES;
-        catalog.ordered::<3>(&[log, resources, Source::CURRENT_REQUEST_MEMORY.name]);
+        ArchiveSources { scan: &[MEMORY], independent: &[MEMORY.name], additional: &[MEMORY.name] }.names::<3>();
+    }
+
+    #[test]
+    #[should_panic(expected = "a source is declared twice")]
+    fn a_source_cannot_take_two_places_in_an_archive() {
+        ArchiveSources { scan: &[MEMORY], independent: &[], additional: &[MEMORY.name] }.names::<4>();
+    }
+
+    #[test]
+    #[should_panic(expected = "a source with independent coverage is listed twice")]
+    fn a_repeated_independent_source_cannot_shrink_an_archive() {
+        ArchiveSources { scan: &[MEMORY, WAITS], independent: &[MEMORY.name, MEMORY.name], additional: &[] }
+            .names::<2>();
     }
 }

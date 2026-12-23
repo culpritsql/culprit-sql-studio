@@ -199,8 +199,12 @@ pub const GALERA: Source = Source {
 };
 
 /// The cluster report carries its own coverage.
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources { scan: ALL, independent: &[GALERA.name], additional: &[] },
+const ARCHIVE: ArchiveSources = ArchiveSources { scan: ALL, independent: &[GALERA.name], additional: &[] };
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[crate::replication_trends::CHANNEL_SOURCE],
     retained_plans: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],

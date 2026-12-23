@@ -43,14 +43,14 @@ use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
-use crate::sources::{self, SCAN_SOURCES};
+use crate::sources::{self, ARCHIVE, SCAN_SOURCES};
 use crate::suspect_pages;
 use culprit_model::SharedResourceKind;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
 use culprit_protocol::recipes::RecipeSubject;
-use culprit_protocol::scan_sources::same_id;
+use culprit_protocol::scan_sources::{contains_id, same_id};
 
 /// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
 /// file can write a row, and nothing opens a capture without one.
@@ -1396,25 +1396,6 @@ pub const DECLARED: &[CaptureRead] = &[
     },
 ];
 
-/// The archive's inventory doesn't list these sources, so only the capture itself says whether they were read.
-const OUTSIDE_ARCHIVE: &[&str] = &[
-    MSSQL_HYPERSCALE_REPLICAS_SOURCE,
-    MSSQL_AZURE_REPLICA_STATE_SOURCE,
-    blocking::SOURCE,
-    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-];
-
-const fn outside_archive(source: &str) -> bool {
-    let mut index = 0;
-    while index < OUTSIDE_ARCHIVE.len() {
-        if same_id(OUTSIDE_ARCHIVE[index], source) {
-            return true;
-        }
-        index += 1;
-    }
-    false
-}
-
 /// The columns that have to agree with another list or row are compared while this crate compiles.
 const _: () = {
     let mut index = 0;
@@ -1423,8 +1404,8 @@ const _: () = {
         let mut source = 0;
         while source < read.sources.len() {
             assert!(
-                SCAN_SOURCES.archive.accounts_for(read.sources[source]) != outside_archive(read.sources[source]),
-                "a declared recipe's source is either in the archive's inventory or in OUTSIDE_ARCHIVE"
+                ARCHIVE.accounts_for(read.sources[source]) != contains_id(SCAN_SOURCES.others, read.sources[source]),
+                "a declared recipe's source is either in the archive's inventory or among SCAN_SOURCES.others"
             );
             source += 1;
         }

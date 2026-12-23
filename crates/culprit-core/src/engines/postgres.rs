@@ -347,8 +347,8 @@ impl super::NativeRetainedSettings for Postgres {
 }
 
 impl super::NativeScan for Postgres {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_postgres_knowledge::scan_sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_postgres_knowledge::scan_sources::SCAN_SOURCES
     }
 
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
@@ -362,11 +362,6 @@ impl super::NativeScan for Postgres {
     }
 }
 impl super::NativeSourceVocabulary for Postgres {
-    fn declares_native_source(&self, source: &str) -> bool {
-        culprit_postgres_knowledge::retention::declares_source(source)
-            || culprit_postgres_knowledge::replication::declares_source(source)
-    }
-
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
         culprit_postgres_knowledge::redact::replica_statuses(role)
     }

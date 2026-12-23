@@ -115,7 +115,7 @@ fn replica(queue_size: u64) -> ClickHouseReplica {
 
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
-    let all: Vec<_> = sources().map(|source| source.name).collect();
+    let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
     assert_eq!(all.len(), 28);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
