@@ -14,6 +14,8 @@ use crate::{
     workload,
 };
 
+mod reports;
+
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
 const CLOCK: &str = "2026-03-01T10:00:00.123456Z";
 
