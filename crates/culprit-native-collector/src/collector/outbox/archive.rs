@@ -1,6 +1,7 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
 
 use super::*;
+use culprit_collector::delivery::evidence::PreparedRange;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
@@ -40,9 +41,7 @@ impl Files {
             manifest.contract.clone(),
             manifest.advances.clone(),
         )?;
-        if expected.manifest() != manifest || manifest.digest()? != committed.manifest_digest() {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        self.check_archived(&capture, &expected, committed)?;
         let extensions = self.extensions.as_ref();
         self.store.journal.commit_archive(
             &capture.identity.observation_id,
@@ -55,6 +54,22 @@ impl Files {
         self.evict_prepared(committed, expected)?;
         self.retire_attempts()?;
         Ok(())
+    }
+    /// The files are as they were sealed, but this version prepares another range from them than the archive has.
+    /// Neither copy is changed or deleted.
+    pub(super) fn check_archived(
+        &mut self,
+        capture: &repository::Capture,
+        expected: &PreparedRange<NativeRange>,
+        committed: &CommittedRange,
+    ) -> Result<()> {
+        if expected.manifest() == committed.manifest() && expected.manifest().digest()? == committed.manifest_digest() {
+            return Ok(());
+        }
+        let error = locate_error!(problem(OutboxProblem::Integrity), "outbox.archive.manifest_matches");
+        let rule = crate::collector::quarantine::code_rule(&error);
+        self.quarantine_capture(capture, capture.charged_bytes, rule.as_ref())?;
+        Err(error)
     }
     pub(super) fn is_quarantined(&self, id: &str) -> Result<bool> {
         match self.journal.capture(id) {

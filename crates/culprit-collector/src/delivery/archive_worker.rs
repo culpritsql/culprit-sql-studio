@@ -10,7 +10,10 @@ use super::worker::fatal;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
-use culprit_model::{Error, ErrorDetail, Result, error_detail::DeliveryProblem};
+use culprit_model::{
+    Error, ErrorDetail, Result,
+    error_detail::{DeliveryProblem, OutboxProblem},
+};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, DeliveryEntry, DeliveryPhase};
 use std::collections::BTreeMap;
@@ -40,7 +43,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         let progress = self.archive_one(now, cancellation, report).await?;
         // Pins can be released long after acknowledgement. Reserve one retirement
         // on every turn, even when newer captures never stop arriving.
-        if !cancellation.is_cancelled() && self.retire_one().await? {
+        if !cancellation.is_cancelled() && self.retire_one(report).await? {
             return Ok(ArchiveProgress::Advanced);
         }
         Ok(progress)
@@ -130,9 +133,9 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                         None => culprit_evidence::delivery::recovery::reopen(self.store, id).await?,
                     };
                     match self.outbox.mark_archived(&committed).await {
-                        // Only the files on this machine are damaged. The store has the range, so it is delivered.
+                        // The store has the range, so it is delivered.
                         Err(error) if self.outbox.is_quarantined(&observation).await? => {
-                            report.emit(None, Err(error))?;
+                            only_archive_intact(id, &error, report)?;
                         }
                         marked => marked?,
                     }
@@ -160,10 +163,16 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
             }
         }
     }
-    async fn retire_one(&self) -> Result<bool> {
+    async fn retire_one(&self, report: &Report<'_>) -> Result<bool> {
         let Some(capture) = self.outbox.next_eviction().await? else { return Ok(false) };
         match self.archived_copy(&capture).await {
-            Ok(range) => self.outbox.evict(&range).await,
+            Ok(range) => match self.outbox.evict(&range).await {
+                Err(error) if self.outbox.is_quarantined(&capture.observation_id).await? => {
+                    only_archive_intact(&capture.range_id, &error, report)?;
+                    Ok(true)
+                }
+                evicted => evicted,
+            },
             // It stays for an operator. The next captures don't wait for it.
             Err(error) if is_lost(&error) => {
                 let only_copy =
@@ -187,4 +196,10 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         }
         Ok(range)
     }
+}
+
+/// The Outbox has set its own copy aside because of `error`.
+fn only_archive_intact(range_id: &str, error: &Error, report: &Report<'_>) -> Result<()> {
+    let error = OutboxProblem::OnlyArchiveIntact.error().with_diagnostic_from(error);
+    report.emit(Some(&unread(range_id, DeliveryPhase::Committed)), Err(error))
 }

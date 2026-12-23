@@ -3,6 +3,7 @@ use culprit_collector::delivery::recovery::{ArchiveSilence, is_lost};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::object_store::bridge::open_upload;
 use culprit_evidence::delivery::originals::OriginalGroupHeads;
+use culprit_model::error::{FailureClass, IoFailure};
 
 #[async_trait]
 impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
@@ -209,7 +210,8 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
         let (source, bytes) = (path.to_owned(), batch.bytes);
         let file = tokio::task::spawn_blocking(move || open_upload(&source, bytes))
             .await
-            .map_err(|_| locate_error!(transport_error()))??;
+            .map_err(|_| locate_error!(transport_error()))?
+            .map_err(missing_is_damaged)?;
         // An object is never replaced, so a damaged file must not take the key of the payload it should have been.
         check_payload(tokio::fs::File::from_std(file), batch).await?;
         // The commit reads every payload back before it names one, so an upload doesn't.
@@ -264,6 +266,16 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
         // The root already authorizes recovery even if either index write is interrupted.
         self.write_indexes(&root, &index, manifest).await?;
         Ok(self.receipt(&index))
+    }
+}
+
+/// Nothing writes the file of a finished capture again, so another try can't find it either.
+fn missing_is_damaged(error: culprit_model::Error) -> culprit_model::Error {
+    match error.diagnostic().and_then(|diagnostic| diagnostic.class) {
+        Some(class @ FailureClass::Io { kind: IoFailure::NotFound, .. }) => {
+            locate_error!(integrity(), "delivery.object_store.stage.payload_exists").with_class(class)
+        }
+        _ => error,
     }
 }
 

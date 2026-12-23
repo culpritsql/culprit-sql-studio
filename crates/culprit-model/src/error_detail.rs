@@ -79,6 +79,8 @@ pub enum OutboxProblem {
     RecoveryRequired,
     SourceUnconfirmed,
     Integrity,
+    /// The local copy of a capture no longer matches the one in the archive, which is complete.
+    OnlyArchiveIntact,
     UnsupportedFormat,
     MissingCapture,
     Storage,
@@ -104,6 +106,7 @@ impl OutboxProblem {
             Self::RecoveryRequired => crate::message!("outbox.recovery_required"),
             Self::SourceUnconfirmed => crate::message!("outbox.source_unconfirmed"),
             Self::Integrity => crate::message!("outbox.integrity"),
+            Self::OnlyArchiveIntact => crate::message!("outbox.only_archive_intact"),
             Self::UnsupportedFormat => crate::message!("outbox.unsupported_format"),
             Self::MissingCapture => crate::message!("outbox.missing_capture"),
             Self::Storage => crate::message!("outbox.storage"),

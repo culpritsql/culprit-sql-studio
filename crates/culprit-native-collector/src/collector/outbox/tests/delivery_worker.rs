@@ -16,7 +16,7 @@ use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_protocol::{DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, OutboxLimits};
+use culprit_protocol::{DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, OutboxLimits, TelemetryStream};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -73,13 +73,24 @@ impl crate::collector::service::ServiceReporter for Quiet {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum WorkerFault {
     CorruptAnalyticalManifest,
     MissingArchiveCapture,
+    /// Gone after the archive took the capture into its journal.
+    MissingPayload,
+    /// Damaged after the archive had confirmed the capture.
+    DamagedBeforeEviction,
+    /// The version that archived the capture prepared another range from the same files.
+    ArchivedByAnotherVersion,
+    KeptByAnotherVersion,
+    /// The archive has another range than the one it confirmed.
+    ReplacedInArchive,
 }
 
 /// What the worker returned, what it reported, and what the Outbox still holds afterwards.
 async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, culprit_model::Error)>, OutboxStatus) {
+    use culprit_collector::delivery::evidence::PreparedRange;
     use std::{fs, sync::Mutex, time::Duration};
     use tokio_util::sync::CancellationToken;
 
@@ -103,10 +114,20 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
     let observation = &manifest.capture.observation_id;
     let analytical_path = root.path().join("analytical");
     let mut analytical = DeliveryJournal::create(&analytical_path, contract.clone()).unwrap();
-    let next_is_healthy = matches!(fault, WorkerFault::MissingArchiveCapture);
+    let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract.clone()).unwrap();
+    let next_is_healthy = fault != WorkerFault::CorruptAnalyticalManifest;
+    let prepared = outbox.delivery().prepare(observation, contract.clone(), vec![]).await.unwrap();
+    let files = prepared.directory().to_owned();
+    let other = {
+        let mut manifest = prepared.manifest().clone();
+        manifest.capture_manifest_sha256 = digest(b"another version");
+        PreparedRange::for_fixture(manifest, files.clone())
+    };
+    let first = &prepared.manifest().range_id;
+    let mut committed = None;
+    let payload = files.join(TelemetryStream::QueryRuntime.file_name());
     match fault {
         WorkerFault::CorruptAnalyticalManifest => {
-            let prepared = outbox.delivery().prepare(observation, contract.clone(), vec![]).await.unwrap();
             analytical.register(&prepared).await.unwrap();
             drop(analytical);
             let db = analytical_path.join("delivery.sqlite3");
@@ -122,14 +143,42 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
             fs::write(&db, bytes).unwrap();
             analytical = DeliveryJournal::open(&analytical_path, contract.clone()).unwrap();
         }
-        WorkerFault::MissingArchiveCapture => {
-            complete(&mut outbox).await;
-            fs::remove_dir_all(outbox_path.join("captures").join(observation)).unwrap();
+        WorkerFault::MissingArchiveCapture => fs::remove_dir_all(&files).unwrap(),
+        WorkerFault::MissingPayload => {
+            archive.register(&prepared).await.unwrap();
+            fs::remove_file(&payload).unwrap();
         }
+        WorkerFault::ArchivedByAnotherVersion => {
+            archive.register(&other).await.unwrap();
+        }
+        WorkerFault::DamagedBeforeEviction | WorkerFault::KeptByAnotherVersion | WorkerFault::ReplacedInArchive => {
+            let kept = if fault == WorkerFault::DamagedBeforeEviction { &prepared } else { &other };
+            let kept = stage_and_commit(store.as_ref(), &owner, None, kept).await.unwrap();
+            let confirmed = match fault {
+                WorkerFault::ReplacedInArchive => prepared.manifest().digest().unwrap(),
+                _ => kept.manifest_digest().to_owned(),
+            };
+            let marked = outbox.files.run(|| {
+                let (observation, first, confirmed) = (observation.clone(), first.clone(), confirmed.clone());
+                move |files| {
+                    let mark = "UPDATE captures SET archive_range=?1,archive_digest=?2 WHERE observation_id=?3";
+                    Ok(files.journal.test_conn().execute(mark, [&first, &confirmed, &observation]).unwrap())
+                }
+            });
+            assert_eq!(marked.await.unwrap(), 1);
+            if fault == WorkerFault::DamagedBeforeEviction {
+                fs::write(&payload, vec![b' '; fs::metadata(&payload).unwrap().len() as usize]).unwrap();
+            }
+            committed = Some(kept);
+        }
+    }
+    let left = || fs::read_dir(&files).map_or(0, Iterator::count);
+    let left_before = left();
+    if next_is_healthy {
+        complete(&mut outbox).await;
     }
 
     let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract.clone(), store.clone()).unwrap();
-    let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract.clone()).unwrap();
     let mut worker = DeliveryWorker::new(
         outbox.delivery(),
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
@@ -148,7 +197,11 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
                 assert!(local_operation_error_detail(&error).is_none());
                 errors.lock().unwrap().push((previous.is_some(), error));
             }
-            Ok(entry) if next_is_healthy && entry.phase == culprit_protocol::DeliveryPhase::Committed => {
+            Ok(entry)
+                if next_is_healthy
+                    && entry.phase == culprit_protocol::DeliveryPhase::Committed
+                    && entry.range_id != *first =>
+            {
                 cancellation.cancel();
             }
             Ok(_) => (),
@@ -159,6 +212,10 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
         .await
         .expect("the worker exits on a fatal storage failure, or after a commit");
     drop(worker);
+    assert_eq!(left(), left_before, "the files of the first capture stay");
+    if let Some(committed) = committed {
+        assert_eq!(store.load(first).await.unwrap(), *committed.manifest(), "the archive keeps what it has");
+    }
     (result, errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
 }
 
@@ -189,6 +246,51 @@ async fn a_removed_archive_artifact_is_reported_with_its_os_code_and_the_next_ca
         Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
     ));
     assert_eq!((status.held().quarantined, status.ready), (1, 0));
+}
+
+/// The worker goes on with the next capture, and reports the first one once, under its range.
+async fn reported_once_and_set_aside(fault: WorkerFault) -> culprit_model::Error {
+    let (result, reports, status) = run_worker_with_fault(fault).await;
+    result.unwrap();
+    let [(true, error)] = reports.as_slice() else { panic!("{fault:?}: expected one report: {reports:?}") };
+    assert_eq!((status.held().quarantined, status.ready), (1, 0), "{fault:?}");
+    let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(|rule| rule.as_str()).collect();
+    assert_eq!(rules, [error.diagnostic().unwrap().locator().unwrap()], "{fault:?}");
+    error.clone()
+}
+
+#[tokio::test]
+async fn a_payload_that_vanished_before_its_upload_is_reported_once_and_the_next_capture_is_archived() {
+    let error = reported_once_and_set_aside(WorkerFault::MissingPayload).await;
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let diagnostic = error.diagnostic().unwrap();
+    assert_eq!(diagnostic.locator(), Some("delivery.object_store.stage.payload_exists"));
+    assert!(matches!(
+        diagnostic.class,
+        Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
+    ));
+}
+
+#[tokio::test]
+async fn files_found_damaged_at_eviction_are_kept_and_the_event_says_that_the_archive_has_the_capture() {
+    let error = reported_once_and_set_aside(WorkerFault::DamagedBeforeEviction).await;
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::OnlyArchiveIntact)));
+}
+
+#[tokio::test]
+async fn a_capture_that_the_archive_has_as_another_range_is_set_aside_without_a_change_on_either_side() {
+    for fault in [WorkerFault::ArchivedByAnotherVersion, WorkerFault::KeptByAnotherVersion] {
+        let error = reported_once_and_set_aside(fault).await;
+        let detail = culprit_model::ErrorDetail::Outbox(OutboxProblem::OnlyArchiveIntact);
+        assert_eq!(error.detail, Some(detail), "{fault:?}");
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.archive.manifest_matches"), "{fault:?}");
+    }
+    // The archive no longer has the range that it confirmed, so the files here are the only copy.
+    let (result, _, status) = run_worker_with_fault(WorkerFault::ReplacedInArchive).await;
+    result.unwrap();
+    assert_eq!((status.held().quarantined, status.ready), (1, 0));
+    let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(|rule| rule.as_str()).collect();
+    assert_eq!(rules, [culprit_collector::delivery::recovery::ONLY_COPY]);
 }
 
 #[tokio::test]

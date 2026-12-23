@@ -2493,7 +2493,7 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
 - Any other reason is the rule that the sample broke.
 
 The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it
-could leave, the outbox has the only copy. It stays there as a quarantined capture with the rule
+could leave, or has another range in its place, the outbox has the only copy. It stays there as a quarantined capture with the rule
 `delivery.archive.only_copy`. The event `capture-quarantined` names it, as it does for a capture that the archive
 couldn't take. `culprit collect outbox discard` deletes it for good, so copy its folder `captures/OBSERVATION` first if
 you need the data. An archive that doesn't answer never leads there.
@@ -2564,8 +2564,15 @@ archive still has the capture.
 
 When the archive can't read the row of a capture in its journal, it reports the rule, deletes the row and registers the
 capture again from the Outbox. A commit that the store already has is recognized, so nothing is committed twice. If the
-new row can't be read either, or if the files of the capture are damaged, the capture is quarantined in the Outbox. The
-archive then goes on with the next one.
+new row can't be read either, or if a file of the capture is damaged or missing, the capture is quarantined in the
+Outbox. The archive then goes on with the next one. Other errors while reading a file are tried again.
+
+The files are read once more before they are deleted here. When they no longer match what the archive has, the capture is
+quarantined and nothing is deleted or overwritten on either side. The event reports the detail `only-archive-intact`,
+because the archive still has the complete copy that was committed. The rule `outbox.archive.manifest_matches` means that
+the files are intact, but that this version of the collector prepares another range from them. So start such a version
+with an empty queue. Otherwise it quarantines the captures that were archived but are still here, mainly the newest
+activity sample of each database. Each of them keeps its slot until you discard it.
 
 A quarantined capture keeps its slot, because the archive never takes it. To give one up, stop the collector and run
 `culprit collect outbox discard DIRECTORY OBSERVATION`. The command shows the rule and since when the capture is

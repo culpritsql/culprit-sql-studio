@@ -97,12 +97,10 @@ impl Files {
                 manifest.advances.clone(),
             )?,
         };
-        if expected.directory() != self.directory(&capture.identity.observation_id)?
-            || expected.manifest() != manifest
-            || manifest.digest()? != committed.manifest_digest()
-        {
+        if expected.directory() != self.directory(&capture.identity.observation_id)? {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
+        self.check_archived(&capture, &expected, committed)?;
         let extensions = self.extensions.as_ref();
         self.store.journal.commit_begin_eviction(
             &capture.identity.observation_id,
