@@ -154,7 +154,7 @@ fn reserve_capture(
                 Some(_) => Entrant::collected(collection),
                 None => Entrant::local(collection),
             };
-            queue_room(journal, limits, poll)?.admit(entrant, collection, Space::capture(space.charge))
+            queue_room(journal, limits, poll)?.admit(entrant, Space::capture(space.charge))
         },
         |tx, identity| {
             if let Some(control) = control {

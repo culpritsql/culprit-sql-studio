@@ -176,7 +176,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes = conn
         .db()
         .query_row(
-            "SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))),0) FROM captures",
+            "SELECT coalesce(sum(octet_length(connection_pending_json)),0) FROM captures WHERE connection_pending_json IS NOT NULL",
             [],
             |row| row.get(0),
         )

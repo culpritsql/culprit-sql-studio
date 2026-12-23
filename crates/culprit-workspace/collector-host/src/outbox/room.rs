@@ -4,7 +4,7 @@
 
 use super::{
     CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES,
-    records::{connection_control, diagnostics, queue},
+    records::{connection_control, diagnostics, queue, registration::MAX_SYNTHESIS_PLAN_BYTES},
     repository::{self, JournalRead},
 };
 use culprit_model::Result;
@@ -56,7 +56,10 @@ pub const WRITTEN_DIAGNOSIS: Space = Space::capture(
 const DIAGNOSIS: Space = WRITTEN_DIAGNOSIS.and(Space { captures: 0, bytes: diagnostics::MAX_HISTORY_BYTES as u64 });
 /// The last checkpoint of a database stays after its diagnosis has left.
 const CHECKPOINT: Space = Space { captures: 0, bytes: diagnostics::MAX_CHECKPOINT_BYTES as u64 };
-const ANALYSIS: Space = Space::capture((MAX_DERIVED_OUTPUT_BYTES + MAX_REQUEST_BYTES) as u64 + CAPTURE_ALLOWANCE);
+/// Its plan is in the journal until its output is written.
+const ANALYSIS: Space = Space::capture(
+    (MAX_DERIVED_OUTPUT_BYTES + MAX_SYNTHESIS_PLAN_BYTES + MAX_REQUEST_BYTES) as u64 + CAPTURE_ALLOWANCE,
+);
 
 /// What wants a slot. None may use the room of those named before it, so the work that lets the most captures leave
 /// is never the work that waits.
@@ -98,7 +101,8 @@ pub struct QueueRoom {
     records: u32,
     /// Databases with a sample that still waits for its diagnosis.
     undiagnosed: u32,
-    analysis: Option<queue::Backlog>,
+    /// Whether this queue analyses what it holds.
+    analyses: bool,
     poll: Space,
 }
 impl QueueRoom {
@@ -109,21 +113,15 @@ impl QueueRoom {
             used: repository::used(conn)?,
             records: connection_control::pending_count(conn)?,
             undiagnosed: diagnostics::waiting_connections(conn, controller)?,
-            analysis: queue::waiting(conn)?,
+            analyses: queue::registration(conn)?.is_some(),
             poll: poll.map(|poll| poll.and(RECORD)).unwrap_or_default(),
         })
     }
 
     /// The error names the limit that ran out.
-    pub fn admit(
-        &self,
-        entrant: Entrant,
-        collection: TelemetryCollection<impl SnapshotStreams>,
-        need: Space,
-    ) -> Result<()> {
+    pub fn admit(&self, entrant: Entrant, need: Space) -> Result<()> {
         // The request of a diagnosis names only the files. Its update and checkpoint come on top.
-        self.fits(entrant, if entrant == Entrant::Diagnosis { WRITTEN_DIAGNOSIS } else { need })?;
-        self.analysis.as_ref().map_or(Ok(()), |analysis| analysis.admit(collection))
+        self.fits(entrant, if entrant == Entrant::Diagnosis { WRITTEN_DIAGNOSIS } else { need })
     }
 
     /// Whether a diagnosis may start. Ask before it holds anything, so that one that waits keeps no capture from leaving.
@@ -141,7 +139,7 @@ impl QueueRoom {
         if entrant > Entrant::Record {
             total = total.and_each(self.records, RECORD);
         }
-        if entrant > Entrant::Analysis && self.analysis.is_some() {
+        if entrant > Entrant::Analysis && self.analyses {
             total = total.and(ANALYSIS);
         }
         let collected = entrant >= Entrant::Poll;

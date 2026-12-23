@@ -330,8 +330,7 @@ pub(crate) fn pin_diagnostic_history(
             &hint.capture.capture.observation_id,
         )?;
     }
-    retain(tx, capture, source, from, until)?;
-    journal::enforce_metadata_bound(tx)
+    retain(tx, capture, source, from, until)
 }
 
 pub(super) struct PointSelection {

@@ -10,7 +10,7 @@ const MAX_OUTBOX_CAPTURES: u32 = 10_000;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct OutboxLimits {
-    /// Payloads, manifests and reservations. The journal has a separate fixed size ceiling.
+    /// Payloads, manifests, reservations and what the journal keeps about them.
     #[ts(type = "number")]
     pub max_bytes: u64,
     pub max_captures: u32,
@@ -23,7 +23,7 @@ impl OutboxLimits {
 }
 impl Default for OutboxLimits {
     fn default() -> Self {
-        Self { max_bytes: 1024 * 1024 * 1024, max_captures: 256 }
+        Self { max_bytes: 1024 * 1024 * 1024, max_captures: 8192 }
     }
 }
 

@@ -9,7 +9,7 @@ fn queue(limits: Space) -> QueueRoom {
         used: Space { captures: 10, bytes: 10_000_000 },
         records: 2,
         undiagnosed: 3,
-        analysis: Some(queue::Backlog::default()),
+        analyses: true,
         poll: READ.and(RECORD),
     }
 }

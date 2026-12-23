@@ -6126,7 +6126,6 @@
   "onboarding.invalid_s3_owner": "S3 expected bucket owner must be a 12-digit AWS account ID.",
   "onboarding.no_targets": "No eligible databases matched the inventory onboarding filter.",
   "onboarding.target_password_unsupported": "The selected warehouse preset uses managed identity. Omit the target user and password environment variable.",
-  "outbox.analysis_full": "The telemetry outbox has reached its limit for captures waiting for analysis.",
   "outbox.bytes_full": "The telemetry outbox has reached its byte limit.",
   "outbox.capacity": "This entry exceeds a fixed limit of the telemetry outbox.",
   "outbox.captures_full": "The telemetry outbox has reached its capture limit.",

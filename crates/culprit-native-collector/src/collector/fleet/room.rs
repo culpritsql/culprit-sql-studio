@@ -2,7 +2,6 @@
 
 use super::*;
 use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
-use culprit_protocol::TelemetryCollection;
 use scheduler::Due;
 use std::sync::OnceLock;
 
@@ -21,15 +20,12 @@ impl Turn {
     /// Asked only about reads that could start now, so a refusal is one that delays work.
     pub fn fits(&self, due: Due<'_, NativeDataset>) -> bool {
         let Some(queue) = &self.queue else { return true };
-        let (entrant, collection, budget) = match due {
-            Due::Scheduled(schedule) => {
-                let collection = schedule.collection.collection();
-                (Entrant::collected(collection), collection, &schedule.budget)
-            }
+        let (entrant, budget) = match due {
+            Due::Scheduled(schedule) => (Entrant::collected(schedule.collection.collection()), &schedule.budget),
             // What the answer will be is known only afterwards. It owes at most what a snapshot owes.
-            Due::Focused(job) => (Entrant::Background, TelemetryCollection::Activity, &job.budget),
+            Due::Focused(job) => (Entrant::Background, &job.budget),
         };
-        let admitted = queue.admit(entrant, collection, Space::for_read(budget));
+        let admitted = queue.admit(entrant, Space::for_read(budget));
         if let Err(error) = &admitted {
             _ = self.refusal.set(error.clone());
         }

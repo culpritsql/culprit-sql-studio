@@ -98,7 +98,7 @@ fn local_budget_deferral_does_not_hide_storage_fencing_or_cancellation() {
     for reason in [CollectionStop::TimedOut, CollectionStop::ByteLimit, CollectionStop::RowLimit] {
         assert!(matches!(deferral(reason.error()).unwrap(), SynthesisTurn::Deferred { .. }));
     }
-    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull, OutboxProblem::AnalysisFull] {
+    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull] {
         assert!(matches!(
             deferral(full.error()).unwrap(),
             SynthesisTurn::Deferred { reason: crate::collector::synthesis::SynthesisDeferral::QueueBackpressure }

@@ -35,6 +35,5 @@ pub(super) fn pin_and_retain(
             &candidates[index].capture.capture.observation_id,
         )?;
     }
-    heads::retain(tx, parent, source, &scope, &scope, from, until)?;
-    journal::enforce_metadata_bound(tx)
+    heads::retain(tx, parent, source, &scope, &scope, from, until)
 }

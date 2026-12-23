@@ -2424,7 +2424,8 @@ and any other read six slots and 191 MiB, plus 4 MiB for each connection with a 
 When less is free, check archive failures and pinned evidence. The collector doesn't start with limits that would
 refuse one of its scheduled reads even in an empty outbox.
 A full outbox does not stop the collector. Work that finds no room waits until a capture is archived, and the service
-reports the event `outbox-full` with the limit that ran out: `captures-full`, `bytes-full` or `analysis-full`.
+reports the event `outbox-full` with the limit that ran out: `captures-full` or `bytes-full`. There is no third limit.
+Whatever the outbox keeps about its captures counts towards its bytes.
 Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
 have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
 not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command

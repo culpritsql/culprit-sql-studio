@@ -67,7 +67,6 @@
   "fleet.reader.shared_group": "{kind} · {member}",
   "fleet.state_failed": "The background collection state could not be read or saved.",
   "fleet.unattended_auth": "Background collection requires an explicit unattended credential; interactive or CLI sign-in is not allowed.",
-  "outbox.analysis_full": "The telemetry outbox has reached its limit for captures waiting for analysis.",
   "outbox.bytes_full": "The telemetry outbox has reached its byte limit.",
   "outbox.capacity": "This entry exceeds a fixed limit of the telemetry outbox.",
   "outbox.captures_full": "The telemetry outbox has reached its capture limit.",

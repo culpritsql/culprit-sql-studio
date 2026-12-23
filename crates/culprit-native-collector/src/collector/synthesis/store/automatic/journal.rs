@@ -2,7 +2,7 @@
 
 use super::*;
 pub(super) use crate::collector::outbox::records::queue::{
-    backfill, backlog, complete, enforce_metadata_bound, failed, install, next, registration, store_plan,
+    backfill, backlog, complete, failed, install, next, registration, store_plan,
 };
 pub(crate) use crate::collector::outbox::records::queue::{before_remove, pending};
 use crate::collector::outbox::records::queue::{eligible, enroll};
@@ -38,12 +38,10 @@ pub(crate) fn committed(
         source,
         &validated.manifest.started_at,
         validated.manifest.finished_at.as_deref().ok_or_else(|| locate_error!(integrity()))?,
-    )?;
-    enforce_metadata_bound(tx)
+    )
 }
 
 pub(super) fn retain_verified(tx: &CaptureTx<'_>, capture: &SynthesisCapture) -> Result<()> {
     catalog::retain(tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())?;
-    points::retain(tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())?;
-    enforce_metadata_bound(tx)
+    points::retain(tx, capture.original(), capture.source(), capture.collected_from(), capture.collected_until())
 }

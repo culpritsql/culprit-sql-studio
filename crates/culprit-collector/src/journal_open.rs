@@ -13,7 +13,7 @@ pub const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
 pub const FILE_SINK_JOURNAL_FILENAME: &str = "warehouse.sqlite3";
 pub const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
 
-const EXPECTED_PAGE_SIZE: i64 = 4096;
+pub const PAGE_SIZE: i64 = 4096;
 const FULL_SYNCHRONOUS: i64 = 2;
 
 /// Bounded durability and resource settings shared by every collector-owned SQLite WAL journal.
@@ -98,7 +98,7 @@ pub fn configure_wal(
     if !mode.eq_ignore_ascii_case("wal")
         || sync != FULL_SYNCHRONOUS
         || limit != config.max_pages
-        || page_size != EXPECTED_PAGE_SIZE
+        || page_size != PAGE_SIZE
     {
         return Err(locate_error!(storage()));
     }

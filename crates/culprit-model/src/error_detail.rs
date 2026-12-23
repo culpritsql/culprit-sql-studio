@@ -76,7 +76,6 @@ pub enum OutboxProblem {
     Capacity,
     CapturesFull,
     BytesFull,
-    AnalysisFull,
     RecoveryRequired,
     SourceUnconfirmed,
     Integrity,
@@ -89,7 +88,7 @@ pub enum OutboxProblem {
 impl OutboxProblem {
     /// Refused for now: delivery or analysis of what is already queued makes room.
     pub fn is_full(self) -> bool {
-        matches!(self, Self::CapturesFull | Self::BytesFull | Self::AnalysisFull)
+        matches!(self, Self::CapturesFull | Self::BytesFull)
     }
 
     pub fn refused_for_room(error: &Error) -> bool {
@@ -102,7 +101,6 @@ impl OutboxProblem {
             Self::Capacity => crate::message!("outbox.capacity"),
             Self::CapturesFull => crate::message!("outbox.captures_full"),
             Self::BytesFull => crate::message!("outbox.bytes_full"),
-            Self::AnalysisFull => crate::message!("outbox.analysis_full"),
             Self::RecoveryRequired => crate::message!("outbox.recovery_required"),
             Self::SourceUnconfirmed => crate::message!("outbox.source_unconfirmed"),
             Self::Integrity => crate::message!("outbox.integrity"),

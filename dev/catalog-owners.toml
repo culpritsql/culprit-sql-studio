@@ -1802,7 +1802,6 @@ prefixes = [
   "fleet.",
 ]
 keys = [
-  "outbox.analysis_full",
   "outbox.bytes_full",
   "outbox.capacity",
   "outbox.captures_full",

@@ -78,7 +78,6 @@ pub struct Inventory<D: CaptureDomain> {
 
 const JOURNAL_VERSION: i64 = 43;
 const APPLICATION_ID: i64 = 0x43554c54;
-const JOURNAL_PAGES: i64 = 4096;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);
 
 const CORE_SCHEMA: &str = "
@@ -102,6 +101,10 @@ CREATE TABLE diagnostic_pins(owner TEXT NOT NULL,observation_id TEXT NOT NULL,PR
 CREATE INDEX diagnostic_pin_capture ON diagnostic_pins(observation_id);
 CREATE INDEX capture_state ON captures(state,archive_range,collected_until_ms);
 CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DESC,sequence DESC);
+-- Every read asks what the queue holds and owes, so these answer without a walk through all captures.
+CREATE INDEX capture_charge ON captures(charged_bytes);
+CREATE INDEX capture_work ON captures(source_work);
+CREATE INDEX capture_control ON captures(epoch,sequence) WHERE connection_pending_json IS NOT NULL;
 CREATE TABLE capture_discard(
   slot INTEGER PRIMARY KEY CHECK(slot=1),
   observation_id TEXT NOT NULL REFERENCES captures(observation_id)
@@ -220,8 +223,8 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let mut conn = open_writer(path)?;
-        configure_connection(&conn)?;
-        configure_owner(&conn)?;
+        configure_connection(&conn, &limits)?;
+        configure_owner(&conn, &limits)?;
         let tx = conn.transaction().map_err(failed_here!())?;
         tx.pragma_update(None, "application_id", APPLICATION_ID).map_err(failed_here!())?;
         tx.execute_batch(CORE_SCHEMA).map_err(failed_here!())?;
@@ -318,9 +321,6 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         } else {
             preflight
         };
-        if !scoped {
-            configure_connection(&conn)?;
-        }
         let identities: u32 =
             conn.query_row("SELECT count(*) FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
         if identities != 1 {
@@ -334,8 +334,11 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         }
         let limits: OutboxLimits = decode(&limits)?;
         validate_limits(&limits)?;
+        if !scoped {
+            configure_connection(&conn, &limits)?;
+        }
         if owner {
-            configure_owner(&conn)?;
+            configure_owner(&conn, &limits)?;
         }
         Ok(Self { _domain: PhantomData, conn, id: id.into(), limits, _inspection_lock: inspection_lock })
     }
@@ -817,23 +820,25 @@ fn reservation_charge<D: CaptureDomain>(request: &D::Request, request_bytes: u64
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
-const JOURNAL_WAL_CONFIG: crate::journal_open::WalJournalConfig =
-    crate::journal_open::WalJournalConfig::bounded(JOURNAL_PAGES, 2 * 1024 * 1024);
+/// What the journal holds is charged to the queue's bytes. The file may take twice as much, because its pages aren't
+/// always full, so it never ends up full before the queue does.
+fn journal_config(limits: &OutboxLimits) -> Result<crate::journal_open::WalJournalConfig> {
+    const EMPTY_PAGES: i64 = 4096;
+    let pages = bytes_to_sql(limits.max_bytes)? / crate::journal_open::PAGE_SIZE * 2 + EMPTY_PAGES;
+    Ok(crate::journal_open::WalJournalConfig::bounded(pages, 2 * 1024 * 1024))
+}
 
 fn open_writer(path: &Path) -> Result<Connection> {
     crate::journal_open::open_writer(path, storage)
 }
-fn configure_connection(conn: &Connection) -> Result<()> {
-    crate::journal_open::check_connection(
-        conn,
-        JOURNAL_WAL_CONFIG.max_pages,
-        JOURNAL_WAL_CONFIG.busy_timeout,
-        storage,
-        || problem(OutboxProblem::Integrity),
-    )
+fn configure_connection(conn: &Connection, limits: &OutboxLimits) -> Result<()> {
+    let config = journal_config(limits)?;
+    crate::journal_open::check_connection(conn, config.max_pages, config.busy_timeout, storage, || {
+        problem(OutboxProblem::Integrity)
+    })
 }
-fn configure_owner(conn: &Connection) -> Result<()> {
-    crate::journal_open::configure_wal(conn, JOURNAL_WAL_CONFIG, storage, || problem(OutboxProblem::Integrity))
+fn configure_owner(conn: &Connection, limits: &OutboxLimits) -> Result<()> {
+    crate::journal_open::configure_wal(conn, journal_config(limits)?, storage, || problem(OutboxProblem::Integrity))
 }
 
 pub fn encode(value: &impl serde::Serialize) -> Result<String> {

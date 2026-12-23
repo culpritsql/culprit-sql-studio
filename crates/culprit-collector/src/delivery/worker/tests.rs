@@ -10,13 +10,13 @@ fn a_full_outbox_never_stops_the_worker_that_empties_it() {
         Ok(())
     };
     let report = Report(&callback);
-    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull, OutboxProblem::AnalysisFull] {
+    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull] {
         let mut failed = 0;
         for _ in 0..policy.max_attempts * 2 {
             handle_turn(Err(full.error()), &report, policy, "archive", &mut failed).unwrap();
         }
     }
-    assert_eq!(emitted.load(std::sync::atomic::Ordering::SeqCst), 12);
+    assert_eq!(emitted.load(std::sync::atomic::Ordering::SeqCst), 8);
     for refused in [OutboxProblem::Integrity, OutboxProblem::SourceUnconfirmed, OutboxProblem::Capacity] {
         assert!(handle_turn(Err(refused.error()), &report, policy, "archive", &mut 0).is_err());
     }

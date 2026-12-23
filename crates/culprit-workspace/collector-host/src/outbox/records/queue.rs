@@ -67,7 +67,7 @@ pub fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Resu
         }
     }
     tx.db().execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(failed_here!())?;
-    enforce_metadata_bound(tx)
+    Ok(())
 }
 
 fn carry_committed_results(tx: &CaptureTx<'_>, previous: &str, replacement: &str) -> Result<()> {
@@ -110,36 +110,6 @@ pub fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
         && collection.streams().iter().any(|stream| stream.delivery_required())
 }
 
-/// The jobs waiting for the analysis worker. Finished analyses make room here, not delivery.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Backlog {
-    jobs: u32,
-    bytes: u64,
-}
-impl Backlog {
-    pub fn admit(self, collection: TelemetryCollection<impl SnapshotStreams>) -> Result<()> {
-        if matches!(collection, TelemetryCollection::DerivedDiagnosis | TelemetryCollection::CollectorConnections) {
-            return Ok(());
-        }
-        let plan = self.bytes.saturating_add(MAX_SYNTHESIS_PLAN_BYTES as u64);
-        if eligible(collection) && self.jobs >= MAX_PENDING_SYNTHESIS_JOBS || plan > MAX_SYNTHESIS_METADATA_BYTES {
-            return Err(analysis_full());
-        }
-        Ok(())
-    }
-}
-/// None when this queue analyses nothing.
-pub fn waiting(conn: &JournalRead<'_>) -> Result<Option<Backlog>> {
-    if registration(conn)?.is_none() {
-        return Ok(None);
-    }
-    Ok(Some(Backlog { jobs: pending_count(conn)?, bytes: charged_bytes(conn)? }))
-}
-
-fn analysis_full() -> culprit_model::Error {
-    locate_error!(problem(OutboxProblem::AnalysisFull), "outbox.room.analysis")
-}
-
 fn pin_owner(id: &str) -> String {
     format!("synthesis:job:{id}")
 }
@@ -175,9 +145,6 @@ pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef)
         }
         return Ok(());
     }
-    if pending_count(tx)? >= MAX_PENDING_SYNTHESIS_JOBS {
-        return Err(analysis_full());
-    }
     tx.db()
         .execute(
             "INSERT INTO synthesis_jobs VALUES(?1,?2,?3,NULL,?4)",
@@ -203,16 +170,6 @@ pub fn backfill<D: SnapshotStreams + serde::de::DeserializeOwned>(
     if registration(tx)?.as_ref() != Some(expected) {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
-    let pending = pending_count(tx)?;
-    let available = MAX_PENDING_SYNTHESIS_JOBS.saturating_sub(pending).min(SYNTHESIS_BACKFILL_PAGE);
-    if available == 0
-        || pending > 0
-            && charged_bytes(tx)?
-                .checked_add(MAX_SYNTHESIS_PLAN_BYTES as u64)
-                .is_none_or(|bytes| bytes > MAX_SYNTHESIS_METADATA_BYTES)
-    {
-        return Ok(());
-    }
     let after = tx
         .db()
         .query_row("SELECT backfill_epoch,backfill_sequence FROM synthesis_configuration WHERE id=1", [], |row| {
@@ -221,7 +178,7 @@ pub fn backfill<D: SnapshotStreams + serde::de::DeserializeOwned>(
         .map_err(failed_here!())?;
     let policy = expected.key()?;
     let mut last = None;
-    selection::visit_ready_after::<D>(tx, after, available, |entry| {
+    selection::visit_ready_after::<D>(tx, after, SYNTHESIS_BACKFILL_PAGE, |entry| {
         check()?;
         if eligible(entry.collection) {
             enroll(tx, &policy, &entry.original)?;
@@ -238,21 +195,17 @@ pub fn backfill<D: SnapshotStreams + serde::de::DeserializeOwned>(
             )
             .map_err(failed_here!())?;
     }
-    enforce_metadata_bound(tx)
+    Ok(())
 }
 
 fn pending_candidates(conn: &JournalRead<'_>) -> Result<Vec<String>> {
     let mut query =
-        conn.db().prepare("SELECT primary_id FROM synthesis_jobs ORDER BY rowid LIMIT ?1").map_err(failed_here!())?;
-    let ids = query
-        .query_map([MAX_PENDING_SYNTHESIS_JOBS + 1], |row| row.get::<_, String>(0))
+        conn.db().prepare("SELECT primary_id FROM synthesis_jobs ORDER BY rowid").map_err(failed_here!())?;
+    query
+        .query_map([], |row| row.get::<_, String>(0))
         .map_err(failed_here!())?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(failed_here!())?;
-    if ids.len() > MAX_PENDING_SYNTHESIS_JOBS as usize {
-        return Err(locate_error!(integrity()));
-    }
-    Ok(ids)
+        .map_err(failed_here!())
 }
 
 fn primary_receipt(id: &str, encoded: &str) -> Result<DiagnosticCaptureRef> {
@@ -294,7 +247,7 @@ pub fn store_plan<P>(tx: &CaptureTx<'_>, job: &Job<P>, encoded: &str, context: &
     if changed != 1 {
         return Err(locate_error!(integrity()));
     }
-    enforce_metadata_bound(tx)
+    Ok(())
 }
 
 pub fn complete<P>(tx: &CaptureTx<'_>, job: &Job<P>, output: &DiagnosticCaptureRef) -> Result<()> {
@@ -319,7 +272,7 @@ fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()
         record_failure(tx, &job.primary, *code)?;
     }
     capture_journal::unpin_owner(tx, &pin_owner(&job.primary.capture.observation_id))?;
-    enforce_metadata_bound(tx)
+    Ok(())
 }
 
 pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
@@ -346,13 +299,6 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)+(SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+128),0) FROM synthesis_context_heads)",[],|row|row.get(0)).map_err(failed_here!())?;
     capture_journal::bytes_from_sql(bytes)
 }
-pub fn enforce_metadata_bound(conn: &JournalRead<'_>) -> Result<()> {
-    if charged_bytes(conn)? > MAX_SYNTHESIS_METADATA_BYTES {
-        return Err(analysis_full());
-    }
-    Ok(())
-}
-
 pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()>) -> Result<SynthesisBacklog> {
     check()?;
     let candidates = pending_candidates(conn)?;
