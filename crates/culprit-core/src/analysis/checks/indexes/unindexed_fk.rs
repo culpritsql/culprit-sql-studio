@@ -144,15 +144,14 @@ mod admitted_policy_tests {
             let words = policies.foreign_key_words(engine);
             let per_connection = engine.id() == culprit_portable_roster::engine_ids::SQLITE;
             assert_eq!(words.explain.is_some(), per_connection);
-            assert_eq!(words.opt_in.is_some(), engine.spec().foreign_keys_opt_in_per_connection());
-            assert_eq!(words.pattern_opt_in.is_some(), words.opt_in.is_some());
+            assert_eq!(words.opt_in.is_some(), per_connection);
             assert_eq!(
                 words.concurrent_create.is_some(),
                 engine.spec().online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently
             );
             let unregistered = culprit_check_kit::engine_policy::AnalysisPolicies::default().foreign_key_words(engine);
             assert!(unregistered.explain.is_none());
-            assert!(unregistered.opt_in.is_none() && unregistered.pattern_opt_in.is_none());
+            assert!(unregistered.opt_in.is_none());
             assert!(unregistered.concurrent_create.is_none());
         }
     }
@@ -183,7 +182,7 @@ mod admitted_policy_tests {
             assert_eq!(finding.facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Add));
             let file_words = crate::engines::builtin_analysis_policies()
                 .foreign_key_words(access(culprit_portable_roster::engine_ids::SQLITE).resolved());
-            let note = culprit_model::i18n::scope("en", file_words.opt_in.unwrap());
+            let note = culprit_model::i18n::scope("en", || file_words.opt_in.unwrap()(1));
             assert_eq!(finding.caveats.contains(&note), is_file);
         }
     }

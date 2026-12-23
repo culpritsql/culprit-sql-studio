@@ -83,7 +83,7 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
         let mut cases = Vec::new();
         for key in &unindexed {
             if let Some(rows) = key.large_table() {
-                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans);
+                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans, self.words.opt_in.is_some());
                 cases.push(UnindexedFk::Key(Box::new(finding)));
             }
         }
@@ -594,8 +594,6 @@ pub struct UnindexedKey<'s> {
     lookup_parent_rows: Option<f64>,
     /// An index led by the key that its filter keeps from serving it.
     filtered_index: Option<&'s IndexStat>,
-    /// SQLite, which checks a key only on connections that turn PRAGMA foreign_keys on.
-    opt_in: bool,
     severity: Severity,
     score: f64,
     confidence: Confidence,
@@ -607,6 +605,7 @@ fn unindexed_key<'s>(
     rows: f64,
     profile: &'static culprit_model::Profile,
     plans: CheckPlans<'_>,
+    opt_in: bool,
 ) -> UnindexedKey<'s> {
     let base = catalog.base;
     let fk = missing.key;
@@ -627,7 +626,6 @@ fn unindexed_key<'s>(
     let parent_table =
         parent.map(|t| (t.schema.as_str(), t.name.as_str())).unwrap_or((fk.ref_schema.as_str(), fk.ref_table.as_str()));
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
-    let opt_in = profile.foreign_keys_opt_in_per_connection();
     let parent_deletes = parent.and_then(|t| t.deletes).filter(|d| *d > 0.0);
     let deletes_a_day = parent_deletes.and_then(|d| counter.days.map(|days| d / days));
     let measured = deletes_a_day.is_some_and(|d| d >= FK_MEDIUM_PARENT_DELETES_A_DAY);
@@ -688,7 +686,6 @@ fn unindexed_key<'s>(
         quiet_parent,
         lookup_parent_rows: lookup_parent_rows(parent),
         filtered_index: missing.filtered_index(base),
-        opt_in,
         severity,
         score,
     }
@@ -792,10 +789,8 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
             child = &child
         ));
     }
-    if k.opt_in
-        && let Some(note) = wording.opt_in
-    {
-        words.caveats.push(note());
+    if let Some(opt_in) = wording.opt_in {
+        words.caveats.push(opt_in(1));
     }
     set_label(&mut words, t!("check.unindexed_fk.impact", rows = format::count(k.rows)));
     if let Some(impact) = &k.impact {
@@ -919,7 +914,6 @@ fn filtered_caveat(i: &IndexStat, parent: &str) -> String {
 pub struct UnindexedPattern<'s> {
     database: &'s str,
     scripts: Option<culprit_model::AdviceSql>,
-    opt_in: bool,
     concurrently: bool,
     /// The keys the database checks, and those no index serves.
     total: usize,
@@ -952,7 +946,6 @@ fn unindexed_fk_pattern<'s>(
         scripts: profile.dialect().advice_syntax().and_then(|syntax| {
             culprit_model::AdviceSql::join_batches(small.iter().filter_map(|(fk, _)| create_sql(catalog, fk)), syntax)
         }),
-        opt_in: profile.foreign_keys_opt_in_per_connection(),
         concurrently: profile.online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently,
         total,
         unindexed: unindexed.len(),
@@ -1063,10 +1056,8 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     summary.push(t!("check.unindexed_fk.summary.pattern_habit"));
     words.summary = summary.join(" ");
     set_label(&mut words, t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
-    if p.opt_in
-        && let Some(note) = wording.pattern_opt_in
-    {
-        words.caveats.push(note());
+    if let Some(opt_in) = wording.opt_in {
+        words.caveats.push(opt_in(p.unindexed));
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
     if p.concurrently

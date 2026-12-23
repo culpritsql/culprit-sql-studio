@@ -2131,7 +2131,6 @@ mod tests {
             preserves_generated_index_name_case: false,
             requires_sharding_for_index_catalog: false,
             counts_per_index_writes: false,
-            foreign_keys_opt_in_per_connection: false,
             enforces_integer_column_bounds: false,
             tracks_heap_hot_updates: false,
             compresses_large_values_out_of_line: false,

@@ -33,13 +33,13 @@ pub type OmitLargeIncludes = fn(
 #[derive(Clone, Copy)]
 pub struct ForeignKeyWords {
     pub explain: Option<ExplainForeignKeyIndex>,
-    pub opt_in: Option<fn() -> String>,
-    pub pattern_opt_in: Option<fn() -> String>,
+    /// What to say about this many keys when only the connections that ask for it check them.
+    pub opt_in: Option<fn(usize) -> String>,
     pub concurrent_create: Option<fn() -> String>,
 }
 
 impl ForeignKeyWords {
-    pub const NONE: Self = Self { explain: None, opt_in: None, pattern_opt_in: None, concurrent_create: None };
+    pub const NONE: Self = Self { explain: None, opt_in: None, concurrent_create: None };
 }
 
 /// The plan operation and the named relation come from the same engine grammar.

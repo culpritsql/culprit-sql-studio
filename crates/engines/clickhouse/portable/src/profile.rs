@@ -478,7 +478,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
     counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: false,
     enforces_integer_column_bounds: true,
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,

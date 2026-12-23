@@ -568,7 +568,6 @@ pub struct CapabilityProfile {
     pub preserves_generated_index_name_case: bool,
     pub requires_sharding_for_index_catalog: bool,
     pub counts_per_index_writes: bool,
-    pub foreign_keys_opt_in_per_connection: bool,
     pub enforces_integer_column_bounds: bool,
     pub tracks_heap_hot_updates: bool,
     pub compresses_large_values_out_of_line: bool,
@@ -1428,10 +1427,6 @@ impl Profile {
 
     pub fn counts_per_index_writes(&self) -> bool {
         self.capabilities.counts_per_index_writes
-    }
-
-    pub fn foreign_keys_opt_in_per_connection(&self) -> bool {
-        self.capabilities.foreign_keys_opt_in_per_connection
     }
 
     pub fn enforces_integer_column_bounds(&self) -> bool {
