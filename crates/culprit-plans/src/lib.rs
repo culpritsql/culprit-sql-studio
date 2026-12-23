@@ -23,8 +23,8 @@ pub use culprit_model::plan::{PlanReadError, PlanReadStep, json_parse_message};
 pub use export::{export_diff_in, export_plan_in, format_plan_tree_in};
 pub use plan_compare::{CompareCatalog, CompareCatalogs, Scenario, ScenarioKind};
 pub use plan_diff::{
-    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis,
-    verify_hypothetical_index_in, what_differs_in,
+    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanDiffOutcome, PlanDiffVerdict,
+    PlanRegion, plan_cost_basis, verify_hypothetical_index_in, what_differs_in,
 };
 pub use redact::{plan_for_profile, plan_in};
 

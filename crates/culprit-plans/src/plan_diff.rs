@@ -18,7 +18,7 @@ const SHARE_SHIFT: f64 = 0.10;
 /// Row counts must differ by this factor, and the larger must reach `ROWS_MIN`, to be worth a line.
 const ROWS_FACTOR: f64 = 10.0;
 const ROWS_MIN: f64 = 100.0;
-/// Total cost or time must differ by this factor before a headline mentions it.
+/// Total cost or time must differ by this factor before plan B counts as better or worse.
 const COST_RATIO: f64 = 1.25;
 /// Actual times must differ by this factor and the slower must reach this many milliseconds.
 const TIME_FACTOR: f64 = 2.0;
@@ -93,6 +93,8 @@ pub struct PlanDiff {
     // Both root operators' actual time, when both plans were executed.
     pub time_a_ms: Option<f64>,
     pub time_b_ms: Option<f64>,
+    // `None` when neither times nor costs can be compared.
+    pub verdict: Option<PlanDiffVerdict>,
     // Costs are only comparable within one engine.
     pub comparable: bool,
     // Every operator matched with the same operator, object and index.
@@ -109,6 +111,42 @@ pub struct PlanDiff {
     // Conditions that differ between the plans (estimator, parameter values, statistics, memory, parallelism), each in
     // plain language: why the optimizer may have chosen differently.
     pub scenarios: Vec<Scenario>,
+}
+
+/// Whether plan B is better or worse than plan A, decided once for the headline, every view and every export. What both
+/// plans measured decides. Their estimated costs decide only when one of them wasn't run.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PlanDiffVerdict {
+    pub outcome: PlanDiffOutcome,
+    /// Actual times decided, not estimated costs.
+    pub by_time: bool,
+    /// How many times better or worse, 1 or more.
+    pub factor: f64,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum PlanDiffOutcome {
+    Worse,
+    Better,
+    Same,
+}
+
+impl PlanDiffVerdict {
+    fn new(times: Option<(f64, f64)>, cost_ratio: Option<f64>) -> Option<Self> {
+        let measured = times.filter(|(a, b)| *a > 0.0 && *b > 0.0).map(|(a, b)| b / a);
+        let change = measured.or(cost_ratio)?;
+        let factor = ratio(1.0, change);
+        let outcome = match change {
+            _ if factor < COST_RATIO => PlanDiffOutcome::Same,
+            change if change > 1.0 => PlanDiffOutcome::Worse,
+            _ => PlanDiffOutcome::Better,
+        };
+        Some(Self { outcome, by_time: measured.is_some(), factor })
+    }
 }
 
 /// Result of comparing a statement's current estimated plan against a hypothetical plan with one or more virtual
@@ -344,6 +382,7 @@ fn compare(
         cost_ratio,
         time_a_ms,
         time_b_ms,
+        verdict: PlanDiffVerdict::new(time_a_ms.zip(time_b_ms), cost_ratio),
         comparable,
         same_shape,
         changes,
@@ -931,30 +970,18 @@ struct Magnitude {
 }
 
 fn magnitude_of(diff: &PlanDiff) -> Option<Magnitude> {
-    if let (Some(ta), Some(tb)) = (diff.time_a_ms, diff.time_b_ms)
-        && ta > 0.0
-        && tb > 0.0
-        && ratio(ta, tb) >= COST_RATIO
-    {
-        return Some(Magnitude {
-            b_worse: tb > ta,
-            by_time: true,
-            factor: times(if tb > ta { tb / ta } else { ta / tb }),
-            before: format::duration(ta),
-            after: format::duration(tb),
-        });
-    }
-    let r = diff.cost_ratio?;
-    if ratio(1.0, r) < COST_RATIO {
-        return None;
-    }
-    Some(Magnitude {
-        b_worse: r > 1.0,
-        by_time: false,
-        factor: times(if r > 1.0 { r } else { 1.0 / r }),
-        before: cost(diff.cost_a?),
-        after: cost(diff.cost_b?),
-    })
+    let PlanDiffVerdict { outcome, by_time, factor } = diff.verdict?;
+    let b_worse = match outcome {
+        PlanDiffOutcome::Worse => true,
+        PlanDiffOutcome::Better => false,
+        PlanDiffOutcome::Same => return None,
+    };
+    let (before, after) = if by_time {
+        (format::duration(diff.time_a_ms?), format::duration(diff.time_b_ms?))
+    } else {
+        (cost(diff.cost_a?), cost(diff.cost_b?))
+    };
+    Some(Magnitude { b_worse, by_time, factor: times(factor), before, after })
 }
 
 /// How an operator reads its table, as a verb phrase: "seeks ix_orders_customer", "scans orders". A lookup names the
@@ -1132,6 +1159,8 @@ fn export_types() {
     <NodeMatch as ts_rs::TS>::export(&config).unwrap();
     <PlanRegion as ts_rs::TS>::export(&config).unwrap();
     <PlanDiff as ts_rs::TS>::export(&config).unwrap();
+    <PlanDiffOutcome as ts_rs::TS>::export(&config).unwrap();
+    <PlanDiffVerdict as ts_rs::TS>::export(&config).unwrap();
     <HypotheticalIndexVerification<NoNativePlanFacts> as ts_rs::TS>::export(&config).unwrap();
 }
 
@@ -1155,4 +1184,18 @@ fn access_verbs_without_an_index_name_are_literal() {
             "uses Bitmap Heap Scan on orders"
         );
     });
+}
+
+/// The headline, the pill beside it and every export read this one answer.
+#[cfg(test)]
+#[test]
+fn measured_times_decide_which_plan_is_better_and_costs_only_when_one_was_not_run() {
+    let verdict = |outcome, by_time, factor| Some(PlanDiffVerdict { outcome, by_time, factor });
+    let new = PlanDiffVerdict::new;
+    assert_eq!(new(Some((10.0, 11.0)), Some(5.0)), verdict(PlanDiffOutcome::Same, true, 1.1), "costs can't overrule");
+    assert_eq!(new(Some((10.0, 20.0)), Some(0.1)), verdict(PlanDiffOutcome::Worse, true, 2.0));
+    assert_eq!(new(None, Some(1.25)), verdict(PlanDiffOutcome::Worse, false, 1.25));
+    assert_eq!(new(None, Some(0.5)), verdict(PlanDiffOutcome::Better, false, 2.0));
+    assert_eq!(new(Some((0.0, 20.0)), Some(4.0)), verdict(PlanDiffOutcome::Worse, false, 4.0), "0 ms measures nothing");
+    assert_eq!(new(None, None), None);
 }

@@ -1,16 +1,21 @@
 // Whether something got slower is decided once, in Rust. Each view below gets a verdict its own numbers contradict:
 // a view that decides again shows the numbers' answer and fails here.
+import { PlanDiffViewer, PlanViewerHostProvider } from "@culpritsql/plan-viewer";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChangesSummary } from "../components/WhatChanged";
+import samples from "../../../fixtures/plan-view.sample.json";
+import type { Plan } from "../gen/Plan";
+import type { PlanDiff } from "../gen/PlanDiff";
 import type { QueryChange } from "../gen/QueryChange";
 import type { WarehouseWindowComparison } from "../gen/WarehouseWindowComparison";
-import { t } from "../lib/i18n";
+import * as i18n from "../lib/i18n";
 import type { Changes } from "../lib/report-events";
 import { SlowerQueries } from "../views/archives/ArchiveWindowCompare";
-import { partial } from "./fixtures";
+import { fromRust, partial } from "./fixtures";
 import { windowComparisonCase } from "./warehouse-windows";
 
+const { t } = i18n;
 const period = (mean_ms: number) => ({ executions: 20, total_ms: 20 * mean_ms, mean_ms, min_ms: null, max_ms: null });
 const query = (status: QueryChange["status"], recent: number): QueryChange => partial<QueryChange>({
   query_id: status, text: `SELECT '${status}'`, headline: `HEADLINE ${status}`, status,
@@ -48,4 +53,18 @@ test("the workload's factor and its colour are the server's", () => {
   expect(summary({ ratio: 1.1, direction: "same" })).toContain('<span class="wc-ratio ">1.1× rate</span>');
   expect(summary({ ratio: 0.5, direction: "fell" })).toContain('<span class="wc-ratio good">0.5× rate</span>');
   expect(summary(null)).not.toContain("wc-ratio");
+});
+
+test("the better plan is the one the server names", () => {
+  const plan = fromRust<Plan>(samples[0]!.plan);
+  const compared = (verdict: PlanDiff["verdict"]) => renderToStaticMarkup(
+    <PlanViewerHostProvider i18n={i18n}>
+      <PlanDiffViewer a={plan} b={plan} diff={partial<PlanDiff>({
+        headlines: ["HEADLINE"], cost_a: 1, cost_b: 9, cost_ratio: 9, time_a_ms: 10, time_b_ms: 90, comparable: true, same_shape: true,
+        changes: [], matches: [], only_a: [], only_b: [], warnings_added: [], warnings_removed: [], regions: [], scenarios: [], verdict,
+      })} />
+    </PlanViewerHostProvider>);
+  expect(compared({ outcome: "same", by_time: true, factor: 1.1 })).toContain(`<span class="cmp-pill same">${t("ui.plan_compare.verdict.same")}</span>`);
+  expect(compared({ outcome: "better", by_time: false, factor: 2 })).toContain(`<span class="cmp-pill better">${t("ui.plan_compare.verdict.cheaper", { ratio: "2.0×" })}</span>`);
+  expect(compared(null)).toContain(`<span class="cmp-pill same">${t("ui.plan_compare.verdict.no_costs")}</span>`);
 });

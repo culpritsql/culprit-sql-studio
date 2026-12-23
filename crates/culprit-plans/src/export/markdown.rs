@@ -468,6 +468,7 @@ mod tests {
             cost_ratio: Some(1.0),
             time_a_ms: None,
             time_b_ms: None,
+            verdict: None,
             comparable: true,
             same_shape: true,
             changes: vec![],
