@@ -1,4 +1,4 @@
-use super::{QueryRuntimeFragmentReport, explain};
+use super::explain;
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -12,7 +12,6 @@ use culprit_model::{
 };
 use culprit_model::{format, t};
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::runtime_fragments::unavailable;
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::captured_snapshot::history::QueryHistoryFragment;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
@@ -155,7 +154,7 @@ fn independent_native_fragments_keep_exact_counts_unknown_mean_and_distinct_endp
     assert_eq!(pages.metrics[4].text.as_deref(), Some(format::digits("0.75".into()).as_str()));
 }
 #[test]
-fn missing_partial_and_withdrawn_originals_have_independent_unknown_counts_and_no_native_replacement() {
+fn a_partial_original_keeps_its_own_counts_and_a_complete_one_cannot_miss_a_row() {
     let mut read = original();
     read.rows.pop();
     read.read_complete = false;
@@ -165,10 +164,6 @@ fn missing_partial_and_withdrawn_originals_have_independent_unknown_counts_and_n
     assert_eq!(partial.source_state, SourceState::Partial);
     read.read_complete = true;
     assert!(explain(&read).is_err());
-    let missing: QueryRuntimeFragmentReport =
-        unavailable(&culprit_model::message!("view.runtime_fragments.sharing_withheld"));
-    assert_eq!(missing.selected_rows, None);
-    assert!(missing.entries.is_empty() && missing.read.is_none() && missing.description.is_none());
 }
 #[test]
 fn changed_original_bytes_source_clock_and_wrong_family_are_refused_before_rendering() {

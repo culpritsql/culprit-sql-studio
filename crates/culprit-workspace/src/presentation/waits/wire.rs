@@ -118,8 +118,7 @@ pub fn write_prepared_with(
                 )
             }
             // Saved paths qualify these against the retained original or its coverage.
-            PreparedSection::QueryHistory(_)
-            | PreparedSection::HistoricalAcquisition(_)
+            PreparedSection::HistoricalAcquisition(_)
             | PreparedSection::ProviderAcquisition(_)
             | PreparedSection::PerformanceCounters(_) => {}
         }
@@ -333,9 +332,6 @@ impl RetainedWaits<'_> {
         wait_counters::attach(response, report);
         performance_counters::attach(response, report);
         write_prepared_with(response, &report.sections, policy, masker);
-        crate::presentation::query_history::RetainedHistory::from_report(admitted)
-            .write_json(response)
-            .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
         source_acquisitions::attach(response, report, policy, masker);
         instance_resources::attach(response, report, policy, masker);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {

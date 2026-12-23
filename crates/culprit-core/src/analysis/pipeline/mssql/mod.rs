@@ -33,8 +33,6 @@ pub(crate) mod managed_instance_resources;
 pub(crate) mod numa_nodes;
 pub(crate) mod page_server_reads;
 pub(crate) mod performance_counters;
-pub(crate) mod query_runtime_fragments;
-pub(crate) mod query_wait_fragments;
 pub(crate) mod storage;
 pub(crate) mod table_full_text;
 pub(crate) mod table_memory;

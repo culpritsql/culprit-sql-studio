@@ -15,7 +15,6 @@ use culprit_model::{
     waits::{SignalScope, WaitsReport},
 };
 use culprit_workspace::presentation::mask::IdentityMasker;
-use culprit_workspace::presentation::query_history::RetainedHistory;
 use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
 use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
@@ -108,7 +107,6 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
         let waits = view.rows(TEXT_WIDTH);
         let pressure = view.pressure();
         let overview = view.overview();
-        let history = RetainedHistory::from_report(admitted);
         match out.format() {
             Format::Json => out.value(&view.record(&masker, None)?),
             format => out.document(|writer| {
@@ -118,14 +116,6 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
                         writeln!(writer, "\n{}", section.markdown())?;
                     } else {
                         writeln!(writer, "\n{}", section.text())?;
-                    }
-                }
-                for fragment in history.iter() {
-                    let text = culprit_workspace::presentation::native::query_history_fragment(fragment);
-                    if format == Format::Md {
-                        writeln!(writer, "\n{}", culprit_model::presentation::section::markdown_text_block(&text))?;
-                    } else {
-                        writeln!(writer, "\n{text}")?;
                     }
                 }
                 Ok(())

@@ -61,17 +61,3 @@ fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metri
         &["manifest_sha256", "source_sha256", "qualifiers", "payload_sha256"],
     );
 }
-#[test]
-fn withdrawn_runtime_originals_are_explicitly_unavailable_without_fake_zero_statistics() {
-    let report =
-        culprit_core::analysis::query_runtime_fragments::explain_recorded(&RecordedQueryHistoryRead::Unavailable {
-            reason: culprit_model::message!("view.runtime_fragments.sharing_withheld"),
-        })
-        .unwrap();
-    let text = runtime_fragments(&report);
-    assert!(text.contains(&report.summary));
-    let compact = Fragment::Runtime(&report).public_json().unwrap();
-    assert_eq!(compact["selected_rows"], serde_json::Value::Null);
-    assert_eq!(compact["entries_presented"], 0);
-    assert_eq!(compact["source_state"], "unavailable");
-}

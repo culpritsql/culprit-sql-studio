@@ -76,28 +76,6 @@ pub fn numa_nodes(
     )
 }
 
-pub fn runtime_fragments<Ref, Read, Description>(
-    item: &culprit_mssql_portable::reports::fragments::QueryRuntimeFragmentReport<Ref, Read, Description>,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::query_store::runtime_fragments::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.source, item.source_state, item.source_reason.as_ref()),
-    )
-}
-
-pub fn query_wait_fragments<Ref, Read, Description>(
-    item: &crate::query_store::wait_fragments::QueryWaitFragmentReport<Ref, Read, Description>,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::query_store::wait_fragments::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.source, item.source_state, item.source_reason.as_ref()),
-    )
-}
-
 pub fn table_full_text(
     item: &culprit_mssql_portable::reports::catalog::TableFullTextReport,
     section: DetailSection<'_>,

@@ -508,8 +508,6 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 | NativeDetail::CounterRatios(_)
                 | NativeDetail::IndexedViews(_)
                 | NativeDetail::NumaNodes(_)
-                | NativeDetail::RuntimeFragments(_)
-                | NativeDetail::QueryWaitFragments(_)
                 | NativeDetail::TableFullText(_)
                 | NativeDetail::TableTemporal(_)
                 | NativeDetail::InstanceResources(_)

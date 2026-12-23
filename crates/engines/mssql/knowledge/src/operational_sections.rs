@@ -28,7 +28,5 @@ pub const STORAGE: PreparationSlot = PreparationSlot::new(31);
 pub const INSTANCE_RESOURCES: PreparationSlot = PreparationSlot::new(32);
 pub const NUMA_NODES: PreparationSlot = PreparationSlot::new(33);
 pub const PAGE_SERVER_READS: PreparationSlot = PreparationSlot::new(36);
-pub const QUERY_WAIT_FRAGMENTS: PreparationSlot = PreparationSlot::new(37);
-pub const RUNTIME_FRAGMENTS: PreparationSlot = PreparationSlot::new(38);
 pub const COMPLETED_SPILLS: PreparationSlot = PreparationSlot::new(39);
 pub const CLEANUP: PreparationSlot = PreparationSlot::new(40);

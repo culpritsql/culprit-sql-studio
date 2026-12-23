@@ -104,5 +104,3 @@ impl Operational {
 mod change_capture_tests;
 #[cfg(test)]
 mod numa_node_tests;
-#[cfg(test)]
-mod query_wait_tests;

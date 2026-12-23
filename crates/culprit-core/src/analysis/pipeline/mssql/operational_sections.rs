@@ -91,12 +91,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::PAGE_SERVER_READS.bind(|report| {
         report.project(|snapshot, _| super::page_server_reads::explain(snapshot), NativeDetail::PageServerReads)
     }),
-    slot::QUERY_WAIT_FRAGMENTS.bind(|report| {
-        report.project(|snapshot, _| super::query_wait_fragments::explain(snapshot), NativeDetail::QueryWaitFragments)
-    }),
-    slot::RUNTIME_FRAGMENTS.bind(|report| {
-        report.project(|snapshot, _| super::query_runtime_fragments::explain(snapshot), NativeDetail::RuntimeFragments)
-    }),
     slot::COMPLETED_SPILLS.bind(|report| {
         report.project(|snapshot, _| super::completed_spills::explain(snapshot), NativeDetail::CompletedSpills)
     }),

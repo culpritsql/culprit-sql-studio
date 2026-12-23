@@ -1,7 +1,6 @@
 //! One ordered selection of the native sections that the report preparer produced.
 
 use super::*;
-use crate::presentation::query_history::{self, Fragment};
 use crate::reports::mssql::IndexedViewsReport;
 use crate::reports::mssql::InstanceResourceReport;
 use crate::reports::mssql::PerformanceCounterReport;
@@ -19,7 +18,6 @@ pub(crate) enum PreparedSection<'a> {
     ChangeFeed(&'a [ChangeFeedReport]),
     GroupReplication(Vec<MemberReportView<'a>>),
     Galera(Vec<MemberReportView<'a>>),
-    QueryHistory(Fragment<'a>),
     TableMemory(&'a [TableMemoryReport]),
     ProviderAcquisition(&'a ProviderAcquisitionReport),
     HistoricalAcquisition(&'a [HistoricalSourceOverhead]),
@@ -43,7 +41,6 @@ pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = Pre
     ]
     .into_iter()
     .flatten()
-    .chain(query_history::prepared(report).map(PreparedSection::QueryHistory))
     .chain(
         [
             report.table_memory().map(PreparedSection::TableMemory),
@@ -70,7 +67,6 @@ pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
             PreparedSection::GroupReplication(views) | PreparedSection::Galera(views) => {
                 sections.extend(views.into_iter().map(member_replication))
             }
-            PreparedSection::QueryHistory(fragment) => sections.push(query_history_fragment(fragment)),
             PreparedSection::TableMemory(views) => sections.extend(views.iter().map(table_memory)),
             PreparedSection::ProviderAcquisition(view) if full => sections.push(provider_acquisition(view)),
             PreparedSection::ProviderAcquisition(view) => sections.push(provider_acquisition_brief(view)),

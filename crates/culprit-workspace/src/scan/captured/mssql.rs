@@ -24,7 +24,7 @@ fn require_empty<T>(slot: Option<T>) -> Result<()> {
 }
 
 /// Saved singletons accepting an exact repeat can never replace a different or withheld original.
-pub(super) fn retain_unchanged<T: PartialEq>(
+fn retain_unchanged<T: PartialEq>(
     snapshot: &mut Snapshot,
     original: T,
     current: fn(&Snapshot) -> Option<&T>,

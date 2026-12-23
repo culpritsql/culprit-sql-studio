@@ -13,7 +13,6 @@ import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, health
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
-import { QueryWaitFragments, RuntimeFragments } from "./QueryHistoryFragments";
 import { portableSections } from "./ReportSections";
 import { nativeFailureReadIssue, type NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { SourceAcquisitions } from "./SourceAcquisitions";
@@ -61,8 +60,6 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
     sessionMemory: sessions ? { evidence: sessions, report: sectionBody(report, "native", "session_memory") } : null,
     sessionIssue: observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, requested?.collect_session_memory === true),
     instance: presentation.instance,
-    runtime: sectionBody(report, "native", "runtime_fragments"),
-    queryWaits: sectionBody(report, "native", "query_wait_fragments"),
     statementWork: statementWorkOf(snapshot),
     statementWorkReport: sectionBody(report, "shared", "statement_work"),
     waitCounters: sectionBody(report, "shared", "wait_counters"),
@@ -98,8 +95,6 @@ export function hasSharedEvidence(health: SharedHealth): boolean {
     health.instance?.hasEvidence,
     health.connectionOutcomes,
     health.connectionOutcomesRead,
-    health.runtime,
-    health.queryWaits,
     health.cleanup,
     health.cleanupReads.length > 0 || health.retention !== null,
     hasOperationalHealth(health.operational.report, health.operational.panels),
@@ -126,14 +121,6 @@ function SessionMemoryRow({ health: { sessionMemory: read, sessionIssue } }: Row
 
 function InstanceRow({ health }: Row) {
   return health.instance?.content;
-}
-
-function RuntimeRow({ health }: Row) {
-  return health.runtime && <RuntimeFragments key={`runtime:${health.snapshot}`} report={health.runtime} />;
-}
-
-function QueryWaitsRow({ health }: Row) {
-  return health.queryWaits && <QueryWaitFragments key={`query-waits:${health.snapshot}`} report={health.queryWaits} />;
 }
 
 function StatementWorkRow({ health: { statementWork: evidence, statementWorkReport: report, snapshot } }: Row) {
@@ -176,7 +163,7 @@ function SourceAcquisitionsRow({ health }: Row) {
 /** Where each shared source sits: one row per source, under the question it answers. */
 const SHARED_HEALTH: HealthLayout<Row> = {
   "cpu-memory": { "request-memory": RequestMemoryRow, "session-memory": SessionMemoryRow, instance: InstanceRow },
-  queries: { runtime: RuntimeRow, "query-waits": QueryWaitsRow, "statement-work": StatementWorkRow, "wait-counters": WaitCountersRow },
+  queries: { "statement-work": StatementWorkRow, "wait-counters": WaitCountersRow },
   storage: { operational: OperationalRow },
   connections: { outcomes: ConnectionOutcomesRow },
   failures: { "native-failures": NativeFailuresRow },

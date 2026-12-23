@@ -2,9 +2,7 @@
 use super::fragments::{self, FragmentRead, MAX_FRAGMENT_ENTRIES};
 use crate::query_store::{RuntimeMeasurement, page_server_reads::report::explain_statistics};
 use culprit_model::{
-    Metric, Result, SourceState, format,
-    i18n::{self, Message},
-    key,
+    Metric, Result, format, i18n, key,
     native_counters::MeasurementValue,
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
     t,
@@ -65,28 +63,6 @@ pub fn render<'a, Ref: Clone + 'a, Read, Description>(
         presentation_limited: limited,
         entries,
     })
-}
-
-pub fn unavailable<Ref, Read, Description>(reason: &Message) -> QueryRuntimeFragmentReport<Ref, Read, Description> {
-    let rendered = reason.render();
-    QueryRuntimeFragmentReport {
-        source: super::QUERY_STORE.name.into(),
-        selected_rows: None,
-        observed_rows: 0,
-        read_complete: false,
-        references_complete: None,
-        read: None,
-        description: None,
-        collected_from: None,
-        collected_until: None,
-        source_state: SourceState::Unavailable,
-        source_reason: Some(reason.clone().into()),
-        title: REPORT_TITLE.display(),
-        summary: t!("view.runtime_fragments.unavailable"),
-        limitations: vec![rendered],
-        presentation_limited: false,
-        entries: vec![],
-    }
 }
 
 fn entry<Ref: Clone>(reference: &Ref, runtime: &RuntimeMeasurement) -> Result<QueryRuntimeFragmentEntry<Ref>> {
@@ -178,14 +154,11 @@ fn format_quantity(value: String, unit: RuntimeMetricUnit, quantity_key: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::message;
+    use culprit_model::SourceState;
 
     #[test]
-    fn formats_clr_metric_and_unavailable_presentation() {
+    fn formats_clr_metric_and_partial_read_limitations() {
         assert_eq!(title(&RuntimeMetricKey::Native("mssql.clr-time".into())), t!("view.runtime_fragments.metric.clr"));
-        let unavail = unavailable::<(), (), ()>(&message!("view.runtime_fragments.unavailable"));
-        assert_eq!(unavail.source_state, SourceState::Unavailable);
-        assert!(unavail.entries.is_empty());
         let empty = render::<(), _, _>(fragments::recorded(0, true, true), std::iter::empty()).unwrap();
         assert_eq!(empty.source_state, SourceState::Empty);
         let partial = render::<(), _, _>(fragments::recorded(3, false, false), std::iter::empty()).unwrap();

@@ -34,11 +34,8 @@ use crate::resources::session_read::qualification::accounting::MssqlQualificatio
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::resources::FileIoCounters;
-use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use culprit_protocol::{
-    capture_history::RecordedRead,
-    captured_snapshot::{CapturedSnapshotRead, history::CapturedQueryHistoryRead},
-    settings::SettingObservation,
+    capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
 };
 
 use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
@@ -138,8 +135,6 @@ pub enum MssqlFact<Request, Source, Row> {
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
     DatabasePerformanceCounters(Box<RecordedRead<CapturedSnapshotRead<Source, Row>>>),
-    RuntimeFragments(Box<RecordedRead<CapturedQueryHistoryRead<Source, PageServerReadStatistics>>>),
-    QueryWaitFragments(Box<RecordedRead<CapturedQueryHistoryRead<Source, PageServerReadStatistics>>>),
 
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
@@ -438,10 +433,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::DatabasePerformanceCounters(_) => {
                 Some((resources::PERFORMANCE_COUNTERS.id, MeasurementScope::Database))
             }
-            Self::RuntimeFragments(_) => Some((query_store::QUERY_STORE.id, MeasurementScope::Database)),
-            Self::QueryWaitFragments(_) => {
-                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
-            }
             _ => None,
         }
     }
@@ -565,12 +556,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             }
             Self::PoolSettings(read) => {
                 read.withhold_for_sharing(culprit_model::message!("view.pool_settings.sharing_withheld"))
-            }
-            Self::RuntimeFragments(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.runtime_fragments.sharing_withheld"))
-            }
-            Self::QueryWaitFragments(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.query_wait_fragments.sharing_withheld"))
             }
             Self::IndexedViewOriginal(read) => {
                 read.withhold_for_sharing(culprit_model::message!("view.indexed_views.sharing_withheld"))

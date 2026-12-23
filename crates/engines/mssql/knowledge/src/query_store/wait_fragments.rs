@@ -1,8 +1,6 @@
 //! Per-fragment native wait statistics never imply an ordering or a combined distribution across fragments.
 use culprit_model::{
-    Metric, Result, SourceState, format,
-    i18n::Message,
-    key,
+    Metric, Result, format, key,
     native_counters::MeasurementValue,
     runtime_measurement::{RuntimeMetricUnit, WaitMeasurement},
     t,
@@ -83,30 +81,6 @@ pub fn render<'a, Ref: Clone + 'a, Read, Description>(
     })
 }
 
-pub fn unavailable<Ref, Read, Description>(reason: &Message) -> QueryWaitFragmentReport<Ref, Read, Description> {
-    let rendered = reason.render();
-    QueryWaitFragmentReport {
-        source: super::QUERY_STORE.name.into(),
-        selected_rows: None,
-        observed_rows: 0,
-        read_complete: false,
-        references_complete: None,
-        read: None,
-        description: None,
-        collected_from: None,
-        collected_until: None,
-        capture: None,
-        interval_coverage: None,
-        source_state: SourceState::Unavailable,
-        source_reason: Some(reason.clone().into()),
-        title: REPORT_TITLE.display(),
-        summary: t!("view.query_wait_fragments.unavailable"),
-        limitations: vec![rendered],
-        presentation_limited: false,
-        entries: vec![],
-    }
-}
-
 fn entry<Ref: Clone>(reference: &Ref, wait: &WaitMeasurement) -> QueryWaitFragmentEntry<Ref> {
     QueryWaitFragmentEntry {
         reference: reference.clone(),
@@ -140,7 +114,7 @@ fn number(value: f64, unit: RuntimeMetricUnit) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::message;
+    use culprit_model::SourceState;
 
     #[test]
     fn flags_capture_and_partial_read_limitations() {
@@ -158,8 +132,5 @@ mod tests {
         .unwrap();
         assert_eq!(qualified.source_state, SourceState::Empty);
         assert!(!qualified.limitations.contains(&t!("view.query_wait_fragments.limit.capture")));
-
-        let unavail = unavailable::<(), (), ()>(&message!("view.query_wait_fragments.unavailable"));
-        assert_eq!(unavail.source_state, SourceState::Unavailable);
     }
 }

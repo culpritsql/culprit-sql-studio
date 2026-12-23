@@ -245,11 +245,3 @@ snapshot_field!(Mssql, MssqlFact::DatabasePerformanceCounters(RecordedOperationa
     edit database_performance_counters_mut,
     set set_database_performance_counters(RecordedOperationalRead)
 );
-
-snapshot_field!(Mssql, MssqlFact::RuntimeFragments(RecordedQueryHistoryRead) => runtime_fragments,
-    set set_runtime_fragments(Box<RecordedQueryHistoryRead>)
-);
-
-snapshot_field!(Mssql, MssqlFact::QueryWaitFragments(RecordedQueryHistoryRead) => query_wait_fragments,
-    set set_query_wait_fragments(Box<RecordedQueryHistoryRead>)
-);
