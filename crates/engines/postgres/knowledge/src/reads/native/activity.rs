@@ -1,7 +1,7 @@
 //! Shared `pg_stat_activity` reader plus PostgreSQL-specific `pg_locks` blocking and SLRU metadata extensions.
 use super::metadata::Metadata;
 use super::*;
-use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, time::canonical_time};
+use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, UtcInstant, time::canonical_time};
 use culprit_protocol::{
     CollectionBudget, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     activity::{

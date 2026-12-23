@@ -16,7 +16,7 @@ use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::key;
 use culprit_model::plan::PlanKind;
 use culprit_model::{
-    Result,
+    Result, UtcInstant,
     snapshot_options::SnapshotOptions,
     waits::WaitStat,
     workload::{QueryStat, Spread, Workload},
@@ -94,7 +94,12 @@ pub(super) async fn collect_workload(
     let total_cpu_ms = cpu_total(&all, cpu_enabled);
     let total_executions: f64 = all.iter().map(|d| d.stat.executions).sum();
     let query_count = all.len() as f64;
-    let window_start = all.iter().filter_map(|d| d.stat.first_seen.clone()).min().or(probe.started_at.clone());
+    let window_start = all
+        .iter()
+        .filter_map(|d| UtcInstant::parse(d.stat.first_seen.as_deref()?).ok())
+        .min()
+        .map(UtcInstant::into_string)
+        .or(probe.started_at.clone());
     let window_hours =
         window_start.as_deref().and_then(|start| hours_between(start, &probe.now)).map(|hours| hours.max(1.0 / 60.0));
 

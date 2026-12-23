@@ -46,7 +46,7 @@ pub(super) async fn read<R: QueryRead>(
         }
         let expected = frame.records[index].facts.as_ref().ok_or_else(invalid)?.key.clone();
         let at = canonical_time(&text(&row, "observed_at")?)?;
-        if at < canonical_time(&frame.at)? {
+        if UtcInstant::parse(&at)? < UtcInstant::parse(&frame.at)? {
             return Err(CollectionStop::SourceChanged.error());
         }
         let actor_rows = text(&row, "actor_rows")?.parse::<u32>().map_err(|_| invalid())?;

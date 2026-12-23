@@ -275,7 +275,7 @@ async fn owner_context<R: QueryRead, D: DatabaseOid + ?Sized>(
         owners.len(),
     )
     .await?;
-    if canonical_time(&observed.at)? < canonical_time(&frame.at)? {
+    if UtcInstant::parse(&observed.at)? < UtcInstant::parse(&frame.at)? {
         return Err(CollectionStop::SourceChanged.error());
     }
     let mut result = BTreeMap::new();

@@ -2,7 +2,7 @@
 use super::{PostgresSlruCounters, PostgresSlruKind, TransactionMetadataAnswer, invalid};
 use culprit_model::{
     CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementScope, MeasurementSource, NativeIdentity,
-    ObservationBounds, ResetMarker, Result, SourceState, time::canonical_time,
+    ObservationBounds, ResetMarker, Result, SourceState, UtcInstant, time::canonical_time,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -68,8 +68,8 @@ pub struct SlruEndpoint<'a> {
     rows: &'a [PostgresSlruCounters],
     state: SourceState,
     read_complete: bool,
-    from: String,
-    until: String,
+    from: UtcInstant,
+    until: UtcInstant,
 }
 impl<'a> SlruEndpoint<'a> {
     pub fn new(
@@ -79,8 +79,8 @@ impl<'a> SlruEndpoint<'a> {
         state: SourceState,
         read_complete: bool,
     ) -> Result<Self> {
-        let from = canonical_time(&context.observed_from)?;
-        let until = canonical_time(&context.observed_until)?;
+        let from = UtcInstant::parse(&context.observed_from)?;
+        let until = UtcInstant::parse(&context.observed_until)?;
         Ok(Self { reference, context, rows, state, read_complete, from, until })
     }
 

@@ -6,7 +6,7 @@ use crate::{
     storage_wait::RequestWaits,
 };
 use culprit_model::{
-    Coverage, Error, Result,
+    Coverage, Error, Result, UtcInstant,
     snapshot_options::SnapshotOptions,
     waits::{ActivityEvent, ActivityHistory, ActivityPeriod},
     workload::CounterScope,
@@ -86,8 +86,8 @@ async fn read_history(
     let mut partial = truncated;
     let mut seen = BTreeSet::new();
     let mut events = BTreeMap::<(String, String, String, Option<String>, Option<String>), ActivityEvent>::new();
-    let mut first: Option<String> = None;
-    let mut last: Option<String> = None;
+    let mut first: Option<UtcInstant> = None;
+    let mut last: Option<UtcInstant> = None;
     let mut observations = 0.0;
     let mut weighted = 0.0;
     for row in rows {
@@ -95,11 +95,8 @@ async fn read_history(
             partial = true;
             continue;
         };
-        let at = sample.at.as_str();
         let weight = sample.weight;
-        if culprit_model::format::epoch_seconds(at).is_none_or(|t| t < start || t >= end)
-            || !(weighted + weight).is_finite()
-        {
+        if !(start..end).contains(&sample.at.epoch_seconds()) || !(weighted + weight).is_finite() {
             partial = true;
             continue;
         }
@@ -116,8 +113,8 @@ async fn read_history(
         if collect_requests && let Some(query) = query.as_deref() {
             request_waits.observe(query, &sample);
         }
-        first = Some(first.map_or_else(|| at.to_owned(), |previous| previous.min(at.to_owned())));
-        last = Some(last.map_or_else(|| at.to_owned(), |previous| previous.max(at.to_owned())));
+        first = first.into_iter().chain([sample.at.clone()]).min();
+        last = last.max(Some(sample.at));
         let component = sample.component;
         let event = sample.event;
         let category = crate::activity::wait_class(sample.kind.as_deref().unwrap_or_default(), &event).key();
@@ -195,8 +192,8 @@ async fn read_history(
             source: culprit_model::LocalizedText::new(source_message),
             requested_start: from,
             requested_end: until,
-            first_sample: first,
-            last_sample: last,
+            first_sample: first.map(UtcInstant::into_string),
+            last_sample: last.map(UtcInstant::into_string),
             scope: if probe.global { CounterScope::Cluster } else { CounterScope::Node },
             nodes: nodes.into_iter().collect(),
             observations,

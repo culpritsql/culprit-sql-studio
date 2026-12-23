@@ -10,7 +10,7 @@ use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, GrammarProfile, MeasurementScope, Result, plan::deadlock::DeadlockReport,
+    Coverage, GrammarProfile, MeasurementScope, Result, UtcInstant, plan::deadlock::DeadlockReport,
     wait_resources::ObservedWaitResource, workload::StatementOrigin,
 };
 
@@ -127,16 +127,15 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
             .and_then(|rows| rows.first().and_then(|r| r.text("at"))),
         None => None,
     };
-    // RFC 3339 UTC times compare as text.
     let cutoff = conn
         .read(CUTOFF_SQL, vec![Value::Int(seconds)], 1)
         .await
         .ok()
         .and_then(|mut rows| rows.pop())
-        .and_then(|r| r.text("cutoff"));
+        .and_then(|r| UtcInstant::parse(&r.text("cutoff")?).ok());
     let mut found = parse_at(&status, at);
-    found.retain(|d| match (d.at.as_deref(), cutoff.as_deref()) {
-        (Some(at), Some(cutoff)) => at >= cutoff,
+    found.retain(|d| match (d.at.as_deref().and_then(|at| UtcInstant::parse(at).ok()), &cutoff) {
+        (Some(at), Some(cutoff)) => at >= *cutoff,
         _ => true,
     });
     let undated = found.iter().any(|d| d.at.is_none());
