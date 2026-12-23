@@ -1,5 +1,7 @@
 //! Fresh native observations bind a saved route only for this runner activation.
 
+use super::refusals::Refusals;
+use crate::collector::fleet::admission_state::FocusedJob;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -7,11 +9,12 @@ use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream,
 };
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 #[derive(Default)]
 pub(in crate::collector::fleet) struct RouteBindings {
     routes: BTreeMap<String, RouteBinding>,
+    pub(super) refusals: Refusals,
     planning: Mutex<PlanningPosition>,
 }
 
@@ -147,6 +150,12 @@ impl RouteBindings {
 
     pub fn get(&self, target: &str) -> Option<&RouteBinding> {
         self.routes.get(target)
+    }
+
+    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, now: Duration) {
+        if let Some(binding) = self.routes.get(&job.target) {
+            self.refusals.remember(&job.family, &binding.revision, now);
+        }
     }
 
     pub fn invalidate(&mut self, target: &str) {

@@ -118,16 +118,21 @@ impl Runtime {
     }
 
     pub(super) async fn complete_empty_baseline(&mut self) {
+        self.next_baseline(vec![]).await;
+    }
+
+    /// The next poll, a second later by the clock of the database, sees exactly these sessions.
+    pub(super) async fn next_baseline(&mut self, records: Vec<TelemetryRecord>) {
         let activity = &mut self.fixture.backend.activity;
         let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.source.observation else { panic!() };
         let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + chrono::Duration::seconds(1);
         frame.at = at.to_rfc3339();
         frame.observed_from = frame.at.clone();
         frame.observed_until = (at + chrono::Duration::seconds(1)).to_rfc3339();
-        frame.native_rows = 0;
-        frame.observations = 0;
-        frame.coverage = StateSourceCoverage::collected(activity.source.source.clone(), 0);
-        activity.records.clear();
+        frame.native_rows = records.len() as u32;
+        frame.observations = records.len() as u32;
+        frame.coverage = StateSourceCoverage::collected(activity.source.source.clone(), records.len() as u32);
+        activity.records = records;
         self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
         self.baseline().await;
     }
@@ -175,7 +180,8 @@ impl Runtime {
 
     pub(super) async fn try_execute(&mut self, job: &FocusedJob) -> culprit_model::Result<WorkResult> {
         let admitted = AdmittedBackend::new(&self.fixture.backend, Instant::now());
-        self.investigations
+        let result = self
+            .investigations
             .execute(
                 &self.fixture.backend,
                 &admitted,
@@ -184,7 +190,11 @@ impl Runtime {
                 job,
                 &CancellationToken::new(),
             )
-            .await
+            .await;
+        if let Ok(result) = &result {
+            self.investigations.completed_focus(job, result, self.started.elapsed());
+        }
+        result
     }
 
     pub(super) async fn finish(&mut self, outcome: Outcome) {

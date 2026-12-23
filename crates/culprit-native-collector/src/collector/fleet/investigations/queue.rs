@@ -36,7 +36,7 @@ struct QueueOwners<'a, 'storage> {
 
 impl Investigations {
     pub async fn prepare(
-        &self,
+        &mut self,
         backend: &dyn FleetBackend<BuiltinCaptureFiles>,
         journal: &FleetJournal,
         storage: &mut CaptureStorage<'_, NativeRange>,
@@ -44,6 +44,7 @@ impl Investigations {
         started: tokio::time::Instant,
         cancellation: &CancellationToken,
     ) -> Result<bool> {
+        self.bindings.refusals.forget_old(started.elapsed());
         let prepared = planning::prepare(
             backend,
             journal,

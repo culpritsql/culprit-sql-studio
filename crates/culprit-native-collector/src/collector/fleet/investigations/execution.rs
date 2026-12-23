@@ -1,6 +1,7 @@
 //! Revalidate one admitted question before delegating to the shared native capture lifecycle.
 
 use super::evidence::resolve_optional_evidence;
+use super::refusals::LACKS_PERMISSION;
 use super::*;
 use crate::collector::diagnostics::record_investigation;
 use crate::collector::fleet::FleetBackend;
@@ -245,6 +246,10 @@ impl Investigations {
         };
         if revision != binding.revision {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
+        }
+        // Incidents of the same moment are queued together, so the first one's refusal answers the others too.
+        if self.bindings.refusals.covers(&job.family, &revision) {
+            return Ok(Revalidation::Withheld(LACKS_PERMISSION));
         }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));

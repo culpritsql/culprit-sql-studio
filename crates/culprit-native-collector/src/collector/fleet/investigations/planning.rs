@@ -3,9 +3,11 @@
 use super::{
     FOCUSED_COOLDOWN_SECONDS, RouteBindings,
     evidence::resolve_optional_evidence,
+    refusals::LACKS_PERMISSION,
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
 use crate::collector::delivery::recovery::RecoveryStore;
+use crate::collector::diagnostics::defer_question;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusedJob;
@@ -249,6 +251,10 @@ async fn bounded(
                             evidence.question(outbox, target, route, episode, binding, *focus).await?
                             && seen.insert(candidate.intent.episode_stage_key()?)
                         {
+                            if bindings.refusals.covers(&candidate.job.family, &candidate.route_revision) {
+                                defer_question(outbox, &candidate.intent, LACKS_PERMISSION).await?;
+                                continue;
+                            }
                             prepared.push(candidate);
                             break 'targets;
                         }

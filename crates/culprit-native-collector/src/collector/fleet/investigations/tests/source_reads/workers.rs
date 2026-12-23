@@ -5,7 +5,7 @@ use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use crate::collector::fleet::scheduler::FocusRetry;
 use culprit_core::telemetry::NativeDataset;
-use culprit_model::{ErrorCode, error_detail::CollectionStop};
+use culprit_model::{ErrorCode, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -22,6 +22,14 @@ pub(in crate::collector::fleet::investigations) fn frame(
 }
 async fn fixture(shared: bool, qualified: bool) -> Harness {
     let (source, records) = worker_starvation_basis(shared);
+    fixture_of(source, records, shared, qualified).await
+}
+async fn fixture_of(
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+    shared: bool,
+    qualified: bool,
+) -> Harness {
     let mut fixture = if shared {
         Harness::with_shared_original(Frame { source, records }).await
     } else {
@@ -206,6 +214,81 @@ async fn a_refused_worker_read_says_permission_and_the_pool_goes_on_with_its_oth
         }
     ));
     runtime.complete_empty_baseline().await;
+}
+/// The same wait of another request, which makes it another incident.
+fn waiting_in_session(id: &str) -> TelemetryRecord {
+    let (_, mut records) = worker_starvation_basis(false);
+    let TelemetryRecord::Activity(waiting) = &mut records[0] else { panic!() };
+    waiting.key.session.id = id.into();
+    records.remove(0)
+}
+/// The reason why each incident has no answer to its worker question.
+async fn reasons(runtime: &Runtime) -> Vec<DiagnosticAnalysisIssue> {
+    owed(runtime)
+        .await
+        .iter()
+        .filter_map(|episode| {
+            match &episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().state {
+                SourceReadStageState::Stopped { issue } | SourceReadStageState::Deferred { issue } => {
+                    Some(issue.clone())
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+/// Two incidents wait for their worker question when the source refuses the first one.
+async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
+    let (mut source, mut records) = worker_starvation_basis(false);
+    records.push(waiting_in_session("77"));
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
+    (snapshot.observations, snapshot.native_rows) = (2, 2);
+    snapshot.coverage = StateSourceCoverage::collected(source.source.clone(), 2);
+    let mut fixture = fixture_of(source, records, false, true).await;
+    fixture.backend.focus_refusal = Some(refusal);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    for first in [true, false] {
+        let job = runtime.take_focus().await;
+        let before = runtime.native_calls();
+        let result = runtime.execute(&job).await;
+        assert_eq!(runtime.native_calls() != before, first || asked_again, "first: {first}");
+        runtime.finish(result.outcome).await;
+        runtime.reconcile().await;
+    }
+    let reasons = reasons(&runtime).await;
+    assert_eq!(reasons.len(), 2);
+    assert!(reasons.iter().all(|issue| issue.lacks_permission() != asked_again), "{reasons:?}");
+}
+#[tokio::test]
+async fn one_refusal_for_a_missing_right_answers_every_waiting_incident() {
+    two_waiting_incidents(ErrorCode::PermissionDenied, false).await;
+}
+#[tokio::test]
+async fn a_failed_login_does_not_stop_the_next_incident_from_asking() {
+    two_waiting_incidents(ErrorCode::AuthFailed, true).await;
+}
+#[tokio::test]
+async fn a_new_incident_says_permission_without_a_read_until_the_refusal_is_a_day_old() {
+    const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    let mut fixture = fixture(false, true).await;
+    fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    // The next poll is due a day after the first one, which is 23 hours after this refusal.
+    runtime.started -= HOUR;
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    runtime.finish(result.outcome).await;
+    runtime.reconcile().await;
+    runtime.next_baseline(vec![waiting_in_session("77")]).await;
+    let before = runtime.native_calls();
+    assert!(!runtime.enroll().await);
+    assert_eq!(runtime.native_calls(), before);
+    let reasons = reasons(&runtime).await;
+    assert!(!reasons.is_empty() && reasons.iter().all(DiagnosticAnalysisIssue::lacks_permission), "{reasons:?}");
+    runtime.started -= HOUR * 2;
+    assert!(runtime.enroll().await, "a day later the question is asked once more");
 }
 #[tokio::test]
 async fn source_failure_cancel_and_context_change_are_persisted_without_successful_worker_answers() {

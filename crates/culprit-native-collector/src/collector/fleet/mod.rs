@@ -373,6 +373,9 @@ impl<'a> FleetRunner<'a> {
                     .investigations
                     .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
                     .await;
+                if let Ok(result) = &result {
+                    self.investigations.completed_focus(job, result, self.started.elapsed());
+                }
                 match result {
                     Err(error)
                         if backend.source_work() == SourceWorkState::NotStarted

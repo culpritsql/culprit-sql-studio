@@ -1360,6 +1360,12 @@ after dispatch and uncertain failures keep the longer pool delay. When the colle
 timeout or cancellation happened before dispatch, it backs off the affected schedule and leaves
 existing pool timers unchanged. A zero query count alone cannot establish that proof.
 
+When the source refuses an investigation because the login lacks a right, the collector doesn't send that
+investigation to the same connection again for 24 hours. Each new incident records the missing permission
+as its reason. The next incident after a day asks once more, so a right that you grant later is noticed.
+A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
+doesn't start it.
+
 Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
 Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
 periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
