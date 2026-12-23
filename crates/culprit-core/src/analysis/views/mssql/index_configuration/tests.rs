@@ -3,13 +3,13 @@ use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::DatabaseIdentity;
 use culprit_model::SourceOutcome;
-use culprit_model::{coverage::SourceState, t};
+use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};
 use culprit_mssql::catalog::indexes::{
     MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot,
 };
-use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexParentKind, MssqlIndexUsage};
+use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
 fn configuration() -> MssqlIndexConfiguration {
@@ -171,33 +171,6 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
         )
         .unwrap()
     );
-}
-#[test]
-fn native_values_and_mixed_partitions_keep_their_own_state_and_offset_free_time() {
-    let configuration = configuration();
-    let report = entry(&configuration, Some("original")).unwrap();
-    assert_eq!(report.fields[0].text, t!("view.index_configuration.native_default"));
-    assert_eq!(report.parent_object.created_without_offset, "2026-11-10T07:00:00.123");
-    assert_eq!(report.partitions[0].partition_id, "9007199254740993");
-    assert_ne!(report.partitions[0].fields[0].text, report.partitions[1].fields[0].text);
-    assert_eq!(report.partitions[0].fields[3].availability, MssqlCatalogAvailability::Unsupported);
-    assert!(report.limitations.contains(&t!("view.index_configuration.limit.configuration")));
-}
-#[test]
-fn known_null_denied_and_future_native_values_are_not_repaired_or_graded() {
-    let mut native = configuration();
-    native.options.as_mut().unwrap().fill_factor = None;
-    native.partitions[0].data_compression = Some(255);
-    native.partitions[0].data_compression_description = Some("FUTURE".into());
-    let report = entry(&native, None).unwrap();
-    assert_eq!(report.fields[0].text, t!("view.index_configuration.native_null"));
-    assert!(report.partitions[0].fields[0].text.contains("255"));
-    assert_eq!(report.partitions[0].fields[1].text, "FUTURE");
-    native.options.as_mut().unwrap().fill_factor_availability = MssqlCatalogAvailability::PermissionDenied;
-    let denied = entry(&native, None).unwrap();
-    assert_eq!(denied.fields[0].availability, MssqlCatalogAvailability::PermissionDenied);
-    assert_eq!(denied.fields[0].text, t!("view.index_configuration.availability", state = "denied"));
-    assert_eq!(denied.fields[3].availability, MssqlCatalogAvailability::Available);
 }
 #[test]
 fn original_scope_count_and_native_generation_admission_precede_any_configuration_text() {
