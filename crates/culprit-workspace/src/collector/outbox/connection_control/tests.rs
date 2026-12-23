@@ -670,7 +670,7 @@ async fn only_the_owners_settled_profile_checks_retire_after_archive() {
         (&[&database], ErrorCode::NotFound, true),
         (&[&database], ErrorCode::PermissionDenied, true),
     ] {
-        let eligible = recognized && cfg!(feature = "mssql");
+        let eligible = recognized;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
         let (store, owner, contract, mut outbox) = super::super::tests::eviction::remote_box(root.path()).await;

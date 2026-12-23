@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
-pub(super) struct ObservedReporter<'a> {
+pub struct ObservedReporter<'a> {
     pub health: &'a CollectorHealth,
     pub delegate: &'a dyn ServiceReporter,
 }

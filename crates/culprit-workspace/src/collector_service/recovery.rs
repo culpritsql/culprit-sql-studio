@@ -4,7 +4,7 @@ use crate::collector::delivery::{
     recovery::RecoveryStore,
 };
 use crate::collector::outbox::Outbox;
-use crate::recovery_config::RecoveryConfig;
+use culprit_admission::recovery_config::{RecoveryConfig, valid_provider_name};
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
@@ -24,7 +24,7 @@ impl RecoveryRegistry {
 
     pub fn register(&mut self, provider: Arc<dyn RecoveryProvider>) -> Result<()> {
         let name = provider.name();
-        if !crate::recovery_config::valid_provider_name(name) || self.0.contains_key(name) {
+        if !valid_provider_name(name) || self.0.contains_key(name) {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         self.0.insert(name.to_string(), provider);
@@ -40,11 +40,11 @@ impl RecoveryRegistry {
     }
 }
 
-pub(super) struct WorkspaceDiagnosticRestore<'a>(pub &'a mut Outbox);
+pub(super) struct OutboxDiagnosticRestore<'a>(pub &'a mut Outbox);
 
 #[async_trait::async_trait]
 impl<'store> DiagnosticRestore<dyn RecoveryStore<NativeRange> + 'store, DiagnosticHead, RangeManifest>
-    for WorkspaceDiagnosticRestore<'_>
+    for OutboxDiagnosticRestore<'_>
 {
     fn recovery_store_id(&self) -> Option<&str> {
         self.0.recovery_store_id()

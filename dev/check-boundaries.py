@@ -5101,7 +5101,7 @@ def verify_clickhouse_read_ownership(root, rust):
 
 
 def verify_registered_capture_host(root, rust, engine, spelling):
-    route = root / "crates/culprit-workspace/src/native_capture.rs"
+    route = root / "crates/culprit-workspace/src/collector/native_capture.rs"
     if route.is_file():
         code = rust.read(route).code
         # Build feature selection can name the warehouse destination. It says nothing about a native read.

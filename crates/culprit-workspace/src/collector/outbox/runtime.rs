@@ -513,21 +513,6 @@ impl CaptureLease<'_> {
         self,
         source: CollectionDescription,
         records: Vec<TelemetryRecord>,
-    ) -> Result<CollectionManifest> {
-        self.finish_file_page_diagnosed(source, records).await.map(|result| result.manifest)
-    }
-
-    pub async fn finish_file_page_diagnosed(
-        self,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-    ) -> Result<crate::collector::capture::CaptureResult> {
-        self.outbox.files.run(|| move |files| files.write_file_page(self.reservation, source, records)).await
-    }
-    pub async fn finish_file_page_in(
-        self,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
         authority: impl CapturePublication,
     ) -> Result<crate::collector::capture::CaptureResult> {
         self.publish_in(authority, move |files, reservation| files.write_file_page(reservation, source, records)).await

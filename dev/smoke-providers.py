@@ -158,13 +158,13 @@ class MySqlAcceptancePolicy:
 
 MYSQL_AUTOMATIC_BLOCKING = MySqlAcceptancePolicy(
     "automatic-blocking",
-    "collector_service::monitoring::mysql_native_tests::normal_builtin_mysql_enrollment_",
+    "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_enrollment_",
     ("mysql-native-tests", "store-adx", "recovery-azure", "auth-azure"),
     seed_current_statements=True,
 )
 MYSQL_AUTOMATIC_RECOVERY = MySqlAcceptancePolicy(
     "automatic-recovery",
-    "collector_service::monitoring::mysql_native_tests::normal_builtin_mysql_incident_resolves_",
+    "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_incident_resolves_",
     MYSQL_AUTOMATIC_BLOCKING.test_features,
     seed_current_statements=True,
 )
@@ -184,7 +184,7 @@ MYSQL_METADATA_CONTEXT = MySqlAcceptancePolicy(
 )
 MYSQL_SETTINGS = MySqlAcceptancePolicy(
     "settings",
-    "collector_service::monitoring::mysql_native_tests::settings::normal_builtin_mysql_settings_",
+    "source_host::tests::monitoring::mysql_native_tests::settings::normal_builtin_mysql_settings_",
     MYSQL_AUTOMATIC_BLOCKING.test_features,
     seed_current_statements=False,
     startup_options=("--slow-query-log=OFF", "--long-query-time=0.2", "--log-output=FILE"),

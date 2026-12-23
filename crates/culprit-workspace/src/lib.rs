@@ -20,8 +20,6 @@ mod collection;
 #[cfg(feature = "collector")]
 pub mod collector;
 #[cfg(feature = "collector")]
-mod native_capture;
-#[cfg(feature = "collector")]
 pub use collection::inspect_source_overhead;
 #[cfg(feature = "analytical-delivery")]
 pub mod collector_service;
@@ -94,6 +92,10 @@ pub mod saved;
 mod scan;
 pub mod secrets;
 mod share;
+#[cfg(feature = "analytical-delivery")]
+mod source_host;
+#[cfg(feature = "analytical-delivery")]
+pub use source_host::CollectorRuntime;
 mod source_operation;
 pub use culprit_protocol::{
     CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,

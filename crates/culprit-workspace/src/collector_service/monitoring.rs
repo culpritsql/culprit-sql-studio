@@ -18,6 +18,7 @@ use culprit_protocol::{
         ActivityPolicy, IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_TARGET_SCHEDULES, MonitoringPolicy,
     },
 };
+use culprit_read::SourceProfileAdmission as ProfileAdmission;
 use std::collections::{BTreeMap, BTreeSet};
 
 const HISTORY_WINDOW_SECONDS: u32 = 3_600;
@@ -28,11 +29,13 @@ const MAX_VISIBLE_GAPS: usize = 4_096;
 
 use super::config::{CollectionKey, collection_key};
 
-pub(super) struct Enrollment {
+pub type SourceProfileAdmission = ProfileAdmission<RecipeSelector>;
+
+pub struct Enrollment {
     pub(super) file_feeds: super::file_feeds::Assignments,
     pub inventory: Option<FleetInventory>,
     pub summary: MonitoringEnrollmentSummary,
-    profiles: BTreeMap<CollectionKey, SourceProfileAdmission>,
+    pub profiles: BTreeMap<CollectionKey, SourceProfileAdmission>,
     followup_budgets: BTreeMap<CollectionKey, CollectionBudget>,
 }
 struct Candidate {
@@ -50,21 +53,21 @@ enum PlanningStage {
 }
 
 impl Enrollment {
-    pub(super) fn preview(workspace: &Workspace, config: &CollectorConfig) -> Result<MonitoringEnrollmentSummary> {
-        Ok(Self::plan(workspace, config, PlanningStage::Declaration)?.summary)
+    pub fn preview(host: &impl SourceHost, config: &CollectorConfig) -> Result<MonitoringEnrollmentSummary> {
+        Ok(Self::plan(host, config, PlanningStage::Declaration)?.summary)
     }
 
-    pub fn resolve(workspace: &Workspace, config: &CollectorConfig) -> Result<Self> {
-        Self::plan(workspace, config, PlanningStage::Recovered)
+    pub fn resolve(host: &impl SourceHost, config: &CollectorConfig) -> Result<Self> {
+        Self::plan(host, config, PlanningStage::Recovered)
     }
 
-    fn plan(workspace: &Workspace, config: &CollectorConfig, stage: PlanningStage) -> Result<Self> {
+    fn plan(host: &impl SourceHost, config: &CollectorConfig, stage: PlanningStage) -> Result<Self> {
         config.validate()?;
         let assigned = config.inventory.targets.iter().filter(|target| target.shard == config.shard);
         let mut result = Self {
             file_feeds: match stage {
                 PlanningStage::Declaration => Default::default(),
-                PlanningStage::Recovered => super::file_feeds::Assignments::resolve(config, workspace)?,
+                PlanningStage::Recovered => super::file_feeds::Assignments::resolve(config, host)?,
             },
             inventory: None,
             summary: MonitoringEnrollmentSummary {
@@ -89,7 +92,7 @@ impl Enrollment {
         targets.sort_by(|a, b| a.id.cmp(&b.id));
         let mut candidates = Vec::new();
         for target in &targets {
-            result.select(workspace, target, budget, stage, &mut candidates)?;
+            result.select(host, target, budget, stage, &mut candidates)?;
         }
         result.schedule(&mut targets, candidates)?;
         targets.retain(|target| !target.schedules.is_empty());
@@ -115,23 +118,18 @@ impl Enrollment {
 
     fn select(
         &mut self,
-        workspace: &Workspace,
+        host: &impl SourceHost,
         target: &FleetTarget,
         budget: &CollectionBudget,
         stage: PlanningStage,
         candidates: &mut Vec<Candidate>,
     ) -> Result<()> {
-        let connections = workspace.connections();
-        let (stored, revision) = match stage {
-            PlanningStage::Declaration => (workspace.store.get_declared(&target.connection)?, None),
-            PlanningStage::Recovered => {
-                let saved = connections.saved_route(&target.connection)?;
-                (saved.stored, Some(saved.revision))
-            }
+        let source = match stage {
+            PlanningStage::Declaration => host.declared(&target.connection)?,
+            PlanningStage::Recovered => host.enrollable(&target.connection)?,
         };
-        let registration = connections.connection_registration_at(&target.connection, &stored)?;
-        let eligible = registration
-            .telemetry_recipes()
+        let eligible = source
+            .recipes()
             .iter()
             .filter(|recipe| {
                 recipe.purpose == RecipePurpose::Baseline
@@ -142,11 +140,6 @@ impl Enrollment {
             self.gap(&target.id, None, MonitoringGapReason::Undeclared);
             return Ok(());
         }
-        let route = crate::connection::native_revision_for(&stored)?;
-        let installed = match stage {
-            PlanningStage::Declaration => Vec::new(),
-            PlanningStage::Recovered => workspace.qualification_bindings.receipts(&target.connection, &route)?,
-        };
         for recipe in eligible {
             if target
                 .schedules
@@ -155,7 +148,7 @@ impl Enrollment {
             {
                 continue;
             }
-            if !registration.supports_profile_source(&recipe.selector) {
+            if !source.supports_profile(&recipe.selector) {
                 self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::AdmissionUnsupported);
                 continue;
             }
@@ -171,15 +164,15 @@ impl Enrollment {
                     continue;
                 }
                 RecipeAdmission::BuiltinSafety(policy) => {
-                    if !registration.verify_builtin_safety(policy)? {
+                    if !source.verify_builtin_safety(policy)? {
                         self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::AdmissionUnsupported);
                         continue;
                     }
-                    revision
-                        .as_ref()
+                    source
+                        .revision()
                         .map(|revision| {
                             SourceProfileAdmission::for_builtin(
-                                revision.clone(),
+                                revision.into(),
                                 policy.as_ref().clone(),
                                 None,
                                 budget.clone(),
@@ -189,21 +182,14 @@ impl Enrollment {
                         .transpose()?
                 }
                 RecipeAdmission::Measured(receipt) => {
-                    if !installed.contains(receipt.as_ref())
-                        || registration.qualification_component() != Some(&receipt.component)
-                        || receipt.scope.subject() != target.subject
-                    {
-                        self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::MissingApproval);
-                        continue;
-                    }
-                    let Some(binding) =
-                        workspace.qualification_bindings.profile_binding(&target.connection, &route, receipt)?
-                    else {
+                    let approval =
+                        if receipt.scope.subject() == target.subject { source.approval(receipt)? } else { None };
+                    let Some(binding) = approval else {
                         self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::MissingApproval);
                         continue;
                     };
                     Some(SourceProfileAdmission::new(
-                        revision.clone().ok_or_else(invalid)?,
+                        source.revision().ok_or_else(invalid)?.into(),
                         receipt.as_ref().clone(),
                         budget.intersection(&receipt.tested_budget),
                         move || binding.is_active(),
@@ -364,9 +350,9 @@ impl Enrollment {
         Ok(groups)
     }
 
-    pub fn backend<'a>(&'a self, workspace: &'a Workspace) -> EnrolledBackend<'a> {
+    pub fn backend<'a, H>(&'a self, host: &'a H) -> EnrolledBackend<'a, H> {
         EnrolledBackend {
-            workspace,
+            host,
             file_feeds: &self.file_feeds,
             profiles: &self.profiles,
             followup_budgets: &self.followup_budgets,
@@ -400,13 +386,13 @@ fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
 }
 
-pub(super) struct EnrolledBackend<'a> {
+pub struct EnrolledBackend<'a, H> {
     file_feeds: &'a super::file_feeds::Assignments,
-    workspace: &'a Workspace,
+    host: &'a H,
     profiles: &'a BTreeMap<CollectionKey, SourceProfileAdmission>,
     followup_budgets: &'a BTreeMap<CollectionKey, CollectionBudget>,
 }
-impl EnrolledBackend<'_> {
+impl<H> EnrolledBackend<'_, H> {
     fn admit_history(&self, connection: &str, admission: &mut FleetSourceAdmission) -> Result<()> {
         if self.file_feeds.file_only(connection) {
             return Err(CollectionStop::SourceUnavailable.error());
@@ -424,21 +410,21 @@ impl EnrolledBackend<'_> {
     }
 }
 #[async_trait::async_trait]
-impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
+impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H> {
     fn validate_target(&self, connection: &str) -> Result<()> {
         if self.file_feeds.file_only(connection) {
-            return self.workspace.store.get(connection).map(|_| ());
+            return self.host.require_saved(connection);
         }
-        self.workspace.validate_target(connection)
+        self.host.validate_target(connection)
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         if self.file_feeds.file_only(connection) {
             return Ok(Vec::new());
         }
-        self.workspace.telemetry_recipes(connection)
+        self.host.telemetry_recipes(connection)
     }
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
-        FleetBackend::route_revision(self.workspace, connection)
+        self.host.route_revision(connection)
     }
     fn investigation_budget(
         &self,
@@ -451,10 +437,10 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         Ok(self.followup_budgets.get(&key).cloned())
     }
     fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
-        FleetBackend::qualification_component(self.workspace, connection)
+        self.host.qualification_component(connection)
     }
     fn verify_builtin_safety(&self, connection: &str, policy: &BuiltinRecipeSafety) -> Result<bool> {
-        FleetBackend::verify_builtin_safety(self.workspace, connection, policy)
+        self.host.verify_builtin_safety(connection, policy)
     }
     fn verify_cost(
         &self,
@@ -463,7 +449,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         source: &CollectionDescription,
         row: &ExportedRecord,
     ) -> Result<bool> {
-        self.workspace.connections().verify_telemetry_cost(connection, receipt, source, row)
+        self.host.verify_cost(connection, receipt, source, row)
     }
     async fn discover(
         &self,
@@ -472,7 +458,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         mut admission: FleetSourceAdmission,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
-        FleetBackend::discover(self.workspace, connection, request, admission).await
+        self.host.discover(connection, request, admission).await
     }
     async fn definitions(
         &self,
@@ -481,7 +467,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         mut admission: FleetSourceAdmission,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
-        FleetBackend::definitions(self.workspace, connection, request, admission).await
+        self.host.definitions(connection, request, admission).await
     }
     async fn capture(
         &self,
@@ -492,7 +478,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         mut admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Some(outcome) =
-            self.file_feeds.capture(self.workspace, connection, &request, outbox, cancellation, &admission).await
+            self.file_feeds.capture(self.host, connection, &request, outbox, cancellation, &admission).await
         {
             return outcome;
         }
@@ -536,35 +522,6 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
             }
             _ => (),
         }
-        FleetBackend::capture(self.workspace, connection, request, outbox, cancellation, admission).await
+        self.host.capture(connection, request, outbox, cancellation, admission).await
     }
 }
-
-#[cfg(all(test, feature = "store-adx", feature = "recovery-azure", feature = "auth-azure"))]
-pub(super) mod tests;
-
-#[cfg(all(
-    test,
-    feature = "postgres-native-tests",
-    feature = "store-adx",
-    feature = "recovery-azure",
-    feature = "auth-azure"
-))]
-mod native_tests;
-
-#[cfg(all(
-    test,
-    feature = "mysql-native-tests",
-    feature = "store-adx",
-    feature = "recovery-azure",
-    feature = "auth-azure"
-))]
-mod mysql_native_tests;
-#[cfg(all(
-    test,
-    any(feature = "postgres-native-tests", feature = "mysql-native-tests"),
-    feature = "store-adx",
-    feature = "recovery-azure",
-    feature = "auth-azure"
-))]
-mod native_support;

@@ -5922,7 +5922,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_selected_capture_host_cannot_restore_sqlite_policy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            host = root / "crates/culprit-workspace/src/native_capture.rs"
+            host = root / "crates/culprit-workspace/src/collector/native_capture.rs"
             host.parent.mkdir(parents=True)
             for condition in ("engine_ids::SQLITE == owner.id()", 'source == "sqlite-file-metadata"'):
                 with self.subTest(condition=condition):
@@ -6212,7 +6212,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_selected_capture_host_cannot_reintroduce_clickhouse_source_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            host = root / "crates/culprit-workspace/src/native_capture.rs"
+            host = root / "crates/culprit-workspace/src/collector/native_capture.rs"
             host.parent.mkdir(parents=True)
             host.write_text("fn check() { DeclaredOperationalCapture::admit(source, owner); }")
             BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))

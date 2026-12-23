@@ -3,7 +3,6 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationGuard,
 };
-use culprit_protocol::OutboxLimits;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
@@ -67,29 +66,6 @@ async fn cancelled_reads_finish_retiring_before_the_analysis_lifetime_returns() 
     let (result, ()) = tokio::join!(settle(&cancellation, guard, work), stop);
     assert!(cancelled(&result.unwrap_err(), &cancellation));
     assert!(retired.load(Ordering::Acquire));
-}
-
-#[tokio::test]
-async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials_and_retains_its_policy() {
-    let directory = tempfile::tempdir().unwrap();
-    let workspace_path = directory.path().join("no-workspace-files");
-    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-    let workspace = runtime.workspace(&workspace_path);
-    let automatic = configured(&runtime, &workspace).unwrap();
-    let path = directory.path().join("outbox");
-    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
-    outbox.recover().await.unwrap();
-    install(&mut outbox, &automatic, &CancellationToken::new()).await.unwrap();
-    drop(outbox);
-    let mut reopened = Outbox::open(crate::capture_fixture_roster(), &path).unwrap();
-    reopened.recover().await.unwrap();
-    install(&mut reopened, &automatic, &CancellationToken::new()).await.unwrap();
-    let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();
-    assert!(matches!(
-        reopened.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap(),
-        SynthesisTurn::Idle
-    ));
-    assert!(!workspace_path.exists(), "pure installation must not discover credentials or saved source routes");
 }
 
 #[tokio::test]

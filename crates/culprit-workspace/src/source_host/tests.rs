@@ -1,4 +1,6 @@
 use super::*;
+use crate::collector::{health::CollectorHealth, outbox::Outbox, service::ServiceReporter};
+use crate::collector_service::{SourceMode, config::*, test_support::*};
 use crate::{
     NewConnection,
     recovery_config::{RecoveryConfig, RecoveryOptions},
@@ -6,17 +8,19 @@ use crate::{
 use culprit_auth::CredentialProfile;
 use culprit_auth_azure::{AzureProfile, IdentityConfig};
 use culprit_blob_azure::AzureBlobConfig;
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{AuthKind, Environment};
 use culprit_protocol::{
     CollectionBudget, OutboxLimits,
     collector_fleet::{ActivityPolicy, MonitoringPolicy},
 };
-use culprit_protocol::{DeliveryEntry, FleetCollectionEvent, MonitoringEnrollmentSummary};
+use culprit_protocol::{DeliveryEntry, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary};
 use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(super) fn config(root: &Path) -> CollectorConfig {
+fn config(root: &Path) -> CollectorConfig {
     let workspace = root.join("workspace");
     Workspace::open_in(&workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .connections()
@@ -115,7 +119,7 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
     )
     .unwrap();
-    let policy = destination::delivery_policy(adapters.destination.as_ref());
+    let policy = delivery_policy(adapters.destination.as_ref());
     assert_eq!(policy.visibility_delay_ms, 60_000);
     assert_eq!(policy.visibility_timeout_ms, Some(360_000));
     assert!(!config.state.exists());
@@ -165,7 +169,7 @@ fn offline_standard_preview_matches_builtin_enrollment_without_installing_source
     assert!(!serde_json::to_string(&preview).unwrap().contains("never-contact"));
 
     let configured = ConfiguredAdapters::new(&config, SourceMode::Collect, &runtime).unwrap();
-    let enrolled = monitoring::Enrollment::resolve(&configured.workspace, &config).unwrap();
+    let enrolled = Enrollment::resolve(&configured.host, &config).unwrap();
     assert_eq!(preview.automatic, enrolled.summary.automatic);
     assert_eq!(preview.gaps, enrolled.summary.gaps);
 }
@@ -338,8 +342,8 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
     )
     .unwrap();
-    assert_eq!(configured.workspace.tokens_for("fixture").unwrap().auth_kind(), AuthKind::ENTRA);
-    assert_eq!(configured.workspace.tokens_for("rds").unwrap().auth_kind(), AuthKind::AWS_IAM);
+    assert_eq!(configured.host.tokens_for("fixture").unwrap().auth_kind(), AuthKind::ENTRA);
+    assert_eq!(configured.host.tokens_for("rds").unwrap().auth_kind(), AuthKind::AWS_IAM);
     assert!(!config.state.exists());
 }
 
@@ -363,7 +367,7 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
         #[cfg(windows)]
         std::fs::write(bin.path().join("aws.cmd"), "@exit /b 91\r\n").unwrap();
         let mut command = culprit_process::fixture::test_process_command(
-            "collector_service::tests::collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli",
+            "source_host::tests::collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli",
         );
         command
             .env(CHILD, "1")
@@ -708,5 +712,56 @@ fn offline_validation_accepts_readonly_workspace_without_writing_sidecars_or_sta
     assert!(!cfg.state.exists());
 }
 
+mod file_feeds;
+mod monitoring;
 mod profile_resolution;
 mod startup;
+
+#[tokio::test]
+async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials_and_retains_its_policy() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("no-workspace-files");
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let workspace = runtime.host(&workspace_path);
+    let automatic = configured(&runtime, &workspace).unwrap();
+    let path = directory.path().join("outbox");
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
+    outbox.recover().await.unwrap();
+    install(&mut outbox, &automatic, &CancellationToken::new()).await.unwrap();
+    drop(outbox);
+    let mut reopened = Outbox::open(crate::capture_fixture_roster(), &path).unwrap();
+    reopened.recover().await.unwrap();
+    install(&mut reopened, &automatic, &CancellationToken::new()).await.unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();
+    assert!(matches!(
+        reopened.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap(),
+        crate::collector::synthesis::SynthesisTurn::Idle
+    ));
+    assert!(!workspace_path.exists(), "pure installation must not discover credentials or saved source routes");
+}
+
+#[cfg(feature = "store-clickhouse")]
+#[test]
+fn deployment_assets_use_writer_layouts_without_credentials() {
+    use crate::collector_service::deployment_assets;
+    use culprit_model::StoreKind;
+
+    let adx = StoreKind::parse("adx").unwrap();
+    let clickhouse = StoreKind::parse("clickhouse").unwrap();
+    let unsupported = StoreKind::parse("fixture").unwrap();
+    assert!(deployment_assets(&adx, true).is_err());
+    assert!(deployment_assets(&unsupported, false).is_err());
+    let (result, script) = deployment_assets(&adx, false).unwrap();
+    let expected = culprit_store_adx::WRITE.deployment().unwrap();
+    assert_eq!(result, serde_json::to_value(&expected).unwrap());
+    assert_eq!(script, expected.script());
+    for (replicated, layout) in [
+        (false, culprit_store_clickhouse::deployment::TableLayout::SingleNode),
+        (true, culprit_store_clickhouse::deployment::TableLayout::Replicated),
+    ] {
+        let (result, script) = deployment_assets(&clickhouse, replicated).unwrap();
+        let expected = culprit_store_clickhouse::WRITE.deployment(layout).unwrap();
+        assert_eq!(result, serde_json::to_value(&expected).unwrap());
+        assert_eq!(script, expected.script());
+    }
+}

@@ -19,7 +19,7 @@ const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_ROWS: usize = 10_000;
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(in crate::collector_service::monitoring) struct NativeArchive {
+pub(in crate::source_host::tests::monitoring) struct NativeArchive {
     store: ObjectRecoveryStore,
     owner: Fence,
     contract: Contract,
@@ -31,11 +31,11 @@ pub(in crate::collector_service::monitoring) struct NativeArchive {
     rows: usize,
 }
 #[derive(Clone)]
-pub(in crate::collector_service::monitoring) struct RetainedRevision {
+pub(in crate::source_host::tests::monitoring) struct RetainedRevision {
     pub reference: DiagnosticEvidenceRef,
     pub revision: Box<DiagnosticRevision>,
 }
-pub(in crate::collector_service::monitoring) struct ArchivedCapture {
+pub(in crate::source_host::tests::monitoring) struct ArchivedCapture {
     pub original: DiagnosticCaptureRef,
     pub source: Box<CollectionDescription>,
     pub revisions: Vec<RetainedRevision>,
@@ -175,7 +175,7 @@ impl NativeArchive {
     }
 }
 
-pub(in crate::collector_service::monitoring) async fn retained(
+pub(in crate::source_host::tests::monitoring) async fn retained(
     outbox: &Outbox,
     cancellation: &CancellationToken,
 ) -> Result<Vec<OutboxEntry>> {

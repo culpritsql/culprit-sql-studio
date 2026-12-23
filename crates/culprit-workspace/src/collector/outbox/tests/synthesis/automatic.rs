@@ -1,5 +1,7 @@
 use super::*;
-use crate::collector::synthesis::{AutomaticSynthesis, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn};
+use crate::collector::synthesis::{
+    AutomaticSynthesis, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn,
+};
 use culprit_model::{
     ComponentVersion,
     analysis_provenance::AnalysisOrigin,
@@ -126,12 +128,26 @@ impl Synthesizer for JobChangeAnalysis {
     }
 
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let policy = crate::checks_synthesis::ChecksSynthesizer::new_in(
+        use culprit_synthesis::checks_synthesis::{SynthesisRequest, analyze_originals_in, replay_captures_in};
+        let checks = culprit_core::retained_synthesis::ChecksSynthesizer::new(
             Arc::new(culprit_core::analysis::Pipeline::builtin()),
             self.rules_version(),
-            Arc::new(culprit_portable_roster::builtin_roster()),
         )?;
-        let mut output = policy.synthesize(input)?;
+        let roster = culprit_portable_roster::builtin_roster();
+        let context = input.context().iter().collect::<Vec<_>>();
+        let mut output =
+            replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
+                let request = SynthesisRequest {
+                    originals,
+                    recorded_at: input.recorded_at(),
+                    display: input.display(),
+                    context_issues: input.derived_context_issues(),
+                    roster: &roster,
+                    analyzer: self.analyzer(),
+                    rules_version: self.rules_version(),
+                };
+                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster))
+            })?;
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
         let event = &mut row.change;
         let job = event.job_execution.as_mut().expect("verified native job");

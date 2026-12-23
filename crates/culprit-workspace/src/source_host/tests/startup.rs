@@ -1,4 +1,3 @@
-use super::super::sources::enable_collection;
 use super::*;
 use crate::collector::delivery::object_store::memory_fixture::MemoryBlobs;
 use crate::collector::{delivery::journal::DeliveryJournal, synthesis::SynthesisTurn};
@@ -8,7 +7,7 @@ use std::time::Duration;
 
 mod collection;
 
-async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters) {
+async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters<Workspace>) {
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_recovery_provider(Arc::new(ExternalRecovery::new(MemoryBlobs::default())))
         .unwrap();
@@ -75,7 +74,7 @@ async fn restart_with_one_survivor(survivor: &str) {
     assert_ne!(owner.store_id, before.store_id);
 
     if survivor == "outbox" {
-        drop(create_outbox(&config, &local.workspace, &owner.store_id));
+        drop(create_outbox(&config, &local.host, &owner.store_id));
     } else {
         crate::private_fs::create_dir(&config.state).unwrap();
         let journal = DeliveryJournal::create(&config.state.join(survivor), owner.contract.clone()).unwrap();
@@ -125,10 +124,10 @@ async fn only_live_enrollment_with_work_can_promote_a_diagnostic_epoch() {
     let (runtime, adapters) = provision(&config).await;
     let health = CollectorHealth::for_assignments(&config.inventory, &config.shard).unwrap();
     let reporter = EnrollmentReporter::default();
-    let automatic = synthesis::configured(&runtime, &adapters.workspace).unwrap();
-    let (mut recovered, _journals) = restore::recover(
+    let automatic = configured(&runtime, &adapters.host).unwrap();
+    let (mut recovered, _journals) = recover(
         &run_for(&config, &health, &reporter),
-        adapters.workspace.capture_admission(),
+        adapters.host.capture_admission(),
         &adapters.recovery,
         &adapters.contract,
         &automatic,
@@ -136,7 +135,7 @@ async fn only_live_enrollment_with_work_can_promote_a_diagnostic_epoch() {
     .await
     .unwrap()
     .unwrap();
-    let mut enrollment = monitoring::Enrollment::resolve(&adapters.workspace, &config).unwrap();
+    let mut enrollment = Enrollment::resolve(&adapters.host, &config).unwrap();
     let request = activity();
 
     // Native admission is in memory. Keep the same writer across every activation attempt.
@@ -234,7 +233,7 @@ async fn incompatible_limits_reject_startup_before_replaying_an_interrupted_capt
     let (runtime, local) = provision(&config).await;
     let (owner, _) = local.recovery.root().await.unwrap();
     {
-        let mut outbox = create_outbox(&config, &local.workspace, &owner.store_id);
+        let mut outbox = create_outbox(&config, &local.host, &owner.store_id);
         outbox.recover().await.unwrap();
         let fence = local.recovery.acquire().await.unwrap();
         outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
@@ -249,7 +248,7 @@ async fn incompatible_limits_reject_startup_before_replaying_an_interrupted_capt
     assert_eq!(local.recovery.root().await.unwrap().1, etag);
     assert!(!config.state.join("delivery").exists());
     assert!(!config.state.join("archive").exists());
-    let mut outbox = Outbox::open(local.workspace.capture_admission(), &config.state.join("outbox")).unwrap();
+    let mut outbox = Outbox::open(local.host.capture_admission(), &config.state.join("outbox")).unwrap();
     assert_eq!(outbox.recover().await.unwrap().interrupted, 1);
 }
 
@@ -261,7 +260,7 @@ async fn recovered_source_debt_blocks_bounded_capture_and_keeps_delivery_and_ana
     let (runtime, local) = provision(&config).await;
     let (owner, _) = local.recovery.root().await.unwrap();
     {
-        let mut outbox = create_outbox(&config, &local.workspace, &owner.store_id);
+        let mut outbox = create_outbox(&config, &local.host, &owner.store_id);
         outbox.recover().await.unwrap();
         let fence = local.recovery.acquire().await.unwrap();
         outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
@@ -285,6 +284,6 @@ async fn recovered_source_debt_blocks_bounded_capture_and_keeps_delivery_and_ana
         assert_eq!(observer.turns.load(Ordering::SeqCst), usize::from(limit.is_none()));
         assert!(!config.state.join("fleet").exists());
     }
-    let mut outbox = Outbox::open(local.workspace.capture_admission(), &config.state.join("outbox")).unwrap();
+    let mut outbox = Outbox::open(local.host.capture_admission(), &config.state.join("outbox")).unwrap();
     assert_eq!(outbox.recover().await.unwrap().source_debts, 1);
 }

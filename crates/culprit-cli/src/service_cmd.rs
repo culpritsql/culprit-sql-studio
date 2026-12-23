@@ -8,7 +8,7 @@ use culprit_protocol::{
 };
 use culprit_workspace::collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_workspace::collector_service::config::CollectorConfig;
-use culprit_workspace::collector_service::{CollectorRuntime, SourceMode};
+use culprit_workspace::{CollectorRuntime, collector_service::SourceMode};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},

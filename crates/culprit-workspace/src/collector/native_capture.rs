@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use crate::collector::capture::CaptureAdmission;
 use culprit_core::{
     retained_synthesis::collected_evidence::native_operations::DeclaredCapture,
     telemetry::{CollectionDescription, TelemetryRecord},
@@ -10,21 +9,13 @@ use culprit_core::{
 use culprit_model::{Engine, EngineId, Roster, error::Result};
 use culprit_protocol::CaptureFileAdmission;
 
-use crate::Workspace;
-
-pub(super) struct DeclaredCaptures {
+pub struct DeclaredCaptures {
     roster: Arc<Roster>,
 }
 
 impl DeclaredCaptures {
-    pub(super) fn new(roster: Arc<Roster>) -> Self {
+    pub fn new(roster: Arc<Roster>) -> Self {
         Self { roster }
-    }
-}
-
-impl Workspace {
-    pub(super) fn capture_admission(&self) -> Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
-        Arc::new(DeclaredCaptures::new(self.shared_roster()))
     }
 }
 
@@ -61,7 +52,7 @@ mod publication {
     use culprit_model::error_detail::DeliveryProblem;
     use serde_json::Value;
 
-    pub(crate) fn publication_domain(roster: Arc<Roster>) -> Arc<NativePublicationDomain> {
+    pub fn publication_domain(roster: Arc<Roster>) -> Arc<NativePublicationDomain> {
         Arc::new(DeclaredCaptures::new(roster))
     }
 
@@ -87,7 +78,7 @@ mod publication {
 }
 
 #[cfg(feature = "analytical-delivery")]
-pub(crate) use publication::publication_domain;
+pub use publication::publication_domain;
 
 #[cfg(test)]
 mod tests {

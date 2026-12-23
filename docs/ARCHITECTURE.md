@@ -57,7 +57,7 @@ supply owner registrations, credentials and adapters at composition.
 | Service | Boundary |
 |---|---|
 | Collector | Settles admitted captures, writes private artifacts and publishes through injected writer interfaces. |
-| Collector Host | Owns the local outbox and fleet journals, recovery storage and the transactions that keep their records consistent. |
+| Collector Host | Owns the local outbox and fleet journals, the schedule they save, recovery storage and the transactions that keep their records consistent. |
 | Evidence | Owns durable capture shapes, receipts, read registrations and exact-original verification. |
 | Checks | Opens an admitted Check Kit scan and runs and ranks the supplied diagnoses. |
 | Synthesis | Interprets authenticated retained inputs and returns checked report parts through the same analysis contracts as live scans. |
@@ -605,8 +605,10 @@ serialization on the holders it can reach. This includes an erased `NativeFrozen
 which can retain an authenticated reader. Other trait objects, procedural macros and `include!` are outside the check. Borrowing the plaintext requires `expose_secret`, and making another protected owner
 requires `copy_secret`. Each crate has a separate production call-site ceiling for each method.
 
-`collector_service` selects named credential profiles independently for source access, recovery storage, warehouse
-queries and ADX staging uploads. Explicitly reusing a profile shares its credential owner; different profiles never
+`collector_service` asks its host for saved connections, providers, approvals and workers through
+[`SourceHost`](../crates/culprit-workspace/src/collector_service/host.rs), which
+[Workspace implements](../crates/culprit-workspace/src/source_host.rs). The service selects named credential
+profiles independently for source access, recovery storage, warehouse queries and ADX staging uploads. Explicitly reusing a profile shares its credential owner; different profiles never
 inherit another role's identity. Offline validation checks references and credential kinds without acquiring tokens or
 reading passwords. Delivery-only startup does not resolve the source profile.
 

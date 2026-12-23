@@ -153,14 +153,14 @@ class PostgresReadableRecovery(PostgresReplication):
             "CULPRIT_PREVIEW_PG_PASSWORD": self.primary.password,
         }
         tests = selected_tests or [
-            ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"),
+            ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"),
             ("culprit-workspace", "registry::postgres::telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
             features = ()
             if crate == "culprit-workspace":
                 features = ("postgres-native-tests",)
-                if selection.startswith("collector_service::"):
+                if selection.startswith("source_host::"):
                     features += ("store-adx", "recovery-azure", "auth-azure")
             self.primary.test(crate, selection, library=True, environment=environment, test_features=features)
 

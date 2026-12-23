@@ -1,14 +1,14 @@
 use super::*;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
-use crate::collector::fleet::{FleetJournal, FleetRunner};
+use crate::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
 use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{
-    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
-    TelemetryRequest,
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, SourceProfileAdmission,
+    TelemetryProvider, TelemetryRequest,
 };
 use culprit_collector_host::fleet::enrollment::{
-    CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS,
+    self, CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS, SchedulingScope,
 };
 use culprit_core::LiveState;
 use culprit_core::telemetry::NativeDataset;
@@ -32,6 +32,7 @@ use culprit_protocol::{
     SourcePartition, SourceShutdown, TelemetryStream,
     collector_fleet::{MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
+use std::collections::BTreeSet;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -163,7 +164,7 @@ impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
         if self.native.uncertain_close.load(Ordering::SeqCst) { SourceShutdown::Unconfirmed } else { original }
     }
 }
-pub(in crate::collector_service) fn activity_registration(fixture: &QualificationFixture) -> ProviderRegistration {
+pub(super) fn activity_registration(fixture: &QualificationFixture) -> ProviderRegistration {
     registration(fixture, native_state(fixture), false)
 }
 
@@ -206,7 +207,7 @@ fn setup(
     fixture: &QualificationFixture,
     profile_intake: bool,
 ) -> (CollectorConfig, CollectorRuntime, Workspace, Arc<NativeState>) {
-    let mut config = super::super::tests::config(root);
+    let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
@@ -214,7 +215,7 @@ fn setup(
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake))
         .unwrap();
-    let workspace = runtime.workspace(&config.workspace);
+    let workspace = runtime.host(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.auth = AuthKind::PASSWORD;
     stored.password_env = Some("PATH".into());
@@ -601,7 +602,7 @@ async fn a_genuine_activity_collection_can_be_issued_restored_and_enrolled_witho
         outbox.delivery().issued_qualifications(Default::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(bindings.bindings[0].collection(), TelemetryCollection::Activity);
     assert_eq!(bindings.bindings[0].receipt().purpose, RecipePurpose::Baseline);
-    let restored = runtime.workspace(&config.workspace);
+    let restored = runtime.host(&config.workspace);
     restored.restore_qualifications(&outbox.delivery(), Default::default(), &CancellationToken::new()).await.unwrap();
     let plan = Enrollment::resolve(&restored, &config).unwrap();
     assert!(plan.summary.gaps.is_empty());
@@ -633,7 +634,7 @@ async fn a_genuine_activity_collection_can_be_issued_restored_and_enrolled_witho
 
 #[cfg(feature = "postgres")]
 fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
-    let mut config = super::super::tests::config(root);
+    let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
@@ -659,7 +660,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)
         .unwrap();
-    let workspace = runtime.workspace(&config.workspace);
+    let workspace = runtime.host(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
     stored.auth = AuthKind::NONE;
@@ -774,7 +775,7 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
 
 #[cfg(feature = "mssql")]
 fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
-    let mut config = super::super::tests::config(root);
+    let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
@@ -800,7 +801,7 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration)
         .unwrap();
-    let workspace = runtime.workspace(&config.workspace);
+    let workspace = runtime.host(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::MSSQL;
     stored.auth = AuthKind::PASSWORD;
@@ -977,7 +978,7 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
 #[test]
 fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disabled_statement_counters() {
     let root = tempfile::tempdir().unwrap();
-    let mut config = super::super::tests::config(root.path());
+    let mut config = config(root.path());
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
@@ -1003,7 +1004,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)
         .unwrap();
-    let workspace = runtime.workspace(&config.workspace);
+    let workspace = runtime.host(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
     stored.auth = AuthKind::NONE;
@@ -1018,3 +1019,10 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
 }
+
+#[cfg(feature = "mysql-native-tests")]
+mod mysql_native_tests;
+#[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests"))]
+mod native_support;
+#[cfg(feature = "postgres-native-tests")]
+mod native_tests;

@@ -4,6 +4,7 @@ pub mod config;
 mod destination;
 pub use destination::{deployment_assets, installed_store_kinds};
 mod file_feeds;
+mod host;
 mod monitoring;
 mod observed;
 mod recovery;
@@ -11,20 +12,34 @@ mod restore;
 mod runtime;
 mod sources;
 mod synthesis;
+pub use host::{EnrollableSource, SavedSource, SourceHost, SourceProvider, SourcePublication, SourceWorkers};
 pub use runtime::CollectorRuntime;
 #[cfg(test)]
 mod startup_tests;
-#[cfg(all(test, feature = "store-adx", feature = "recovery-azure", feature = "auth-azure"))]
-mod tests;
+/// Parts of the service that a host's own tests run against its real sources.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support {
+    pub use super::{
+        Adapters, ConfiguredAdapters, OpenAdapters, RecoveryStart, ServiceRun,
+        destination::delivery_policy,
+        file_feeds::fixture as file_feed,
+        monitoring::{EnrolledBackend, Enrollment},
+        observed::ObservedReporter,
+        restore::{Journals, RecoveredOutbox, recover},
+        sources::enable_collection,
+        synthesis::{ANALYSIS_BUDGET, configured, install},
+    };
+}
 
 use crate::collector::{
     delivery::{object_store::ObjectRecoveryStore, worker::DeliveryWorker},
     health::{CollectorHealth, HealthServer},
     lifecycle::with_background,
+    native_capture::{DeclaredCaptures, publication_domain},
     outbox::Outbox,
     service::{CollectorService, ServiceReporter, run_delivery},
 };
-use crate::{SourceProfileAdmission, Workspace};
 use config::*;
 use culprit_core::{evidence::NativeRange, telemetry::*};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
@@ -43,29 +58,29 @@ pub enum SourceMode {
     DeliveryOnly,
 }
 
-type ConfiguredAdapters = Adapters<Arc<dyn ObjectTransport>>;
-type OpenAdapters = Adapters<Arc<ObjectRecoveryStore>>;
+pub type ConfiguredAdapters<H> = Adapters<H, Arc<dyn ObjectTransport>>;
+pub type OpenAdapters<H> = Adapters<H, Arc<ObjectRecoveryStore>>;
 
-struct Adapters<R> {
-    workspace: Workspace,
+pub struct Adapters<H, R> {
+    pub host: H,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
-    recovery: R,
-    destination: Box<dyn StoreWriteDestination>,
-    contract: Contract,
+    pub recovery: R,
+    pub destination: Box<dyn StoreWriteDestination>,
+    pub contract: Contract,
 }
 
-enum RecoveryStart {
+pub enum RecoveryStart {
     Initialize,
     Open,
 }
 
-impl ConfiguredAdapters {
-    fn new(config: &CollectorConfig, mode: SourceMode, runtime: &CollectorRuntime) -> Result<Self> {
+impl<H: SourceHost> ConfiguredAdapters<H> {
+    pub fn new(config: &CollectorConfig, mode: SourceMode, runtime: &CollectorRuntime<H>) -> Result<Self> {
         let credentials: Arc<dyn culprit_auth::CredentialResolver> = match &runtime.credentials {
             Some(credentials) => credentials.clone(),
             None => Arc::new(culprit_auth::ConfiguredCredentials::with_providers(
                 &config.credentials,
-                &crate::credentials::collector_profile_registry(),
+                &H::credential_profiles(),
             )?),
         };
         Self::configured(config, mode, credentials, runtime)
@@ -74,12 +89,12 @@ impl ConfiguredAdapters {
         config: &CollectorConfig,
         mode: SourceMode,
         credentials: Arc<dyn culprit_auth::CredentialResolver>,
-        runtime: &CollectorRuntime,
+        runtime: &CollectorRuntime<H>,
     ) -> Result<Self> {
         config.validate()?;
-        let mut workspace = runtime.workspace(&config.workspace);
+        let mut host = runtime.host(&config.workspace);
         if mode == SourceMode::Collect {
-            workspace = sources::bind(workspace, config, credentials.as_ref())?;
+            host = sources::bind(host, config, credentials.as_ref())?;
         }
         let recovery = runtime.recovery.configure(&config.recovery, credentials.as_ref())?;
         let transport = recovery.transport;
@@ -93,28 +108,28 @@ impl ConfiguredAdapters {
             destination.destination().into(),
             destination.schema_digest().into(),
         )?;
-        Ok(Self { workspace, credentials, recovery: transport, destination, contract })
+        Ok(Self { host, credentials, recovery: transport, destination, contract })
     }
-    async fn open(self, start: RecoveryStart) -> Result<OpenAdapters> {
-        let Self { workspace, credentials, recovery: transport, destination, contract } = self;
+    pub async fn open(self, start: RecoveryStart) -> Result<OpenAdapters<H>> {
+        let Self { host, credentials, recovery: transport, destination, contract } = self;
         let recovery = Arc::new(match start {
             RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
             RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
         });
-        Ok(Adapters { workspace, credentials, recovery, destination, contract })
+        Ok(Adapters { host, credentials, recovery, destination, contract })
     }
 }
 
-struct ServiceRun<'a> {
-    config: &'a CollectorConfig,
-    cancellation: &'a CancellationToken,
-    observed: ObservedReporter<'a>,
-    mode: SourceMode,
-    max_work: Option<u32>,
+pub struct ServiceRun<'a> {
+    pub config: &'a CollectorConfig,
+    pub cancellation: &'a CancellationToken,
+    pub observed: ObservedReporter<'a>,
+    pub mode: SourceMode,
+    pub max_work: Option<u32>,
 }
 
-async fn run_with_runtime(
-    runtime: &CollectorRuntime,
+async fn run_with_runtime<H: SourceHost>(
+    runtime: &CollectorRuntime<H>,
     config: &CollectorConfig,
     mode: SourceMode,
     cancellation: &CancellationToken,
@@ -137,25 +152,24 @@ async fn run_with_runtime(
     with_background(cancellation, run_configured(runtime, delivery, &run), probes.run(cancellation)).await
 }
 
-async fn run_configured(
-    runtime: &CollectorRuntime,
-    delivery: ConfiguredAdapters,
+async fn run_configured<H: SourceHost>(
+    runtime: &CollectorRuntime<H>,
+    delivery: ConfiguredAdapters<H>,
     run: &ServiceRun<'_>,
 ) -> Result<FleetSummary> {
-    let Adapters { workspace, credentials, recovery, destination, contract } =
-        delivery.open(RecoveryStart::Open).await?;
+    let Adapters { host, credentials, recovery, destination, contract } = delivery.open(RecoveryStart::Open).await?;
     if run.cancellation.is_cancelled() {
         return Ok(FleetSummary::default());
     }
-    let automatic = synthesis::configured(runtime, &workspace)?;
+    let automatic = synthesis::configured(runtime, &host)?;
+    let admission = Arc::new(DeclaredCaptures::new(host.roster().clone()));
     let Some((mut recovered, mut journals)) =
-        restore::recover(run, workspace.capture_admission(), &recovery, &contract, &automatic).await?
+        restore::recover(run, admission, &recovery, &contract, &automatic).await?
     else {
         return Ok(FleetSummary::default());
     };
-    let roster = workspace.shared_roster();
-    let Some(sources) = sources::activate(run, workspace, credentials.as_ref(), &recovery, &mut recovered).await?
-    else {
+    let roster = host.roster().clone();
+    let Some(sources) = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await? else {
         return Ok(FleetSummary::default());
     };
 
@@ -164,7 +178,7 @@ async fn run_configured(
         contract,
         recovery.clone(),
         &run.config.state.join("scratch"),
-        super::native_capture::publication_domain(roster),
+        publication_domain(roster),
     )?;
     let outbox = &mut recovered.outbox;
     let readers = HealthSources::new(outbox.delivery(), &journals);
@@ -184,9 +198,9 @@ async fn run_configured(
     with_background(run.cancellation, work, background).await
 }
 
-async fn run_workers(
+async fn run_workers<H: SourceHost>(
     run: &ServiceRun<'_>,
-    sources: &Sources,
+    sources: &Sources<H>,
     outbox: &mut Outbox,
     recovery: &ObjectRecoveryStore,
     mut delivery: DeliveryWorker<'_, NativeRange>,

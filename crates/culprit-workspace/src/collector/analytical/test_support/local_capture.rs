@@ -30,6 +30,15 @@ pub fn fixture_capture_route(id: &str) -> crate::collector::outbox::CaptureRoute
     crate::collector::outbox::CaptureRoute { id, generation: FIXTURE_ROUTE_GENERATION }
 }
 
+/// The authority to publish for a route that nothing changes during the test.
+pub struct CurrentRoute;
+
+impl crate::collector::outbox::CapturePublication for CurrentRoute {
+    fn publish<T>(self, capture: impl FnOnce() -> culprit_model::Result<T>) -> culprit_model::Result<T> {
+        capture()
+    }
+}
+
 /// The source closes before this fixture exposes a durable result; retaining the fixture retains its temporary files.
 pub struct LocalCaptureFixture {
     pub outbox: Option<Outbox>,

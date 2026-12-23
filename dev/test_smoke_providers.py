@@ -412,7 +412,7 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         topology.verify()
         calls = primary.test.call_args_list
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0].args, ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"))
+        self.assertEqual(calls[0].args, ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"))
         self.assertEqual(calls[0].kwargs["test_features"],
                          ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"))
         self.assertEqual(calls[1].args, ("culprit-workspace", "registry::postgres::telemetry::native_tests::standby_errors::"))

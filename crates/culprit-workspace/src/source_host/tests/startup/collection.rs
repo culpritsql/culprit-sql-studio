@@ -104,7 +104,7 @@ impl ActivityService {
     }
 
     async fn run_once(&self, runtime: CollectorRuntime, config: &CollectorConfig) -> Result<FleetSummary> {
-        let registration = monitoring::tests::activity_registration(&self.fixture);
+        let registration = super::super::monitoring::activity_registration(&self.fixture);
         let runtime =
             runtime.with_provider(engine_ids::MSSQL, registration)?.with_credentials(self.credentials.clone())?;
         runtime.run(config, SourceMode::Collect, &CancellationToken::new(), Some(1), &self.reporter).await
@@ -154,7 +154,7 @@ async fn bounded_service_collects_once_and_releases_the_assignment_and_durable_c
     let capture = event.capture.as_ref().unwrap();
 
     let _journal = FleetJournal::open(&config.state.join("fleet"), &config.inventory, &config.shard).await.unwrap();
-    let mut outbox = Outbox::open(local.workspace.capture_admission(), &config.state.join("outbox")).unwrap();
+    let mut outbox = Outbox::open(local.host.capture_admission(), &config.state.join("outbox")).unwrap();
     assert_eq!(outbox.recover().await.unwrap().source_debts, 0);
     let attempt = outbox.attempt_receipt(capture, None).await.unwrap();
     let original = outbox

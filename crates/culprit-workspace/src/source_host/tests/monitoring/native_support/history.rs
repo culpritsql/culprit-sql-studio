@@ -6,12 +6,12 @@ use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::{DiagnosticEvidenceRef, EpisodeRevision};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(in crate::collector_service::monitoring) struct NativeHistory {
+pub(in crate::source_host::tests::monitoring) struct NativeHistory {
     pub first: Box<DiagnosticEpisode>,
     pub latest: Box<DiagnosticEpisode>,
     pub references: Vec<DiagnosticEvidenceRef>,
 }
-pub(in crate::collector_service::monitoring) fn for_episode(
+pub(in crate::source_host::tests::monitoring) fn for_episode(
     rows: &[RetainedRevision],
     episode_id: &str,
     first: &DiagnosticEvidenceRef,

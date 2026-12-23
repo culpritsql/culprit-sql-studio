@@ -22,7 +22,7 @@ use culprit_protocol::{MAX_CURSOR_BYTES, collector_fleet::MAX_FLEET_TARGETS};
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-pub(super) struct RecoveredOutbox {
+pub struct RecoveredOutbox {
     pub outbox: Outbox,
     pub fence: Fence,
     high_sequence: u64,
@@ -39,7 +39,7 @@ impl RecoveredOutbox {
     }
 }
 
-pub(super) struct Journals {
+pub struct Journals {
     pub archive: DeliveryJournal,
     pub analytical: DeliveryJournal,
 }
@@ -73,7 +73,7 @@ impl Journals {
 }
 
 /// Cancellation settles any write already in progress. Only a fully restored epoch can reach activation.
-pub(super) async fn recover(
+pub async fn recover(
     run: &ServiceRun<'_>,
     admission: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>,
     store: &ObjectRecoveryStore,
@@ -180,7 +180,7 @@ async fn restore_phase(
         let (next, sequence) = match phase {
             RestorePhase::WorkingSet => {
                 let page = restore_diagnostics_page(
-                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
+                    &mut recovery::OutboxDiagnosticRestore(outbox),
                     recovery,
                     cursor.as_deref(),
                     RESTORE_PAGE_ROWS,
@@ -190,7 +190,7 @@ async fn restore_phase(
             }
             RestorePhase::PendingNativeInputs => {
                 let page = restore_diagnostic_inputs_page(
-                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
+                    &mut recovery::OutboxDiagnosticRestore(outbox),
                     recovery,
                     cursor.as_deref(),
                     RESTORE_PAGE_ROWS,
@@ -216,7 +216,7 @@ fn private_state(path: &Path) -> Result<()> {
     {
         return Err(DeliveryProblem::Integrity.error());
     }
-    crate::private_fs::create_dir(path).map_err(|_| storage())
+    culprit_admission::durable_fs::create_private_dir(path).map_err(|_| storage())
 }
 fn storage() -> culprit_model::error::Error {
     DeliveryProblem::Storage.error()

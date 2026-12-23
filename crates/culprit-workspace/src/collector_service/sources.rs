@@ -1,14 +1,11 @@
 //! Source profiles and native allocation are available only after successful recovery.
 
-use super::{CollectorConfig, ServiceRun, SourceMode, file_feeds, monitoring, restore::RecoveredOutbox};
-use crate::{
-    Workspace,
-    collector::{
-        delivery::{object_store::ObjectRecoveryStore, recovery::RecoveryStore},
-        fleet::{FleetBackend, FleetJournal, FleetRunner},
-        outbox::Outbox,
-        service::ServiceReporter,
-    },
+use super::{CollectorConfig, ServiceRun, SourceHost, SourceMode, file_feeds, monitoring, restore::RecoveredOutbox};
+use crate::collector::{
+    delivery::{object_store::ObjectRecoveryStore, recovery::RecoveryStore},
+    fleet::{FleetJournal, FleetRunner},
+    outbox::Outbox,
+    service::ServiceReporter,
 };
 use culprit_auth::CredentialResolver;
 use culprit_core::{evidence::NativeRange, telemetry::FleetInventory};
@@ -16,11 +13,11 @@ use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_protocol::FleetHealthInventory;
 use std::collections::BTreeSet;
 
-pub(super) fn bind(
-    mut workspace: Workspace,
+pub(super) fn bind<H: SourceHost>(
+    mut host: H,
     config: &CollectorConfig,
     credentials: &dyn CredentialResolver,
-) -> Result<Workspace> {
+) -> Result<H> {
     let routes: BTreeSet<_> = config
         .inventory
         .targets
@@ -29,38 +26,38 @@ pub(super) fn bind(
         .map(|target| target.connection.as_str())
         .collect();
     for connection in routes {
-        let stored = workspace.validate_target_route(connection)?;
+        let auth = host.checked_auth(connection)?;
         if file_feeds::file_only_route(config, connection) {
             continue;
         }
-        if stored.auth.uses_token_provider()
+        if auth.uses_token_provider()
             && let Some(profile) = config.source_credentials.get(connection)
         {
-            workspace = workspace.with_connection_tokens(connection, credentials.database(profile)?)?;
+            host = host.with_tokens(connection, credentials.database(profile)?)?;
         }
-        workspace.validate_target(connection)?;
+        host.validate_target(connection)?;
     }
-    Ok(workspace)
+    Ok(host)
 }
 
-pub(super) enum Sources {
+pub(super) enum Sources<H> {
     DeliveryOnly,
     Paused,
-    Enrolled(Box<Collection>),
+    Enrolled(Box<Collection<H>>),
 }
 
-pub(super) struct Collection {
-    workspace: Workspace,
+pub(super) struct Collection<H> {
+    host: H,
     enrollment: monitoring::Enrollment,
 }
 
-pub(super) async fn activate(
+pub(super) async fn activate<H: SourceHost>(
     run: &ServiceRun<'_>,
-    workspace: Workspace,
+    host: H,
     credentials: &dyn CredentialResolver,
     store: &ObjectRecoveryStore,
     recovered: &mut RecoveredOutbox,
-) -> Result<Option<Sources>> {
+) -> Result<Option<Sources<H>>> {
     if run.cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -73,22 +70,22 @@ pub(super) async fn activate(
             None => Ok(Some(Sources::Paused)),
         };
     }
-    let workspace = bind(workspace, run.config, credentials)?;
-    workspace.restore_qualifications(&recovered.outbox.delivery(), Default::default(), run.cancellation).await?;
+    let host = bind(host, run.config, credentials)?;
+    host.restore_approvals(&recovered.outbox.delivery(), Default::default(), run.cancellation).await?;
     if run.cancellation.is_cancelled() {
         return Ok(None);
     }
-    let enrollment = monitoring::Enrollment::resolve(&workspace, run.config)?;
+    let enrollment = monitoring::Enrollment::resolve(&host, run.config)?;
     enrollment.file_feeds.restore(&mut recovered.outbox, store, run.cancellation).await?;
     enable_collection(run, &enrollment, recovered).await?;
     if run.cancellation.is_cancelled() {
         return Ok(None);
     }
-    Ok(Some(Sources::Enrolled(Box::new(Collection { workspace, enrollment }))))
+    Ok(Some(Sources::Enrolled(Box::new(Collection { host, enrollment }))))
 }
 
 /// A cancelled file restore can finish normally. A reporter may also stop the run synchronously.
-pub(super) async fn enable_collection(
+pub async fn enable_collection(
     run: &ServiceRun<'_>,
     enrollment: &monitoring::Enrollment,
     recovered: &mut RecoveredOutbox,
@@ -108,12 +105,12 @@ pub(super) async fn enable_collection(
     recovered.enable_capture().await
 }
 
-impl Sources {
+impl<H: SourceHost> Sources<H> {
     pub fn pause_reason(&self) -> Option<culprit_model::Error> {
         matches!(self, Self::Paused).then(|| CollectionStop::CancellationUnconfirmed.error())
     }
 
-    pub async fn fleet<'a>(&'a self, run: &'a ServiceRun<'_>) -> Result<Option<Fleet<'a>>> {
+    pub async fn fleet<'a>(&'a self, run: &'a ServiceRun<'_>) -> Result<Option<Fleet<'a, H>>> {
         let Self::Enrolled(collection) = self else {
             return Ok(None);
         };
@@ -125,21 +122,21 @@ impl Sources {
         };
         let config = run.config;
         let shard = &config.shard;
-        let backend = collection.enrollment.backend(&collection.workspace);
+        let backend = collection.enrollment.backend(&collection.host);
         let journal = FleetJournal::open(&config.state.join("fleet"), inventory, shard).await?;
         Ok(Some(Fleet { backend, inventory, shard, journal }))
     }
 }
 
 /// Keep the qualified backend and assignment lock alive throughout collection and settlement.
-pub(super) struct Fleet<'a> {
-    backend: monitoring::EnrolledBackend<'a>,
+pub(super) struct Fleet<'a, H> {
+    backend: monitoring::EnrolledBackend<'a, H>,
     inventory: &'a FleetInventory,
     shard: &'a str,
     journal: FleetJournal,
 }
 
-impl Fleet<'_> {
+impl<H: SourceHost> Fleet<'_, H> {
     pub fn runner<'a>(
         &'a self,
         outbox: &'a mut Outbox,

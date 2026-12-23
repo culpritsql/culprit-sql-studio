@@ -51,7 +51,7 @@ fn configured(
     source: &culprit_protocol::connection::ConnectionSpec,
     directory: &Path,
 ) -> (CollectorConfig, Workspace, Enrollment) {
-    let mut config = super::super::tests::config(directory);
+    let mut config = super::super::config(directory);
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let target = &mut config.inventory.targets[0];

@@ -83,7 +83,7 @@ fn configured_workspace(
     directory: &Path,
     connection: &str,
 ) -> (CollectorConfig, Workspace) {
-    let mut config = super::super::tests::config(directory);
+    let mut config = super::super::config(directory);
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let target = &mut config.inventory.targets[0];

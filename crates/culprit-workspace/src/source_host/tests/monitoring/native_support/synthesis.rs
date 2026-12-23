@@ -94,7 +94,7 @@ impl Synthesizer for ObservingSynthesizer {
         Ok(output)
     }
 }
-pub(in crate::collector_service::monitoring) struct NativeSynthesis {
+pub(in crate::source_host::tests::monitoring) struct NativeSynthesis {
     automatic: AutomaticSynthesis,
     expected: Arc<Mutex<Vec<ExpectedOutput>>>,
 }
@@ -105,14 +105,13 @@ struct NativeDerivedOutput {
 impl NativeSynthesis {
     pub async fn install(outbox: &mut Outbox, workspace: &Workspace, cancellation: &CancellationToken) -> Result<Self> {
         case::require_active(cancellation)?;
-        let runtime =
-            super::super::super::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let runtime = crate::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let real = runtime.synthesizer(workspace)?;
         let expected = Arc::new(Mutex::new(vec![]));
         let runtime =
             runtime.with_synthesizer(Arc::new(ObservingSynthesizer { real, expected: expected.clone() })).unwrap();
-        let automatic = super::super::super::synthesis::configured(&runtime, workspace)?;
-        super::super::super::synthesis::install(outbox, &automatic, cancellation).await?;
+        let automatic = crate::collector_service::test_support::configured(&runtime, workspace)?;
+        crate::collector_service::test_support::install(outbox, &automatic, cancellation).await?;
         Ok(Self { automatic, expected })
     }
     pub async fn drain(
@@ -235,7 +234,7 @@ fn verify_stored(stored: &ArchivedCapture, expected: &DerivedDigests) -> Result<
     Ok(())
 }
 
-pub(in crate::collector_service::monitoring) fn verify_incident(
+pub(in crate::source_host::tests::monitoring) fn verify_incident(
     incident: &DerivedIncident,
     episode: &DiagnosticEpisode,
     revision: &DiagnosticEvidenceRef,

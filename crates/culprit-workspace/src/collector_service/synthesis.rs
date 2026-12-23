@@ -10,15 +10,15 @@ use culprit_model::{error::Result, error_detail::CollectionStop};
 use std::time::Duration;
 
 // These are cumulative local file/CPU allowances. They never authorize or widen a database read.
-const ANALYSIS_BUDGET: CompletedCaptureBudget =
+pub const ANALYSIS_BUDGET: CompletedCaptureBudget =
     CompletedCaptureBudget { max_rows: 100_000, max_bytes: 64 * 1024 * 1024, timeout: Duration::from_secs(30) };
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
 
-pub(super) fn configured(runtime: &CollectorRuntime, workspace: &Workspace) -> Result<AutomaticSynthesis> {
-    runtime.automatic_synthesis(workspace, ANALYSIS_BUDGET)
+pub fn configured<H: SourceHost>(runtime: &CollectorRuntime<H>, host: &H) -> Result<AutomaticSynthesis> {
+    runtime.automatic_synthesis(host, ANALYSIS_BUDGET)
 }
 
-pub(super) async fn install(
+pub async fn install(
     outbox: &mut Outbox,
     automatic: &AutomaticSynthesis,
     cancellation: &CancellationToken,

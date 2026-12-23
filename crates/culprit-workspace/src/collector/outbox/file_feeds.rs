@@ -112,7 +112,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::collector::outbox::Files;
+    use crate::collector::{analytical::test_support::CurrentRoute, outbox::Files};
 
     fn original_fixture() -> (CollectionRequest, CollectionDescription, FileFeedRange) {
         let resource = SharedResourceIdentity {
@@ -331,8 +331,8 @@ mod tests {
         original.recover().await.unwrap();
         original.begin_remote_epoch(&fence, 0).await.unwrap();
         let (request, source, range) = original_fixture();
-        let manifest =
-            original.reserve("route", &request).await.unwrap().finish_file_page(source, vec![]).await.unwrap();
+        let lease = original.reserve("route", &request).await.unwrap();
+        let manifest = lease.finish_file_page(source, vec![], CurrentRoute).await.unwrap().manifest;
         let prepared =
             original.delivery().prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();
         let advance = StreamAdvance::from_file_range(&range).unwrap();

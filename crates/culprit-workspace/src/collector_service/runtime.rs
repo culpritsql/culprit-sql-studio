@@ -5,32 +5,27 @@ use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 use culprit_model::error::Result;
 use culprit_protocol::FleetSummary;
 
-pub struct CollectorRuntime {
+pub struct CollectorRuntime<H: SourceHost> {
     roster: Arc<culprit_model::Roster>,
     pub(super) recovery: recovery::RecoveryRegistry,
-    pub(super) providers: Vec<(culprit_model::EngineId, crate::ProviderRegistration)>,
+    providers: Vec<(culprit_model::EngineId, H::Provider)>,
     pub(super) credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
     synthesizer: Option<Arc<dyn crate::collector::synthesis::Synthesizer>>,
 }
-impl CollectorRuntime {
+impl<H: SourceHost> CollectorRuntime<H> {
     pub fn new(roster: Arc<culprit_model::Roster>) -> Self {
-        let providers: Vec<Arc<dyn RecoveryProvider>> = vec![
-            #[cfg(feature = "recovery-azure")]
-            Arc::new(culprit_blob_azure::WRITE),
-            #[cfg(feature = "recovery-s3")]
-            Arc::new(culprit_blob_s3::WRITE),
-        ];
         Self {
             roster,
-            recovery: recovery::RecoveryRegistry::builtins(providers),
+            recovery: recovery::RecoveryRegistry::builtins(H::recovery_providers()),
             providers: vec![],
             credentials: None,
             synthesizer: None,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn empty(roster: Arc<culprit_model::Roster>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn empty(roster: Arc<culprit_model::Roster>) -> Self {
         Self {
             roster,
             recovery: recovery::RecoveryRegistry::default(),
@@ -39,12 +34,8 @@ impl CollectorRuntime {
             synthesizer: None,
         }
     }
-    /// Select the same trusted provider registration used by Workspace; configuration files cannot supply it.
-    pub fn with_provider(
-        mut self,
-        engine: culprit_model::EngineId,
-        registration: crate::ProviderRegistration,
-    ) -> Result<Self> {
+    /// Select a trusted provider of the host. Configuration files cannot supply one.
+    pub fn with_provider(mut self, engine: culprit_model::EngineId, registration: H::Provider) -> Result<Self> {
         let admitted = self.roster.require(&engine)?;
         if registration.engine() != &admitted.id() {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
@@ -55,10 +46,9 @@ impl CollectorRuntime {
         self.providers.push((engine, registration));
         Ok(self)
     }
-    pub(super) fn workspace(&self, path: &Path) -> Workspace {
-        let mut workspace = Workspace::open_in(path, self.roster.clone());
-        workspace.providers = self.providers.clone();
-        workspace
+    #[doc(hidden)]
+    pub fn host(&self, path: &Path) -> H {
+        H::open(path, self.roster.clone(), self.providers.clone())
     }
     pub fn with_recovery_provider(mut self, provider: Arc<dyn RecoveryProvider>) -> Result<Self> {
         self.recovery.register(provider)?;
@@ -84,35 +74,22 @@ impl CollectorRuntime {
         self.synthesizer = Some(synthesizer);
         Ok(self)
     }
-    pub(super) fn synthesizer(
-        &self,
-        workspace: &Workspace,
-    ) -> Result<Arc<dyn crate::collector::synthesis::Synthesizer>> {
-        if let Some(synthesizer) = &self.synthesizer {
-            return Ok(synthesizer.clone());
-        }
-        Ok(Arc::new(crate::checks_synthesis::ChecksSynthesizer::new_in(
-            Arc::new(culprit_core::analysis::pipeline_in(&workspace.extra_checks, &workspace.roster)),
-            culprit_core::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION,
-            workspace.roster.clone(),
-        )?))
-    }
     pub(super) fn automatic_synthesis(
         &self,
-        workspace: &Workspace,
+        host: &H,
         budget: crate::collector::outbox::CompletedCaptureBudget,
     ) -> Result<crate::collector::synthesis::AutomaticSynthesis> {
         crate::collector::synthesis::AutomaticSynthesis::new_in(
-            self.synthesizer(workspace)?,
+            self.synthesizer.clone().map_or_else(|| host.synthesizer(), Ok)?,
             budget,
-            workspace.roster.clone(),
+            host.roster().clone(),
         )
     }
     /// Validate the configuration and preview declared schedules without tokens, connections or recovery.
     /// The running service resolves enrollment again with the recovered approvals and live route generations.
     pub fn validate(&self, config: &CollectorConfig) -> Result<culprit_protocol::MonitoringEnrollmentSummary> {
         let configured = ConfiguredAdapters::new(config, SourceMode::Collect, self)?;
-        monitoring::Enrollment::preview(&configured.workspace, config)
+        monitoring::Enrollment::preview(&configured.host, config)
     }
     /// Explicit namespace provisioning. Normal startup refuses a missing remote history.
     pub async fn initialize(&self, config: &CollectorConfig) -> Result<()> {

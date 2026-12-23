@@ -1,6 +1,6 @@
 //! Static assignments and explicit source/recovery/target dependencies; configuration contains no credentials.
 
-use crate::recovery_config::RecoveryConfig;
+use culprit_admission::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialProfile;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
@@ -15,7 +15,7 @@ use std::{
 pub use super::file_feeds::FileFeedConfig;
 pub use culprit_store_registry::TargetConfig;
 
-pub(super) type CollectionKey = (String, String, String);
+pub type CollectionKey = (String, String, String);
 pub(super) fn collection_key(
     connection: &str,
     subject: &CollectionSubject,

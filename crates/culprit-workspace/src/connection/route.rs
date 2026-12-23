@@ -93,7 +93,7 @@ impl RouteStore {
 }
 
 #[cfg(feature = "collector")]
-pub(crate) struct CaptureRoutePublication {
+pub struct CaptureRoutePublication {
     routes: RouteStore,
     route: SavedRoute,
 }

@@ -58,7 +58,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame
         &self,
     ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
     {
-        crate::capture_fixture_roster()
+        crate::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -128,9 +128,13 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
         ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let original_path = root.path().join("lost-outbox");
-    let mut original =
-        Outbox::create_remote(crate::capture_fixture_roster(), &original_path, OutboxLimits::default(), store.id())
-            .unwrap();
+    let mut original = Outbox::create_remote(
+        crate::collector::capture::test_capture_admission(),
+        &original_path,
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     original.recover().await.unwrap();
     original.begin_remote_epoch(&owner, 0).await.unwrap();
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
@@ -187,7 +191,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     std::fs::remove_dir_all(original_path).unwrap();
     let owner = store.acquire().await.unwrap();
     let mut restored = Outbox::create_remote(
-        crate::capture_fixture_roster(),
+        crate::collector::capture::test_capture_admission(),
         &root.path().join("replacement"),
         OutboxLimits::default(),
         store.id(),
@@ -322,8 +326,13 @@ fn inputs(sequence: u64, next: Option<&str>) -> RecoveryPage {
     RecoveryPage { ranges: vec![], high_sequence: sequence, next_cursor: next.map(str::to_owned) }
 }
 async fn empty_outbox(path: &Path, store: &ScriptedStore) -> Outbox {
-    let mut outbox =
-        Outbox::create_remote(crate::capture_fixture_roster(), path, OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::collector::capture::test_capture_admission(),
+        path,
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox
 }

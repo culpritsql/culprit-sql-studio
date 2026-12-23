@@ -11,12 +11,14 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, FileFeedRange, SourcePartition, SourceWorkState,
     collector_fleet::MonitoringPolicy,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture;
 mod postgres;
 mod segments;
 #[cfg(all(test, feature = "postgres"))]
 mod tests;
 use super::{
-    CollectorConfig, Workspace,
+    CollectorConfig, SavedSource, SourceHost, SourcePublication, SourceWorkers,
     config::{CollectionKey, collection_key},
 };
 use crate::collector::{
@@ -151,48 +153,31 @@ pub(super) struct Assignments {
 }
 
 #[derive(Clone)]
-struct BoundFeed {
-    blocking: crate::BlockingPool,
-    config: FileFeedConfig,
+pub struct BoundFeed {
+    pub config: FileFeedConfig,
     resource: SharedResourceIdentity,
-    route_revision: String,
-    generation: String,
-    connection_id: String,
-    id: String,
+    pub route: SavedSource,
+    pub id: String,
 }
 
 impl Assignments {
-    pub fn resolve(config: &CollectorConfig, workspace: &Workspace) -> Result<Self> {
+    pub fn resolve(config: &CollectorConfig, host: &impl SourceHost) -> Result<Self> {
         let mut assignments = Self::default();
         for feed in &config.file_feeds {
             let (target, resource) = feed.target(config)?;
             if target.shard != config.shard {
                 continue;
             }
-            let route = workspace.connections().saved_route(&target.connection)?;
-            if route.stored.engine != resource.engine {
+            let route = host.saved_source(&target.connection)?;
+            if route.engine != resource.engine {
                 return Err(invalid());
             }
-            let route_revision = route.revision;
-            let generation = route.stored.generation;
-            let connection_id = route.stored.id;
             let id = feed.id(resource)?;
             if file_only_route(config, &target.connection) {
                 assignments.file_only.insert(target.connection.clone());
             }
             let key = collection_key(&target.connection, &target.subject, feed.collection())?;
-            assignments.feeds.insert(
-                key,
-                BoundFeed {
-                    blocking: workspace.blocking().clone(),
-                    config: feed.clone(),
-                    resource: resource.clone(),
-                    route_revision,
-                    generation,
-                    connection_id,
-                    id,
-                },
-            );
+            assignments.feeds.insert(key, BoundFeed { config: feed.clone(), resource: resource.clone(), route, id });
         }
         Ok(assignments)
     }
@@ -218,7 +203,7 @@ impl Assignments {
 
     pub(super) async fn capture(
         &self,
-        workspace: &Workspace,
+        host: &impl SourceHost,
         connection: &str,
         request: &CollectionRequest,
         outbox: &mut Outbox,
@@ -235,16 +220,10 @@ impl Assignments {
         }
         let mut source_work = SourceWorkState::NotStarted;
         let result = async {
-            let connections = workspace.connections();
-            let route = connections.saved_route(connection)?.for_collection();
-            if route.stored.id != feed.connection_id
-                || route.stored.generation != feed.generation
-                || route.revision != feed.route_revision
-            {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            let authority = crate::connection::CaptureRoutePublication::new(connections.durable_routes(), route);
-            feed.capture(connection, request, outbox, cancellation, admission, &mut source_work, Some(authority)).await
+            let authority = host.publication(connection, &feed.route)?;
+            let workers = host.workers();
+            feed.capture(workers, connection, request, outbox, cancellation, admission, &mut source_work, authority)
+                .await
         }
         .await;
         let (result, diagnostic) = match result {
@@ -259,23 +238,24 @@ impl BoundFeed {
     #[allow(clippy::too_many_arguments)] // The feed shares source admission and settlement with the fleet.
     async fn capture(
         &self,
+        workers: &impl SourceWorkers,
         connection: &str,
         request: &CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
         admission: &FleetSourceAdmission,
         source_work: &mut SourceWorkState,
-        authority: Option<crate::connection::CaptureRoutePublication>,
+        authority: impl SourcePublication,
     ) -> Result<crate::collector::capture::CaptureResult> {
         admission.window.check_start()?;
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
-        if admission.route_revision.as_deref() != Some(&self.route_revision) {
+        if admission.route_revision.as_deref() != Some(&self.route.revision) {
             return Err(CollectionStop::SourceChanged.error());
         }
         let previous = outbox.file_feed_position(&self.id).await?;
-        let route = crate::collector::outbox::CaptureRoute { id: &self.connection_id, generation: &self.generation };
+        let route = crate::collector::outbox::CaptureRoute { id: &self.route.id, generation: &self.route.generation };
         let lease = outbox.reserve_saved(connection, request, route).await?;
         let limits = limits(&request.budget);
         let window = admission.window;
@@ -283,16 +263,13 @@ impl BoundFeed {
         let stop = cancellation.clone();
         // Joining this worker closes every source handle before the outbox starts writing.
         *source_work = SourceWorkState::Active;
-        let result = self
-            .blocking
+        let result = workers
             .run(move || {
                 window.check_start()?;
                 if stop.is_cancelled() {
                     return Err(CollectionStop::Cancelled.error());
                 }
-                if let Some(authority) = &authority {
-                    authority.recheck()?;
-                }
+                authority.recheck()?;
                 let page = segments::read(&feed, previous, limits)?;
                 if tokio::time::Instant::now() >= window.finish_before() {
                     return Err(CollectionStop::TimedOut.error());
@@ -305,10 +282,9 @@ impl BoundFeed {
             .await;
         *source_work = SourceWorkState::Quiescent;
         match result {
-            Ok(((source, records), authority)) if !cancellation.is_cancelled() => match authority {
-                Some(authority) => lease.finish_file_page_in(source, records, authority).await,
-                None => lease.finish_file_page_diagnosed(source, records).await,
-            },
+            Ok(((source, records), authority)) if !cancellation.is_cancelled() => {
+                lease.finish_file_page(source, records, authority).await
+            }
             other => {
                 lease.finish().await?;
                 Err(other.err().unwrap_or_else(|| CollectionStop::Cancelled.error()))

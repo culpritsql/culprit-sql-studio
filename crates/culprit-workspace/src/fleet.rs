@@ -4,7 +4,7 @@ use crate::Workspace;
 use crate::collector::fleet::{
     FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
 };
-use crate::collector::outbox::Outbox;
+use crate::collector::{capture::CaptureAdmission, native_capture::DeclaredCaptures, outbox::Outbox};
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
@@ -12,9 +12,14 @@ use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 impl Workspace {
+    pub(crate) fn capture_admission(&self) -> Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
+        Arc::new(DeclaredCaptures::new(self.shared_roster()))
+    }
+
     fn validate_fleet_source(&self, connection: &str, admission: &FleetSourceAdmission) -> Result<()> {
         admission.window.check_start()?;
         self.validate_target(connection)
