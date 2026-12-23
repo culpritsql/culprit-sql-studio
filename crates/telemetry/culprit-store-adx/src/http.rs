@@ -19,7 +19,9 @@ mod emulator_diagnostics;
 
 const METADATA_BYTES: u64 = 64 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(45);
-const MAX_PARALLEL_REQUESTS: usize = 2;
+/// ADX shows all rows of a batching window at once, so hundreds of ranges ask for their receipts together. With two
+/// requests at a time they stood in line.
+const MAX_PARALLEL_REQUESTS: usize = 4;
 static METADATA_REQUESTS: Semaphore = Semaphore::const_new(2);
 
 pub(crate) struct Service {

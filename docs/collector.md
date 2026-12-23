@@ -2212,6 +2212,10 @@ them may take as long as one request to the destination: five minutes at most by
 
 On the scratch volume, the files of all batches that are being sent take up to 1 GiB together.
 
+Delivery holds up to 128 MiB of manifests in memory. It asks ADX four things at a time and accepts up to 16 MiB for each
+answer, so the answers take up to 64 MiB before they are parsed. The memory limit of 2 GiB in the shipped Kubernetes files
+leaves room for both. The collector doesn't check its memory limit when it starts.
+
 Native archive commits precede analytical dispatch. Successful upload alone does not publish a range: readback
 must establish exact distinct row membership and every projected field, then the exact completion record. Verified
 publication removes the range from the remote unfinished index; native history and captured-range receipts remain.
