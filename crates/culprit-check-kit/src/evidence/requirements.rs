@@ -107,7 +107,8 @@ pub enum QueryMeasure {
 #[derive(Clone, Copy, Debug)]
 pub enum TableMeasure {
     Heap,
-    /// A table can turn its own cleaning off, which its storage options say.
+    /// A table can turn its own cleaning off, which only its storage options say. Dead rows are counted without them, so
+    /// the check still runs, but finding nothing proves nothing.
     DeadRows,
     Xid,
     Bloat,
@@ -802,7 +803,7 @@ fn tables<S: ScanEvidenceSource + ?Sized>(measure: TableMeasure, s: &S) -> Check
     if let Some(reason) = source_failed(s, &[sources::TABLES, sources::CATALOG]) {
         return Unavailable(reason);
     }
-    let storage = matches!(measure, TableMeasure::Bloat | TableMeasure::HotUpdates | TableMeasure::DeadRows);
+    let storage = matches!(measure, TableMeasure::Bloat | TableMeasure::HotUpdates);
     if storage && let Some(reason) = source_failed(s, &[sources::TABLE_STORAGE]) {
         return Unavailable(reason);
     }

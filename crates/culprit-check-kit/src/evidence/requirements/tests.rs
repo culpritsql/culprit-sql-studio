@@ -705,6 +705,19 @@ fn evidence_without_a_value_the_check_reads_is_not_enough() {
     }));
 }
 
+/// The dead rows were counted by another read, so a check still runs on them. Bloat comes from the failed read itself.
+#[test]
+fn a_failed_storage_read_leaves_the_counted_dead_rows_to_judge() {
+    let access = EngineAccess::admitted(profile::engine());
+    let mut f = fields();
+    f.tables = vec![TableStat { storage: None, ..table("orders") }];
+    f.sources = vec![outcome(sources::TABLE_STORAGE, SourceState::Unavailable, Some("permission denied"))];
+    let base = assemble(f);
+    let assess = |measure| assess_in(&[Requirement::Tables(measure)], &base, access);
+    assert!(matches!(assess(TableMeasure::DeadRows), CheckEvidence::Insufficient(_)));
+    assert!(matches!(assess(TableMeasure::Bloat), CheckEvidence::Unavailable(_)));
+}
+
 /// Rows read in full are judged by the day, so a count with no usable period measures nothing.
 #[test]
 fn full_scans_need_the_period_their_rows_were_counted_over() {

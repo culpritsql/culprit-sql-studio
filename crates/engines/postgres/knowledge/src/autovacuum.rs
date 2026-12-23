@@ -52,7 +52,7 @@ pub(crate) struct VacuumBacklog {
     pub live: f64,
     pub dead: f64,
     pub trigger: Option<f64>,
-    /// The trigger is PostgreSQL's default, because nobody read the server's. This server may let more pile up.
+    /// Nobody read the server's trigger, or whether this table has its own. More dead rows may be meant to pile up.
     pub assumed: bool,
     pub adjustment: Option<VacuumAdjustment>,
 }
@@ -109,7 +109,8 @@ impl<'a> VacuumPolicy<'a> {
                 live,
                 dead,
                 trigger,
-                assumed: trigger.is_some() && !maintenance.sets(&[SCALE_FACTOR, THRESHOLD]),
+                assumed: trigger.is_some()
+                    && (table.storage.is_none() || !maintenance.sets(&[SCALE_FACTOR, THRESHOLD])),
                 adjustment: maintenance.backlog_adjustment(live),
             }));
         }

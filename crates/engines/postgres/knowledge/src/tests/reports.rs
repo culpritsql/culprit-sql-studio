@@ -1,6 +1,8 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
+use culprit_check_kit::test_support::{
+    FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, severity,
+};
 use culprit_model::{
     Counter, Severity,
     catalog::{TableStat, TableStorage},
@@ -118,6 +120,24 @@ fn tables_that_vacuum_leaves_dead_rows_in_report() {
     assert_eq!(severity(dead_rows(1_000.0, 9_999.0, &[])), None);
     assert_eq!(severity(dead_rows(1_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::Medium));
     assert_eq!(severity(dead_rows(100_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::High));
+}
+
+/// The collector's table capture and a scan whose storage read failed both count dead rows without the options.
+#[test]
+fn dead_rows_report_as_low_when_nobody_read_the_storage_options() {
+    let scan = |options: Option<Vec<String>>| {
+        healthy()
+            .table("orders", |table| {
+                (table.rows, table.dead_rows) = (Some(MILLION), Some(2.0 * MILLION));
+                table.storage = options.map(|options| TableStorage { options, ..Default::default() });
+            })
+            .setting("autovacuum_vacuum_scale_factor", "0.2")
+            .setting("autovacuum_vacuum_threshold", "50")
+            .admit()
+    };
+    let judged = |fixture: &FixtureScan| findings(fixture, &DeadRowsDiagnosis::bind(fixture.contributed(Vec::new())));
+    assert_eq!(severity(judged(&scan(Some(Vec::new())))), Some(Severity::Medium));
+    assert_eq!(severity(judged(&scan(None))), Some(Severity::Low), "this table may allow more");
 }
 
 #[test]
