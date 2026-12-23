@@ -106,9 +106,8 @@ impl<F: RefinableFinding> Absorption<F> {
         }
     }
 
-    pub fn finish(self, findings: &mut Vec<F>) -> usize {
+    pub fn finish(self, findings: &mut Vec<F>) {
         findings.remove(self.from);
-        if self.from < self.into { self.into - 1 } else { self.into }
     }
 }
 

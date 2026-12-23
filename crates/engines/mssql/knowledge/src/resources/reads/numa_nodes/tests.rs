@@ -60,7 +60,8 @@ async fn missing_native_identity_duplicate_ids_overflow_and_malformed_values_ref
         let limit = if change == "duplicate" { 2 } else { 1 };
         match change {
             "identity-layout" => columns.retain(|row| text(row, "name").unwrap() != "node_id"),
-            "duplicate" | "overflow" => rows.push(row(kind)),
+            "duplicate" => rows.push(row(kind)),
+            "overflow" => rows.push(replace(&row(kind), &[("node_id", Val::Int(1))])),
             "negative-count" => rows[0] = replace(&rows[0], &[("cpu_count", Val::Int(-1))]),
             _ => rows[0] = replace(&rows[0], &[("active_worker_count", Val::Float(1.5))]),
         }

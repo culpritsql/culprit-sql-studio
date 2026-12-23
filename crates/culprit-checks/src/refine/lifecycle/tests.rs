@@ -3,7 +3,7 @@ use super::{super::test_support::*, Change, Decision, MAX_REFINE_SQL_BYTES, Poli
 use crate::refine::RefinePolicy::Lifecycle as Rule;
 use culprit_model::{
     Fix, PlanRelationName, Severity, SqlIdent, WorkloadKind,
-    finding::{Actionability, Category, Finding, NothingToCheck, QueryRef, SubjectKind},
+    finding::{Actionability, Category, Finding, FindingRole, NothingToCheck, QueryRef, SubjectKind},
     refinement::{FixWithholdingBasis, HistoryBasis, RefinementOutcome},
     t,
 };
@@ -262,6 +262,29 @@ fn slow_log_decisions_distinguish_one_logged_run_from_one_execution() {
         RefinementOutcome::Historical { basis: HistoryBasis::SingleLoggedExecution, .. }
     ));
     assert!(findings[0].caveats[0].contains("Other executions may be faster, filtered out or no longer retained"));
+}
+
+/// An index for a statement needs measured work behind it. A foreign key needs its index whatever its statements cost.
+#[test]
+fn an_index_is_offered_only_for_measured_work() {
+    let (mut s, mut f) = scenario();
+    let offered = |s: &Snapshot, f: &Finding| {
+        let mut findings = vec![f.clone()];
+        let trace = refine(Rule(Policy::IndexWork), s, &mut findings);
+        let sql = findings[0].fix.as_ref().unwrap().sql.is_some();
+        assert_eq!(sql, trace.is_empty());
+        assert!(trace.iter().all(|decision| {
+            decision.outcome == RefinementOutcome::FixWithheld { basis: FixWithholdingBasis::InsufficientMeasuredWork }
+        }));
+        (sql, findings[0].severity)
+    };
+    query(&mut s, 0).last_seen = Some("2026-10-20T00:00:00Z".into());
+    assert_eq!(offered(&s, &f), (true, Severity::High));
+    query(&mut s, 0).total_time_ms = 1.0;
+    query(&mut s, 0).mean_time_ms = 0.01;
+    assert_eq!(offered(&s, &f), (false, Severity::Low));
+    f.facts.refine_role = Some(FindingRole::UnindexedForeignKey);
+    assert_eq!(offered(&s, &f), (true, Severity::High));
 }
 
 #[test]
