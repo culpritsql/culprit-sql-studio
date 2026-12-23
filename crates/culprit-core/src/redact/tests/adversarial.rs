@@ -1565,6 +1565,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         };
         let redacted = redact_fixture(&portable, policy);
         assert_plan_facts_keep_qualifiers(portable.clone(), policy);
+        assert_an_index_keeps_its_key_on_an_expression(portable.clone(), policy);
         let funcs = &redacted.root.facts.user_functions;
         let wire = serde_json::to_string(funcs).unwrap();
         assert!(
@@ -1581,6 +1582,29 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             assert!(funcs.iter().any(|f| f == "[prod_srv].[prod_db].[dbo].[fn_y]"), "{wire}");
         }
     }
+}
+
+fn assert_an_index_keeps_its_key_on_an_expression(
+    mut plan: culprit_model::plan::PortablePlan,
+    policy: culprit_model::PlanPolicy,
+) {
+    let keys = ["(CASE WHEN status = 'customer-804512' THEN 1 END)", "lower(email)", "order_id"];
+    let index = culprit_model::plan::PlanIndexColumns {
+        name: "ix_orders".into(),
+        columns: keys.map(String::from).into(),
+        hash_columns: Some(keys[1..].iter().copied().map(String::from).collect()),
+    };
+    plan.root.facts.possible_index_columns = Some(vec![index.clone()]);
+    plan.root.facts.table_indexes = Some(vec![index]);
+
+    let once = redact_fixture(&plan, policy);
+    for indexes in [&once.root.facts.table_indexes, &once.root.facts.possible_index_columns] {
+        let index = &indexes.as_ref().unwrap()[0];
+        assert!(index.columns[0].contains("status") && !index.columns[0].contains("804512"), "{index:?}");
+        assert_eq!(index.columns[1..], keys[1..]);
+        assert_eq!(index.hash_columns.as_deref().unwrap(), &keys[1..]);
+    }
+    assert_eq!(redact_fixture(&once, policy).root.facts, once.root.facts);
 }
 
 fn assert_plan_facts_keep_qualifiers(mut plan: culprit_model::plan::PortablePlan, policy: culprit_model::PlanPolicy) {

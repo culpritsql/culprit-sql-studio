@@ -174,17 +174,19 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     }
 }
 
+/// A key on an expression keeps its place, without the values in it. Without it, the next key would seem to lead.
+fn sanitize_index_key(key: &str, policy: PlanRedaction) -> Option<String> {
+    let expression = || key.contains('(').then(|| redact_plan_text(key, policy));
+    sanitize_scanner_identifier(key, policy.grammar, 1, false).or_else(expression)
+}
+
 fn sanitize_index_columns(list: &[PlanIndexColumns], policy: PlanRedaction) -> Vec<PlanIndexColumns> {
-    let grammar = policy.grammar;
     list.iter()
         .filter_map(|entry| {
             let name = policy.schema_object(&entry.name)?;
-            let columns =
-                entry.columns.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false)).collect();
-            let hash_columns = entry
-                .hash_columns
-                .as_ref()
-                .map(|cols| cols.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false)).collect());
+            let keys = |keys: &Vec<String>| keys.iter().filter_map(|key| sanitize_index_key(key, policy)).collect();
+            let columns = keys(&entry.columns);
+            let hash_columns = entry.hash_columns.as_ref().map(keys);
             Some(PlanIndexColumns { name, columns, hash_columns })
         })
         .collect()
