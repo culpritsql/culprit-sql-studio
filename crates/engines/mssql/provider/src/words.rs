@@ -389,7 +389,7 @@ fn deadlock_sources() {
     use culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml;
     assert_eq!(database_session(), "Database-scoped deadlock event session");
     assert_eq!(
-        database_session_unreadable(&"Invalid object name"),
+        database_session_unreadable(&"Invalid object name").render(),
         "Culprit couldn't read the configured deadlock event session (Invalid object name). Check its setup or import a deadlock graph (.xdl)."
     );
     assert_eq!(system_health_files(), "system_health event files");

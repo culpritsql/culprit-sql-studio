@@ -309,7 +309,7 @@ mod tests {
 
     /// Each signal's key, label and healthy range, as a person reads them.
     fn words(signals: &[Signal]) -> Vec<(String, String, Option<String>)> {
-        signals.iter().map(|s| (s.key.clone(), s.label.clone(), s.healthy.clone())).collect()
+        signals.iter().map(|s| (s.key.clone(), s.label.clone(), s.healthy.as_ref().map(ToString::to_string))).collect()
     }
 
     #[test]
@@ -466,7 +466,10 @@ mod tests {
         let mut signal: Signal = serde_json::from_value(saved).unwrap();
         culprit_model::i18n::scope("de", || {
             signal.render_messages();
-            assert_eq!(signal.healthy, Some(t!("provider.mysql.signal.history_length.healthy")));
+            assert_eq!(
+                signal.healthy,
+                Some(culprit_model::message!("provider.mysql.signal.history_length.healthy").into())
+            );
             assert_eq!(signal.value, 0.0);
         });
     }

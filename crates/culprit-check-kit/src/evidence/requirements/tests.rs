@@ -14,7 +14,7 @@ use culprit_model::workload::{
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
     NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, SourceId, SourceOutcome, SourceState,
-    UtcInstant, t,
+    UtcInstant, message, t,
 };
 
 use super::{
@@ -75,11 +75,7 @@ fn assemble(fields: SnapshotBaseFields) -> SnapshotBase {
 }
 
 fn outcome(name: &str, state: SourceState, reason: Option<&str>) -> SourceOutcome {
-    SourceOutcome {
-        source: SourceId::parse(name).unwrap(),
-        state,
-        reason: reason.map(|text| LocalizedText::from(text.to_owned())),
-    }
+    SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: reason.map(LocalizedText::engine) }
 }
 
 fn portable_plan() -> PortablePlan {
@@ -426,7 +422,7 @@ fn a_window_without_statements_keeps_the_empty_window_reason_before_coverage() {
     let access = EngineAccess::admitted(profile::engine());
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &source, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.no_statements")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.no_statements")
     ));
 }
 
@@ -438,14 +434,14 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
     let mut missing = fields();
     missing.server.missing.push(MissingCapability {
         capability: Capability::StatementStats,
-        reason: LocalizedText::from("Statement history is disabled."),
-        fix: Some(LocalizedText::from("Enable statement history.")),
+        reason: LocalizedText::engine("Statement history is disabled."),
+        fix: Some(LocalizedText::engine("Enable statement history.")),
         action: None,
     });
     let missing_base = assemble(missing);
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &missing_base, access),
-        CheckEvidence::Unavailable(reason) if reason == "Statement history is disabled."
+        CheckEvidence::Unavailable(reason) if reason.text() == "Statement history is disabled."
     ));
 
     let mut partial = fields();
@@ -468,7 +464,7 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
     assert!(!crate::evidence::complete_workload(partial_base.workload().unwrap(), partial_base.sources()));
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &partial_base, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("pipeline.note.runtime_population_observed")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("pipeline.note.runtime_population_observed")
     ));
 }
 
@@ -522,7 +518,6 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             healthy: None,
             status: SignalStatus::Good,
             measurement_scope: None,
-            healthy_message: None,
             label_message: culprit_model::i18n::Message::from("Fixture signal"),
         }],
         files: vec![FileIo {
@@ -600,7 +595,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     assert!(matches!(assess_in(&[Requirement::Statistics], &base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_in(&[Requirement::ForeignKeys], &base, access),
-        CheckEvidence::NotApplicable(reason) if reason == t!("evidence.no_foreign_keys")
+        CheckEvidence::NotApplicable(reason) if reason.text() == t!("evidence.no_foreign_keys")
     ));
     assert!(matches!(
         assess_in(
@@ -633,7 +628,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     assert!(matches!(assess_in(&observation, &base, access), CheckEvidence::Unavailable(_)));
     assert!(matches!(
         assess_in(&[], &base, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.undeclared")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.undeclared")
     ));
 
     // Foreign keys present, on tables of known size -> Available.
@@ -656,7 +651,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     with_fk.tables[0].rows = None;
     assert!(matches!(
         assess_in(&[Requirement::ForeignKeys], &assemble(with_fk), access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.tables_unmeasured")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.tables_unmeasured")
     ));
 }
 
@@ -732,7 +727,7 @@ fn full_scans_need_the_period_their_rows_were_counted_over() {
     assert!(matches!(assess(Some(1.0)), CheckEvidence::Available));
     for hours in [None, Some(0.5), Some(f64::NAN)] {
         assert!(
-            matches!(assess(hours), CheckEvidence::Insufficient(reason) if reason == t!("evidence.unmeasured")),
+            matches!(assess(hours), CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.unmeasured")),
             "{hours:?}"
         );
     }
@@ -826,7 +821,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let base = assemble(fields());
 
     // Sharded engines fail closed when no sharding-verifying contribution is installed.
-    assert_eq!(index_catalog_in(&base, sharded_access), Some(t!("evidence.incomplete_coverage")));
+    assert_eq!(index_catalog_in(&base, sharded_access), Some(message!("evidence.incomplete_coverage").into()));
 
     struct ShardedContribution {
         missing_sharding: bool,
@@ -835,13 +830,18 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         fn verifies_index_catalog_sharding(&self) -> bool {
             true
         }
-        fn index_catalog_problem(&self, _source: &SnapshotBase, judged: &dyn Fn(&str, &str) -> bool) -> Option<String> {
-            (self.missing_sharding && judged("app", "orders")).then(|| "sharding metadata missing".into())
+        fn index_catalog_problem(
+            &self,
+            _source: &SnapshotBase,
+            judged: &dyn Fn(&str, &str) -> bool,
+        ) -> Option<LocalizedText> {
+            (self.missing_sharding && judged("app", "orders"))
+                .then(|| LocalizedText::engine("sharding metadata missing"))
         }
     }
     assert_eq!(
         index_catalog_with(&base, sharded_access, &ShardedContribution { missing_sharding: true }),
-        Some("sharding metadata missing".into())
+        Some(LocalizedText::engine("sharding metadata missing"))
     );
     assert_eq!(
         index_catalog_for_table_with(
@@ -868,14 +868,14 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         fn policy(&self) -> EvidencePolicy {
             EvidencePolicy { settings_sources: &["engine-extra-settings"], ..Default::default() }
         }
-        fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<String> {
-            Some("role qualification missing".into())
+        fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<LocalizedText> {
+            Some(LocalizedText::engine("role qualification missing"))
         }
     }
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_with(&[Requirement::Settings], &settings_base, access, &SettingsContribution, None),
-        CheckEvidence::Insufficient(reason) if reason == "extra settings denied"
+        CheckEvidence::Insufficient(reason) if reason.text() == "extra settings denied"
     ));
     assert!(matches!(
         assess_in(&[Requirement::ConfigurationApplicability], &settings_base, access),
@@ -883,13 +883,13 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     ));
     assert!(matches!(
         assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &SettingsContribution, None),
-        CheckEvidence::Insufficient(reason) if reason == "role qualification missing"
+        CheckEvidence::Insufficient(reason) if reason.text() == "role qualification missing"
     ));
 
     // IndexHistory fails closed on plain SnapshotBase (no all-read-members proof) and respects per-node reset source.
     assert!(matches!(
         assess_in(&[Requirement::IndexHistory], &base, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.index_usage_scope")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_scope")
     ));
 
     struct ScopedSource(SnapshotBase);
@@ -983,7 +983,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     // Without the engine's per-node reset source ID, per-node reset engines fail closed.
     assert!(matches!(
         assess_in(&[Requirement::IndexHistory], &scoped, per_node_access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.index_usage_week")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_week")
     ));
     struct PerNodeContribution;
     impl EvidenceContribution<ScopedSource> for PerNodeContribution {

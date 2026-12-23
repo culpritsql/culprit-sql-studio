@@ -456,12 +456,12 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     culprit_core::facts::yugabyte::set_node_resources(
         &mut s,
         Some(culprit_yugabyte_portable::reports::NodeResources {
-            source: culprit_model::LocalizedText::raw("shared native nodes"),
+            source: culprit_model::LocalizedText::engine("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
             nodes_expected: Some(1),
             partial: false,
-            notes: vec![culprit_model::LocalizedText::raw("Shared with other databases")],
+            notes: vec![culprit_model::LocalizedText::engine("Shared with other databases")],
             nodes: vec![culprit_yugabyte_portable::reports::NodeResource {
                 node: "resource-node".into(),
                 available: true,
@@ -471,7 +471,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
                 host_memory_available_bytes: Some(1.0),
                 host_memory_free_bytes: Some(0.0),
                 process_memory: Some(culprit_yugabyte_portable::reports::ProcessMemory {
-                    name: "TServer tracker".into(),
+                    name: culprit_model::LocalizedText::engine("TServer tracker"),
                     tracked_bytes: Some(1e9),
                     hard_limit: Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(1e9)),
                     soft_limit: Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(5e8)),
@@ -519,14 +519,14 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     culprit_core::facts::yugabyte::set_termination_history(
         &mut s,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
-            source: culprit_model::LocalizedText::raw("native retained buffer"),
+            source: culprit_model::LocalizedText::engine("native retained buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
             scope: culprit_model::workload::CounterScope::Node,
             nodes: vec!["recorded-node".into()],
-            visibility: culprit_model::LocalizedText::raw("native login visibility"),
+            visibility: culprit_model::LocalizedText::engine("native login visibility"),
             partial: false,
-            notes: vec![culprit_model::LocalizedText::raw("This buffer is not a general error log")],
+            notes: vec![culprit_model::LocalizedText::engine("This buffer is not a general error log")],
             events: vec![culprit_yugabyte_portable::reports::QueryTermination {
                 query_id: Some(query_id),
                 node: Some("recorded-node".into()),
@@ -576,7 +576,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         source: culprit_model::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("The native view was denied")),
+        reason: Some(culprit_model::LocalizedText::engine("The native view was denied")),
     });
     let dashboard = {
         let report: &culprit_core::Report = &{
@@ -601,7 +601,7 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
     s.server.capabilities.push(culprit_model::Capability::QueryLog);
     s.notes.push(CollectorNote {
         collector: "query log".into(),
-        message: culprit_model::LocalizedText::raw("Read structured error records"),
+        message: culprit_model::LocalizedText::engine("Read structured error records"),
         table: None,
     });
     s.push_log_failure(LoggedFailure {

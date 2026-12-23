@@ -32,7 +32,7 @@ fn typed_success_is_not_reinterpreted_as_failure_by_informational_notes() {
     crate::check_analysis::record(&mut s, "indexes", SourceState::Collected, None);
     s.notes.push(CollectorNote {
         collector: "indexes".into(),
-        message: culprit_model::LocalizedText::raw("Counters cover only this database."),
+        message: culprit_model::LocalizedText::engine("Counters cover only this database."),
         table: None,
     });
     assert!(matches!(
@@ -64,7 +64,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         s.sources = vec![SourceOutcome {
             source: culprit_model::SourceId::parse("team.policy").expect("a valid source identifier"),
             state,
-            reason: Some(culprit_model::LocalizedText::raw("Source explanation")),
+            reason: Some(culprit_model::LocalizedText::engine("Source explanation")),
         }];
         let result = {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -188,7 +188,7 @@ fn external_checks_declare_requirements_without_a_central_id_registry() {
             s.sources.push(SourceOutcome {
                 source: culprit_model::SourceId::parse("team.policy").expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_model::LocalizedText::raw("Source explanation")),
+                reason: Some(culprit_model::LocalizedText::engine("Source explanation")),
             });
             let calls = Arc::new(AtomicUsize::new(0));
             let report = {
@@ -318,7 +318,7 @@ fn successful_fallback_is_not_blocked_by_an_unused_source_failure() {
         SourceOutcome {
             source: culprit_model::SourceId::parse("query_store").expect("a valid source identifier"),
             state: SourceState::Unavailable,
-            reason: Some(culprit_model::LocalizedText::raw("Query Store unavailable")),
+            reason: Some(culprit_model::LocalizedText::engine("Query Store unavailable")),
         },
         SourceOutcome {
             source: culprit_model::SourceId::parse("plan_cache").expect("a valid source identifier"),
@@ -1620,7 +1620,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
     s.mssql_mut().unwrap().tuning = Some(Default::default());
     s.notes.push(CollectorNote {
         collector: "tuning".into(),
-        message: culprit_model::LocalizedText::raw("Read 3 recommendations."),
+        message: culprit_model::LocalizedText::engine("Read 3 recommendations."),
         table: None,
     });
     assert!(matches!(
@@ -1640,7 +1640,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
     let outcome = |state, reason: Option<&str>| SourceOutcome {
         source: culprit_model::SourceId::parse("missing_indexes").expect("a valid source identifier"),
         state,
-        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::raw),
+        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::engine),
     };
     s.sources.retain(|o| o.source != "missing_indexes");
     s.sources.push(outcome(SourceState::Partial, Some("Some requests could not be read")));
@@ -1709,7 +1709,7 @@ fn failed_statement_detail_sources_prevent_clean_assessments() {
         s.sources = vec![SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("Statement detail query timed out.")),
+            reason: Some(culprit_model::LocalizedText::engine("Statement detail query timed out.")),
         }];
         assert!(
             matches!(

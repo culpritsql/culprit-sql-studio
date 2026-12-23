@@ -268,9 +268,6 @@ pub struct PlanProfile {
     pub query_work: &'static PlanQueryWork,
     pub unsupported_format: Option<fn(&str) -> Option<CatalogKey<'static>>>,
     pub deadlock_retry_detail: Option<TextSpec>,
-    pub deadlock_limitation: Option<TextSpec>,
-    /// A leading collection sentence the engine itself wrote, kept when the rest of a note is withheld.
-    pub keeps_deadlock_collection_sentence: fn(&str) -> bool,
     pub dialect: &'static dyn Dialect,
     /// Native table kinds whose index and statistics advice must address the catalog parent.
     pub parent_advice_kinds: &'static [&'static str],
@@ -1182,14 +1179,6 @@ impl Profile {
 
     pub fn deadlock_retry_detail_message(&self) -> Option<crate::i18n::Message> {
         self.plan.deadlock_retry_detail.as_ref().map(TextSpec::to_message)
-    }
-
-    pub fn deadlock_limitation(&self) -> Option<String> {
-        self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
-    }
-
-    pub fn keeps_deadlock_collection_sentence(&self, line: &str) -> bool {
-        (self.plan.keeps_deadlock_collection_sentence)(line)
     }
 
     pub fn dialect(&self) -> &'static dyn Dialect {

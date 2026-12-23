@@ -309,11 +309,14 @@ impl Gateway {
         }
         Ok(Some(Signal {
             measurement_scope: Some(MeasurementScope::Server),
-            healthy_message: Some(culprit_model::message!(
-                "provider.mssql.signal.compiler_gateway.context",
-                active = culprit_model::i18n::MessageValue::Count(self.active as f64),
-                maximum = culprit_model::i18n::MessageValue::Count(self.maximum as f64)
-            )),
+            healthy: Some(
+                culprit_model::message!(
+                    "provider.mssql.signal.compiler_gateway.context",
+                    active = culprit_model::i18n::MessageValue::Count(self.active as f64),
+                    maximum = culprit_model::i18n::MessageValue::Count(self.maximum as f64)
+                )
+                .into(),
+            ),
             ..Signal::new(
                 &format!("compiler-gateway:{}", self.counters().key()?),
                 culprit_model::message!(

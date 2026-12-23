@@ -7,7 +7,7 @@ use culprit_model::finding::{
     VerificationBasis,
 };
 use culprit_model::i18n::{Message, MessageValue};
-use culprit_model::redact::{identity_kind_for_key, redact_message_with};
+use culprit_model::redact::{redact_message_with, shows_argument};
 use culprit_model::{CheckId, Error, FindingId, Severity};
 
 use super::{
@@ -15,7 +15,6 @@ use super::{
     measurements::{MAY_SHOW_AS_LOW, SETTING},
 };
 use crate::Check;
-use crate::recipes::NAMES;
 
 /// A finding that says nothing yet, for a test to word.
 pub fn unworded_finding() -> Finding {
@@ -145,11 +144,10 @@ pub const WITHHELD_ARGUMENTS: &[(&str, &str)] = &[
     ("parameters", "a statement's parameters can hold a value"),
     ("predicate", "a condition can hold a value"),
     ("sample", "a statement can hold a value"),
-    ("statement", "a statement can hold a value"),
 ];
 
-/// Text arguments nobody sorted into [`NAMES`] and [`WITHHELD_ARGUMENTS`], which a number without a type also is. A
-/// shared copy withholds them, and nobody would notice.
+/// Text arguments that neither [`shows_argument`] nor [`WITHHELD_ARGUMENTS`] knows, which a number without a type also
+/// is. A shared copy withholds them, and nobody would notice.
 pub fn unsorted_arguments(messages: &FindingMessages) -> Vec<String> {
     let texts = messages.metric_texts.values().filter_map(|value| match value {
         MessageValue::Message(message) => Some(&**message),
@@ -160,7 +158,7 @@ pub fn unsorted_arguments(messages: &FindingMessages) -> Vec<String> {
     for recipe in own.chain(&messages.verify).chain(&messages.other).chain(texts) {
         redact_message_with(&mut recipe.clone(), &mut |name, value| {
             let withheld = WITHHELD_ARGUMENTS.iter().any(|(withheld, _)| *withheld == name);
-            if !withheld && !value.is_empty() && !NAMES.contains(&name) && identity_kind_for_key(name).is_none() {
+            if !withheld && !value.is_empty() && !shows_argument(name) {
                 let said = recipe.render();
                 unsorted.push(format!("is {name} = {value} a name, a value or a number for `format` in {said:?}?"));
             }

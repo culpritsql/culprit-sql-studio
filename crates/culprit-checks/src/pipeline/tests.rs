@@ -3,6 +3,7 @@ use culprit_check_kit::test_support::{ScanFixture, profile};
 use culprit_model::{
     DatabaseIdentity, MissingCapability, NativeIdentity, ResetMarker,
     finding::{Category, Subject, SubjectKind},
+    t,
     time::{MeasurementPeriod, MeasurementSource},
     waits::WaitStat,
     workload::{RuntimePopulation, RuntimePopulationMembership},
@@ -198,11 +199,14 @@ fn a_locked_check_says_what_is_missing() {
     });
     let scan = scan.admit();
     let evidence = |id: &str| match id {
-        "partly" => CheckEvidence::Queries { assessed: vec!["q1".into()], reason: Some("One had no plan.".into()) },
+        "partly" => CheckEvidence::Queries {
+            assessed: vec!["q1".into()],
+            reason: Some(LocalizedText::engine("One had no plan.")),
+        },
         "fully" => CheckEvidence::Queries { assessed: vec!["q1".into()], reason: None },
-        "unread" => CheckEvidence::Unavailable("It failed.".into()),
-        "foreign" => CheckEvidence::NotApplicable("No such thing here.".into()),
-        "thin" => CheckEvidence::Insufficient("Too short.".into()),
+        "unread" => CheckEvidence::Unavailable(LocalizedText::engine("It failed.")),
+        "foreign" => CheckEvidence::NotApplicable(LocalizedText::engine("No such thing here.")),
+        "thin" => CheckEvidence::Insufficient(LocalizedText::engine("Too short.")),
         _ => CheckEvidence::Available,
     };
     let checks = [
@@ -226,7 +230,7 @@ fn a_locked_check_says_what_is_missing() {
     let mut assessments = detection.assessments;
     let of = |assessments: &[CheckAssessment], id: &str| {
         let found = assessments.iter().find(|assessment| assessment.check.as_str() == id).unwrap();
-        (found.status, found.reason.clone().unwrap_or_default(), found.assessed_queries.len())
+        (found.status, found.reason.as_ref().map(ToString::to_string).unwrap_or_default(), found.assessed_queries.len())
     };
     let sessions = of(&assessments, "sessions");
     assert_eq!((sessions.0, sessions.1.as_str()), (CheckStatus::Unavailable, "Turned off. (whole server)"));

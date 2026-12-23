@@ -1310,7 +1310,7 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
     r.set_generic(vec![GenericSection {
         header: SectionHeader {
             id: "custom_section".into(),
-            title: LocalizedText::raw("CANARY_UNCATALOGED_SECTION_TITLE"),
+            title: LocalizedText::engine("CANARY_UNCATALOGED_SECTION_TITLE"),
             provenance: SectionProvenance {
                 engine: r.snapshot.server.engine.clone(),
                 scan_id: Some(r.snapshot.id.clone()),
@@ -1325,16 +1325,16 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
             observed_rows: Some(2),
             unavailable_reasons: vec![SectionReason {
                 source: SourceId::parse("suspect_pages").unwrap(),
-                message: LocalizedText::raw("CANARY_SECTION_REASON_TEXT"),
+                message: LocalizedText::engine("CANARY_SECTION_REASON_TEXT"),
             }],
-            limitations: vec![LocalizedText::raw("CANARY_SECTION_LIMITATION")],
+            limitations: vec![LocalizedText::engine("CANARY_SECTION_LIMITATION")],
         },
         body: SectionBody {
-            summary: Some(LocalizedText::raw("CANARY_SECTION_SUMMARY")),
+            summary: Some(LocalizedText::engine("CANARY_SECTION_SUMMARY")),
             values: vec![
                 SectionValue {
                     key: "database".into(),
-                    label: LocalizedText::raw("CANARY_DB_LABEL"),
+                    label: LocalizedText::engine("CANARY_DB_LABEL"),
                     cell: SectionCell::Private {
                         identity: SensitiveKind::DatabaseName,
                         value: "canary_section_db".into(),
@@ -1347,27 +1347,30 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
                 },
             ],
             entries: vec![SectionEntry {
-                title: LocalizedText::raw("CANARY_ENTRY_TITLE"),
-                explanation: LocalizedText::raw("CANARY_ENTRY_EXPLANATION"),
+                title: LocalizedText::engine("CANARY_ENTRY_TITLE"),
+                explanation: LocalizedText::engine("CANARY_ENTRY_EXPLANATION"),
                 values: vec![SectionValue {
                     key: "table".into(),
-                    label: LocalizedText::raw("CANARY_ENTRY_VAL_LABEL"),
+                    label: LocalizedText::engine("CANARY_ENTRY_VAL_LABEL"),
                     cell: SectionCell::Private {
                         identity: SensitiveKind::NativeIdentity,
                         value: "canary_entry_table".into(),
                     },
                 }],
-                investigation: vec![LocalizedText::raw("CANARY_ENTRY_INVESTIGATION")],
-                verification: vec![LocalizedText::raw("CANARY_ENTRY_VERIFICATION")],
+                investigation: vec![LocalizedText::engine("CANARY_ENTRY_INVESTIGATION")],
+                verification: vec![LocalizedText::engine("CANARY_ENTRY_VERIFICATION")],
             }],
             tables: vec![SectionTable {
-                columns: vec![SectionColumn { key: "database".into(), label: LocalizedText::raw("CANARY_COL_LABEL") }],
+                columns: vec![SectionColumn {
+                    key: "database".into(),
+                    label: LocalizedText::engine("CANARY_COL_LABEL"),
+                }],
                 rows: vec![BTreeMap::from([(
                     "database".into(),
-                    SectionCell::Text { text: LocalizedText::raw("canary_table_cell_db") },
+                    SectionCell::Text { text: LocalizedText::engine("canary_table_cell_db") },
                 )])],
             }],
-            prose: vec![LocalizedText::raw("CANARY_SECTION_PROSE")],
+            prose: vec![LocalizedText::engine("CANARY_SECTION_PROSE")],
         },
     }]);
 
@@ -1561,7 +1564,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         check: culprit_model::CheckId::from_static("unused-index"),
         title: "Unused index".into(),
         status: CheckStatus::InsufficientEvidence,
-        reason: Some("CANARY_ASSESSMENT_REASON".into()),
+        reason: Some(culprit_model::LocalizedText::engine("CANARY_ASSESSMENT_REASON")),
         assessed_queries: vec![],
     }];
 
@@ -2205,8 +2208,8 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
     .object("canary_db.shop.ix_orders_secret")
     .detail("CANARY_EVENT_DETAIL");
     event.by = Some("canary_admin_login".into());
-    event.title = LocalizedText::raw("CANARY_EVENT_TITLE");
-    event.detail = Some(LocalizedText::raw("CANARY_EVENT_DETAIL"));
+    event.title = LocalizedText::engine("CANARY_EVENT_TITLE");
+    event.detail = Some(LocalizedText::engine("CANARY_EVENT_DETAIL"));
 
     let changes = Changes {
         connection: "prod".into(),

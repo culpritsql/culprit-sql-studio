@@ -1,5 +1,6 @@
 //! Portable pressure identities and translated labels share one projection for retained and live readings.
 use super::DetachedLabels;
+use crate::dialect::GrammarProfile;
 use crate::i18n::Message;
 use crate::resources::{FileIo, Pressure, Signal, signal_id};
 use crate::waits::SignalScope;
@@ -36,6 +37,7 @@ impl Pressure {
         &mut self,
         selected: &'a str,
         lookup: &'a StampLookup<'s>,
+        grammar: &GrammarProfile,
         scoped_label: impl Fn(&str, SignalScope) -> Option<Message>,
     ) -> PressureLabels<'a, 's> {
         let mut labels = PressureLabels { selected, lookup, detached: DetachedLabels::default() };
@@ -44,7 +46,7 @@ impl Pressure {
             labels.database(&mut transaction.database);
         }
         for signal in &mut self.signals {
-            signal.redact_label(lookup, &scoped_label);
+            signal.redact_label(lookup, grammar, &scoped_label);
         }
         for file in &mut self.files {
             labels.file(file);
@@ -63,6 +65,7 @@ impl Signal {
     pub fn redact_label(
         &mut self,
         lookup: &StampLookup<'_>,
+        grammar: &GrammarProfile,
         scoped_label: impl FnOnce(&str, SignalScope) -> Option<Message>,
     ) {
         if !signal_id::is_declared(&self.key) {
@@ -75,16 +78,9 @@ impl Signal {
         {
             self.label_message = message;
         } else {
-            super::redact_scoped_message(&mut self.label_message, lookup);
+            self.label_message = self.label_message.shared(grammar).unwrap_or_else(|| "…".into());
         }
-        if self.label_message.is_translatable() {
-            self.label = self.label_message.render();
-        } else {
-            if !self.label.is_empty() {
-                self.label = "…".into();
-            }
-            self.label_message = self.label.clone().into();
-        }
+        self.label = self.label_message.render();
     }
 }
 

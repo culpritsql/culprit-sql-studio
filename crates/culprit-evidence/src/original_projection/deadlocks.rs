@@ -85,7 +85,7 @@ impl<'a> History<'a> {
             source: self.source.to_owned(),
             since_hours: self.duration.as_secs_f64() / 3600.0,
             recent_only,
-            note: recent_only.then(|| culprit_model::t!("evidence.deadlocks.limited_history")),
+            note: recent_only.then(|| culprit_model::message!("evidence.deadlocks.limited_history").into()),
             ..Default::default()
         }))
     }

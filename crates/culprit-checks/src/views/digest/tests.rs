@@ -1,5 +1,6 @@
 use super::*;
 use culprit_check_kit::test_support::{FixtureScan, ScanFixture};
+use culprit_model::LocalizedText;
 use culprit_model::finding::{Actionability, QueryRef};
 
 fn evidence(subject: &str) -> Finding<()> {
@@ -185,7 +186,7 @@ fn deadlocks_missing_and_unscoped_preserve_notes() {
         deadlocks: vec![],
         counted: None,
         counted_since: None,
-        note: Some("Instance-wide.".into()),
+        note: Some(LocalizedText::engine("Instance-wide.")),
         lock_waits_logged: None,
         recent_only: false,
     };
@@ -557,7 +558,7 @@ fn an_empty_history_is_a_zero_only_when_it_is_complete() {
     };
     assert_eq!(count(|_| ()), Some(0));
     assert_eq!(count(|report| report.counted = Some(3.0)), None);
-    assert_eq!(count(|report| report.note = Some("Read in part.".into())), None);
+    assert_eq!(count(|report| report.note = Some(LocalizedText::engine("Read in part."))), None);
     assert_eq!(count(|report| report.recent_only = true), None);
     let one = |report: &mut DeadlockReport| report.deadlocks = vec![deadlock("2026-10-11T09:00:00Z", "cycle", &["a"])];
     let mut counted = with_deadlocks(Vec::new());

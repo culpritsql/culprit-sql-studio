@@ -3,6 +3,7 @@ use culprit_model::{
     MeasurementScope, Profile,
     deadlock::{DeadlockFix, DeadlockFixKind, DeadlockFixMessages},
     finding::Finding,
+    message,
     profile::ReportingProfile,
 };
 

@@ -226,7 +226,7 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
         let mut snapshot = snapshot(MSSQL);
         crate::facts::mssql::set_cleanups(&mut snapshot, vec![horizon(true)]);
         let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
-        unavailable.reason = Some("original native permission failure".into());
+        unavailable.reason = Some(culprit_model::LocalizedText::engine("original native permission failure"));
         snapshot.sources = vec![outcome(source_id::OPEN_TRANSACTIONS, state), unavailable.clone()];
         let original = snapshot.sources.clone();
         let report = analyze(snapshot);
@@ -395,7 +395,7 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
     let mut snapshot = snapshot(MSSQL);
     crate::facts::mssql::set_cleanups(&mut snapshot, vec![persistent(), horizon(false)]);
     let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
-    unavailable.reason = Some("original inaccessible source".into());
+    unavailable.reason = Some(culprit_model::LocalizedText::engine("original inaccessible source"));
     snapshot.sources = vec![unavailable.clone(), outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected)];
     let report = analyze(snapshot);
     let explained = report.sections.cleanup().unwrap();
@@ -409,7 +409,7 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
 fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_not_create_a_cleanup_report() {
     let mut snapshot = snapshot(MSSQL);
     let mut source = outcome("embedded.cleanup-source", SourceState::Unavailable);
-    source.reason = Some("native source not available".into());
+    source.reason = Some(culprit_model::LocalizedText::engine("native source not available"));
     crate::facts::mssql::set_cleanups(
         &mut snapshot,
         vec![CleanupSnapshot {

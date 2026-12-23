@@ -974,7 +974,7 @@ mod tests {
         let signal =
             report.snapshot.pressure.as_mut().unwrap().signals.iter_mut().find(|s| s.key == "cache-hit").unwrap();
         signal.status = culprit_model::resources::SignalStatus::Bad;
-        signal.healthy = Some("Legacy cache threshold".into());
+        signal.healthy = Some(culprit_model::LocalizedText::engine("Legacy cache threshold"));
         let path = dir.join("saved.json");
         let bytes = serde_json::to_vec(&report).unwrap();
         std::fs::write(&path, &bytes).unwrap();

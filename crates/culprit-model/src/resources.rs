@@ -421,12 +421,8 @@ pub struct Signal {
     pub value: f64,
     pub unit: SignalUnit,
     pub scope: SignalScope,
-    /// What healthy looks like, e.g. "under 10% is healthy".
-    pub healthy: Option<String>,
-    /// Source context for replay in the reader's language. Analysis can override its display.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub healthy_message: Option<crate::i18n::Message>,
+    /// What healthy looks like, e.g. "under 10% is healthy". The source records it and analysis can override it.
+    pub healthy: Option<crate::LocalizedText>,
     pub status: SignalStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -461,29 +457,29 @@ impl Signal {
             unit,
             scope,
             healthy: None,
-            healthy_message: None,
             status: SignalStatus::Info,
             measurement_scope: None,
             label_message: message,
         }
     }
 
-    /// Record the source's explanation without grading or rendering it during acquisition.
+    /// Record the source's explanation without grading the value during acquisition.
     pub fn with_context(mut self, context: crate::i18n::Message) -> Self {
-        self.healthy_message = Some(context);
-        self.healthy = None;
+        self.healthy = Some(context.into());
         self
     }
 
     /// Restore the source wording before applying the current report's scope and finding rules.
     pub fn render_messages(&mut self) {
         self.label = self.label_message.render();
-        self.healthy = self.healthy_message.as_ref().map(crate::i18n::Message::render);
+        if let Some(healthy) = &mut self.healthy {
+            healthy.render();
+        }
     }
 
     /// Record the healthy range for replay and grade the measured value at capture time.
     pub fn graded(mut self, healthy: crate::i18n::Message, thresholds: SignalThresholds) -> Signal {
-        self.healthy_message = Some(healthy);
+        self.healthy = Some(healthy.into());
         self.render_messages();
         self.status = thresholds.status(self.value);
         self

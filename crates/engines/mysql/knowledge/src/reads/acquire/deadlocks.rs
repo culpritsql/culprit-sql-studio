@@ -114,7 +114,7 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
         .and_then(|row| row.text("Status").or_else(|| row.text("status")))
         .filter(|status| !status.trim().is_empty());
     let Some(status) = status else {
-        report.note = Some(needs_process_privilege());
+        report.note = Some(needs_process_privilege().into());
         return Ok(report);
     };
     report.scope = Some(MeasurementScope::Server);
@@ -140,7 +140,7 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
     });
     let undated = found.iter().any(|d| d.at.is_none());
     report.deadlocks = found;
-    report.note = Some(only_the_latest(undated));
+    report.note = Some(only_the_latest(undated).into());
     report.recent_only = true;
     Ok(report)
 }

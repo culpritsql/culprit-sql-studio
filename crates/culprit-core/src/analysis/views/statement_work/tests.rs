@@ -149,7 +149,7 @@ fn unavailable_empty_and_partial_native_reads_stay_explicit_without_manufacturin
         let source = SourceOutcome {
             source: culprit_model::SourceId::parse("arbitrary-native-source").expect("a valid source identifier"),
             state,
-            reason: Some(culprit_model::LocalizedText::raw("native source qualification")),
+            reason: Some(culprit_model::LocalizedText::engine("native source qualification")),
         };
         let report = report_for(&context(), &[], Some(&source)).unwrap();
         assert_eq!(report.source_state, Some(state));

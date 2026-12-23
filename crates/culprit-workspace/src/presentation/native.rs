@@ -898,7 +898,7 @@ mod tests {
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("replication-channels").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw("Native visibility is incomplete.")),
+                reason: Some(culprit_model::LocalizedText::engine("Native visibility is incomplete.")),
             }],
             read_complete: false,
             native_rows: 7,
@@ -1070,7 +1070,7 @@ mod tests {
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("cleanup-source").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
+                reason: Some(culprit_model::LocalizedText::engine("Original native visibility was incomplete.")),
             }],
             boundaries: vec![],
             limitations: vec![ReportText::display_only("This observation has no qualified rate window.")],
@@ -1115,7 +1115,7 @@ mod tests {
             vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("native-definitions").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
+                reason: Some(culprit_model::LocalizedText::engine("Original native visibility was incomplete.")),
             }],
             (0..8)
                 .map(|id| CachedPlanEntry {
@@ -1164,7 +1164,7 @@ mod tests {
                 SourceOutcome {
                     source: culprit_model::SourceId::parse("native-histogram").expect("a valid source identifier"),
                     state: SourceState::Unavailable,
-                    reason: Some(culprit_model::LocalizedText::raw("Histogram visibility was not established.")),
+                    reason: Some(culprit_model::LocalizedText::engine("Histogram visibility was not established.")),
                 },
             ],
             title: "Recorded distributions".into(),

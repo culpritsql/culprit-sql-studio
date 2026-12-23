@@ -108,7 +108,7 @@ pub fn record(
     s.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(source).unwrap(),
         state,
-        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::raw),
+        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::engine),
     });
 }
 

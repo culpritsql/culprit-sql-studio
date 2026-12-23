@@ -7,13 +7,27 @@
         "-1395695495724611761"
       ],
       "check": "filtered-scan",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "Scans an index would avoid"
     },
     {
       "check": "unused-index",
-      "reason": "Node-local index counters cannot establish cluster-wide usage",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.capability.index_usage.local",
+          "arguments": {}
+        },
+        "text": "Node-local index counters cannot establish cluster-wide usage"
+      },
       "status": "unavailable",
       "title": "Unused indexes"
     },
@@ -31,7 +45,14 @@
     },
     {
       "check": "overlapping-index",
-      "reason": "Node-local index counters cannot establish cluster-wide usage",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.capability.index_usage.local",
+          "arguments": {}
+        },
+        "text": "Node-local index counters cannot establish cluster-wide usage"
+      },
       "status": "unavailable",
       "title": "Overlapping indexes"
     },
@@ -50,7 +71,9 @@
     },
     {
       "check": "repeated-request",
-      "reason": "QueryLog was not collected",
+      "reason": {
+        "text": "QueryLog was not collected"
+      },
       "status": "unavailable",
       "title": "Repeated statements within logged requests"
     },
@@ -62,7 +85,14 @@
     },
     {
       "check": "internal-retries",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Internal statement retries"
     },
@@ -74,67 +104,144 @@
     },
     {
       "check": "plan-warnings",
-      "reason": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.captured_plans",
+          "arguments": {}
+        },
+        "text": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them."
+      },
       "status": "insufficient-evidence",
       "title": "Plan warnings"
     },
     {
       "check": "plan-insights",
-      "reason": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.captured_plans",
+          "arguments": {}
+        },
+        "text": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them."
+      },
       "status": "insufficient-evidence",
       "title": "Plan insights"
     },
     {
       "check": "regression",
-      "reason": "A comparable baseline and later workload are needed to assess regressions.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.timeline_short",
+          "arguments": {}
+        },
+        "text": "A comparable baseline and later workload are needed to assess regressions."
+      },
       "status": "insufficient-evidence",
       "title": "Queries that got slower"
     },
     {
       "check": "unstable-query",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Unstable queries"
     },
     {
       "check": "parameter-sensitive",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded query runtime differences"
     },
     {
       "check": "temp-spill",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Temporary resource work"
     },
     {
       "check": "public-endpoint",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Public network endpoint enabled"
     },
     {
       "check": "unencrypted-connections",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Unencrypted client connections"
     },
     {
       "check": "backup-retention-short",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Short backup retention or stale backup"
     },
     {
       "check": "network-wait",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "lock-time",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with material recorded lock waits"
     },
@@ -159,7 +266,14 @@
     },
     {
       "check": "slow-storage",
-      "reason": "The source measurements needed for this assessment were not collected.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_missing",
+          "arguments": {}
+        },
+        "text": "The source measurements needed for this assessment were not collected."
+      },
       "status": "unavailable",
       "title": "Storage that's slow to read or write"
     }
@@ -2804,12 +2918,27 @@
       {
         "collector": "YSQL scope",
         "message": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.yugabyte.coverage.node_scope",
+            "arguments": {
+              "node": {
+                "kind": "text",
+                "value": "3d2d9e10555b4ae2a683a8402505e416"
+              }
+            }
+          },
           "text": "Statement totals cover connected YB-TServer 3d2d9e10555b4ae2a683a8402505e416 only. Cluster-wide statistics require configured, enabled global views and pg_read_all_stats; Culprit does not enable the preview automatically."
         }
       },
       {
         "collector": "DocDB measurements",
         "message": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.yugabyte.coverage.docdb_measurements",
+            "arguments": {}
+          },
           "text": "PostgreSQL heap pages, buffer ratios, vacuum/dead tuples and XID ages do not describe DocDB. These fields are unknown; YSQL statistics and native DocDB metrics retain their own units."
         }
       }
@@ -5144,12 +5273,27 @@
                   ],
                   "notes": [
                     {
+                      "source": {
+                        "kind": "catalog",
+                        "key": "provider.yugabyte.activity.weights",
+                        "arguments": {}
+                      },
                       "text": "Weights describe sampled active tasks, not query elapsed time, exclusive wait time, or CPU utilization. YSQL and DocDB components can execute concurrently."
                     },
                     {
+                      "source": {
+                        "kind": "catalog",
+                        "key": "provider.yugabyte.activity.buffer",
+                        "arguments": {}
+                      },
                       "text": "The circular buffer can evict observations, short tasks can fall between samples, and sampling cadence can change. First/last samples do not prove continuous coverage of the requested period."
                     },
                     {
+                      "source": {
+                        "kind": "catalog",
+                        "key": "provider.yugabyte.activity.scope",
+                        "arguments": {}
+                      },
                       "text": "Database-scoped activity can include administrative and monitoring work. Background records without this database's identity are excluded."
                     }
                   ],
@@ -5159,6 +5303,32 @@
                   "requested_start": "2026-10-17T06:52:49.190547Z",
                   "scope": "node",
                   "source": {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "model.observation.source.ysql",
+                      "arguments": {
+                        "relation": {
+                          "kind": "text",
+                          "value": "yb_active_session_history"
+                        },
+                        "scope": {
+                          "kind": "text",
+                          "value": "node"
+                        },
+                        "node": {
+                          "kind": "text",
+                          "value": "3d2d9e10555b4ae2a683a8402505e416"
+                        },
+                        "limited": {
+                          "kind": "text",
+                          "value": "no"
+                        },
+                        "role": {
+                          "kind": "text",
+                          "value": ""
+                        }
+                      }
+                    },
                     "text": "yb_active_session_history (node 3d2d9e10555b4ae2a683a8402505e416)"
                   },
                   "weighted_observations": 720.0
@@ -5360,12 +5530,27 @@
                 ],
                 "notes": [
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.terminations.scope",
+                      "arguments": {}
+                    },
                     "text": "This evictable buffer records unexpected backend terminations and temporary-file-limit failures, not all SQL errors, timeouts, cancellations or deadlocks. Empty history does not prove that no queries failed."
                   },
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.terminations.dates",
+                      "arguments": {}
+                    },
                     "text": "Records have their own dates and retention, independent of statement-statistics resets. They do not establish a failure rate, failed business requests, or an ongoing incident."
                   },
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.terminations.sigkill",
+                      "arguments": {}
+                    },
                     "text": "SIGKILL alone does not prove an out-of-memory kill; inspect the node's logs. Raw SQL and free-form termination messages were not collected."
                   }
                 ],
@@ -5374,9 +5559,40 @@
                 "requested_start": "2026-10-17T06:52:49.190547Z",
                 "scope": "node",
                 "source": {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "model.observation.source.ysql",
+                    "arguments": {
+                      "relation": {
+                        "kind": "text",
+                        "value": "yb_terminated_queries"
+                      },
+                      "scope": {
+                        "kind": "text",
+                        "value": "node"
+                      },
+                      "node": {
+                        "kind": "text",
+                        "value": "3d2d9e10555b4ae2a683a8402505e416"
+                      },
+                      "limited": {
+                        "kind": "text",
+                        "value": "no"
+                      },
+                      "role": {
+                        "kind": "text",
+                        "value": ""
+                      }
+                    }
+                  },
                   "text": "yb_terminated_queries (node 3d2d9e10555b4ae2a683a8402505e416)"
                 },
                 "visibility": {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.terminations.complete_visibility",
+                    "arguments": {}
+                  },
                   "text": "Complete monitoring privilege for this database"
                 }
               },
@@ -5409,6 +5625,11 @@
                         "kind": "bytes"
                       },
                       "name": {
+                        "source": {
+                          "kind": "catalog",
+                          "key": "provider.yugabyte.resources.root_tracker",
+                          "arguments": {}
+                        },
                         "text": "YB-TServer root memory tracker"
                       },
                       "soft_limit": {
@@ -5422,12 +5643,27 @@
                 "nodes_expected": 1,
                 "notes": [
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.resources.shared",
+                      "arguments": {}
+                    },
                     "text": "Host CPU and memory are shared with other databases and processes; these measurements do not grade the selected database's pressure or identify which queries caused load."
                   },
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.resources.cpu",
+                      "arguments": {}
+                    },
                     "text": "CPU fields are user/system fractions from a short native sample. Exact per-node sample timestamps and duration are not returned; the observation interval bounds this read, not a workload history."
                   },
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.resources.memory",
+                      "arguments": {}
+                    },
                     "text": "Host memory can describe the VM or host rather than a container's allocation. The TServer root tracker is neither process RSS nor total YSQL-backend memory; its own limits stay separate from host capacity."
                   }
                 ],
@@ -5435,6 +5671,11 @@
                 "observed_until": "2026-10-24T06:52:49.917691Z",
                 "partial": false,
                 "source": {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.resources.source",
+                    "arguments": {}
+                  },
                   "text": "yb_servers_metrics · shared YB-TServer nodes"
                 }
               },
@@ -5480,9 +5721,19 @@
         {
           "capability": "index-usage",
           "fix": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.capability.index_usage.global_views",
+              "arguments": {}
+            },
             "text": "Have an administrator configure and authorize YugabyteDB's global views before collecting cluster-wide index usage."
           },
           "reason": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.capability.index_usage.local",
+              "arguments": {}
+            },
             "text": "Node-local index counters cannot establish cluster-wide usage"
           }
         }
@@ -6942,6 +7193,11 @@
       },
       {
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.yugabyte.coverage.index_usage_local",
+            "arguments": {}
+          },
           "text": "Node-local index counters cannot prove cluster-wide use or absence. Configured, enabled global views are required."
         },
         "source": "docdb-index-usage",
@@ -7664,9 +7920,40 @@
             "captured_plan_id": "-235985156820883037",
             "kind": "cache",
             "note": {
+              "source": {
+                "kind": "catalog",
+                "key": "provider.yugabyte.plan_history.note",
+                "arguments": {}
+              },
               "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
             },
             "source": {
+              "source": {
+                "kind": "catalog",
+                "key": "model.observation.source.ysql",
+                "arguments": {
+                  "relation": {
+                    "kind": "text",
+                    "value": "yb_pg_stat_plans"
+                  },
+                  "scope": {
+                    "kind": "text",
+                    "value": "node"
+                  },
+                  "node": {
+                    "kind": "text",
+                    "value": "3d2d9e10555b4ae2a683a8402505e416"
+                  },
+                  "limited": {
+                    "kind": "text",
+                    "value": "no"
+                  },
+                  "role": {
+                    "kind": "text",
+                    "value": ""
+                  }
+                }
+              },
               "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
             }
           },
@@ -8167,9 +8454,40 @@
             "captured_plan_id": "-3627985068787917270",
             "kind": "cache",
             "note": {
+              "source": {
+                "kind": "catalog",
+                "key": "provider.yugabyte.plan_history.note",
+                "arguments": {}
+              },
               "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
             },
             "source": {
+              "source": {
+                "kind": "catalog",
+                "key": "model.observation.source.ysql",
+                "arguments": {
+                  "relation": {
+                    "kind": "text",
+                    "value": "yb_pg_stat_plans"
+                  },
+                  "scope": {
+                    "kind": "text",
+                    "value": "node"
+                  },
+                  "node": {
+                    "kind": "text",
+                    "value": "3d2d9e10555b4ae2a683a8402505e416"
+                  },
+                  "limited": {
+                    "kind": "text",
+                    "value": "no"
+                  },
+                  "role": {
+                    "kind": "text",
+                    "value": ""
+                  }
+                }
+              },
               "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
             }
           },
@@ -8653,9 +8971,40 @@
             "captured_plan_id": "1037543280030318267",
             "kind": "cache",
             "note": {
+              "source": {
+                "kind": "catalog",
+                "key": "provider.yugabyte.plan_history.note",
+                "arguments": {}
+              },
               "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
             },
             "source": {
+              "source": {
+                "kind": "catalog",
+                "key": "model.observation.source.ysql",
+                "arguments": {
+                  "relation": {
+                    "kind": "text",
+                    "value": "yb_pg_stat_plans"
+                  },
+                  "scope": {
+                    "kind": "text",
+                    "value": "node"
+                  },
+                  "node": {
+                    "kind": "text",
+                    "value": "3d2d9e10555b4ae2a683a8402505e416"
+                  },
+                  "limited": {
+                    "kind": "text",
+                    "value": "no"
+                  },
+                  "role": {
+                    "kind": "text",
+                    "value": ""
+                  }
+                }
+              },
               "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
             }
           },
@@ -9357,9 +9706,40 @@
             "captured_plan_id": "-8345723963170102064",
             "kind": "cache",
             "note": {
+              "source": {
+                "kind": "catalog",
+                "key": "provider.yugabyte.plan_history.note",
+                "arguments": {}
+              },
               "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
             },
             "source": {
+              "source": {
+                "kind": "catalog",
+                "key": "model.observation.source.ysql",
+                "arguments": {
+                  "relation": {
+                    "kind": "text",
+                    "value": "yb_pg_stat_plans"
+                  },
+                  "scope": {
+                    "kind": "text",
+                    "value": "node"
+                  },
+                  "node": {
+                    "kind": "text",
+                    "value": "3d2d9e10555b4ae2a683a8402505e416"
+                  },
+                  "limited": {
+                    "kind": "text",
+                    "value": "no"
+                  },
+                  "role": {
+                    "kind": "text",
+                    "value": ""
+                  }
+                }
+              },
               "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
             }
           },
@@ -9697,9 +10077,40 @@
             "captured_plan_id": "1767271698225980175",
             "kind": "cache",
             "note": {
+              "source": {
+                "kind": "catalog",
+                "key": "provider.yugabyte.plan_history.note",
+                "arguments": {}
+              },
               "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
             },
             "source": {
+              "source": {
+                "kind": "catalog",
+                "key": "model.observation.source.ysql",
+                "arguments": {
+                  "relation": {
+                    "kind": "text",
+                    "value": "yb_pg_stat_plans"
+                  },
+                  "scope": {
+                    "kind": "text",
+                    "value": "node"
+                  },
+                  "node": {
+                    "kind": "text",
+                    "value": "3d2d9e10555b4ae2a683a8402505e416"
+                  },
+                  "limited": {
+                    "kind": "text",
+                    "value": "no"
+                  },
+                  "role": {
+                    "kind": "text",
+                    "value": ""
+                  }
+                }
+              },
               "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
             }
           },

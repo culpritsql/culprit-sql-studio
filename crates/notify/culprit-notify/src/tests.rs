@@ -1157,8 +1157,7 @@ fn an_alert_names_its_resource_and_its_database_on_one_short_line() {
         ("Server=shop;Password=PRIVATE", "Server=shop;Password=…".into()),
         (&*"é".repeat(200), "é".repeat(128) + "…"),
         ("\n", culprit_model::REDACTED_PLACEHOLDER.into()),
-    ]
-    {
+    ] {
         let event = named(raw, Some(raw));
         assert_eq!((&event.resource_alias, event.database_name.as_ref()), (&shown, Some(&shown)));
         assert_eq!(named(&shown, None).resource_alias, shown, "a queued alert reads back as it was");

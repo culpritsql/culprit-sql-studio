@@ -219,7 +219,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
                     ? t("ui.deadlocks.none_in_week")
                     : t("ui.deadlocks.none_in_day")}
               </h3>
-              <p className="muted">{history?.note ? history.note : t(evidencePresentation(engine).deadlock_source)}</p>
+              <p className="muted">{history?.note ? history.note.text : t(evidencePresentation(engine).deadlock_source)}</p>
             </>
           )}
           <DropZone onText={explain} />
@@ -251,7 +251,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
                 </button>
               );
             })}
-            {history?.note && <p className="dl-list-note muted">{history.note}</p>}
+            {history?.note && <p className="dl-list-note muted">{history.note.text}</p>}
           </div>
           {current && (
             <DeadlockViewer

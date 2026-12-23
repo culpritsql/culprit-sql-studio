@@ -2,7 +2,7 @@
 use super::*;
 use crate::refine::test_support::{finding, subject};
 use culprit_model::{
-    Capability, CheckId,
+    Capability, CheckId, LocalizedText,
     check_evidence::{CheckAssessment, CheckStatus},
     finding::{Category, CheckInfo, FindingFacts, LockedCheck, QueryRef},
     refinement::{RefinementDecision, RefinementOutcome},
@@ -193,7 +193,7 @@ fn assessed(check: &str, status: CheckStatus, reason: Option<&str>, queries: &[&
         check: CheckId::parse(check).unwrap(),
         title: String::new(),
         status,
-        reason: reason.map(Into::into),
+        reason: reason.map(LocalizedText::engine),
         assessed_queries: queries.iter().map(|query| (*query).to_owned()).collect(),
     }
 }

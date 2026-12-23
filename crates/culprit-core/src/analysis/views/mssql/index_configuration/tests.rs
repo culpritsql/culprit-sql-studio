@@ -263,7 +263,7 @@ fn retained_catalog_reasons_come_only_from_the_original_source_coverage() {
     let complete = source(1);
     let mut supplied = outcome(SourceState::Collected);
     assert!(interpret(&complete, &supplied, true).unwrap().source_reason.is_none());
-    supplied.reason = Some(culprit_model::LocalizedText::raw("private-catalog-claim-1728"));
+    supplied.reason = Some(culprit_model::LocalizedText::engine("private-catalog-claim-1728"));
     assert!(interpret(&complete, &supplied, true).is_err());
 
     let partial = source(2);
@@ -276,7 +276,7 @@ fn retained_catalog_reasons_come_only_from_the_original_source_coverage() {
         assert_eq!(report.source_reason.unwrap().localized(), expected);
     }
     let mut wrong = actual.clone();
-    wrong.reason = Some(culprit_model::LocalizedText::raw(expected.text()));
+    wrong.reason = Some(culprit_model::LocalizedText::engine(expected.text()));
     assert!(interpret(&partial, &wrong, false).is_err(), "copied display text has no receipt");
     wrong.reason = Some(culprit_model::message!("view.index_configuration.not_retained").into());
     assert!(interpret(&partial, &wrong, false).is_err(), "another limitation is not interchangeable");

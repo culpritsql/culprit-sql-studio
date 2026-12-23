@@ -4,8 +4,8 @@ use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode, PlanParentRelationship,
     PortablePlan as Plan, PropKeyRole, is_hex_hash, is_known_operator, is_server_version, is_valid_decoded_plan_ident,
-    is_valid_subplan_name, redact_json_prop_for_profile, redact_plan_expression_for_grammar, sanitize_plan_index_hint,
-    mask_invalid_name_parts, sanitize_scanner_identifier, sanitize_sql_type_name,
+    is_valid_subplan_name, mask_invalid_name_parts, redact_json_prop_for_profile, redact_plan_expression_for_grammar,
+    sanitize_plan_index_hint, sanitize_scanner_identifier, sanitize_sql_type_name,
 };
 use culprit_model::{
     PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile, redact::is_valid_timestamp,
@@ -89,8 +89,7 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<St
                 }
             }
             PropKeyRole::Ident => {
-                sanitize_scanner_identifier(value, policy.grammar, 4, true)
-                    .unwrap_or_else(|| "…".into())
+                sanitize_scanner_identifier(value, policy.grammar, 4, true).unwrap_or_else(|| "…".into())
             }
             PropKeyRole::Timestamp => {
                 if is_valid_timestamp(value) {
@@ -180,14 +179,12 @@ fn sanitize_index_columns(list: &[PlanIndexColumns], policy: PlanRedaction) -> V
     list.iter()
         .filter_map(|entry| {
             let name = policy.schema_object(&entry.name)?;
-            let columns = entry
-                .columns
-                .iter()
-                .filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false))
-                .collect();
-            let hash_columns = entry.hash_columns.as_ref().map(|cols| {
-                cols.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false)).collect()
-            });
+            let columns =
+                entry.columns.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false)).collect();
+            let hash_columns = entry
+                .hash_columns
+                .as_ref()
+                .map(|cols| cols.iter().filter_map(|c| sanitize_scanner_identifier(c, grammar, 1, false)).collect());
             Some(PlanIndexColumns { name, columns, hash_columns })
         })
         .collect()
@@ -209,15 +206,11 @@ fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan
     f.join_buffer = f.join_buffer.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer", v));
     f.join_buffer_join_type =
         f.join_buffer_join_type.as_deref().and_then(|v| policy.plan.declared_fact("join_buffer_join_type", v));
-    f.table_alias =
-        f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier(v, policy.grammar, 1, false));
+    f.table_alias = f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier(v, policy.grammar, 1, false));
     f.subplan_name = f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
     f.aggregate_strategy =
         f.aggregate_strategy.as_deref().and_then(|v| policy.plan.declared_fact("aggregate_strategy", v));
-    f.table_missing = f
-        .table_missing
-        .as_deref()
-        .and_then(|v| sanitize_scanner_identifier(v, policy.grammar, 4, true));
+    f.table_missing = f.table_missing.as_deref().and_then(|v| sanitize_scanner_identifier(v, policy.grammar, 4, true));
     f.conditions = f.conditions.iter().map(|v| redact_plan_text(v, policy)).collect();
     f.columns_without_statistics = f.columns_without_statistics.iter().map(|v| redact_plan_text(v, policy)).collect();
     f.used_key_parts = f.used_key_parts.iter().map(|v| redact_plan_text(v, policy)).collect();
@@ -237,11 +230,8 @@ fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan
     }
     f.output_columns =
         f.output_columns.as_ref().map(|values| values.iter().map(|v| redact_plan_text(v, policy)).collect());
-    f.user_functions = f
-        .user_functions
-        .iter()
-        .filter_map(|v| sanitize_scanner_identifier(v, policy.grammar, 4, false))
-        .collect();
+    f.user_functions =
+        f.user_functions.iter().filter_map(|v| sanitize_scanner_identifier(v, policy.grammar, 4, false)).collect();
     for c in &mut f.conversions {
         c.expression = redact_plan_text(&c.expression, policy);
         if let PlanConversionIssue::Other(v) = &mut c.issue {
@@ -366,8 +356,7 @@ pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
             if !named.into_iter().all(|name| is_valid_decoded_plan_ident(name.as_str())) {
                 return false;
             }
-            col.data_type = sanitize_sql_type_name(&col.data_type, policy.grammar)
-                .unwrap_or_else(|| "…".into());
+            col.data_type = sanitize_sql_type_name(&col.data_type, policy.grammar).unwrap_or_else(|| "…".into());
             true
         });
         f.generic_plan_reason =
@@ -390,10 +379,8 @@ pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
         f.virtual_indexes = f.virtual_indexes.iter().filter_map(|v| policy.schema_object(v)).collect();
         for trigger in &mut f.trigger_timings {
             trigger.name = policy.schema_object(&trigger.name).unwrap_or_else(|| "…".into());
-            trigger.relation = trigger
-                .relation
-                .as_deref()
-                .and_then(|r| sanitize_scanner_identifier(r, policy.grammar, 3, false));
+            trigger.relation =
+                trigger.relation.as_deref().and_then(|r| sanitize_scanner_identifier(r, policy.grammar, 3, false));
         }
     }
     for hint in &mut portable.index_hints {
@@ -605,8 +592,6 @@ mod tests {
         query_work: &PlanQueryWork::NONE,
         unsupported_format: None,
         deadlock_retry_detail: None,
-        deadlock_limitation: None,
-        keeps_deadlock_collection_sentence: |_| false,
         dialect: &TestDialect,
         parent_advice_kinds: &[],
         table_dialects: &[],

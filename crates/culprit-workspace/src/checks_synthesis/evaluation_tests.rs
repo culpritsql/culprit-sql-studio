@@ -85,7 +85,7 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     .unwrap();
     let lock: LockedCheck = serde_json::from_value(report["locked"][0].clone()).unwrap();
     assert_eq!(assessment.check, lock.check.id.as_str());
-    assessment.reason = Some("private-assessment-reason-4891".into());
+    assessment.reason = Some(culprit_model::LocalizedText::engine("private-assessment-reason-4891"));
     let mut assessments = vec![assessment.clone()];
     let mut locks = vec![lock.clone()];
     let mut inventory = Evaluations::default();

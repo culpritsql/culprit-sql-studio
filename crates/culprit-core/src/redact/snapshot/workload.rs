@@ -1,9 +1,7 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
 use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
-use culprit_model::redact::{
-    is_valid_timestamp, public, redact_baseline_with, redact_native_identity, redact_scope, redact_scoped_message,
-};
+use culprit_model::redact::{is_valid_timestamp, public, redact_baseline_with, redact_native_identity, redact_scope};
 use culprit_model::{
     SensitiveKind,
     workload::{CounterSet, RuntimePopulationCatalog},
@@ -177,8 +175,8 @@ impl SnapshotShare<'_, '_> {
         *plan = plan.as_ref().map(redact_nested_plan).transpose()?;
         if let Some(PlanHistory { source, kind, note, captured_plan_id, captured_plan }) = plan_history {
             public((kind, captured_plan_id));
-            source.redact(|message| redact_scoped_message(message, self.lookup));
-            note.redact(|message| redact_scoped_message(message, self.lookup));
+            source.share(grammar);
+            note.share(grammar);
             *captured_plan = captured_plan.as_ref().map(redact_nested_plan).transpose()?;
         }
         Ok(())

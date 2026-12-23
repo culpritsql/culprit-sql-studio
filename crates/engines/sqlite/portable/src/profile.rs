@@ -154,8 +154,6 @@ static PLAN: PlanProfile = PlanProfile {
         key: catalog_key!("core.deadlock.fix.retry.detail_code"),
         args: &[("code", "SQLITE_BUSY")],
     }),
-    deadlock_limitation: None,
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Sqlite,
     parent_advice_kinds: &[],
     table_dialects: &[],

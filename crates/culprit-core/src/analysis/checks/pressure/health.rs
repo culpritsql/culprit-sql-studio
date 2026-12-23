@@ -84,7 +84,7 @@ mod tests {
         grade_on_evidence(&mut pg);
         let restored = &pg.pressure.as_ref().unwrap().signals[0];
         assert_eq!(restored.measurement_scope, Some(culprit_model::MeasurementScope::Database));
-        assert_eq!(restored.healthy, Some(t!("health.explain.new_connections")));
+        assert_eq!(restored.healthy, Some(culprit_model::message!("health.explain.new_connections").into()));
 
         let mut managed = azure(|_| 1.0);
         managed.pressure.get_or_insert_with(Pressure::default).signals = vec![signal];
@@ -162,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn signal_context_uses_the_reader_language_and_discards_unbound_text() {
+    fn signal_context_uses_the_reader_language_and_an_engines_words_stay_as_they_are() {
         let minimum = 1_200.0;
         let signal = Signal::new(
             culprit_model::resources::signal_id::COMPILATION_WAITING,
@@ -178,15 +178,13 @@ mod tests {
             "provider.mssql.signal.compilation_waiting.context",
             minimum = culprit_model::i18n::MessageValue::Duration(minimum)
         ));
-        assert!(signal.healthy.is_none());
         let mut stored = serde_json::to_value(&signal).unwrap();
         let recovered = serde_json::from_value::<Signal>(stored.clone()).unwrap();
-        stored.as_object_mut().unwrap().remove("healthy_message");
-        stored["healthy"] = "stale explanation".into();
-        let unbound = serde_json::from_value::<Signal>(stored).unwrap();
+        stored["healthy"] = serde_json::json!({"text": "recorded explanation"});
+        let engines_own = serde_json::from_value::<Signal>(stored).unwrap();
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         snapshot.pressure = Some(Pressure {
-            base: culprit_model::resources::Pressure { signals: vec![recovered, unbound], ..Default::default() },
+            base: culprit_model::resources::Pressure { signals: vec![recovered, engines_own], ..Default::default() },
             ..Default::default()
         });
         for language in ["fr", "en", "de", "en"] {
@@ -197,7 +195,7 @@ mod tests {
                 let expected = t!("provider.mssql.signal.compilation_waiting.context", minimum = &minimum);
                 assert_eq!(signals[0].healthy.as_deref(), Some(expected.as_str()));
                 assert_eq!(signals[0].label, t!("provider.mssql.signal.compilation_waiting", minimum = minimum));
-                assert!(signals[1].healthy.is_none());
+                assert_eq!(signals[1].healthy.as_deref(), Some("recorded explanation"));
             });
         }
     }

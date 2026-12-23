@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use culprit_model::GrammarProfile;
-use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_scanner_identifier, sanitize_sql_type_name,
-};
+use culprit_model::plan::{MAX_PLAN_BYTES, is_scanner_identifier, sanitize_sql_type_name};
 use culprit_model::redact::is_valid_timestamp;
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
@@ -575,9 +573,7 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
                 Some("…".to_string())
             }
         }
-        AttrClass::SqlIdentChain => {
-            (!is_scanner_identifier(decoded, grammar, 4, false)).then(|| "…".to_string())
-        }
+        AttrClass::SqlIdentChain => (!is_scanner_identifier(decoded, grammar, 4, false)).then(|| "…".to_string()),
         AttrClass::SqlType => sanitize_sql_type_name(decoded, grammar).is_none().then(|| "…".to_string()),
         AttrClass::Number => (!is_nonnegative_number(decoded)).then(|| "…".to_string()),
         AttrClass::SignedInt => {

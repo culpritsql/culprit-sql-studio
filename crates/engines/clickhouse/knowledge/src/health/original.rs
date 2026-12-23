@@ -146,13 +146,9 @@ pub(super) fn verification(point: &ClickHouseObservation) -> culprit_model::i18n
 
 /// Stored explanations are shared, so one names what is at fault and leaves out a partition, a part and any other text
 /// that can hold a value of a table.
-fn shared_message(mut message: Message) -> Message {
+fn shared_message(message: Message) -> Message {
     let grammar = culprit_clickhouse_portable::PROFILE.grammar;
-    culprit_model::redact::redact_message_with(&mut message, &mut |role, name| {
-        culprit_check_kit::recipes::shown_argument(role, name, grammar)
-            .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
-    });
-    message
+    message.shared(grammar).unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
 }
 
 /// Render one incident for the original's archived explanation.

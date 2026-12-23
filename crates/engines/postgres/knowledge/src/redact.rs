@@ -37,15 +37,6 @@ pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
     }
 }
 
-pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-    match source {
-        TIMESCALE_JOBS_SOURCE => &[culprit_model::catalog_key!("view.jobs.invalid")],
-        crate::retention::RetentionCoverage::SOURCE => &[culprit_model::catalog_key!("view.cleanup.invalid")],
-        culprit_model::coverage::sources::REPLICATION => &[culprit_model::catalog_key!("view.replication.invalid")],
-        _ => &[],
-    }
-}
-
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
     pub fn snapshot_disposition(&self) -> FactShareDisposition {

@@ -373,7 +373,10 @@ mod tests {
         let mut signal: Signal = serde_json::from_value(serde_json::to_value(requested).unwrap()).unwrap();
         culprit_model::i18n::scope("fr", || {
             signal.render_messages();
-            assert_eq!(signal.healthy, Some(t!("provider.postgres.signal.checkpoints_requested_healthy")));
+            assert_eq!(
+                signal.healthy,
+                Some(culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy").into())
+            );
             assert_eq!(signal.value, 20.0);
         });
     }

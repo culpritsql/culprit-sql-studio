@@ -17,7 +17,11 @@ fn a_dotted_name_keeps_every_part_beside_a_masked_literal() {
             let sql = |value: &str| format!("SELECT a.id, {name}.* FROM {name} a WHERE a.note = {value}");
             assert_eq!(assert_sql_clean(&engine, &sql("'CANARY'"), &["CANARY"]), sql("'?'"), "{engine:?}");
             let expression = |value: &str| format!("{name}.id = {value}");
-            assert_eq!(assert_expr_clean(&engine, &expression("'CANARY'"), &["CANARY"]), expression("'?'"), "{engine:?}");
+            assert_eq!(
+                assert_expr_clean(&engine, &expression("'CANARY'"), &["CANARY"]),
+                expression("'?'"),
+                "{engine:?}"
+            );
         }
     }
     for (engine, name) in [
@@ -36,7 +40,10 @@ fn a_dotted_name_keeps_every_part_beside_a_masked_literal() {
 #[test]
 fn schema_changes_and_writes_keep_the_whole_target() {
     for (engine, sql) in [
-        (MYSQL, "CREATE VIEW IF NOT EXISTS archive.today AS SELECT a.id FROM archive.orders a JOIN archive.lines b ON a.id = b.id"),
+        (
+            MYSQL,
+            "CREATE VIEW IF NOT EXISTS archive.today AS SELECT a.id FROM archive.orders a JOIN archive.lines b ON a.id = b.id",
+        ),
         (POSTGRES, "DROP TABLE IF EXISTS archive.shop.orders, archive.shop.lines"),
         (SQLITE, "CREATE INDEX IF NOT EXISTS archive.by_status ON orders (status)"),
         (MYSQL, "DROP INDEX by_status ON archive.orders"),
@@ -52,11 +59,7 @@ fn schema_changes_and_writes_keep_the_whole_target() {
             "INSERT LOW_PRIORITY IGNORE archive.orders VALUES (1)",
             "INSERT LOW_PRIORITY IGNORE archive.orders VALUES (?)",
         ),
-        (
-            MSSQL,
-            "DELETE TOP (10) archive.dbo.orders WHERE id = 1",
-            "DELETE TOP (?) archive.dbo.orders WHERE id = ?",
-        ),
+        (MSSQL, "DELETE TOP (10) archive.dbo.orders WHERE id = 1", "DELETE TOP (?) archive.dbo.orders WHERE id = ?"),
         (
             MSSQL,
             "UPDATE TOP (10) archive.dbo.orders SET active = 1",

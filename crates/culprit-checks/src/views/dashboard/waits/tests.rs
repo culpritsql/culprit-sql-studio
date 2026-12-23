@@ -143,7 +143,7 @@ fn without_waits_the_tile_says_why_and_what_else_to_do() {
     static OPENS_FILES: Profile = Profile { capabilities: &NO_SESSIONS, ..PROFILE };
     let missing = |capability, reason: &str| MissingCapability {
         capability,
-        reason: culprit_model::LocalizedText::raw(reason),
+        reason: culprit_model::LocalizedText::engine(reason),
         fix: None,
         action: None,
     };

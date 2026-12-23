@@ -32,7 +32,7 @@ fn a_scan_without_query_history_says_why() {
     snapshot.server.missing.push(MissingCapability {
         action: None,
         capability: Capability::IntervalHistory,
-        reason: culprit_model::LocalizedText::raw("Query Store is OFF on this database."),
+        reason: culprit_model::LocalizedText::engine("Query Store is OFF on this database."),
         fix: None,
     });
     assert_eq!(snapshot.no_workload_reason().as_deref(), Some("Query Store is OFF on this database."));
@@ -578,9 +578,9 @@ fn cached_plan_statistics_never_substitute_for_workload_variants() {
     assert!(q.captured_plan_variant().is_some());
     assert!(!q.workload_plans().is_empty());
     q.plan_history = Some(PlanHistory {
-        source: culprit_model::LocalizedText::raw("native plan cache"),
+        source: culprit_model::LocalizedText::engine("native plan cache"),
         kind: PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Independent cache periods"),
+        note: culprit_model::LocalizedText::engine("Independent cache periods"),
         captured_plan_id: None,
         captured_plan: None,
     });

@@ -218,7 +218,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
-        reason: Some(culprit_model::LocalizedText::raw("JOBS-REDACTION-PRIVATE-prior-source-detail")),
+        reason: Some(culprit_model::LocalizedText::engine("JOBS-REDACTION-PRIVATE-prior-source-detail")),
     });
     snapshot
 }

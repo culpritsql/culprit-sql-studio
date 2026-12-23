@@ -17,7 +17,7 @@ use culprit_model::format::friendly_date;
 use culprit_model::i18n::Message;
 use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
 use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{Fix, MetricKey, Profile, Result, Severity, TextSpec, Unit, UtcInstant, format, message, t};
+use culprit_model::{Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
 
 /// What the deadlock report establishes about this database.
 pub enum DeadlockCase<'s> {
@@ -28,7 +28,6 @@ pub enum DeadlockCase<'s> {
 }
 
 /// What the source said about its report, and the recipe of a sentence the engine's profile holds.
-type Note<'s> = (&'s str, Option<Message>);
 
 /// Deadlocks of one pattern on the same tables.
 pub struct Pattern<'s> {
@@ -44,7 +43,7 @@ pub struct Pattern<'s> {
     latest_only: bool,
     /// Retention is a source fact, independent of whether the source supplied an explanation.
     recent_only: bool,
-    note: Option<Note<'s>>,
+    note: Option<&'s LocalizedText>,
     /// The hours the report covers.
     since_hours: f64,
     severity: Severity,
@@ -64,7 +63,7 @@ pub struct Counted<'s> {
     counted: f64,
     /// When its statistics were last reset: what it counts from. `None` with no reset on record.
     since: Option<&'s str>,
-    note: Option<Note<'s>>,
+    note: Option<&'s LocalizedText>,
     severity: Severity,
 }
 
@@ -101,11 +100,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
     let Some(report) = report.filter(|report| report.has_database_scope()) else {
         return Vec::new();
     };
-    // The report saves its note as text. A sentence we know gets its recipe back, so a shared copy can show it.
-    let known = profile.plan.deadlock_limitation.as_ref().map(TextSpec::to_message);
-    let known = known.into_iter().chain([message!("evidence.deadlocks.limited_history")]);
-    let note =
-        report.note.as_deref().map(|note| (note, known.into_iter().find(|recipe| recipe.matches_rendering(note))));
+    let note = report.note.as_ref();
     let mut out = Vec::new();
     let mut groups: BTreeMap<DeadlockGroup, Vec<&Deadlock>> = BTreeMap::new();
     for d in &report.deadlocks {
@@ -133,7 +128,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
             // and when it last did, never how many times.
             latest_only: profile.deadlocks_keep_latest_only(),
             recent_only: report.recent_only,
-            note: note.clone(),
+            note,
             since_hours: report.since_hours,
             severity: deadlock_severity(n, report.since_hours),
             confidence: if n > 0 { Confidence::High } else { Confidence::Medium },
@@ -393,7 +388,7 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
         t!("check.deadlocks.verify.graph"),
     ];
     if p.recent_only {
-        words.caveats.push(p.note.as_ref().map_or_else(|| limited_history_note(None), note_words));
+        words.caveats.push(limited_history_note(p.note));
     }
     words
 }
@@ -403,12 +398,8 @@ fn graph_words(text: &str, recipe: Option<&Message>) -> String {
     recipe.filter(|recipe| recipe.matches_rendering(text)).map_or_else(|| text.to_owned(), Message::render)
 }
 
-fn note_words((text, recipe): &Note<'_>) -> String {
-    graph_words(text, recipe.as_ref())
-}
-
-pub(crate) fn limited_history_note(note: Option<&str>) -> String {
-    note.map(str::to_owned).unwrap_or_else(|| t!("evidence.deadlocks.limited_history"))
+pub(crate) fn limited_history_note(note: Option<&LocalizedText>) -> String {
+    note.map(ToString::to_string).unwrap_or_else(|| t!("evidence.deadlocks.limited_history"))
 }
 
 fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {
@@ -419,7 +410,7 @@ fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {
         }
         None => t!("check.deadlocks.counter.title_no_reset", n = c.counted, count = &count),
     };
-    let mut words = Words { title, summary: c.note.as_ref().map(note_words).unwrap_or_default(), ..Words::default() };
+    let mut words = Words { title, summary: c.note.map(ToString::to_string).unwrap_or_default(), ..Words::default() };
     words.impact_label = t!("check.deadlocks.impact", n = c.counted, count = &count);
     words.fix = Some(Fix { summary: t!("check.deadlocks.counter.fix"), sql: None, cost: None });
     words.verify = vec![t!("check.deadlocks.counter.verify")];

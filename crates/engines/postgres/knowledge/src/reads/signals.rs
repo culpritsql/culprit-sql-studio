@@ -197,7 +197,7 @@ mod tests {
             crate::reads::native::sessions::tests::values(),
         ))
         .into_iter()
-        .map(|s| (s.label, s.healthy))
+        .map(|s| (s.label, s.healthy.map(|text| text.to_string())))
         .collect();
         assert_eq!(said, [("New connections".into(), None), ("Sessions with a lost client connection".into(), None),]);
     }

@@ -11,7 +11,6 @@ use culprit_model::RedactionStamps;
 use culprit_model::StampLookup;
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::redact::redact_reference;
-pub(crate) use culprit_model::redact::redact_scoped_message;
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;

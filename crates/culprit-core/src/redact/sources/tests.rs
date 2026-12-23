@@ -5,7 +5,7 @@ use crate::{
 };
 use culprit_model::{
     CollectorNote, LocalizedText,
-    coverage::{SourceOutcome, SourceState},
+    coverage::{SourceOutcome, SourceState, StateSourceCoverage, UnreadCount},
 };
 use culprit_model::{NativeIdentity, SourceId, StampLookup};
 
@@ -19,7 +19,7 @@ fn outcome(name: &str) -> SourceOutcome {
     SourceOutcome {
         source: SourceId::parse(name).unwrap(),
         state: SourceState::Partial,
-        reason: Some(LocalizedText::raw(PRIVATE)),
+        reason: Some(LocalizedText::engine(PRIVATE)),
     }
 }
 
@@ -46,7 +46,7 @@ fn shared_coverage_names_its_sources_and_hides_their_free_text() {
     input.notes.push(CollectorNote {
         collector: "provider_92a3".into(),
         table: Some(format!("public.orders; select '{PRIVATE}'")),
-        message: LocalizedText::raw(PRIVATE),
+        message: LocalizedText::engine(PRIVATE),
     });
     input.observations.push(observation("provider_92a3"));
     stamp_snapshot_for_test(&mut input);
@@ -97,9 +97,9 @@ fn a_collector_note_keeps_its_whole_table_name() {
         let mut note = CollectorNote {
             collector: culprit_model::coverage::sources::TABLES.into(),
             table: Some("commerce.orders".into()),
-            message: LocalizedText::raw(PRIVATE),
+            message: LocalizedText::engine(PRIVATE),
         };
-        labels.note(&mut note, profile.grammar());
+        labels.note(&mut note);
         assert_eq!(note.table.as_deref(), Some("commerce.orders"), "{}", profile.id);
         assert_eq!(note.collector, culprit_model::coverage::sources::TABLES);
     }
@@ -141,63 +141,60 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     assert_eq!(sample.source, invalid.source);
 }
 
+/// A shared reason is written again from its recipe, so the text saved next to it doesn't matter.
 #[test]
-fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_free_reason() {
+fn a_shared_reason_is_our_sentence_or_says_that_it_was_left_out() {
     use culprit_model::i18n::{Message, MessageValue};
-    let owner = culprit_portable_roster::engine_ids::MYSQL;
-    let other = culprit_portable_roster::engine_ids::POSTGRES;
-    let lookup = StampLookup::unstamped();
-    let mut labels = SourceLabels::for_test(&owner, &lookup);
-    let source = culprit_mysql_knowledge::jobs::SOURCE;
-    let reason = culprit_model::message!("view.jobs.invalid");
-    let mut read = outcome(source);
-    read.state = SourceState::Unavailable;
-    let mut forged = serde_json::to_value(LocalizedText::new(reason.clone())).unwrap();
-    forged["text"] = PRIVATE.into();
-    read.reason = Some(serde_json::from_value(forged).unwrap());
-    labels.outcome(&mut read);
-    assert_eq!(read.source, source);
-    assert_eq!(read.reason_text(), Some(reason.render().as_str()));
-    let mut replayed = read.clone();
-    SourceLabels::for_test(&owner, &StampLookup::shared()).outcome(&mut replayed);
-    assert_eq!(replayed, read);
-
-    let omitted = culprit_model::message!("core.redact.collection_omitted");
-    let mut foreign = read.clone();
-    SourceLabels::for_test(&other, &lookup).outcome(&mut foreign);
-    assert_eq!(foreign.reason_text(), Some(omitted.render().as_str()));
-    let mut wrong_source = read.clone();
-    wrong_source.source = culprit_model::SourceId::parse(culprit_model::coverage::sources::TABLES).unwrap();
-    labels.outcome(&mut wrong_source);
-    assert_eq!(wrong_source.reason_text(), Some(omitted.render().as_str()));
-
-    let mut injected = reason;
-    let Message::Catalog { arguments, .. } = &mut injected else { unreachable!() };
-    arguments.insert("source".into(), MessageValue::Text(PRIVATE.into()));
-    read.reason = Some(LocalizedText::new(injected));
-    labels.outcome(&mut read);
-    assert!(!serde_json::to_string(&read).unwrap().contains(PRIVATE));
-    assert_eq!(read.reason_text(), Some(omitted.render().as_str()));
-}
-
-#[test]
-fn retention_coverage_gap_wording_is_bound_to_the_postgresql_owner() {
-    let source = culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE;
     let reason = culprit_model::message!("view.cleanup.invalid");
     let omitted = culprit_model::message!("core.redact.collection_omitted");
+    let mut tampered = serde_json::to_value(LocalizedText::new(reason.clone())).unwrap();
+    tampered["text"] = PRIVATE.into();
+    let mut injected = reason.clone();
+    let Message::Catalog { arguments, .. } = &mut injected else { unreachable!() };
+    arguments.insert("source".into(), MessageValue::Text(PRIVATE.into()));
+    let cases = [
+        (serde_json::from_value(tampered).unwrap(), &reason),
+        (LocalizedText::new(injected), &omitted),
+        (LocalizedText::engine(PRIVATE), &omitted),
+    ];
     let lookup = StampLookup::unstamped();
     for owner in culprit_portable_roster::builtin_roster().engines() {
-        let profile = owner.spec();
-        let mut labels = SourceLabels::for_test(profile.id, &lookup);
-        let mut read = outcome(source);
-        read.reason = Some(LocalizedText::new(reason.clone()));
-        let mut note = CollectorNote::recorded(source, reason.clone());
-        labels.outcome(&mut read);
-        labels.note(&mut note, profile.grammar());
-        let expected = if owner.id() == culprit_portable_roster::engine_ids::POSTGRES { &reason } else { &omitted };
-        assert_eq!(read.reason.as_ref().unwrap().source(), Some(expected), "{}", owner.id());
-        assert_eq!(note.message.source(), Some(expected), "{}", owner.id());
-        assert_eq!(read.source.as_str(), note.collector);
+        let mut labels = SourceLabels::for_test(&owner.id(), &lookup);
+        for (text, expected) in &cases {
+            let mut read = outcome(culprit_model::coverage::sources::TABLES);
+            read.reason = Some(text.clone());
+            let mut note = CollectorNote {
+                collector: culprit_model::coverage::sources::TABLES.into(),
+                table: None,
+                message: text.clone(),
+            };
+            labels.outcome(&mut read);
+            labels.note(&mut note);
+            for shown in [read.reason.as_ref().unwrap(), &note.message] {
+                assert_eq!(shown.text(), expected.render(), "{}", owner.id());
+                assert_eq!(shown.source(), Some(*expected), "{}", owner.id());
+            }
+            let first = read.clone();
+            labels.outcome(&mut read);
+            assert_eq!(read, first, "sharing it again changes nothing");
+        }
+    }
+}
+
+/// The name of a column and a number of rows say nothing about a customer.
+#[test]
+fn a_shared_reason_names_the_column_whose_counts_could_not_be_read() {
+    let unread = |column: &str, rows, rows_left_out| UnreadCount { column: column.into(), rows, rows_left_out };
+    let read = StateSourceCoverage::collected(culprit_model::coverage::sources::TABLES.into(), 4)
+        .with_unread_counts(vec![unread("user_seeks", 3, false), unread("row_count", 1, true)]);
+    let reason = LocalizedText::new(read.unread_counts_message().unwrap());
+    let lookup = StampLookup::unstamped();
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let mut shared = outcome(culprit_model::coverage::sources::TABLES);
+        shared.reason = Some(reason.clone());
+        SourceLabels::for_test(&owner.id(), &lookup).outcome(&mut shared);
+        assert_eq!(shared.reason.as_ref(), Some(&reason), "{}", owner.id());
+        assert!(reason.text().contains("user_seeks") && reason.text().contains("row_count"), "{}", reason.text());
     }
 }
 

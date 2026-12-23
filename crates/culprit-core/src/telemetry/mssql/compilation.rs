@@ -222,7 +222,7 @@ mod tests {
             let coverage = culprit_model::coverage::SourceOutcome {
                 source: culprit_model::SourceId::parse(NATIVE).unwrap(),
                 state: culprit_model::coverage::SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw(NATIVE)),
+                reason: Some(culprit_model::LocalizedText::engine(NATIVE)),
             };
             original.sources.push(coverage.clone());
             read.observations[0].coverage = Some(coverage);

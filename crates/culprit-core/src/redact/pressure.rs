@@ -7,7 +7,7 @@ use culprit_model::{Profile, StampLookup};
 
 /// Apply the same label and explanation rules to live samples as to saved signals.
 pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &StampLookup<'_>) {
-    culprit_model::redact::redact_pressure_signal_with(signal, profile, lookup, |key| culprit_model::i18n::t(key, &[]));
+    culprit_model::redact::redact_pressure_signal_with(signal, profile, lookup);
 }
 
 #[cfg(test)]
@@ -32,7 +32,6 @@ pub(super) fn redact<'a, 's>(
         lookup,
         profile.session_states(),
         |role| vocabulary.replica_statuses(role),
-        |key| culprit_model::i18n::t(key, &[]),
         || culprit_model::t!("core.redact.replication_omitted"),
     )
 }
@@ -53,28 +52,22 @@ mod tests {
     }
 
     #[test]
-    fn restored_connection_context_uses_only_the_recorded_engines_declared_meaning() {
-        use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+    fn a_shared_signal_keeps_our_explanation_and_hides_an_engines_words() {
+        let ours = culprit_model::message!("health.explain.new_connections");
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
-            let supports_connections = [MSSQL, POSTGRES, MYSQL, YUGABYTE].contains(&owner.id());
-            for (key, explanation) in [
-                (signal_id::NEW_CONNECTIONS, culprit_model::t!("health.explain.new_connections")),
-                (signal_id::SESSION_LENGTH, culprit_model::t!("health.explain.session_length")),
-                (signal_id::SESSIONS_ABANDONED, culprit_model::t!("health.explain.sessions_abandoned")),
-            ] {
-                let mut signal = Signal::new(key, "Count", 4.0, SignalUnit::Count, SignalScope::Sampled)
-                    .with_context("Private reading".into());
+            for (context, shown) in [(ours.clone(), ours.render()), ("Private reading".into(), "…".to_owned())] {
+                let mut signal =
+                    Signal::new(signal_id::NEW_CONNECTIONS, "Count", 4.0, SignalUnit::Count, SignalScope::Sampled)
+                        .with_context(context);
                 super::redact_pressure_signal(&mut signal, owner.spec(), &StampLookup::unstamped());
-                assert!(signal.healthy_message.is_none());
-                let expected = if supports_connections { explanation.as_str() } else { "…" };
-                assert_eq!(signal.healthy.as_deref(), Some(expected), "{} {key}", owner.id());
+                assert_eq!(signal.healthy.as_deref(), Some(shown.as_str()), "{}", owner.id());
             }
         }
     }
 
     #[test]
-    fn published_signal_scope_and_explanation_are_derived_from_the_owner() {
+    fn the_scope_of_a_published_signal_is_derived_from_the_owner() {
         let marker = "private-scope-argument";
         let profile = &culprit_mssql_portable::PROFILE;
         for (scope, whole) in [(SignalScope::Sampled, "instance"), (SignalScope::SinceStartup, "server")] {
@@ -86,12 +79,11 @@ mod tests {
                 scope,
             );
             signal.measurement_scope = Some(culprit_model::MeasurementScope::Server);
-            signal.healthy_message =
-                Some(culprit_model::message!("provider.mssql.signal.compiles.context", first = marker, last = marker));
-            signal.healthy = (scope == SignalScope::Sampled).then(|| marker.into());
+            let explained = culprit_model::message!("health.explain.compiles_per_batch");
+            signal.healthy = Some(explained.clone().into());
             super::redact_pressure_signal(&mut signal, profile, &StampLookup::unstamped());
             assert_eq!(signal.label, culprit_model::t!("provider.mssql.signal.plans_compiled", whole = whole));
-            assert_eq!(signal.healthy, Some(culprit_model::t!("health.explain.compiles_per_batch")));
+            assert_eq!(signal.healthy, Some(explained.into()));
             assert!(!serde_json::to_string(&signal).unwrap().contains(marker));
             let once = signal.clone();
             super::redact_pressure_signal(&mut signal, profile, &StampLookup::shared());
@@ -184,7 +176,7 @@ mod tests {
             SignalScope::Now,
         );
         signal.label = marker.into();
-        signal.healthy = Some(marker.into());
+        signal.healthy = Some(culprit_model::LocalizedText::engine(marker));
         let mut p = Pressure {
             oldest_transaction: Some(OpenTransaction {
                 session: marker.into(),

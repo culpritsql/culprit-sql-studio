@@ -687,7 +687,7 @@ mod tests {
                 snapshot.sources.push(SourceOutcome {
                     source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
                     state,
-                    reason: Some(culprit_model::LocalizedText::raw("provider job assessment")),
+                    reason: Some(culprit_model::LocalizedText::engine("provider job assessment")),
                 });
             }
             let original = snapshot.sources.clone();
@@ -697,7 +697,7 @@ mod tests {
                 source: culprit_model::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
                     .expect("a valid source identifier"),
                 state: SourceState::Unavailable,
-                reason: Some(culprit_model::LocalizedText::raw("explicit retained-log source failure")),
+                reason: Some(culprit_model::LocalizedText::engine("explicit retained-log source failure")),
             };
             snapshot.sources.push(explicit.clone());
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
@@ -739,7 +739,7 @@ mod tests {
             snapshot.sources = vec![SourceOutcome {
                 source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
                 state: SourceState::Unavailable,
-                reason: Some(culprit_model::LocalizedText::raw("provider-owned qualification")),
+                reason: Some(culprit_model::LocalizedText::engine("provider-owned qualification")),
             }];
             let original_sources = snapshot.sources.clone();
             let original_notes = snapshot.notes.len();
@@ -767,7 +767,7 @@ mod tests {
                 source: culprit_model::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
                     .expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_model::LocalizedText::raw("provider-owned qualification")),
+                reason: Some(culprit_model::LocalizedText::engine("provider-owned qualification")),
             });
             let original = snapshot.sources.clone();
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);

@@ -261,7 +261,7 @@ fn compile_pressure_needs_load_and_ratio() {
 #[test]
 fn shared_compile_counters_raise_nothing() {
     let shared = Signal {
-        healthy: Some("covers every database on the server behind this one, so it isn't graded here".into()),
+        healthy: Some(culprit_model::LocalizedText::engine("covers every database on this server, so it isn't graded")),
         ..sig("compiles-per-batch", 45.0)
     };
     let mut s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![shared, sig("batch-requests", 300.0)]);

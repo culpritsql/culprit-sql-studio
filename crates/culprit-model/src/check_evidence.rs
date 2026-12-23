@@ -1,5 +1,6 @@
 //! Evidence verdicts and check assessment records shared by portable and native pipelines.
 
+use crate::LocalizedText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -10,14 +11,14 @@ pub const PLAN_VARIANT_MIN_RUNS: f64 = 5.0;
 #[derive(Clone, Debug)]
 pub enum CheckEvidence {
     Available,
-    Unavailable(String),
-    Insufficient(String),
+    Unavailable(LocalizedText),
+    Insufficient(LocalizedText),
     /// These statements were assessed, while other statements lack the required measurements.
     Queries {
         assessed: Vec<String>,
-        reason: Option<String>,
+        reason: Option<LocalizedText>,
     },
-    NotApplicable(String),
+    NotApplicable(LocalizedText),
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
@@ -37,7 +38,8 @@ pub struct CheckAssessment {
     pub check: crate::CheckId,
     pub title: String,
     pub status: CheckStatus,
-    pub reason: Option<String>,
+    /// Our sentence, with an engine's message inside it when a read failed.
+    pub reason: Option<LocalizedText>,
     // Statements with complete evidence when the check's overall coverage is incomplete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -84,7 +86,7 @@ mod tests {
             check: CheckId::parse(id).unwrap(),
             title: id.into(),
             status,
-            reason: reason.map(String::from),
+            reason: reason.map(LocalizedText::engine),
             assessed_queries: Vec::new(),
         };
         let list = [

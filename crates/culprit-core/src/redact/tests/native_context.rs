@@ -206,9 +206,9 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     plan.facts_mut().memory_granted_kb = Some(4096.0);
     plan.facts_mut().memory_max_used_kb = Some(1024.0);
     query.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("native-cache"),
+        source: culprit_model::LocalizedText::engine("native-cache"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("native cache counters"),
+        note: culprit_model::LocalizedText::engine("native cache counters"),
         captured_plan_id: Some("variant".into()),
         captured_plan: Some(plan.clone()),
     });

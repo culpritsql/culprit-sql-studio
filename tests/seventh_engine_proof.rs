@@ -594,7 +594,7 @@ mod evidence {
         let sources = [captured.description.source.clone()];
         let declaration = SectionDecl { id: "fixture-measurement", sources: &sources, public_fields: &[MEASUREMENT] };
         let input = declaration.header(
-            LocalizedText::raw("Fixture count"),
+            LocalizedText::engine("Fixture count"),
             SectionProvenance {
                 engine: SEVENTH,
                 scan_id: Some(SCAN_ID.into()),
@@ -612,13 +612,13 @@ mod evidence {
                 values: vec![
                     SectionValue {
                         key: MEASUREMENT.into(),
-                        label: LocalizedText::raw("Rows read"),
+                        label: LocalizedText::engine("Rows read"),
                         cell: SectionCell::Number { value, unit: Unit::Count },
                     },
                     SectionValue {
                         key: "private".into(),
-                        label: LocalizedText::raw("Private"),
-                        cell: SectionCell::Text { text: LocalizedText::raw("Unpublished") },
+                        label: LocalizedText::engine("Private"),
+                        cell: SectionCell::Text { text: LocalizedText::engine("Unpublished") },
                     },
                 ],
                 ..Default::default()

@@ -52,9 +52,10 @@ impl Coverage<'_> {
         }
         match assessment.status {
             CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => {
-                Some(assessment.reason.clone().unwrap_or_else(|| t!("model.absence.evidence_incomplete")))
+                let unexplained = || t!("model.absence.evidence_incomplete");
+                Some(assessment.reason.as_ref().map_or_else(unexplained, ToString::to_string))
             }
-            CheckStatus::Findings => assessment.reason.clone(),
+            CheckStatus::Findings => assessment.reason.as_ref().map(ToString::to_string),
             CheckStatus::Assessed | CheckStatus::NotApplicable => None,
         }
     }

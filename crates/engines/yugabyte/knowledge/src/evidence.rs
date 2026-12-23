@@ -1,5 +1,6 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
 use crate::family::maintenance_command::MaintenanceCommand;
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
@@ -328,31 +329,33 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    /// Mask node and display context without rewriting the native original.
-    pub fn redact_presentation(
-        &mut self,
-        redact_scoped_message: &dyn Fn(&mut culprit_model::i18n::Message),
-        lookup: &culprit_model::StampLookup<'_>,
-    ) {
+    /// The facts of a shared copy. A source and a memory tracker without a recipe hold the name YugabyteDB gives them.
+    pub fn redact_presentation(&mut self, grammar: &GrammarProfile, lookup: &culprit_model::StampLookup<'_>) {
+        let share_name = |name: &mut LocalizedText| {
+            if name.source().is_some() {
+                name.share(grammar);
+            }
+        };
+        let share_notes = |notes: &mut [LocalizedText]| {
+            for note in notes {
+                note.share(grammar);
+            }
+        };
         let mask_node = |node: &str| lookup.mask(culprit_model::SensitiveKind::Node, node);
         match self {
             Self::NodeResources(resources) => {
-                resources.source.redact(redact_scoped_message);
-                for note in &mut resources.notes {
-                    note.redact(redact_scoped_message);
-                }
+                share_name(&mut resources.source);
+                share_notes(&mut resources.notes);
                 for node in &mut resources.nodes {
                     node.node = mask_node(&node.node);
                     if let Some(memory) = &mut node.process_memory {
-                        memory.name.redact(redact_scoped_message);
+                        share_name(&mut memory.name);
                     }
                 }
             }
             Self::ActivityHistory(history) => {
-                history.period.source.redact(redact_scoped_message);
-                for note in &mut history.period.notes {
-                    note.redact(redact_scoped_message);
-                }
+                share_name(&mut history.period.source);
+                share_notes(&mut history.period.notes);
                 for node in &mut history.period.nodes {
                     *node = mask_node(node);
                 }
@@ -361,11 +364,9 @@ impl<Read> YugabyteFact<Read> {
                 }
             }
             Self::TerminationHistory(history) => {
-                history.source.redact(redact_scoped_message);
-                history.visibility.redact(redact_scoped_message);
-                for note in &mut history.notes {
-                    note.redact(redact_scoped_message);
-                }
+                share_name(&mut history.source);
+                history.visibility.share(grammar);
+                share_notes(&mut history.notes);
                 for node in &mut history.nodes {
                     *node = mask_node(node);
                 }

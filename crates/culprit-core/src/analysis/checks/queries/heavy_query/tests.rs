@@ -599,7 +599,7 @@ fn each_side_of_a_union_names_the_index_it_has_or_the_one_it_needs() {
         source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("permission denied for pg_index")),
+        reason: Some(culprit_model::LocalizedText::engine("permission denied for pg_index")),
     });
     let unknown = scan_fix_on(&unavailable, 2.0);
     assert!(!unknown.summary.contains("has no index"), "unavailable definitions do not prove absence");

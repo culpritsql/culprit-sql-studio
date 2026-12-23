@@ -390,7 +390,7 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
         .snapshot
         .server
         .missing
-        .push(culprit_model::MissingCapability::new(culprit_model::Capability::IntervalHistory, CANARY));
+        .push(culprit_model::MissingCapability::new(culprit_model::Capability::IntervalHistory, CANARY.into()));
     saved.summary.no_workload = saved.snapshot.no_workload_reason();
     saved.summary.no_workload_message = saved.snapshot.no_workload_message();
     assert_eq!(saved.summary.no_workload.as_deref(), Some(CANARY));
@@ -1817,12 +1817,11 @@ impl ProviderReads for CanarySweepProvider {
                 value: 42.0,
                 unit: culprit_model::resources::SignalUnit::Percent,
                 scope: culprit_model::waits::SignalScope::Sampled,
-                healthy: Some("CANARY_ENGINE_ERR_HEALTHY_canary_secret_database_8471".into()),
+                healthy: Some(culprit_model::LocalizedText::engine(
+                    "CANARY_ENGINE_ERR_HEALTHY_canary_secret_database_8471",
+                )),
                 status: culprit_model::resources::SignalStatus::Good,
                 measurement_scope: None,
-                healthy_message: Some(culprit_model::i18n::Message::from(
-                    "CANARY_ENGINE_ERR_CONTEXT_canary_secret_app_8334",
-                )),
                 label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
             }],
             active_sessions: Some(1.0),
@@ -1906,7 +1905,7 @@ impl ProviderReads for CanarySweepProvider {
             since_hours,
             counted: Some(2.0),
             counted_since: Some("2026-10-11T00:00:00Z".into()),
-            note: Some("CANARY_ENGINE_ERR_DEADLOCK_NOTE_3319".into()),
+            note: Some(culprit_model::LocalizedText::engine("CANARY_ENGINE_ERR_DEADLOCK_NOTE_3319")),
             deadlocks: vec![raw, classified],
             ..Default::default()
         })
@@ -2158,7 +2157,7 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
         base.snapshot.sources.iter_mut().find(|source| source.source == culprit_model::coverage::sources::TABLES)
     {
         source.state = culprit_model::coverage::SourceState::Partial;
-        source.reason = Some(culprit_model::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
+        source.reason = Some(culprit_model::LocalizedText::engine("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
     base.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
     base.snapshot.tables[0].mssql_mut().unwrap().full_text = serde_json::from_value(json!({

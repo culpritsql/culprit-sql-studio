@@ -3,7 +3,7 @@
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
-use culprit_model::{check_evidence::CheckEvidence, engine_access::EngineAccess};
+use culprit_model::{LocalizedText, check_evidence::CheckEvidence, engine_access::EngineAccess};
 
 use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
 
@@ -21,12 +21,17 @@ pub(super) fn assess_registered(
     culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, contribution, observation)
 }
 
-pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<String> {
+pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<LocalizedText> {
     let contribution = crate::native_spec(engine.resolved()).evidence();
     culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, contribution)
 }
 
-pub fn index_catalog_for_table_in(s: &Snapshot, schema: &str, table: &str, engine: EngineAccess) -> Option<String> {
+pub fn index_catalog_for_table_in(
+    s: &Snapshot,
+    schema: &str,
+    table: &str,
+    engine: EngineAccess,
+) -> Option<LocalizedText> {
     let contribution = crate::native_spec(engine.resolved()).evidence();
     culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, contribution)
 }

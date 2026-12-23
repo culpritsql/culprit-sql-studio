@@ -184,7 +184,7 @@ fn live_pipeline_coalesces_identical_sections_and_refuses_conflicts() {
     let section = GenericSection {
         header: SectionHeader {
             id: "fixture-reading".into(),
-            title: culprit_model::LocalizedText::raw("Fixture reading"),
+            title: culprit_model::LocalizedText::engine("Fixture reading"),
             provenance: provenance(&snapshot),
             status: SectionStatus::Empty,
             sources: Vec::new(),

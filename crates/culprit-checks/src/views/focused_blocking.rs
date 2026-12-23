@@ -45,7 +45,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
             source: self.frame.source_name().to_owned(),
             context: self.frame.context().clone(),
             source_state,
-            source_reason: snapshot.coverage.stopped.map(|stop| stop.error().message),
+            source_reason: snapshot.coverage.stopped.map(|stop| stop.error().message_source().into()),
             read_complete: self.frame.read_complete(),
             native_rows: snapshot.native_rows,
             observed_rows: observed as u32,

@@ -1,9 +1,9 @@
 //! What a shared copy of a finding keeps: every name and measurement, and no value from a query or a table.
 //! The original finding and its reference keys stay untouched; only shareable copies are masked.
 
-use culprit_check_kit::recipes::shown_name;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Finding, FindingFacts};
+use culprit_model::redact::shown_name;
 use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{AdviceDisclosure, AdviceSql, Profile, SuggestedSql};
 

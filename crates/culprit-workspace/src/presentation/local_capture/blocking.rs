@@ -60,10 +60,7 @@ pub(super) fn captured_with(
     let limitations = report.limitations.iter().map(project).collect::<Vec<_>>();
     let investigation = project(&report.investigation);
     let verify = project(&report.verify);
-    let source_reason = match redacted {
-        Some(policy) => report.source_reason.as_deref().map(|reason| policy.opaque(reason).to_owned()),
-        None => report.source_reason.clone(),
-    };
+    let source_reason = report.source_reason.as_ref().map(&project);
     let metadata_queue = match redacted {
         Some(policy) => redacted_metadata_queue(&report.metadata_queue, policy, masker),
         None => json!(report.metadata_queue),

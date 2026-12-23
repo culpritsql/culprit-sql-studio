@@ -1,6 +1,7 @@
 //! Display the same qualified native measurements used for tier findings.
 
 use super::{Dimension, MIN_SECONDS, NEAR_LIMIT_PERCENT, ResourceUsage, WATCH_SHARE};
+use culprit_model::i18n::{Message, recipe};
 use culprit_model::resources::{DataIoAccounting, ResourceSample, Signal, SignalStatus, SignalUnit};
 use culprit_model::{Severity, SignalScope, format, t};
 
@@ -58,34 +59,33 @@ impl Dimension {
             Self::Workers => t!("health.resource.label.workers_use"),
             Self::Memory => t!("health.resource.label.memory_use"),
         };
-        let span = culprit_model::span::span_words(usage.hours);
-        let coverage = selected
-            .map(|m| t!("health.resource.selected", window = culprit_model::window::window_label(m), span = &span));
-        let said = [
-            t!("health.resource.average", span = &span, peak = format::percent_value(usage.peak)),
-            t!(
-                "health.resource.at_limit",
-                limit = format::percent(NEAR_LIMIT_PERCENT / 100.0),
-                share = format::percent(usage.at_limit)
-            ),
-            if matches!(self, Self::Memory) {
-                t!("health.resource.memory")
-            } else if usage.measured {
-                t!("health.resource.warning", share = format::percent(WATCH_SHARE))
-            } else {
-                t!("health.resource.coverage", span = culprit_model::span::span_words(MIN_SECONDS as f64 / 3600.0))
-            },
-        ];
+        let used = recipe(|| {
+            let span = culprit_model::span::span_words(usage.hours);
+            let coverage = selected
+                .map(|m| t!("health.resource.selected", window = culprit_model::window::window_label(m), span = &span));
+            let said = [
+                t!("health.resource.average", span = &span, peak = format::percent_value(usage.peak)),
+                t!(
+                    "health.resource.at_limit",
+                    limit = format::percent(NEAR_LIMIT_PERCENT / 100.0),
+                    share = format::percent(usage.at_limit)
+                ),
+                if matches!(self, Self::Memory) {
+                    t!("health.resource.memory")
+                } else if usage.measured {
+                    t!("health.resource.warning", share = format::percent(WATCH_SHARE))
+                } else {
+                    t!("health.resource.coverage", span = culprit_model::span::span_words(MIN_SECONDS as f64 / 3600.0))
+                },
+            ];
+            coverage.into_iter().chain(said).collect::<Vec<_>>().join(" ")
+        });
+        let healthy = match data_io {
+            Some(accounting) => Message::append_paragraph(accounting.meaning_message(), used),
+            None => used,
+        };
         Signal {
-            healthy: Some(
-                data_io
-                    .map(|accounting| accounting.meaning())
-                    .into_iter()
-                    .chain(coverage)
-                    .chain(said)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
+            healthy: Some(healthy.into()),
             status: self.status(data_io, usage),
             ..Signal::new(
                 self.key(),

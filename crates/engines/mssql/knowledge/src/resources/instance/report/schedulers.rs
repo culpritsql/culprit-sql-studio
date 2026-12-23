@@ -6,6 +6,7 @@ use culprit_model::{
     coverage::consistent_source,
     format, locate_error,
     measurement::CounterUnit,
+    message,
     native_counters::{CounterNature, NativeCounterSet},
     t,
 };
@@ -49,7 +50,7 @@ pub fn explain_source_samples(
     report.native_source = Some(coverage.clone());
     report.native_rows = Some(coverage.records);
     report.read_complete = Some(read_complete);
-    report.source_reason = coverage.error_code.map(|_| t!("view.schedulers.source_error"));
+    report.source_reason = coverage.error_code.map(|_| message!("view.schedulers.source_error").into());
     if !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial) {
         report.source_state = SourceState::Partial;
         report.limitations.push(t!("view.schedulers.limit.read"));
@@ -73,7 +74,7 @@ pub(super) fn explain_snapshot_samples(
         return Err(locate_error!(invalid()));
     }
     let mut report = render(samples, source.map_or(SourceState::Unavailable, |source| source.state))?;
-    report.source_reason = source.and_then(|source| source.reason_text().map(str::to_owned));
+    report.source_reason = source.and_then(SourceOutcome::report_reason);
     report.limitations.push(t!("view.schedulers.limit.original"));
     if samples.is_empty() && matches!(report.source_state, SourceState::Collected | SourceState::Partial) {
         report.source_state = SourceState::Partial;

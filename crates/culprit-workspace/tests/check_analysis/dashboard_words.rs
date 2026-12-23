@@ -699,7 +699,7 @@ fn indexes_and_plans_say_what_they_said() {
         s.server.missing.push(culprit_model::MissingCapability {
             action: None,
             capability: culprit_model::Capability::QueryPlans,
-            reason: culprit_model::LocalizedText::raw("The login can't read plans."),
+            reason: culprit_model::LocalizedText::engine("The login can't read plans."),
             fix: None,
         });
         out.push(said(s, TileKey::Plans));
@@ -1182,7 +1182,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     s.pressure.as_mut().unwrap().replicas.clear();
     s.notes.push(culprit_model::CollectorNote {
         collector: culprit_core::source_id::REPLICATION.into(),
-        message: culprit_model::LocalizedText::raw("The login can't read pg_stat_replication."),
+        message: culprit_model::LocalizedText::engine("The login can't read pg_stat_replication."),
         table: None,
     });
     out.push(said(s, TileKey::Replication));
@@ -1500,8 +1500,8 @@ fn top_queries_and_waits_say_what_they_said() {
     s.server.missing.push(culprit_model::MissingCapability {
         action: None,
         capability: culprit_model::Capability::WaitStats,
-        reason: culprit_model::LocalizedText::raw("The login lacks VIEW SERVER STATE"),
-        fix: Some(culprit_model::LocalizedText::raw("GRANT VIEW SERVER STATE TO culprit;")),
+        reason: culprit_model::LocalizedText::engine("The login lacks VIEW SERVER STATE"),
+        fix: Some(culprit_model::LocalizedText::engine("GRANT VIEW SERVER STATE TO culprit;")),
     });
     out.push(said(s, TileKey::Waits));
     for name in ["pg-demo.report.json", "mysql-demo.report.json", "mariadb-demo.report.json"] {

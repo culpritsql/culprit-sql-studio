@@ -238,11 +238,11 @@ impl TableFullTextReport {
         limitations
     }
 
-    /// Project `(source_reason, limitations)` for disclosure without discarding Knowledge's `limitations` list.
+    /// The source's reason and the limitations as this reader may see them, with Knowledge's own list kept.
     pub fn disclosed_source_and_limitations(
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
-    ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+    ) -> (Option<String>, Vec<String>) {
         disclose_catalog_source(policy, self.source_reason.as_ref(), &self.limitations, || {
             Self::state_limitations(self.source_state, self.read_complete)
         })
@@ -301,11 +301,11 @@ impl TableTemporalReport {
         limitations
     }
 
-    /// Project `(source_reason, limitations)` for disclosure without discarding Knowledge's `limitations` list.
+    /// The source's reason and the limitations as this reader may see them, with Knowledge's own list kept.
     pub fn disclosed_source_and_limitations(
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
-    ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+    ) -> (Option<String>, Vec<String>) {
         disclose_catalog_source(policy, self.source_reason.as_ref(), &self.limitations, || {
             Self::state_limitations(self.source_state, self.read_complete)
         })
@@ -319,9 +319,9 @@ fn disclose_catalog_source(
     reason: Option<&culprit_model::i18n::ReportText>,
     limitations: &[String],
     state_limitations: impl FnOnce() -> Vec<String>,
-) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+) -> (Option<String>, Vec<String>) {
     if policy.allows_original() {
-        return (reason.cloned(), limitations.to_vec());
+        return (reason.map(|reason| reason.to_string()), limitations.to_vec());
     }
     let known = state_limitations();
     let mut disclosed: Vec<_> = limitations
@@ -333,7 +333,7 @@ fn disclose_catalog_source(
             disclosed.push(qualification);
         }
     }
-    (None, disclosed)
+    (reason.and_then(|reason| policy.sentence(reason.localized())), disclosed)
 }
 
 /// Qualification note for the `tables` catalog source state shared across MSSQL table catalog projections.

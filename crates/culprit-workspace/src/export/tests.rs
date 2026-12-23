@@ -273,30 +273,27 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_plugin_values() {
 }
 
 #[test]
-fn shared_findings_explain_deadlock_collection_limits_without_exposing_private_notes() {
+fn a_shared_finding_says_why_deadlocks_are_missing_and_leaves_out_an_engines_words() {
     for (fixture, expected, database_scoped) in [
         (include_str!("../../../../fixtures/mariadb-demo.report.json"), "most recent deadlock", false),
         (include_str!("../../../../fixtures/pg-demo.report.json"), "server log", true),
     ] {
         let mut report: Report = serde_json::from_str(fixture).unwrap();
-        report.snapshot.deadlocks.as_mut().unwrap().note = Some("private-collector-endpoint".into());
+        let note = |report: &Report| shared_report(report).snapshot().deadlocks.as_ref().unwrap().note.clone().unwrap();
+        assert!(note(&report).contains(expected), "{}", note(&report));
         let shared = shared_report(&report);
-        let note = shared.snapshot().deadlocks.as_ref().unwrap().note.as_deref().unwrap();
-        assert!(note.contains(expected), "{note}");
-        assert!(!note.contains("private-collector-endpoint"));
         let finding = shared.findings().iter().find(|f| f.check == "deadlocks");
         if database_scoped {
-            let markdown = crate::export::finding_markdown_in(
-                &crate::fixture_admission::admit_report(&report),
-                finding.unwrap(),
-                &ExportOptions::default(),
-            )
-            .unwrap();
+            let report = crate::fixture_admission::admit_report(&report);
+            let markdown =
+                crate::export::finding_markdown_in(&report, finding.unwrap(), &ExportOptions::default()).unwrap();
             assert!(markdown.contains(expected), "{markdown}");
-            assert!(!markdown.contains("private-collector-endpoint"));
         } else {
             assert!(finding.is_none(), "a shared server deadlock must not grade the selected database");
         }
+        let private = culprit_model::LocalizedText::engine("private-collector-endpoint");
+        report.snapshot.deadlocks.as_mut().unwrap().note = Some(private);
+        assert_eq!(note(&report).text(), "…");
     }
 }
 

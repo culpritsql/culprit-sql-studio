@@ -8,16 +8,9 @@ fn a_short_page_life_is_recorded_without_a_driver_grade() {
     let signals = counter_signals(&counters(44.0), false);
     let life = signal(&signals, "page-life");
     assert_eq!((life.label.as_str(), life.status), ("Page life expectancy", SignalStatus::Info));
-    assert!(life.healthy_message.as_ref().unwrap().render().starts_with("how long a page stays in memory once read"));
+    assert!(life.healthy.as_ref().unwrap().starts_with("how long a page stays in memory once read"));
     assert_eq!(signal(&signals, "compiles-per-batch").status, SignalStatus::Info);
-    assert!(
-        signal(&signals, "compiles-per-batch")
-            .healthy_message
-            .as_ref()
-            .unwrap()
-            .render()
-            .contains("counter lifetime is unknown")
-    );
+    assert!(signal(&signals, "compiles-per-batch").healthy.as_ref().unwrap().contains("counter lifetime is unknown"));
 }
 
 // On Azure SQL Database the counters are the server process's, shared by the elastic pool: context, never graded.
@@ -28,7 +21,7 @@ fn azure_counters_are_the_whole_servers_and_never_graded() {
         let s = signal(&signals, key);
         assert_eq!(s.status, SignalStatus::Info, "{key}");
         assert!(s.label.ends_with("(whole server)"), "{}", s.label);
-        assert!(s.healthy_message.as_ref().unwrap().render().contains("every database on the server"), "{key}");
+        assert!(s.healthy.as_ref().unwrap().contains("every database on the server"), "{key}");
     }
 }
 
@@ -60,7 +53,7 @@ fn aggregate_resource_counters_need_individual_samples_before_a_pressure_verdict
         memory: Some(0.4),
     });
     assert_eq!(signal(&calm, "data-io").status, SignalStatus::Info);
-    assert!(signal(&calm, "data-io").healthy_message.as_ref().unwrap().render().contains("peak 3.0%"));
+    assert!(signal(&calm, "data-io").healthy.as_ref().unwrap().contains("peak 3.0%"));
     assert_eq!(signal(&calm, "memory-use").status, SignalStatus::Info);
     assert_eq!(
         signal(

@@ -8,13 +8,22 @@
     },
     {
       "check": "filtered-scan",
-      "reason": "QueryPlans was not collected",
+      "reason": {
+        "text": "QueryPlans was not collected"
+      },
       "status": "unavailable",
       "title": "Scans an index would avoid"
     },
     {
       "check": "unused-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.index_usage_week",
+          "arguments": {}
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Unused indexes"
     },
@@ -32,85 +41,249 @@
     },
     {
       "check": "overlapping-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.index_usage_week",
+          "arguments": {}
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Overlapping indexes"
     },
     {
       "check": "over-indexed",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.tables_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Many indexes on write-heavy tables"
     },
     {
       "check": "tuning-advice",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "SQL Server's own tuning advice"
     },
     {
       "check": "query-family",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Statements with literals baked in"
     },
     {
       "check": "repeated-request",
-      "reason": "QueryLog was not collected",
+      "reason": {
+        "text": "QueryLog was not collected"
+      },
       "status": "unavailable",
       "title": "Repeated statements within logged requests"
     },
     {
       "check": "heavy-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that dominate database time"
     },
     {
       "check": "chatty-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Chatty queries"
     },
     {
       "check": "plan-warnings",
-      "reason": "QueryPlans was not collected",
+      "reason": {
+        "text": "QueryPlans was not collected"
+      },
       "status": "unavailable",
       "title": "Plan warnings"
     },
     {
       "check": "plan-insights",
-      "reason": "QueryPlans was not collected",
+      "reason": {
+        "text": "QueryPlans was not collected"
+      },
       "status": "unavailable",
       "title": "Plan insights"
     },
     {
       "check": "plan-regression",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Plan regressions"
     },
     {
       "check": "regression",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that got slower"
     },
     {
       "check": "unstable-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Unstable queries"
     },
     {
       "check": "parameter-sensitive",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Recorded query runtime differences"
     },
     {
       "check": "temp-spill",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Temporary resource work"
     },
@@ -134,73 +307,157 @@
     },
     {
       "check": "public-endpoint",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Public network endpoint enabled"
     },
     {
       "check": "unencrypted-connections",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Unencrypted client connections"
     },
     {
       "check": "password-auth-enabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Password authentication enabled"
     },
     {
       "check": "audit-disabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
     },
     {
       "check": "backup-retention-short",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Short backup retention or stale backup"
     },
     {
       "check": "integrity-check-overdue",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Physical integrity check overdue"
     },
     {
       "check": "deadlocks",
-      "reason": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.deadlocks.database_scope",
+          "arguments": {}
+        },
+        "text": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history."
+      },
       "status": "insufficient-evidence",
       "title": "Deadlocks"
     },
     {
       "check": "memory-grant",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded memory grant/use imbalance"
     },
     {
       "check": "memory-queue",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_signal_missing",
+          "arguments": {}
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Queries waiting in line for memory"
     },
     {
       "check": "compile-pressure",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_signal_missing",
+          "arguments": {}
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Instance compilation context"
     },
     {
       "check": "compile-queue",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_signal_missing",
+          "arguments": {}
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Compiler admission"
     },
     {
       "check": "compilation-policy",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Repeated compilation policy"
     },
@@ -212,133 +469,350 @@
     },
     {
       "check": "worker-pressure",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_signal_missing",
+          "arguments": {}
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
     },
     {
       "check": "held-cleanup",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "A long open transaction holds cleanup back"
     },
     {
       "check": "network-wait",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "tier-limit",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "findings",
       "title": "Resource use near the cloud tier's limits"
     },
     {
       "check": "storage-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Files and logs near their allocation limits"
     },
     {
       "check": "log-reuse-blocked",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Transaction log reuse held back near capacity"
     },
     {
       "check": "sequence-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
     },
     {
       "check": "operational-errors",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
     },
     {
       "check": "failing-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that fail or time out"
     },
     {
       "check": "planning-time",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that spend their time being planned"
     },
     {
       "check": "log-volume",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Writes that produce most of the log"
     },
     {
       "check": "lock-time",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries with material recorded lock waits"
     },
     {
       "check": "big-result",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that return huge results"
     },
     {
       "check": "hot-rows",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Rows that many sessions fight over"
     },
     {
       "check": "lock-escalations",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Statements that lock a whole table"
     },
     {
       "check": "last-page-insert",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Index page-latch contention"
     },
     {
       "check": "untrusted-constraint",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Unvalidated or disabled constraints"
     },
     {
       "check": "large-rows",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.tables_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Tables whose rows are mostly large values"
     },
     {
       "check": "slow-storage",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Storage that's slow to read or write"
     },
     {
       "check": "connection-churn",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Applications that connect for every request"
     },
     {
       "check": "replica-lag",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Replicas that fall behind"
     },
     {
       "check": "last-actual-plans",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.mssql.capability.query_store_state",
+          "arguments": {
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            },
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            }
+          }
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Actual plans without re-running queries"
     }
@@ -2999,7 +3473,9 @@
       "replicas": [],
       "signals": [
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 77.09%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 77.09%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "cpu-use",
           "label": "CPU used against its limit",
           "label_message": {
@@ -3012,7 +3488,9 @@
           "value": 43.00887499999999
         },
         {
-          "healthy": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for. 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 26.25%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "text": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for. 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 26.25%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "data-io",
           "label": "Data I/O (accounting unknown)",
           "label_message": {
@@ -3025,7 +3503,9 @@
           "value": 14.772333333333329
         },
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "log-write-use",
           "label": "Log throughput used against its limit",
           "label_message": {
@@ -3038,7 +3518,9 @@
           "value": 66.7080833333334
         },
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 9.94%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 9.94%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "workers-use",
           "label": "Worker slots used against their limit",
           "label_message": {
@@ -3051,7 +3533,9 @@
           "value": 6.413875
         },
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 76%. At or above 95% of this database's limit in 0% of samples. Allocated memory includes cache; a full cache is normal and is not graded as memory pressure.",
+          "healthy": {
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 76%. At or above 95% of this database's limit in 0% of samples. Allocated memory includes cache; a full cache is normal and is not graded as memory pressure."
+          },
           "key": "memory-use",
           "label": "Memory allocated against its limit",
           "label_message": {
@@ -5513,6 +5997,20 @@
           "capability": "query-store",
           "fix": null,
           "reason": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.mssql.capability.query_store_state",
+              "arguments": {
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
+                },
+                "native": {
+                  "kind": "text",
+                  "value": "OFF"
+                }
+              }
+            },
             "text": "Query Store is OFF on this database."
           }
         }
@@ -5937,6 +6435,20 @@
     "sources": [
       {
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.mssql.capability.query_store_state",
+            "arguments": {
+              "state": {
+                "kind": "keyword",
+                "value": "OFF"
+              },
+              "native": {
+                "kind": "text",
+                "value": "OFF"
+              }
+            }
+          },
           "text": "Query Store is OFF on this database."
         },
         "source": "query_store",

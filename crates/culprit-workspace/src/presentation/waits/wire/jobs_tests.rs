@@ -250,7 +250,7 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     publish(&mut expected, &report).unwrap();
     let mut stale = culprit_core::analysis::jobs::published_section(resolved(&report)).unwrap().unwrap();
     stale.header.provenance.taken_at = culprit_model::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
-    stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
+    stale.rows[0].entry.explanation = culprit_model::LocalizedText::engine("STALE-PRIVATE-EXPLANATION");
     report.set_jobs(Some(Box::new(stale)));
     let mut stale = report.sections.job_history().unwrap().clone();
     let mut forged = stale.clone();
@@ -350,7 +350,7 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
     report.snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("Native permission denied.")),
+        reason: Some(culprit_model::LocalizedText::engine("Native permission denied.")),
     });
     assert!(report.sections.job_history().is_some());
     let mut output = json!({});
@@ -547,11 +547,11 @@ fn agent_service_states_keep_their_native_labels_and_exclude_unselected_text() {
             Metric::said_text("view.mysql_events.field.name", "FOREIGN-SCHEDULER-CANARY"),
         ],
         entry: culprit_model::SectionEntry {
-            title: "Agent context".into(),
-            explanation: "Original service observations".into(),
+            title: culprit_model::LocalizedText::engine("Agent context"),
+            explanation: culprit_model::LocalizedText::engine("Original service observations"),
             values: vec![],
-            investigation: vec!["Inspect the recorded service state.".into()],
-            verification: vec!["Compare a new bounded observation.".into()],
+            investigation: vec![culprit_model::LocalizedText::engine("Inspect the recorded service state.")],
+            verification: vec![culprit_model::LocalizedText::engine("Compare a new bounded observation.")],
         },
     };
     let mut history = row.clone();
@@ -586,11 +586,11 @@ fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_p
                 Metric::text("unselected definer", "PRIVATE-DEFINER-CANARY").keyed("unselected-event-definer"),
             ],
             entry: culprit_model::SectionEntry {
-                title: culprit_model::t!("view.mysql_events.event.title").into(),
-                explanation: culprit_model::t!("view.mysql_events.event.unknown").into(),
+                title: culprit_model::message!("view.mysql_events.event.title").into(),
+                explanation: culprit_model::message!("view.mysql_events.event.unknown").into(),
                 values: vec![],
-                investigation: vec![culprit_model::t!("view.mysql_events.investigate").into()],
-                verification: vec![culprit_model::t!("view.mysql_events.verify").into()],
+                investigation: vec![culprit_model::message!("view.mysql_events.investigate").into()],
+                verification: vec![culprit_model::message!("view.mysql_events.verify").into()],
             },
         };
         let observation_key = row.observation_key.clone();

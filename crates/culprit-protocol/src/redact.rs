@@ -262,7 +262,8 @@ fn redact_connection_source(source: &mut String, known_sources: &BTreeSet<String
 /// Engine-declared source naming, error, and counter vocabulary hooks for [`SourceLabels`].
 pub trait SourceLabelPolicy {
     fn is_registered_source(&self, source: &str) -> bool;
-    fn is_public_evidence_issue(&self, source: &str, key: &str) -> bool;
+    /// How this engine writes a name, for the sentences that hold one.
+    fn grammar(&self) -> &'static culprit_model::dialect::GrammarProfile;
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String>;
     fn transaction_states(&self) -> &'static [&'static str];
     fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool;
@@ -355,23 +356,25 @@ impl<'a, 's, P: SourceLabelPolicy> SourceLabels<'a, 's, P> {
         }
     }
 
-    pub fn public_evidence_issue(&self, source: &str, message: Option<&culprit_model::i18n::Message>) -> bool {
-        let Some(culprit_model::i18n::Message::Catalog { key, arguments }) = message else { return false };
-        arguments.is_empty() && self.policy.is_public_evidence_issue(source, key.as_str())
+    /// What a source said about its read: our sentence stays, and an engine's words become `omitted`.
+    pub fn reason(
+        &self,
+        reason: &mut culprit_model::LocalizedText,
+        omitted: impl FnOnce() -> culprit_model::i18n::Message,
+    ) {
+        if !reason.share(self.policy.grammar()) {
+            reason.set(omitted());
+        }
     }
 
     pub fn note(
         &mut self,
         note: &mut culprit_model::CollectorNote,
-        grammar: &culprit_model::dialect::grammar::GrammarProfile,
         omitted: impl FnOnce() -> culprit_model::i18n::Message,
     ) {
-        if note.table.is_none() && self.public_evidence_issue(&note.collector, note.message.source()) {
-            note.refresh_language();
-        } else {
-            note.message.set(omitted());
-        }
+        self.reason(&mut note.message, omitted);
         note.collector = self.name(&note.collector);
+        let grammar = self.policy.grammar();
         note.table = note
             .table
             .as_deref()
@@ -383,13 +386,8 @@ impl<'a, 's, P: SourceLabelPolicy> SourceLabels<'a, 's, P> {
         source: &mut culprit_model::coverage::SourceOutcome,
         omitted: impl FnOnce() -> culprit_model::i18n::Message,
     ) {
-        if self.public_evidence_issue(
-            &source.source,
-            source.reason.as_ref().and_then(culprit_model::LocalizedText::source),
-        ) {
-            source.refresh_language();
-        } else if let Some(reason) = &mut source.reason {
-            reason.set(omitted());
+        if let Some(reason) = &mut source.reason {
+            self.reason(reason, omitted);
         }
         source.source = culprit_model::SourceId::try_from(self.name(&source.source))
             .expect("a valid source ID or a bounded public label");

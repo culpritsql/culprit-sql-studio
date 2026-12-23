@@ -111,7 +111,7 @@ fn an_old_plan_cannot_mark_a_table_gone_without_a_complete_statement_population(
     snapshot.tables.retain(|table| table.schema != "shop" || table.name != "customers");
     assert!(marked(&snapshot));
     snapshot.sources[0].state = SourceState::Partial;
-    snapshot.sources[0].reason = Some("missing workload rows".into());
+    snapshot.sources[0].reason = Some(culprit_model::LocalizedText::engine("missing workload rows"));
     assert!(!marked(&snapshot));
     snapshot.sources[0].state = SourceState::Collected;
     snapshot.sources[0].reason = None;
@@ -125,7 +125,7 @@ fn recorded_partial_source_also_withholds_silence_without_erasing_the_native_las
     let query = &snapshot.workload.as_ref().unwrap().queries[0];
     assert!(query_stopped(&snapshot, query).is_some());
     snapshot.sources[0].state = SourceState::Partial;
-    snapshot.sources[0].reason = Some("native history read was incomplete".into());
+    snapshot.sources[0].reason = Some(culprit_model::LocalizedText::engine("native history read was incomplete"));
     let query = &snapshot.workload.as_ref().unwrap().queries[0];
     assert_eq!(query.last_seen.as_deref(), Some("2026-10-09T08:00:00Z"));
     assert!(query_quiet(&snapshot, query).is_none());

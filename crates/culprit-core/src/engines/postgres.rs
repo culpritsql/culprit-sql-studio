@@ -288,7 +288,10 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
         culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
-    fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
+    fn configuration_applicability_problem(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+    ) -> Option<culprit_model::LocalizedText> {
         culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
     }
 }
@@ -366,10 +369,6 @@ impl super::NativeSourceVocabulary for Postgres {
     fn declares_native_source(&self, source: &str) -> bool {
         culprit_postgres_knowledge::retention::declares_source(source)
             || culprit_postgres_knowledge::replication::declares_source(source)
-    }
-
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_postgres_knowledge::redact::public_evidence_issues(source)
     }
 
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {

@@ -122,7 +122,10 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     let presented_json = serde_json::to_string(&presented).unwrap();
     assert!(!presented_json.contains("CANARY_REPLAY_VAL"), "{presented_json}");
     assert!(presented_json.contains(&expected_rcsi), "warehouse replay lost RCSI SQL: {presented_json}");
-    assert!(presented_json.contains("canary_replay_db.dbo.orders"), "warehouse replay lost the table: {presented_json}");
+    assert!(
+        presented_json.contains("canary_replay_db.dbo.orders"),
+        "warehouse replay lost the table: {presented_json}"
+    );
 
     // 2. MySQL 2-part canary DeadlockEvent projected through warehouse window telemetry replay.
     let mysql_event = culprit_protocol::DeadlockEvent {

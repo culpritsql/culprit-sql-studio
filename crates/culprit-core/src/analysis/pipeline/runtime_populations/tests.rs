@@ -64,7 +64,7 @@ fn native_catalog_completeness_and_original_source_failure_are_preserved() {
     let mut unavailable = snapshot();
     let source = unavailable.sources.iter_mut().find(|source| source.source == crate::source_id::QUERY_STORE).unwrap();
     source.state = SourceState::Unavailable;
-    source.reason = Some("original native permission refusal".into());
+    source.reason = Some(culprit_model::LocalizedText::engine("original native permission refusal"));
     qualify(&mut unavailable);
     let source = unavailable.source_outcome(crate::source_id::QUERY_STORE).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);

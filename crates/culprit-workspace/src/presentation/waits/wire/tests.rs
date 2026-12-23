@@ -77,10 +77,9 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
             value: 42.0,
             unit: SignalUnit::Percent,
             scope: SignalScope::Sampled,
-            healthy: Some("raw-healthy-canary".into()),
+            healthy: Some(culprit_model::LocalizedText::engine("raw-healthy-canary")),
             status: culprit_model::resources::SignalStatus::Good,
             measurement_scope: None,
-            healthy_message: Some(culprit_model::i18n::Message::from("raw-signal-healthy-canary")),
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
@@ -98,13 +97,7 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
     assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
 
     let redacted = published(SqlDisclosure::redacted(owner));
-    for canary in [
-        "raw-method-canary",
-        "raw-note-canary",
-        "raw-signal-label-canary",
-        "raw-healthy-canary",
-        "raw-signal-healthy-canary",
-    ] {
+    for canary in ["raw-method-canary", "raw-note-canary", "raw-signal-label-canary", "raw-healthy-canary"] {
         assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
     }
     assert_eq!(redacted["method"], "…");
@@ -214,10 +207,9 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         value: 73.5,
         unit: SignalUnit::Percent,
         scope: SignalScope::Sampled,
-        healthy: Some("raw-saved-healthy-canary".into()),
+        healthy: Some(culprit_model::LocalizedText::engine("raw-saved-healthy-canary")),
         status: culprit_model::resources::SignalStatus::Good,
         measurement_scope: None,
-        healthy_message: Some(culprit_model::i18n::Message::from("raw-saved-signal-healthy-canary")),
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
     let roster = culprit_portable_roster::builtin_roster();
@@ -242,7 +234,6 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         .expect("redacted saved waits includes the original measurement");
     assert_eq!(redacted_sig["key"], "custom-canary");
     assert!(!redacted.to_string().contains("raw-saved-signal-label-canary"), "saved waits leaked label: {redacted}");
-    assert!(!redacted.to_string().contains("raw-saved-signal-healthy-canary"));
     assert!(!redacted.to_string().contains("raw-saved-healthy-canary"), "saved waits leaked healthy: {redacted}");
     assert_eq!(redacted_sig["label"], "…");
     assert_eq!(redacted_sig["healthy"], "…");
@@ -803,7 +794,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
         sources: vec![SourceOutcome {
             source: culprit_model::SourceId::parse("native-retainer-source").expect("a valid source identifier"),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("Native visibility remains partial.")),
+            reason: Some(culprit_model::LocalizedText::engine("Native visibility remains partial.")),
         }],
         title: culprit_model::message!("view.cleanup.title").into(),
         summary: t!("view.cleanup.summary.entries", n = entries.len(), count = entries.len().to_string()),
@@ -912,7 +903,7 @@ fn compact_cleanup_preserves_empty_partial_and_unavailable_source_qualifications
                 source: culprit_model::SourceId::parse("explicit-native-cleanup-source")
                     .expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_model::LocalizedText::raw("Native source qualification.")),
+                reason: Some(culprit_model::LocalizedText::engine("Native source qualification.")),
             }],
             title: culprit_model::message!("view.cleanup.title").into(),
             summary: t!("view.cleanup.summary.empty"),
@@ -989,12 +980,12 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
     culprit_core::facts::yugabyte::set_node_resources(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::NodeResources {
-            source: culprit_model::LocalizedText::raw("shared native nodes"),
+            source: culprit_model::LocalizedText::engine("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
             nodes_expected: Some(10_001),
             partial: true,
-            notes: vec![culprit_model::LocalizedText::raw("Not database pressure")],
+            notes: vec![culprit_model::LocalizedText::engine("Not database pressure")],
             nodes: (0..10_000)
                 .map(|i| culprit_yugabyte_portable::reports::NodeResource {
                     node: format!("{i:032x}"),
@@ -1038,14 +1029,14 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
     culprit_core::facts::yugabyte::set_termination_history(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
-            source: culprit_model::LocalizedText::raw("native termination buffer"),
+            source: culprit_model::LocalizedText::engine("native termination buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
             scope: culprit_model::workload::CounterScope::Node,
             nodes: vec!["sample-node".into()],
-            visibility: culprit_model::LocalizedText::raw("native login visibility"),
+            visibility: culprit_model::LocalizedText::engine("native login visibility"),
             partial: true,
-            notes: vec![culprit_model::LocalizedText::raw("No failure-rate denominator")],
+            notes: vec![culprit_model::LocalizedText::engine("No failure-rate denominator")],
             events: vec![
                 culprit_yugabyte_portable::reports::QueryTermination {
                     query_id: None,
@@ -1086,7 +1077,7 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
         &mut data.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {
-                source: culprit_model::LocalizedText::raw("native test samples"),
+                source: culprit_model::LocalizedText::engine("native test samples"),
                 requested_start: "2026-10-01T00:00:00Z".into(),
                 requested_end: "2026-10-08T00:00:00Z".into(),
                 first_sample: None,
@@ -1096,7 +1087,7 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
                 observations: 20_000.0,
                 weighted_observations: 40_000.0,
                 partial: false,
-                notes: vec![culprit_model::LocalizedText::raw("Task weights are not elapsed time")],
+                notes: vec![culprit_model::LocalizedText::engine("Task weights are not elapsed time")],
             },
             events: (0..20_000)
                 .map(|i| culprit_model::waits::ActivityEvent {
@@ -1289,7 +1280,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         sources: vec![SourceOutcome {
             source: culprit_model::SourceId::parse("native-retainer-source").unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
+            reason: Some(culprit_model::LocalizedText::engine("CANARY_CLEANUP_RAW_REASON")),
         }],
         title: culprit_model::message!("view.cleanup.title").into(),
         summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),

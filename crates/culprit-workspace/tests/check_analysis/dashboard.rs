@@ -489,8 +489,8 @@ fn mariadb_is_called_mariadb() {
     r.snapshot.server.missing.push(culprit_model::MissingCapability {
         action: None,
         capability: culprit_model::Capability::PerformanceSchema,
-        reason: culprit_model::LocalizedText::raw("performance_schema is OFF on this server."),
-        fix: Some(culprit_model::LocalizedText::raw(
+        reason: culprit_model::LocalizedText::engine("performance_schema is OFF on this server."),
+        fix: Some(culprit_model::LocalizedText::engine(
             "Set performance_schema=ON in the server configuration and restart.",
         )),
     });

@@ -545,7 +545,7 @@ fn a_shared_graph_names_its_participants_and_hides_its_values() {
     culprit_model::deadlock::classify_in(engine.spec(), &mut graph);
     graph.fixes[0].finding = Some("PRIVATE_finding".into());
     let report = culprit_model::deadlock::DeadlockReport {
-        note: Some("PRIVATE_note".into()),
+        note: Some(culprit_model::LocalizedText::engine("PRIVATE_note")),
         counted_since: Some("PRIVATE_since".into()),
         source: "PRIVATE_collection".into(),
         deadlocks: vec![graph.clone()],
@@ -556,7 +556,7 @@ fn a_shared_graph_names_its_participants_and_hides_its_values() {
     let public =
         culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::redacted_for(engine)).unwrap();
     assert_eq!(granted["deadlocks"][0]["resources"][0]["kind"], "PRIVATE_kind");
-    assert_eq!(granted["note"], "PRIVATE_note");
+    assert_eq!(granted["note"], serde_json::json!({"text": "PRIVATE_note"}));
     assert!(!public.to_string().contains("PRIVATE_"), "{public}");
     culprit_model::deadlock::redact_in(&mut graph, engine.spec());
     for (index, (shared, process)) in graph.processes.iter().zip(&participants).enumerate() {

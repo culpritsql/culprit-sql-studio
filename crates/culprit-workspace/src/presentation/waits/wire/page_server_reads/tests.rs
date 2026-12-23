@@ -68,7 +68,7 @@ fn data(count: usize) -> Box<Report> {
         source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_model::LocalizedText::raw("private-native-error-canary")),
+        reason: Some(culprit_model::LocalizedText::engine("private-native-error-canary")),
     }];
     data
 }

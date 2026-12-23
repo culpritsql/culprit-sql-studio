@@ -304,7 +304,7 @@ fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
     data.snapshot.sources = vec![SourceOutcome {
         source: culprit_model::SourceId::parse(CACHED_RUNTIME_READ_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("private-permission-query-canary")),
+        reason: Some(culprit_model::LocalizedText::engine("private-permission-query-canary")),
     }];
     let value = compact(&data);
     assert_eq!(value["completed_spills_unavailable"]["sources"][0]["state"], "unavailable");

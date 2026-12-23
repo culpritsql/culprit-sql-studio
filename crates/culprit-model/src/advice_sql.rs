@@ -1788,7 +1788,7 @@ fn render_literal(value: &str, style: AdviceLiteralStyle, grammar: &GrammarProfi
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::dialect::{
         Backslash, DashCommentRule, DollarQuote, DoubleQuote, HashLineComment, IdentifierQuote, LineCommentEnd,
@@ -1941,7 +1941,7 @@ mod tests {
         }
     }
 
-    static TEST_GRAMMAR: GrammarProfile = test_grammar(&[]);
+    pub(crate) static TEST_GRAMMAR: GrammarProfile = test_grammar(&[]);
 
     fn granted_disclosure() -> SqlDisclosure {
         // Test-only disclosure helper via public SqlDisclosure::at_publication on a synthetic engine.
@@ -1989,7 +1989,6 @@ mod tests {
             read_safety: &READ_SAFETY,
         };
         static PLAN: PlanProfile = PlanProfile {
-            keeps_deadlock_collection_sentence: |_| false,
             plan_synthetic_targets: &[],
             plan_table_operators: &[],
             plan_safe_descriptions: &[],
@@ -2009,7 +2008,6 @@ mod tests {
             query_work: &PlanQueryWork::NONE,
             unsupported_format: None,
             deadlock_retry_detail: None,
-            deadlock_limitation: None,
             dialect: &QuoteDoubleDialect,
             parent_advice_kinds: &[],
             table_dialects: &[],
@@ -2594,7 +2592,9 @@ mod tests {
         static DATABASE_FIRST: GrammarProfile = test_grammar(&["main", "temp"]);
         static SCHEMA_FIRST: GrammarProfile = test_grammar(&[]);
 
-        for name in ["orders", "main.orders", "\"shop\".\"orders\"", "shop.dbo.orders", "srv.shop.dbo.orders", "….orders"] {
+        for name in
+            ["orders", "main.orders", "\"shop\".\"orders\"", "shop.dbo.orders", "srv.shop.dbo.orders", "….orders"]
+        {
             for grammar in [&DATABASE_FIRST, &SCHEMA_FIRST] {
                 assert_eq!(crate::plan::sanitize_deadlock_identifier(name, grammar).as_deref(), Some(name));
             }

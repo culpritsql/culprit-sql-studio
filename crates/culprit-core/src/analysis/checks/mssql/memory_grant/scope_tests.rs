@@ -278,9 +278,9 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     ));
     let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
     source.state = culprit_model::coverage::SourceState::Unavailable;
-    source.reason = Some("Original cache source was denied".into());
+    source.reason = Some(culprit_model::LocalizedText::engine("Original cache source was denied"));
     assert!(
-        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); KitCheck::evidence_in(&MemoryGrantCheck, snapshot, culprit_model::engine_access::EngineAccess::admitted(owner)) }, culprit_model::check_evidence::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
+        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); KitCheck::evidence_in(&MemoryGrantCheck, snapshot, culprit_model::engine_access::EngineAccess::admitted(owner)) }, culprit_model::check_evidence::CheckEvidence::Unavailable(reason) if reason.text() == "Original cache source was denied")
     );
 }
 

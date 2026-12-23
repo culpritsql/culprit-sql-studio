@@ -69,7 +69,7 @@ impl<Identity> ChangeEvent<Identity> {
             at: at.to_string(),
             after: None,
             until: None,
-            title: LocalizedText::new(title),
+            title: LocalizedText::new(title.into()),
             detail: None,
             table: None,
             object: None,
@@ -146,7 +146,7 @@ impl<Identity> ChangeEvent<Identity> {
     }
 
     pub fn detail(mut self, detail: impl Into<crate::i18n::Message>) -> Self {
-        self.detail = Some(LocalizedText::new(detail));
+        self.detail = Some(LocalizedText::new(detail.into()));
         self
     }
 

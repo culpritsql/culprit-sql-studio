@@ -154,7 +154,6 @@
   "core.io.replica": "Replica {replica}.",
   "core.redact.capability_omitted": "This capability was not collected. Diagnostic details have been omitted from shared data.",
   "core.redact.collection_omitted": "Collection details omitted from shared data.",
-  "core.redact.deadlock_omitted": "Deadlock collection was limited. Details have been omitted from shared data.",
   "core.redact.failure_omitted": "Failure details omitted from shared data.",
   "core.redact.recommendation_reason_omitted": "Recommendation details omitted from shared data.",
   "core.redact.replication_omitted": "Replication error details omitted from shared data.",

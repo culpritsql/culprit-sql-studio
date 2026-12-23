@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use crate::{
-    AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, PlanPolicy,
-    SuggestedSql,
+    AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, LocalizedText,
+    PlanPolicy, SuggestedSql,
     sql::{redact_expression_for_grammar, redact_sql_for_grammar},
 };
 
@@ -235,6 +235,15 @@ impl SqlDisclosure {
     /// opaque field until its producer supplies structured wording.
     pub fn opaque(self, text: &str) -> &str {
         if self.allows_original() || text.is_empty() { text } else { "…" }
+    }
+
+    /// A saved sentence as this reader may see it: our words and the names in them, or nothing when the words are an
+    /// engine's.
+    pub fn sentence(self, text: &LocalizedText) -> Option<String> {
+        if self.allows_original() {
+            return Some(text.text().to_owned());
+        }
+        text.source()?.shared(self.grammar()).map(|shown| shown.render())
     }
 }
 

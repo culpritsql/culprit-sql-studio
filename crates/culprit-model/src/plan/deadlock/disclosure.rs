@@ -1,7 +1,7 @@
 //! Closed spellings for native graph labels.
 
 use super::{DeadlockProcess, DeadlockResource};
-use crate::REDACTED_PLACEHOLDER;
+use crate::{LocalizedText, REDACTED_PLACEHOLDER};
 
 pub fn is_timestamp(value: &str) -> bool {
     crate::redact::is_valid_timestamp(value)
@@ -191,19 +191,14 @@ pub(super) fn write_timestamp<S: serde::Serializer>(raw: &Option<String>, serial
     raw.as_deref().filter(|at| !redacting() || is_timestamp(at)).serialize(serializer)
 }
 
-/// Only a provider's known collection sentence can survive a free-form parser appendix.
-pub fn collection_note<'a>(note: &'a str, plan: &crate::PlanProfile) -> Option<&'a str> {
-    let first = note.lines().next()?;
-    (plan.keeps_deadlock_collection_sentence)(first).then_some(first)
-}
-
-pub(super) fn write_note<S: serde::Serializer>(raw: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn write_note<S: serde::Serializer>(raw: &Option<LocalizedText>, serializer: S) -> Result<S::Ok, S::Error> {
     use serde::Serialize;
     if !redacting() {
         return raw.serialize(serializer);
     }
-    let plan = crate::advice_sql::active_presentation().and_then(|target| target.plan);
-    raw.as_deref()
-        .map(|note| plan.and_then(|plan| collection_note(note, plan)).unwrap_or(REDACTED_PLACEHOLDER))
-        .serialize(serializer)
+    let mut note = raw.clone();
+    if let (Some(note), Some(target)) = (&mut note, crate::advice_sql::active_presentation()) {
+        note.share(target.grammar);
+    }
+    note.serialize(serializer)
 }

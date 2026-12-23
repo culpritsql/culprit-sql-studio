@@ -47,7 +47,10 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_recorded_messages();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-collector-canary"));
-    assert!(shared.server.missing.iter().all(|m| m.action.is_none()));
+    let action = shared.server.missing.last().unwrap().action.as_ref().unwrap();
+    let engine = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
+    let presented = culprit_model::AdvicePresentation::granted_for(engine).present_advice(&action.sql).unwrap();
+    assert!(presented.starts_with("SELECT '"), "{presented}");
 }
 
 #[test]
@@ -69,11 +72,11 @@ fn a_shared_scan_names_its_node_and_its_role() {
     culprit_model::i18n::scope("fr", || w.refresh_language());
     for q in &mut w.queries {
         if let Some(h) = &mut q.plan_history {
-            h.source = scope.clone().into();
+            h.source = culprit_model::LocalizedText::engine(&scope);
         }
     }
     let h = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
-    h.period.source = scope.clone().into();
+    h.period.source = culprit_model::LocalizedText::engine(&scope);
     h.period.source.set(culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_active_session_history",
@@ -83,8 +86,8 @@ fn a_shared_scan_names_its_node_and_its_role() {
         role = "4294000001"
     ));
     let h = crate::facts::yugabyte::termination_history_mut(&mut snapshot).unwrap();
-    h.source = scope.clone().into();
-    h.visibility = scope.clone().into();
+    h.source = culprit_model::LocalizedText::engine(&scope);
+    h.visibility = culprit_model::LocalizedText::engine(&scope);
     h.visibility.set(culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = "4294000001"));
     culprit_model::i18n::scope("fr", || snapshot.render_observation_messages());
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
@@ -160,9 +163,9 @@ fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
         })
         .unwrap();
     q.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("native plan cache"),
+        source: culprit_model::LocalizedText::engine("native plan cache"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Independent cache periods"),
+        note: culprit_model::LocalizedText::engine("Independent cache periods"),
         captured_plan_id: Some("-123".into()),
         captured_plan: Some(cached),
     });
@@ -198,9 +201,9 @@ fn snapshot_with_foreign_plans() -> SnapshotDraft {
         .unwrap();
     query.plan = Some(current);
     query.plan_history = Some(crate::PlanHistory {
-        source: "plan cache".into(),
+        source: culprit_model::LocalizedText::engine("plan cache"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: "cache observation".into(),
+        note: culprit_model::LocalizedText::engine("cache observation"),
         captured_plan_id: None,
         captured_plan: Some(retained),
     });
@@ -762,54 +765,31 @@ fn a_number_with_a_unit_is_a_measurement() {
 }
 
 #[test]
-fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
-    for (engine, fixture, public_detail) in [
-        (
-            culprit_portable_roster::engine_ids::POSTGRES,
-            include_str!("../../../../fixtures/postgres-demo.json"),
-            culprit_model::t!("core.engines.postgres.deadlocks"),
-        ),
-        (
-            culprit_portable_roster::engine_ids::MYSQL,
-            include_str!("../../../../fixtures/mysql-demo.json"),
-            culprit_model::t!("core.engines.mysql.deadlocks"),
-        ),
-        (
-            culprit_portable_roster::engine_ids::MSSQL,
-            include_str!("../../../../fixtures/mssql-demo.json"),
-            culprit_model::t!("core.redact.deadlock_omitted"),
-        ),
-    ] {
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
-        let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-        snapshot.deadlocks = Some(culprit_model::deadlock::DeadlockReport {
-            note: Some("Collection failed on private-collector-endpoint".into()),
-            ..Default::default()
-        });
-        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-        let note = shared.deadlocks.as_ref().unwrap().note.as_deref().unwrap();
-        assert_eq!(note, public_detail);
-        assert!(!note.contains("private-collector-endpoint"));
-        assert_eq!(
-            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared))
-                .unwrap()
-                .deadlocks
-                .as_ref()
-                .unwrap()
-                .note
-                .as_deref(),
-            Some(note)
-        );
-        snapshot.deadlocks.as_mut().unwrap().note = None;
-        assert!(
-            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot))
-                .unwrap()
-                .deadlocks
-                .unwrap()
-                .note
-                .is_none()
-        );
-    }
+fn a_shared_deadlock_note_is_ours_and_leaves_out_what_the_engine_said() {
+    use culprit_model::{LocalizedText, REDACTED_PLACEHOLDER, i18n::MessageValue, message};
+    const PRIVATE: &str = "Key (email)=(alice@secret.invalid) is blocked";
+    let failed = |error: &str| {
+        let error = MessageValue::private_engine_text(error);
+        message!("provider.mssql.deadlocks.database_session_unreadable", error = error)
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut shared = |note: Option<LocalizedText>| {
+        snapshot.deadlocks = Some(culprit_model::deadlock::DeadlockReport { note, ..Default::default() });
+        let share = |snapshot: &SnapshotDraft| {
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, snapshot)).unwrap()
+        };
+        let once = share(&snapshot);
+        let note = once.deadlocks.as_ref().unwrap().note.clone();
+        assert_eq!(share(&once).deadlocks.unwrap().note, note, "sharing it again changes nothing");
+        note.map(|note| note.text().to_owned())
+    };
+    let ours = message!("evidence.deadlocks.limited_history");
+    assert_eq!(shared(Some(ours.clone().into())), Some(ours.render()));
+    assert_eq!(shared(Some(failed(PRIVATE).into())), Some(failed(REDACTED_PLACEHOLDER).render()));
+    assert_eq!(shared(Some(LocalizedText::engine(PRIVATE))).as_deref(), Some("…"));
+    assert_eq!(shared(None), None);
 }
 
 #[test]
@@ -821,7 +801,7 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
         let mut contradictory = original.clone();
         contradictory.server.engine = engine.clone();
         contradictory.deadlocks = Some(culprit_model::deadlock::DeadlockReport {
-            note: Some("Collection failed on private-collector-endpoint".into()),
+            note: Some(culprit_model::LocalizedText::engine("Collection failed on private-collector-endpoint")),
             ..Default::default()
         });
         for roster in [
@@ -1715,9 +1695,9 @@ fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_gramma
 
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == query_id).unwrap();
     query.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("Fixture"),
+        source: culprit_model::LocalizedText::engine("Fixture"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Fixture"),
+        note: culprit_model::LocalizedText::engine("Fixture"),
         captured_plan_id: Some("retained".into()),
         captured_plan: query.plan.clone(),
     });
@@ -1828,9 +1808,9 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
         snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
     let current = query.plan.take().unwrap();
     query.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("Fixture"),
+        source: culprit_model::LocalizedText::engine("Fixture"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Fixture"),
+        note: culprit_model::LocalizedText::engine("Fixture"),
         captured_plan_id: Some("retained".into()),
         captured_plan: Some(current.clone()),
     });
@@ -2456,7 +2436,7 @@ fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
         messages: vec![Message::Text { text: CANARY.to_owned() }],
         separator: " ".to_owned(),
     }));
-    tampered_notes.push(LocalizedText::raw(CANARY));
+    tampered_notes.push(LocalizedText::engine(CANARY));
 
     let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;

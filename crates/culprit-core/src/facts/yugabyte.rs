@@ -54,13 +54,13 @@ impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
 
     fn redact_for_sharing(
         &mut self,
-        _: &GrammarProfile,
+        grammar: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
         _: &mut SourceLabels<'_, '_>,
         lookup: &StampLookup<'_>,
     ) -> FactShareDisposition {
-        self.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
+        self.redact_presentation(grammar, lookup);
         FactShareDisposition::Keep
     }
 

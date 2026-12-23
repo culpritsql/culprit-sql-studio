@@ -119,7 +119,7 @@ mod tests {
         SourceOutcome {
             source: SourceId::parse(read.source().name).unwrap(),
             state: SourceState::Unavailable,
-            reason: Some(LocalizedText::raw("not collected")),
+            reason: Some(LocalizedText::engine("not collected")),
         }
     }
 
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(missing.detail.as_deref(), Some("not collected"));
         assert!(missing.metrics.is_empty());
         let resources = NodeResources {
-            source: LocalizedText::raw("resources"),
+            source: LocalizedText::engine("resources"),
             observed_from: "2026-03-04T06:00:00Z".into(),
             observed_until: "2026-03-04T06:00:01Z".into(),
             nodes_expected: None,
@@ -155,12 +155,12 @@ mod tests {
         let missing = terminations(None, &[unavailable(DocdbRead::Terminations)]).unwrap();
         assert_eq!(missing.status, TileStatus::Unavailable);
         let mut history = TerminationHistory {
-            source: LocalizedText::raw("terminations"),
+            source: LocalizedText::engine("terminations"),
             requested_start: "2026-03-04T06:00:00Z".into(),
             requested_end: "2026-03-04T06:01:00Z".into(),
             scope: CounterScope::Node,
             nodes: vec!["n1".into()],
-            visibility: LocalizedText::raw("observed"),
+            visibility: LocalizedText::engine("observed"),
             partial: false,
             notes: vec![],
             events: vec![],

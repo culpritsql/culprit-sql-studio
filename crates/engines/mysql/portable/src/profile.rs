@@ -413,10 +413,8 @@ static PLAN: PlanProfile = PlanProfile {
     unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
-        args: &[("error", "1213")],
+        args: &[("code", "1213")],
     }),
-    deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.mysql.deadlocks"), args: &[] }),
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Mysql,
     parent_advice_kinds: &[],
     table_dialects: &[],

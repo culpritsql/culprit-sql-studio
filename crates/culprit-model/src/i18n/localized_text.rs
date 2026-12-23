@@ -15,17 +15,17 @@ pub struct LocalizedText {
     source: Option<Message>,
 }
 impl LocalizedText {
-    /// Native identifiers and user-authored text remain raw even when they resemble a catalog key.
-    pub fn raw(text: impl Into<String>) -> Self {
+    /// Words that aren't ours: an engine's message, or a name on its own. They stay as they are even when they look like
+    /// a catalog key, and a shared copy hides them. A plain string doesn't convert, so whoever saves one says whose
+    /// words it holds.
+    pub fn engine(text: impl Into<String>) -> Self {
         Self { text: text.into(), source: None }
     }
-    pub fn new(message: impl Into<Message>) -> Self {
-        let message = message.into();
+    pub fn new(message: Message) -> Self {
         let text = message.render();
         Self::from_render(text, message)
     }
-    pub fn new_in(context: &LanguageContext, message: impl Into<Message>) -> Self {
-        let message = message.into();
+    pub fn new_in(context: &LanguageContext, message: Message) -> Self {
         let text = message.render_in(context);
         Self::from_render(text, message)
     }
@@ -47,7 +47,7 @@ impl LocalizedText {
     pub fn message(&self) -> Message {
         self.source.clone().unwrap_or_else(|| Message::from(self.text.clone()))
     }
-    pub fn set(&mut self, message: impl Into<Message>) {
+    pub fn set(&mut self, message: Message) {
         *self = Self::new(message);
     }
     /// Explicitly rerender for this reader; deserialization itself preserves the saved bytes and wording.
@@ -77,14 +77,11 @@ impl From<Message> for LocalizedText {
         Self::new(message)
     }
 }
-impl From<String> for LocalizedText {
-    fn from(text: String) -> Self {
-        Self::raw(text)
-    }
-}
-impl From<&str> for LocalizedText {
-    fn from(text: &str) -> Self {
-        Self::raw(text)
+impl std::ops::Deref for LocalizedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
     }
 }
 impl std::fmt::Display for LocalizedText {

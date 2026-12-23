@@ -271,7 +271,7 @@ fn server_checks_change_their_mind_at_the_stated_values() {
         severity(deadlock_report(|report| {
             report.counted = Some(count);
             report.counted_since = since.map(Into::into);
-            report.note = culprit_check_kit::test_support::profile::engine().spec().deadlock_limitation();
+            report.note = Some(culprit_model::message!("evidence.deadlocks.limited_history").into());
         }))
     };
     assert_eq!(counted(0.0, Some(ScanFixture::WINDOW_START)), None);

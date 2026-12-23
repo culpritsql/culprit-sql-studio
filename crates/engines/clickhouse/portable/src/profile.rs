@@ -373,8 +373,6 @@ static PLAN: PlanProfile = PlanProfile {
     query_work: &culprit_model::PlanQueryWork::NONE,
     unsupported_format: None,
     deadlock_retry_detail: None,
-    deadlock_limitation: None,
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &ClickHouse,
     parent_advice_kinds: &[],
     table_dialects: &[],

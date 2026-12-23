@@ -44,9 +44,9 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let query_id = query.id.clone();
     query.plan_history = Some(PlanHistory {
-        source: LocalizedText::raw("Saved plan"),
+        source: LocalizedText::engine("Saved plan"),
         kind: PlanHistoryKind::Cache,
-        note: LocalizedText::raw("Different measurement period"),
+        note: LocalizedText::engine("Different measurement period"),
         captured_plan_id: Some("retained".into()),
         captured_plan: Some(plan("mssql-seek.sqlplan")),
     });

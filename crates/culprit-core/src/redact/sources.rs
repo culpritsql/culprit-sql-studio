@@ -1,7 +1,7 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
 use crate::{NativeSourceVocabulary, Observation};
-use culprit_model::{CollectorNote, EngineId, StampLookup, coverage::SourceOutcome};
+use culprit_model::{CollectorNote, EngineId, Profile, StampLookup, coverage::SourceOutcome, dialect::GrammarProfile};
 use culprit_protocol::redact::{SourceLabelPolicy, SourceLabelProjector, SourceLabels as ProtocolSourceLabels};
 
 /// Shared by snapshot redaction and every display projection of a source reference.
@@ -14,11 +14,11 @@ fn registered_source(owner: &EngineId, vocabulary: &dyn NativeSourceVocabulary, 
         || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
         || crate::source_id::ALL.iter().any(|id| culprit_model::coverage::same_source(id, source))
         || vocabulary.declares_native_source(source)
-        || !vocabulary.public_evidence_issues(source).is_empty()
 }
 
 pub(crate) struct CoreSourceLabelPolicy<'a> {
     owner: &'a EngineId,
+    grammar: &'static GrammarProfile,
     vocabulary: &'static dyn NativeSourceVocabulary,
     states: &'static [&'static str],
 }
@@ -28,17 +28,8 @@ impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
         registered_source(self.owner, self.vocabulary, source)
     }
 
-    fn is_public_evidence_issue(&self, source: &str, key: &str) -> bool {
-        matches!(
-            (source, key),
-            (crate::source_id::SESSIONS, "view.connection_outcomes.invalid")
-                | (crate::source_id::RESOURCES, "collection.invalid_source")
-                | (crate::source_id::WAITS, "view.wait_counters.invalid")
-        ) || self
-            .vocabulary
-            .public_evidence_issues(source)
-            .iter()
-            .any(|declared| culprit_model::i18n::catalog_key_text(declared) == key)
+    fn grammar(&self) -> &'static GrammarProfile {
+        self.grammar
     }
 
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
@@ -61,21 +52,23 @@ pub(crate) struct SourceLabels<'a, 's> {
 
 impl<'a, 's> SourceLabels<'a, 's> {
     pub(super) fn new(
-        owner: &'a EngineId,
+        profile: &'static Profile,
         vocabulary: &'static dyn NativeSourceVocabulary,
         samples: &'static dyn crate::NativeSamples,
         record_profile: Option<&'static culprit_model::Profile>,
         lookup: &'a StampLookup<'s>,
     ) -> Self {
         let states = record_profile.map_or(&[][..], culprit_model::Profile::session_states);
-        let policy = CoreSourceLabelPolicy { owner, vocabulary, states };
+        let policy = CoreSourceLabelPolicy { owner: profile.id, grammar: profile.grammar(), vocabulary, states };
         Self { inner: ProtocolSourceLabels::new(policy, lookup), samples }
     }
 
     #[cfg(test)]
-    pub(super) fn for_test(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
+    pub(super) fn for_test(owner: &EngineId, lookup: &'a StampLookup<'s>) -> Self {
         let spec = crate::engines::native_spec_for_id(owner);
-        Self::new(owner, spec.source_vocabulary(), spec.samples(), spec.record_profile(), lookup)
+        let roster = culprit_portable_roster::builtin_roster();
+        let profile = roster.engines().find(|engine| engine.id() == *owner).unwrap().spec();
+        Self::new(profile, spec.source_vocabulary(), spec.samples(), spec.record_profile(), lookup)
     }
 
     /// Only published reads occupy local ordinals. If the post-projection check refuses a
@@ -106,16 +99,17 @@ impl<'a, 's> SourceLabels<'a, 's> {
         self.inner.name(source)
     }
 
-    pub(super) fn public_evidence_issue(&self, source: &str, message: Option<&culprit_model::i18n::Message>) -> bool {
-        self.inner.public_evidence_issue(source, message)
+    pub(super) fn note(&mut self, note: &mut CollectorNote) {
+        self.inner.note(note, omitted);
     }
 
-    pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        self.inner.note(note, grammar, || culprit_model::message!("core.redact.collection_omitted"));
+    /// The reason of a source or of a part of the server that nobody could read.
+    pub(super) fn reason(&self, reason: &mut culprit_model::LocalizedText) {
+        self.inner.reason(reason, omitted);
     }
 
     pub(super) fn outcome(&mut self, source: &mut SourceOutcome) {
-        self.inner.outcome(source, || culprit_model::message!("core.redact.collection_omitted"));
+        self.inner.outcome(source, omitted);
     }
 
     pub(super) fn observation(&mut self, observation: &mut Observation) {
@@ -129,9 +123,14 @@ impl<'a, 's> SourceLabels<'a, 's> {
             &mut observation.identity,
             &mut observation.source,
             &mut observation.coverage,
-            || culprit_model::message!("core.redact.collection_omitted"),
+            omitted,
         );
     }
+}
+
+/// Stands in for an engine's words.
+fn omitted() -> culprit_model::i18n::Message {
+    culprit_model::message!("core.redact.collection_omitted")
 }
 
 impl SourceLabelProjector for SourceLabels<'_, '_> {

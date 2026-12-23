@@ -741,7 +741,7 @@ fn a_scan_without_history_says_what_to_turn_on() {
             .iter()
             .map(|capability| MissingCapability {
                 capability: *capability,
-                reason: "it is off".into(),
+                reason: culprit_model::LocalizedText::engine("it is off"),
                 fix: None,
                 action: None,
             })

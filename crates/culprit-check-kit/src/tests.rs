@@ -310,7 +310,7 @@ fn generic_sections_preserve_coverage_states_and_allowlisted_columns() {
         if let Some(state) = state {
             coverage.recorded(&SOURCE, state, Some("fixture reason".into()));
         }
-        let input = decl.header(LocalizedText::raw("sample"), provenance(), &coverage, None, Vec::new());
+        let input = decl.header(LocalizedText::engine("sample"), provenance(), &coverage, None, Vec::new());
         let keys = ["runs", "private"];
         let cell = SectionCell::Number { value: 0.0, unit: Unit::Count };
         let section = generic(
@@ -318,12 +318,12 @@ fn generic_sections_preserve_coverage_states_and_allowlisted_columns() {
             SectionBody {
                 values: keys
                     .into_iter()
-                    .map(|key| SectionValue { key: key.into(), label: LocalizedText::raw(key), cell: cell.clone() })
+                    .map(|key| SectionValue { key: key.into(), label: LocalizedText::engine(key), cell: cell.clone() })
                     .collect(),
                 tables: vec![SectionTable {
                     columns: keys
                         .into_iter()
-                        .map(|key| SectionColumn { key: key.into(), label: LocalizedText::raw(key) })
+                        .map(|key| SectionColumn { key: key.into(), label: LocalizedText::engine(key) })
                         .collect(),
                     rows: vec![keys.into_iter().map(|key| (key.into(), cell.clone())).collect()],
                 }],
@@ -362,8 +362,8 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
         state: None,
         occurred_at: None,
         entry: SectionEntry {
-            title: LocalizedText::raw("Job"),
-            explanation: LocalizedText::raw("fixture"),
+            title: LocalizedText::engine("Job"),
+            explanation: LocalizedText::engine("fixture"),
             values: Vec::new(),
             investigation: Vec::new(),
             verification: Vec::new(),
@@ -374,7 +374,7 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
         ],
     };
     let section = jobs(
-        declaration.header(LocalizedText::raw("Jobs"), provenance(), &coverage, Some(1), Vec::new()),
+        declaration.header(LocalizedText::engine("Jobs"), provenance(), &coverage, Some(1), Vec::new()),
         sources.iter().map(row).collect(),
     );
     assert_eq!(section.header.status, SectionStatus::Partial);
@@ -389,7 +389,7 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
     coverage.recorded(&SOURCE, SourceState::Empty, None);
     let declaration = SectionDecl { id: "jobs", sources: &sources[..1], public_fields: &[] };
     let empty = jobs(
-        declaration.header(LocalizedText::raw("Jobs"), provenance(), &coverage, None, Vec::new()),
+        declaration.header(LocalizedText::engine("Jobs"), provenance(), &coverage, None, Vec::new()),
         vec![row(&sources[0])],
     );
     assert_eq!(empty.header.observed_rows, Some(0));

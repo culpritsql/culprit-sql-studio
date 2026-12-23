@@ -8,7 +8,7 @@ use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
-use culprit_model::{Capability, ServerInfo, SourceOutcome};
+use culprit_model::{Capability, LocalizedText, ServerInfo, SourceOutcome};
 use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
@@ -109,7 +109,12 @@ pub fn group_engine_built<'a, P, C, V, W>(
     groups
 }
 
-pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String, reason: String) -> IndexAdvice {
+pub fn catalog_incomplete(
+    connection: String,
+    engine: EngineId,
+    taken_at: String,
+    reason: LocalizedText,
+) -> IndexAdvice {
     IndexAdvice {
         connection,
         engine: Some(engine),

@@ -4,12 +4,13 @@ use culprit_check_kit::query_health::InflatedLockTime;
 use culprit_model::catalog::IndexStat;
 use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
 use culprit_model::finding::{Actionability, CheckInfo, Finding, LockedCheck};
+use culprit_model::i18n::Message;
 use culprit_model::time::MeasurementContext;
 use culprit_model::waits::{RecordedWait, WaitClass};
 use culprit_model::workload::{RuntimePopulationCatalog, Workload};
 use culprit_model::{
     Capability, CheckId, CollectorNote, EngineRefusal, IndexState, LocalizedText, MeasurementScope, Profile,
-    ServerInfo, Severity, SourceId, SourceOutcome, SourceState, WorkloadKind, message, t,
+    ServerInfo, Severity, SourceId, SourceOutcome, SourceState, WorkloadKind, message,
 };
 
 use crate::refine::PortableFacts;
@@ -203,16 +204,15 @@ fn missing_capabilities_assessment(
                 .missing
                 .iter()
                 .find(|m| m.capability == *c)
-                .map(|m| m.reason.to_string())
-                .unwrap_or_else(|| t!("pipeline.not_collected", capability = format!("{c:?}")))
+                .map(|m| m.reason.message())
+                .unwrap_or_else(|| message!("pipeline.not_collected", capability = format!("{c:?}")))
         })
-        .collect::<Vec<_>>()
-        .join(" ");
+        .collect::<Vec<_>>();
     let assessment = CheckAssessment {
         check: info.id.clone(),
         title: info.title.clone(),
         status: CheckStatus::Unavailable,
-        reason: Some(reason),
+        reason: Some(Message::paragraph(reason).into()),
         assessed_queries: Vec::new(),
     };
     (assessment, LockedCheck { check: info, missing })

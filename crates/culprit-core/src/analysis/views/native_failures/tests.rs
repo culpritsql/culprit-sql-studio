@@ -117,7 +117,7 @@ fn partial_unavailable_empty_and_unknown_reads_keep_their_actual_qualification()
     }
     let evidence = mysql_evidence(vec![row(0, None)]);
     let mut partial = source(&evidence, SourceState::Partial);
-    partial.reason = Some("actual source was bounded".into());
+    partial.reason = Some(culprit_model::LocalizedText::engine("actual source was bounded"));
     let report = explain(&evidence, Some(&partial)).unwrap();
     assert_eq!(report.source_reason.as_deref(), partial.reason_text());
     assert_eq!(report.entries.len(), 1);

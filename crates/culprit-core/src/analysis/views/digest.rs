@@ -71,14 +71,9 @@ impl<'a> DigestView<'a> {
         let headline = report
             .summary
             .headline_message
-            .clone()
-            .map(|mut message| {
-                culprit_model::redact::redact_message_with(&mut message, &mut |role, name| {
-                    culprit_check_kit::recipes::shown_argument(role, name, grammar)
-                        .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
-                });
-                message.render()
-            })
+            .as_ref()
+            .and_then(|message| message.shared(grammar))
+            .map(|message| message.render())
             .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
         Ok(Self {
             source: *source,
@@ -1016,7 +1011,7 @@ mod tests {
         r.snapshot.deadlocks = None;
         r.snapshot.notes.push(culprit_model::CollectorNote {
             collector: "deadlocks".into(),
-            message: culprit_model::LocalizedText::raw("Reading deadlocks needs VIEW SERVER STATE."),
+            message: culprit_model::LocalizedText::engine("Reading deadlocks needs VIEW SERVER STATE."),
             table: None,
         });
         let d = {
@@ -1032,7 +1027,7 @@ mod tests {
         let mut r = with_deadlocks(Vec::new());
         if let Some(d) = r.snapshot.deadlocks.as_mut() {
             d.counted = Some(3.0);
-            d.note = Some("Postgres counts deadlocks; their details are in the server log.".into());
+            d.note = Some(culprit_model::LocalizedText::engine("Postgres counts deadlocks."));
         }
         let d = {
             let report: &crate::Report = &r;
@@ -1129,7 +1124,7 @@ mod tests {
                 check: culprit_model::CheckId::from_static("team:policy"),
                 title: String::new(),
                 status: culprit_model::check_evidence::CheckStatus::Unavailable,
-                reason: Some("The policy source was unavailable.".into()),
+                reason: Some(culprit_model::LocalizedText::engine("The policy source was unavailable.")),
                 assessed_queries: Vec::new(),
             },
         ];

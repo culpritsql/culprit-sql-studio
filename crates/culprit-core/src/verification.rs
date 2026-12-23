@@ -161,7 +161,8 @@ mod counter_verification_tests {
         ] {
             let assessment = after.assessments.iter_mut().find(|a| a.check == check).unwrap();
             assessment.status = status;
-            assessment.reason = Some("Only part of the required source was collected.".into());
+            assessment.reason =
+                Some(culprit_model::LocalizedText::engine("Only part of the required source was collected."));
             // A global source failure retains no per-query coverage, as the pipeline's evidence evaluator records.
             assessment.assessed_queries.clear();
             assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Unknown);
@@ -173,7 +174,7 @@ mod counter_verification_tests {
             check,
             title: String::new(),
             status: culprit_model::check_evidence::CheckStatus::NotApplicable,
-            reason: Some("The complete catalog contains no such objects.".into()),
+            reason: Some(culprit_model::LocalizedText::engine("The complete catalog contains no such objects.")),
             assessed_queries: Vec::new(),
         });
         assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);

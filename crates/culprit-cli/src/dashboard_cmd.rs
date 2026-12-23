@@ -66,7 +66,7 @@ fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     let policy = SqlDisclosure::redacted(engine);
     // Detached input cannot select a workspace key by claiming a connection name.
     let identities = DashboardIdentities::from_report(&report);
-    dashboard::project(&mut dashboard, engine, policy, &IdentityMasker::unstamped(), &identities)?;
+    dashboard::project(&mut dashboard, policy, &IdentityMasker::unstamped(), &identities)?;
     Ok(dashboard)
 }
 

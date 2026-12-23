@@ -173,7 +173,6 @@ core.engines.mssql.wait_not_per_statement
 core.engines.mysql.accepts
 core.engines.mysql.change_setting.global
 core.engines.mysql.change_setting.persist
-core.engines.mysql.deadlocks
 core.engines.mysql.index_advice_sources.logged
 core.engines.mysql.index_advice_sources.performance_schema
 core.engines.mysql.limitation.digests
@@ -202,7 +201,6 @@ core.engines.planning.planning
 core.engines.postgres.accepts
 core.engines.postgres.change_setting
 core.engines.postgres.database_setting
-core.engines.postgres.deadlocks
 core.engines.postgres.index_advice_sources
 core.engines.postgres.limitation.generic_plan
 core.engines.postgres.limitation.logs
@@ -254,7 +252,6 @@ core.engines.write_rows.rows
 core.engines.yugabyte.accepts
 core.engines.yugabyte.change_setting
 core.engines.yugabyte.database_setting
-core.engines.yugabyte.deadlocks
 core.engines.yugabyte.index_advice_sources.no_workload
 core.engines.yugabyte.index_advice_sources.workload
 core.engines.yugabyte.limitation.generic_plans

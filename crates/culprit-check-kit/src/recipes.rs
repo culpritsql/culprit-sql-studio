@@ -1,101 +1,7 @@
 //! Keep the recipe behind each text of a finding, so sharing can hide a value and keep the fixed words around it.
 
-use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Finding, FindingMessages};
 use culprit_model::i18n::{Message, Recording};
-use culprit_model::redact::identity_kind_for_key;
-use culprit_model::sql::redact_key_for_grammar;
-use culprit_model::without_secrets;
-
-/// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
-/// A shared copy shows them, like the logins, hosts and sessions of [`identity_kind_for_key`]. Any other text argument
-/// is withheld, because it can hold a value from a query.
-pub const NAMES: &[&str] = &[
-    "brin",
-    "by",
-    "child",
-    "code",
-    "column",
-    "column_type",
-    "columns",
-    "command",
-    "data_type",
-    "declaration",
-    "declarations",
-    "destination",
-    "engine",
-    "error",
-    "event",
-    "fast",
-    "first",
-    "fk_columns",
-    "foreign_key",
-    "format",
-    "from",
-    "include",
-    "index",
-    "indexes",
-    "inner",
-    "keeper",
-    "keeper_keys",
-    "key",
-    "keys",
-    "label",
-    "last",
-    "lead",
-    "log",
-    "name",
-    "names",
-    "native",
-    "new",
-    "object",
-    "old",
-    "op",
-    "option",
-    "outer",
-    "param",
-    "parent",
-    "parent_column",
-    "parent_table",
-    "parent_type",
-    "plan",
-    "product",
-    "query",
-    "reason",
-    "rule",
-    "server",
-    "setting",
-    "slow",
-    "source",
-    "subject",
-    "table",
-    "tables",
-    "target",
-    "to",
-    "value",
-    "view",
-    "wait",
-    "wider",
-    "wider_keys",
-];
-
-/// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The
-/// lengths in a declaration of parameters are what its sentence is about, and the values that a type lists are schema.
-const WHOLE: &[&str] =
-    &["by", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
-
-/// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
-pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Option<String> {
-    if NAMES.contains(&role) && !WHOLE.contains(&role) {
-        return Some(shown_name(value, grammar));
-    }
-    (WHOLE.contains(&role) || identity_kind_for_key(role).is_some()).then(|| without_secrets(value).into_owned())
-}
-
-/// The name of something as a shared copy shows it. An index can be on an expression, which can hold a literal.
-pub fn shown_name(name: &str, grammar: &GrammarProfile) -> String {
-    redact_key_for_grammar(&without_secrets(name), grammar)
-}
 
 /// `recorded` is the same finding, worded during `recording`. A text without a recipe has none here, and sharing
 /// withholds it. A recipe the finding already has stays.
@@ -146,7 +52,7 @@ mod tests {
     use culprit_model::{Fix, Metric, format, message, t};
 
     use super::*;
-    use crate::test_support::{profile::PROFILE, unworded_finding};
+    use crate::test_support::unworded_finding;
 
     fn pair(name: &str) -> String {
         t!("common.list.pair", first = name, last = format::percent(0.42))
@@ -167,18 +73,6 @@ mod tests {
         finding.metrics = vec![Metric::text(pair("label"), format::bytes(2048.0))];
         finding.fix = Some(Fix { summary: pair("fix"), sql: None, cost: Some(pair("cost")) });
         finding
-    }
-
-    #[test]
-    fn a_type_is_shown_whole_and_an_index_on_an_expression_without_its_value() {
-        let shown = |role, value| shown_argument(role, value, PROFILE.grammar());
-        for role in ["column_type", "data_type", "native", "parent_type"] {
-            for data_type in ["varchar(36)", "enum('new','paid')"] {
-                assert_eq!(shown(role, data_type).as_deref(), Some(data_type), "{role}");
-            }
-        }
-        assert!(!shown("index", "ix ((status = 'paid'))").unwrap().contains("paid"));
-        assert_eq!(shown("nobody_sorted_this", "paid"), None);
     }
 
     #[test]

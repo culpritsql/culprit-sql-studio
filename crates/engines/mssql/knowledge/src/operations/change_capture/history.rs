@@ -29,9 +29,9 @@ impl<Read> RecordedChangeCaptureHistories<Read> {
 }
 
 impl<Read: SavedCapture> RecordedChangeCaptureHistories<Read> {
-    pub fn prepare_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+    pub fn prepare_for_sharing(&mut self, grammar: &culprit_model::GrammarProfile) {
         for read in self.cdc.iter_mut().chain(&mut self.change_feed) {
-            read.prepare_for_sharing(culprit_model::message!("view.change_capture.history.invalid"), lookup);
+            read.prepare_for_sharing(culprit_model::message!("view.change_capture.history.invalid"), grammar);
         }
     }
 }

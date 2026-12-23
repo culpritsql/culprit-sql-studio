@@ -167,7 +167,7 @@ mod tests {
             .map(|(source, state)| SourceOutcome {
                 source: SourceId::parse(source).unwrap(),
                 state,
-                reason: (state == SourceState::Unavailable).then(|| LocalizedText::from("permission denied")),
+                reason: (state == SourceState::Unavailable).then(|| LocalizedText::engine("permission denied")),
             })
             .into();
             SnapshotBase::assemble(fields, Coverage::default()).unwrap()

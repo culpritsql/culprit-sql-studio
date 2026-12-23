@@ -171,7 +171,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
     }
 
     pub fn set_source_label(&mut self, message: impl Into<Message>) {
-        self.source_label = Some(crate::LocalizedText::new(message));
+        self.source_label = Some(crate::LocalizedText::new(message.into()));
     }
 
     pub fn refresh_language(&mut self) {
@@ -1370,7 +1370,7 @@ pub struct PlanHistory<P = PortablePlan> {
 
 impl<P> PlanHistory<P> {
     pub fn set_note(&mut self, message: impl Into<Message>) {
-        self.note.set(message);
+        self.note.set(message.into());
     }
 
     pub fn append_note(&mut self, message: impl Into<Message>) {

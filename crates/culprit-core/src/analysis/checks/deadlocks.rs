@@ -382,7 +382,7 @@ mod tests {
                     scope: Some(MeasurementScope::Database),
                     deadlocks: vec![graph.clone()],
                     since_hours: 24.0,
-                    note: Some(note.into()),
+                    note: Some(culprit_model::LocalizedText::engine(note)),
                     recent_only,
                     ..Default::default()
                 });

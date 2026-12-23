@@ -69,7 +69,7 @@ impl RequiredAnswers for MysqlFact {
 
     fn redact_for_sharing(
         &mut self,
-        _: &GrammarProfile,
+        grammar: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
         labels: &mut SourceLabels<'_, '_>,
@@ -77,10 +77,10 @@ impl RequiredAnswers for MysqlFact {
     ) -> FactShareDisposition {
         match self {
             Self::GroupReplication(read) => {
-                read.prepare_for_sharing(culprit_model::message!("view.group_replication.invalid"), lookup);
+                read.prepare_for_sharing(culprit_model::message!("view.group_replication.invalid"), grammar);
             }
             Self::Galera(read) => {
-                read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), lookup);
+                read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), grammar);
             }
             _ => {}
         }

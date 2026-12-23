@@ -105,6 +105,6 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_model::LocalizedText::raw("Bounded native cache selection")),
+        reason: Some(culprit_model::LocalizedText::engine("Bounded native cache selection")),
     });
 }

@@ -379,7 +379,7 @@ pub fn projected_deadlocks(
             source: Some(d.source.clone()).filter(|source| !source.is_empty()),
             note: Some(
                 std::iter::once(t!("evidence.deadlocks.database_scope"))
-                    .chain(d.note.clone())
+                    .chain(d.note.as_ref().map(ToString::to_string))
                     .collect::<Vec<_>>()
                     .join(" "),
             ),
@@ -458,9 +458,9 @@ pub fn projected_deadlocks(
             .map(|after| ours.iter().filter(|x| at(&x.at).is_some_and(|t| t > after)).count() as u32),
         patterns: groups,
         note: if d.recent_only {
-            Some(crate::deadlocks::limited_history_note(d.note.as_deref()))
+            Some(crate::deadlocks::limited_history_note(d.note.as_ref()))
         } else {
-            d.note.clone()
+            d.note.as_ref().map(ToString::to_string)
         },
     }
 }

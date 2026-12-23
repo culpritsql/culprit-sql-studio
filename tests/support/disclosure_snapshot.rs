@@ -76,7 +76,7 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
     }
     snapshot.notes.push(culprit_model::CollectorNote {
         collector: COLLECTOR.into(),
-        message: LocalizedText::raw(markup_probe()),
+        message: LocalizedText::engine(markup_probe()),
         table: Some(qualified),
     });
     let pressure = snapshot.pressure.get_or_insert_default();
@@ -100,7 +100,7 @@ fn plant_source_coverage(snapshot: &mut SnapshotDraft) {
     let outcome = SourceOutcome {
         source: culprit_model::SourceId::parse(SOURCE).unwrap(),
         state: SourceState::Partial,
-        reason: Some(LocalizedText::raw(markup_probe())),
+        reason: Some(LocalizedText::engine(markup_probe())),
     };
     let mut observation = Observation::database(
         SOURCE,

@@ -158,7 +158,7 @@ mod tests {
             snapshot.sources.push(SourceOutcome {
                 source: SourceId::parse(source_id::DOCDB_ACTIVITY_HISTORY).unwrap(),
                 state: SourceState::Unavailable,
-                reason: Some(LocalizedText::raw("fixture activity is unavailable")),
+                reason: Some(LocalizedText::engine("fixture activity is unavailable")),
             });
             let roster = culprit_portable_roster::builtin_roster();
             let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();

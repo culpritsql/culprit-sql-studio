@@ -229,7 +229,7 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
         .find(|source| source.source == culprit_model::coverage::sources::TABLES)
         .unwrap();
     source.state = culprit_model::coverage::SourceState::Partial;
-    source.reason = Some(culprit_model::LocalizedText::raw(CANARY));
+    source.reason = Some(culprit_model::LocalizedText::engine(CANARY));
 
     let granted = super::table_for(&report, &name, AgentAccess::Query).unwrap();
     assert_eq!(granted["full_text"]["source_reason"], CANARY);

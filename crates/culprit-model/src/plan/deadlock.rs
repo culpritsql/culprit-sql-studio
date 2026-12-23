@@ -8,7 +8,7 @@ use crate::ClientName;
 use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
-use crate::{MeasurementScope, catalog_key, key, t};
+use crate::{LocalizedText, MeasurementScope, catalog_key, key, t};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -451,7 +451,7 @@ pub struct DeadlockReport {
     pub counted_since: Option<String>,
     /// Why there are no graphs, or what unlocks more.
     #[serde(serialize_with = "disclosure::write_note")]
-    pub note: Option<String>,
+    pub note: Option<LocalizedText>,
     /// The source keeps only its most recent deadlocks (InnoDB its latest one, system_health's in-memory buffer its
     /// latest events), as the note says: a pattern it shows happened at least once, never how many times.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -756,7 +756,7 @@ impl<'a> MessageRedaction<'a> {
         processes: &[DeadlockProcess],
         plan: Option<&'a crate::PlanProfile>,
         grammar: &'a crate::dialect::GrammarProfile,
-        ) -> Self {
+    ) -> Self {
         let story_sql = story_participants(processes).map_or([None, None], |participants| {
             participants.map(|p| {
                 p.statement
@@ -853,16 +853,14 @@ fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &Messa
             | "core.deadlock.participant.process_opening",
             "id",
         ) => text.to_owned(),
-        ("core.deadlock.fix.retry.detail_code", "code") | ("core.deadlock.fix.retry.detail_error", "error") => {
-            redaction
-                .plan
-                .and_then(|plan| plan.deadlock_retry_detail)
-                .filter(|spec| {
-                    crate::i18n::catalog_key_text(spec.key) == key
-                        && spec.args.iter().any(|&(name, expected)| name == arg_name && text == expected)
-                })
-                .map_or_else(|| crate::REDACTED_PLACEHOLDER.into(), |_| text.into())
-        }
+        ("core.deadlock.fix.retry.detail_code" | "core.deadlock.fix.retry.detail_error", "code") => redaction
+            .plan
+            .and_then(|plan| plan.deadlock_retry_detail)
+            .filter(|spec| {
+                crate::i18n::catalog_key_text(spec.key) == key
+                    && spec.args.iter().any(|&(name, expected)| name == arg_name && text == expected)
+            })
+            .map_or_else(|| crate::REDACTED_PLACEHOLDER.into(), |_| text.into()),
         _ => crate::REDACTED_PLACEHOLDER.to_owned(),
     }
 }
@@ -886,10 +884,7 @@ fn redact_recorded_prose(
     }
 }
 
-fn redact_processes(
-    processes: &mut [DeadlockProcess],
-    grammar: &crate::dialect::GrammarProfile,
-) {
+fn redact_processes(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
     for process in processes {
         process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
         process.procedure = process
@@ -899,19 +894,12 @@ fn redact_processes(
     }
 }
 
-fn redact_resources(
-    resources: &mut [DeadlockResource],
-    grammar: &crate::dialect::GrammarProfile,
-) {
+fn redact_resources(resources: &mut [DeadlockResource], grammar: &crate::dialect::GrammarProfile) {
     for resource in resources {
-        resource.object = resource
-            .object
-            .as_deref()
-            .and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar));
-        resource.index = resource
-            .index
-            .as_deref()
-            .and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar));
+        resource.object =
+            resource.object.as_deref().and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar));
+        resource.index =
+            resource.index.as_deref().and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar));
     }
 }
 

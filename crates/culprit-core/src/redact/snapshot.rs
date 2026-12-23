@@ -49,7 +49,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
             waits: WaitVocabulary::new(native.wait_rules(), native.waits()),
             partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
             lookup,
-            labels: SourceLabels::new(profile.id, vocabulary, native.samples(), native.record_profile(), lookup),
+            labels: SourceLabels::new(profile, vocabulary, native.samples(), native.record_profile(), lookup),
         }
     }
 
@@ -79,7 +79,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
 
     fn coverage(&mut self, shared: &mut Snapshot) {
         for note in &mut shared.notes {
-            self.labels.note(note, self.profile.grammar());
+            self.labels.note(note);
         }
         for source in &mut shared.sources {
             self.labels.outcome(source);

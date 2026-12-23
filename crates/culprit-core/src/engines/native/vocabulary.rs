@@ -19,11 +19,6 @@ pub trait NativeSourceVocabulary: Send + Sync {
         false
     }
 
-    /// Only these fixed catalog reasons may be kept for this native source in a public snapshot.
-    fn public_evidence_issues(&self, _source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        &[]
-    }
-
     fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }

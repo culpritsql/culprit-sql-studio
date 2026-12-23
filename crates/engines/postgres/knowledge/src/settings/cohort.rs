@@ -4,7 +4,7 @@ use culprit_protocol::settings::{
 };
 use std::collections::BTreeSet;
 
-use culprit_model::{DatabaseIdentity, MeasurementScope, SharedResourceKind, catalog::Setting};
+use culprit_model::{DatabaseIdentity, LocalizedText, MeasurementScope, SharedResourceKind, catalog::Setting, message};
 use culprit_postgres_portable::ID;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -278,16 +278,16 @@ fn qualified_context(context: &NativeReadContext) -> bool {
 }
 
 /// Explain why a PostgreSQL settings cohort cannot authorize advice.
-pub fn settings_problem(advice: &PostgresConfigurationAdvice) -> Option<String> {
+pub fn settings_problem(advice: &PostgresConfigurationAdvice) -> Option<LocalizedText> {
     use PostgresSettingsAdviceLimit as Limit;
     if advice.limitations.contains(&Limit::RecoveryMaintenanceInactive) {
-        Some(culprit_model::t!("engine.collected_analysis.recovery_settings"))
+        Some(message!("engine.collected_analysis.recovery_settings").into())
     } else if advice.limitations.iter().any(|issue| {
         matches!(issue, Limit::MissingAcquisition | Limit::UnqualifiedAcquisition | Limit::InvalidObservation)
     }) {
-        Some(culprit_model::t!("evidence.postgres.settings_acquisition_unavailable"))
+        Some(message!("evidence.postgres.settings_acquisition_unavailable").into())
     } else if !advice.is_complete() {
-        Some(culprit_model::t!("engine.collected_analysis.partial_settings"))
+        Some(message!("engine.collected_analysis.partial_settings").into())
     } else {
         None
     }
@@ -303,19 +303,19 @@ mod problem_tests {
         assert_eq!(settings_problem(&advice), None);
 
         advice.limitations = vec![PostgresSettingsAdviceLimit::UnavailableValue];
-        assert_eq!(settings_problem(&advice), Some(culprit_model::t!("engine.collected_analysis.partial_settings")));
+        assert_eq!(settings_problem(&advice), Some(message!("engine.collected_analysis.partial_settings").into()));
 
         advice.limitations = vec![PostgresSettingsAdviceLimit::UnqualifiedAcquisition];
         assert_eq!(
             settings_problem(&advice),
-            Some(culprit_model::t!("evidence.postgres.settings_acquisition_unavailable"))
+            Some(message!("evidence.postgres.settings_acquisition_unavailable").into())
         );
 
         advice.limitations = vec![
             PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
             PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive,
         ];
-        assert_eq!(settings_problem(&advice), Some(culprit_model::t!("engine.collected_analysis.recovery_settings")));
+        assert_eq!(settings_problem(&advice), Some(message!("engine.collected_analysis.recovery_settings").into()));
     }
 }
 

@@ -58,7 +58,7 @@ fn recorded_failure_and_incomplete_membership_withhold_absence_without_inventing
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("original native permission refusal")),
+        reason: Some(culprit_model::LocalizedText::engine("original native permission refusal")),
     });
     assert_eq!(workload_absence_problem(&snapshot).as_deref(), Some("original native permission refusal"));
     snapshot.sources.clear();
@@ -78,7 +78,7 @@ fn independent_cache_workload_does_not_borrow_an_unrelated_observed_catalog_gap(
     snapshot.sources = vec![SourceOutcome {
         source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_model::LocalizedText::raw("different source membership is incomplete")),
+        reason: Some(culprit_model::LocalizedText::engine("different source membership is incomplete")),
     }];
     assert!(workload_absence_problem(&snapshot).is_none());
 }

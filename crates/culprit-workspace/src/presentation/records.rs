@@ -130,6 +130,7 @@ const SIGNAL: &[&str] = &["key", "label", "value", "unit", "scope", "healthy", "
 pub fn wait_sample(sample: &super::waits::wire::PublishedSample) -> Result<Value> {
     let mut record = value(sample)?;
     keep_in_rows(&mut record, "/signals", SIGNAL);
+    explain_in_words(&mut record, "/signals");
     Ok(record)
 }
 
@@ -155,6 +156,15 @@ pub fn list_waits(record: &mut Value) {
     keep_in_rows(record, "/pressure/signals", SIGNAL);
     keep_in_rows(record, "/pressure/files", FILE);
     cut(record, "/pressure/files", 12);
+}
+
+/// Prints what healthy looks like as the sentence itself, without the recipe that translates it.
+pub(super) fn explain_in_words(record: &mut Value, signals: &str) {
+    for signal in record.pointer_mut(signals).and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(sentence) = signal.pointer_mut("/healthy/text").map(Value::take) {
+            signal["healthy"] = sentence;
+        }
+    }
 }
 
 /// Keeps `fields` of every row of a list.

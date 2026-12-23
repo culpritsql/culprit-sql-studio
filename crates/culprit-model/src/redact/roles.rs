@@ -1,0 +1,256 @@
+//! Which words of a sentence a shared copy shows. One list decides for findings, sections, notes and reasons.
+
+use crate::dialect::GrammarProfile;
+use crate::i18n::{LocalizedText, Message};
+use crate::redact::{identity_kind_for_key, redact_message_with};
+use crate::sql::{redact_key_for_grammar, redact_sql_for_grammar};
+use crate::{REDACTED_PLACEHOLDER, without_secrets};
+
+/// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
+/// A shared copy shows them, like the logins, hosts and sessions of [`identity_kind_for_key`]. Any other text argument
+/// is withheld, because it can hold a value from a query.
+pub const NAMES: &[&str] = &[
+    "brin",
+    "by",
+    "capability",
+    "child",
+    "class",
+    "cluster",
+    "code",
+    "column",
+    "column_type",
+    "columns",
+    "command",
+    "data_type",
+    "declaration",
+    "declarations",
+    "destination",
+    "engine",
+    "event",
+    "fast",
+    "field",
+    "first",
+    "fk_columns",
+    "foreign_key",
+    "format",
+    "from",
+    "group",
+    "include",
+    "index",
+    "indexes",
+    "inner",
+    "instance",
+    "keeper",
+    "keeper_keys",
+    "key",
+    "keys",
+    "kind",
+    "label",
+    "last",
+    "lead",
+    "log",
+    "name",
+    "names",
+    "native",
+    "new",
+    "object",
+    "old",
+    "op",
+    "operator",
+    "option",
+    "outer",
+    "param",
+    "parent",
+    "parent_column",
+    "parent_table",
+    "parent_type",
+    "permission",
+    "plan",
+    "product",
+    "query",
+    "reason",
+    "region",
+    "rule",
+    "server",
+    "service",
+    "setting",
+    "sku",
+    "slow",
+    "source",
+    "stage",
+    "state",
+    "status",
+    "subject",
+    "table",
+    "tables",
+    "target",
+    "to",
+    "value",
+    "version",
+    "view",
+    "wait",
+    "wider",
+    "wider_keys",
+];
+
+/// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The
+/// lengths in a declaration of parameters are what its sentence is about, and the values that a type lists are schema.
+const WHOLE: &[&str] =
+    &["by", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
+
+/// Arguments that hold SQL. A shared copy shows it without its values.
+const SQL: &[&str] = &["sql", "statement"];
+
+/// Whether a shared copy shows arguments with this role.
+pub fn shows_argument(role: &str) -> bool {
+    NAMES.contains(&role) || SQL.contains(&role) || identity_kind_for_key(role).is_some()
+}
+
+/// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
+pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Option<String> {
+    if SQL.contains(&role) {
+        return Some(redact_sql_for_grammar(&without_secrets(value), grammar));
+    }
+    if NAMES.contains(&role) && !WHOLE.contains(&role) {
+        return Some(shown_name(value, grammar));
+    }
+    (WHOLE.contains(&role) || identity_kind_for_key(role).is_some()).then(|| without_secrets(value).into_owned())
+}
+
+/// The name of something as a shared copy shows it. An index can be on an expression, which can hold a literal.
+pub fn shown_name(name: &str, grammar: &GrammarProfile) -> String {
+    redact_key_for_grammar(&without_secrets(name), grammar)
+}
+
+impl Message {
+    /// This sentence as a shared copy shows it. The fixed words, the measurements and the names stay, and an engine's
+    /// message inside it is hidden. A key nobody registered, a missing argument or one too many gives nothing.
+    pub fn shared(&self, grammar: &GrammarProfile) -> Option<Self> {
+        if !self.is_our_sentence() {
+            return None;
+        }
+        let mut shown = self.clone();
+        redact_message_with(&mut shown, &mut |role, value| {
+            shown_argument(role, value, grammar).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
+        });
+        Some(shown)
+    }
+}
+
+impl LocalizedText {
+    /// Make this the text of a shared copy, and say whether a reader still gets a sentence. It is written again from its
+    /// recipe: a saved file can come from somewhere else, and the text in it could say anything.
+    pub fn share(&mut self, grammar: &GrammarProfile) -> bool {
+        let shown = self.source().and_then(|recipe| recipe.shared(grammar));
+        let ours = shown.is_some();
+        match shown {
+            Some(recipe) => self.set(recipe),
+            None if self.text().is_empty() => self.clear(),
+            None => *self = Self::engine("…"),
+        }
+        ours
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::advice_sql::tests::TEST_GRAMMAR;
+    use crate::i18n::MessageValue;
+    use crate::message;
+    use serde_json::json;
+
+    fn shared(text: &str, source: Option<Message>) -> (LocalizedText, bool) {
+        let mut saved: LocalizedText = serde_json::from_value(match source {
+            Some(source) => json!({"text": text, "source": source}),
+            None => json!({"text": text}),
+        })
+        .unwrap();
+        let ours = saved.share(&TEST_GRAMMAR);
+        (saved, ours)
+    }
+
+    #[test]
+    fn the_words_come_from_the_recipe_and_never_from_the_text_beside_it() {
+        let recipe = message!("evidence.named_source_partial", name = "waits");
+        let (saved, ours) = shared("alice@example.com owes 4,217", Some(recipe.clone()));
+        assert!(ours);
+        assert_eq!(saved, LocalizedText::new(recipe.clone()));
+
+        let mut unknown = serde_json::to_value(&recipe).unwrap();
+        unknown["key"] = "evidence.nobody_wrote_this".into();
+        let mut incomplete = recipe.clone();
+        incomplete.as_catalog_mut().unwrap().1.clear();
+        let mut longer = recipe;
+        longer.as_catalog_mut().unwrap().1.insert("owner".into(), MessageValue::Text("alice".into()));
+        for source in [None, Some(serde_json::from_value(unknown).unwrap()), Some(incomplete), Some(longer)] {
+            let (saved, ours) = shared("alice@example.com owes 4,217", source.clone());
+            assert!(!ours, "{source:?}");
+            assert_eq!(saved, LocalizedText::engine("…"), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn an_engines_message_is_hidden_inside_a_sentence_that_stays() {
+        let refused = MessageValue::EngineError("duplicate key (alice@example.com)".into());
+        let sentence = message!("evidence.schema_incomplete", reason = refused);
+        let shown = sentence.shared(&TEST_GRAMMAR).unwrap().render();
+        assert_eq!(shown, message!("evidence.schema_incomplete", reason = REDACTED_PLACEHOLDER).render());
+
+        let quoted = Message::Text { text: "duplicate key (alice@example.com)".into() };
+        let sentence = message!("evidence.schema_incomplete", reason = quoted);
+        assert_eq!(sentence.shared(&TEST_GRAMMAR).unwrap().render(), shown);
+    }
+
+    #[test]
+    fn an_argument_nobody_sorted_is_hidden() {
+        assert_eq!(shown_argument("a_role_nobody_sorted", "alice", &TEST_GRAMMAR), None);
+        assert_eq!(shown_argument("error", "duplicate key (alice)", &TEST_GRAMMAR), None);
+        assert_eq!(shown_argument("table", "orders", &TEST_GRAMMAR).as_deref(), Some("orders"));
+        for (sql, shown) in
+            [("DELETE FROM orders WHERE id = 7", "DELETE FROM orders WHERE id = ?"), ("NAME = 'ali…", "NAME = '?'")]
+        {
+            assert_eq!(shown_argument("sql", sql, &TEST_GRAMMAR).as_deref(), Some(shown));
+        }
+    }
+
+    #[test]
+    fn a_type_is_shown_whole_and_an_index_on_an_expression_without_its_value() {
+        let shown = |role, value| shown_argument(role, value, &TEST_GRAMMAR);
+        for role in ["column_type", "data_type", "native", "parent_type"] {
+            for data_type in ["varchar(36)", "enum('new','paid')"] {
+                assert_eq!(shown(role, data_type).as_deref(), Some(data_type), "{role}");
+            }
+        }
+        assert!(!shown("index", "ix ((status = 'paid'))").unwrap().contains("paid"));
+        assert_eq!(shown("nobody_sorted_this", "paid"), None);
+    }
+
+    /// Every sentence of the catalog, with a value in each argument that nobody calls a name.
+    #[test]
+    fn no_sentence_shows_a_value_in_an_argument_that_is_not_a_name() {
+        const VALUE: &str = "CANARY_VALUE_4217";
+        let keyword = |branch: &String| serde_json::from_value(json!({"kind": "keyword", "value": branch})).unwrap();
+        let english = crate::i18n::english();
+        let mut seen = 0;
+        for key in english.keys() {
+            let template = english.message(key).unwrap();
+            let branches = crate::i18n::select_only_branches(template).unwrap();
+            let arguments = crate::i18n::argument_kinds(template).unwrap().iter().map(|(role, kind)| {
+                let value = match *kind {
+                    "select" => keyword(branches[role].first().unwrap()),
+                    "plural" => MessageValue::Number(2.0),
+                    _ if shows_argument(role) => MessageValue::Text("orders".into()),
+                    _ => MessageValue::Text(VALUE.into()),
+                };
+                (role.clone(), value)
+            });
+            let sentence = Message::Catalog { key: key.to_owned(), arguments: arguments.collect() };
+            let shown = sentence.shared(&TEST_GRAMMAR).unwrap_or_else(|| panic!("{key} is one of our sentences"));
+            assert!(!serde_json::to_string(&shown).unwrap().contains(VALUE), "{key}");
+            assert!(!shown.render().contains(VALUE), "{key}");
+            seen += usize::from(sentence.render().contains(VALUE));
+        }
+        assert!(seen > 100, "only {seen} sentences had an argument to hide");
+    }
+}

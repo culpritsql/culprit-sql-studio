@@ -158,7 +158,7 @@ test("the tag of a panel's findings has the colour of the worst one that calls f
   expect(tag([finding("low", facts), finding("medium", facts)])).toEqual([["tag medium", "Related findings · 2"]]);
   expect(tag([finding("medium", facts), finding("high", facts)])).toEqual([["tag high", "Related findings · 2"]]);
   // A check that couldn't look leaves no finding: the panel says nothing about its result, good or bad.
-  expect(tag([], [{ check: "any", title: "Identity close to its limit", status: "unavailable", reason: "No permission" }])).toEqual([]);
+  expect(tag([], [{ check: "any", title: "Identity close to its limit", status: "unavailable", reason: { text: "No permission" } }])).toEqual([]);
 });
 
 test("spilled pages are a measurement: the plan's warnings and insights judge the spill", () => {

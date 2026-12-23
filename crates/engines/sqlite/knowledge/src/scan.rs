@@ -368,11 +368,11 @@ pub fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::resu
     if stat1 {
         coverage.delivered(Capability::Statistics);
     } else {
-        coverage.lacking(
+        coverage.missing_capability(culprit_model::MissingCapability::sql(
             Capability::Statistics,
             culprit_model::message!("provider.sqlite.capability.no_statistics"),
-            Some("ANALYZE;".into()),
-        );
+            culprit_model::AdviceSql::from_fragment(culprit_sqlite_portable::advice_fragments::ANALYZE_ALL),
+        ));
     }
     match rows {
         Ok(()) => coverage.delivered(Capability::TableStats),

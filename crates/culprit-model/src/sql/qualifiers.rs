@@ -63,7 +63,8 @@ pub(crate) fn parts_that_name_nothing(tokens: &[Tok<'_>]) -> Option<Vec<MaskedPa
     let mut index = 0;
     while let Some(token) = tokens.get(index) {
         let previous = index.checked_sub(1).map(|i| tokens[i].kind);
-        let touches_dot = previous == Some(TokKind::Dot) || tokens.get(index + 1).is_some_and(|t| t.kind == TokKind::Dot);
+        let touches_dot =
+            previous == Some(TokKind::Dot) || tokens.get(index + 1).is_some_and(|t| t.kind == TokKind::Dot);
         let start = match token.kind {
             TokKind::Unclassifiable if touches_dot => return None,
             // A name starts with a dot only as a field of a composite value: (rec).field.
@@ -77,9 +78,10 @@ pub(crate) fn parts_that_name_nothing(tokens: &[Tok<'_>]) -> Option<Vec<MaskedPa
         };
         let end = name_end(tokens, start)?;
         let dotted = end - start > 1;
-        let names_nothing =
-            |kind| kind == TokKind::InvalidQuotedIdent || (dotted && kind == TokKind::NumberPart);
-        masked.extend(tokens[start..end].iter().filter(|part| names_nothing(part.kind)).map(|part| (part.start, part.end)));
+        let names_nothing = |kind| kind == TokKind::InvalidQuotedIdent || (dotted && kind == TokKind::NumberPart);
+        masked.extend(
+            tokens[start..end].iter().filter(|part| names_nothing(part.kind)).map(|part| (part.start, part.end)),
+        );
         index = end;
     }
     Some(masked)

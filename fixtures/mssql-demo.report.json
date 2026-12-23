@@ -23,13 +23,27 @@
         "263"
       ],
       "check": "filtered-scan",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Scans an index would avoid"
     },
     {
       "check": "unused-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.index_usage_week",
+          "arguments": {}
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Unused indexes"
     },
@@ -47,19 +61,40 @@
     },
     {
       "check": "overlapping-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.index_usage_week",
+          "arguments": {}
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Overlapping indexes"
     },
     {
       "check": "over-indexed",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.tables_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Many indexes on write-heavy tables"
     },
     {
       "check": "tuning-advice",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "SQL Server's own tuning advice"
     },
@@ -89,7 +124,9 @@
     },
     {
       "check": "repeated-request",
-      "reason": "QueryLog was not collected",
+      "reason": {
+        "text": "QueryLog was not collected"
+      },
       "status": "unavailable",
       "title": "Repeated statements within logged requests"
     },
@@ -107,13 +144,27 @@
     },
     {
       "check": "plan-warnings",
-      "reason": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_plans",
+          "arguments": {}
+        },
+        "text": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed."
+      },
       "status": "findings",
       "title": "Plan warnings"
     },
     {
       "check": "plan-insights",
-      "reason": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_plans",
+          "arguments": {}
+        },
+        "text": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed."
+      },
       "status": "findings",
       "title": "Plan insights"
     },
@@ -123,7 +174,14 @@
         "146"
       ],
       "check": "plan-regression",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Plan regressions"
     },
@@ -138,7 +196,14 @@
         "35"
       ],
       "check": "regression",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "Queries that got slower"
     },
@@ -155,7 +220,14 @@
         "249"
       ],
       "check": "unstable-query",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Unstable queries"
     },
@@ -165,7 +237,14 @@
         "146"
       ],
       "check": "parameter-sensitive",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded query runtime differences"
     },
@@ -213,49 +292,105 @@
     },
     {
       "check": "public-endpoint",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Public network endpoint enabled"
     },
     {
       "check": "unencrypted-connections",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Unencrypted client connections"
     },
     {
       "check": "password-auth-enabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Password authentication enabled"
     },
     {
       "check": "audit-disabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
     },
     {
       "check": "backup-retention-short",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Short backup retention or stale backup"
     },
     {
       "check": "integrity-check-overdue",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.posture_unmeasured",
+          "arguments": {}
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Physical integrity check overdue"
     },
     {
       "check": "deadlocks",
-      "reason": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.deadlocks.database_scope",
+          "arguments": {}
+        },
+        "text": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history."
+      },
       "status": "insufficient-evidence",
       "title": "Deadlocks"
     },
     {
       "check": "memory-grant",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "unavailable",
       "title": "Recorded memory grant/use imbalance"
     },
@@ -267,19 +402,40 @@
     },
     {
       "check": "compile-pressure",
-      "reason": "This pressure measurement's scope or observation period does not support a health assessment.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_scope",
+          "arguments": {}
+        },
+        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+      },
       "status": "insufficient-evidence",
       "title": "Instance compilation context"
     },
     {
       "check": "compile-queue",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_signal_missing",
+          "arguments": {}
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Compiler admission"
     },
     {
       "check": "compilation-policy",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_outcome_missing",
+          "arguments": {}
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Repeated compilation policy"
     },
@@ -291,49 +447,105 @@
     },
     {
       "check": "worker-pressure",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.pressure_signal_missing",
+          "arguments": {}
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
     },
     {
       "check": "held-cleanup",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "A long open transaction holds cleanup back"
     },
     {
       "check": "network-wait",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "tier-limit",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Resource use near the cloud tier's limits"
     },
     {
       "check": "storage-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Files and logs near their allocation limits"
     },
     {
       "check": "log-reuse-blocked",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Transaction log reuse held back near capacity"
     },
     {
       "check": "sequence-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
     },
     {
       "check": "operational-errors",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.source_not_recorded",
+          "arguments": {}
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
     },
@@ -355,13 +567,27 @@
         "264"
       ],
       "check": "failing-query",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "Queries that fail or time out"
     },
     {
       "check": "planning-time",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries that spend their time being planned"
     },
@@ -373,13 +599,27 @@
         "263"
       ],
       "check": "log-volume",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.some_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "Writes that produce most of the log"
     },
     {
       "check": "lock-time",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.unmeasured",
+          "arguments": {}
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "findings",
       "title": "Queries with material recorded lock waits"
     },
@@ -433,25 +673,53 @@
     },
     {
       "check": "large-rows",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.tables_unmeasured",
+          "arguments": {}
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Tables whose rows are mostly large values"
     },
     {
       "check": "slow-storage",
-      "reason": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.storage_assessment_incomplete",
+          "arguments": {}
+        },
+        "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
+      },
       "status": "insufficient-evidence",
       "title": "Storage that's slow to read or write"
     },
     {
       "check": "connection-churn",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Applications that connect for every request"
     },
     {
       "check": "replica-lag",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "evidence.incomplete_coverage",
+          "arguments": {}
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Replicas that fall behind"
     },
@@ -10310,7 +10578,14 @@
       "replicas": [],
       "signals": [
         {
-          "healthy": "New plan compilations compared with batches across the server. Compilation is normal; the ratio alone does not establish pressure in this database.",
+          "healthy": {
+            "source": {
+              "kind": "catalog",
+              "key": "health.explain.compiles_per_batch",
+              "arguments": {}
+            },
+            "text": "New plan compilations compared with batches across the server. Compilation is normal; the ratio alone does not establish pressure in this database."
+          },
           "key": "compiles-per-batch",
           "label": "Plans compiled (whole server)",
           "label_message": {
@@ -10330,7 +10605,14 @@
           "value": 45.88688946015424
         },
         {
-          "healthy": "A server cache counter at the scan's instant. There is no universal healthy number of seconds; cache size, workload and measured I/O matter.",
+          "healthy": {
+            "source": {
+              "kind": "catalog",
+              "key": "health.explain.page_life",
+              "arguments": {}
+            },
+            "text": "A server cache counter at the scan's instant. There is no universal healthy number of seconds; cache size, workload and measured I/O matter."
+          },
           "key": "page-life",
           "label": "Page life expectancy (whole server)",
           "label_message": {
@@ -10350,7 +10632,14 @@
           "value": 4032.0
         },
         {
-          "healthy": "No requests in this queue when the scan ran. Historical waits are reported separately.",
+          "healthy": {
+            "source": {
+              "kind": "catalog",
+              "key": "health.queue_empty",
+              "arguments": {}
+            },
+            "text": "No requests in this queue when the scan ran. Historical waits are reported separately."
+          },
           "key": "memory-grants-pending",
           "label": "Waiting for memory",
           "label_message": {
@@ -10365,7 +10654,14 @@
           "value": 0.0
         },
         {
-          "healthy": "The share of recorded waiting spent ready to run, before a worker was scheduled. This is not CPU utilization and alone does not establish CPU pressure.",
+          "healthy": {
+            "source": {
+              "kind": "catalog",
+              "key": "health.explain.signal_wait",
+              "arguments": {}
+            },
+            "text": "The share of recorded waiting spent ready to run, before a worker was scheduled. This is not CPU utilization and alone does not establish CPU pressure."
+          },
           "key": "signal-wait",
           "label": "Scheduling share of recorded waits (whole server)",
           "label_message": {
@@ -10409,7 +10705,14 @@
           "value": 1090.0
         },
         {
-          "healthy": "Space occupied by row versions now. Keeping versions is normal; the amount alone does not establish a problem. Long transactions and storage pressure need their own evidence.",
+          "healthy": {
+            "source": {
+              "kind": "catalog",
+              "key": "health.explain.version_store",
+              "arguments": {}
+            },
+            "text": "Space occupied by row versions now. Keeping versions is normal; the amount alone does not establish a problem. Long transactions and storage pressure need their own evidence."
+          },
           "key": "version-store",
           "label": "Version store (tempdb)",
           "label_message": {

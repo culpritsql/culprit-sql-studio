@@ -22,9 +22,9 @@ fn one_saved_observation_renders_for_another_reader_without_changing_its_message
 fn mixed_raw_and_catalog_notes_survive_storage_clearing_and_another_locale_in_order() {
     let mut notes = scope("en", || {
         vec![
-            LocalizedText::raw("raw-note <tag> canary"),
+            LocalizedText::engine("raw-note <tag> canary"),
             LocalizedText::new(catalog()),
-            LocalizedText::raw("engine.query_log.statements"),
+            LocalizedText::engine("engine.query_log.statements"),
         ]
     });
     notes.iter_mut().for_each(LocalizedText::clear_rendered);
@@ -44,7 +44,7 @@ fn mixed_raw_and_catalog_notes_survive_storage_clearing_and_another_locale_in_or
 #[test]
 fn replacing_or_clearing_text_cannot_leave_a_stale_authoritative_message() {
     let mut text = LocalizedText::new(catalog());
-    text.set("user text");
+    text.set("user text".into());
     scope("fr", || text.render());
     assert_eq!(text.text(), "user text");
     assert!(text.source().is_none());
@@ -75,7 +75,7 @@ fn redaction_refreshes_catalog_arguments_and_keeps_raw_input_raw() {
     assert!(!serde_json::to_string(&catalog).unwrap().contains("private-node-canary"));
     scope("fr", || catalog.render());
     assert!(catalog.text().contains("[node]"));
-    let mut raw = LocalizedText::raw("private raw canary");
+    let mut raw = LocalizedText::engine("private raw canary");
     raw.redact(|message| {
         let Message::Text { text } = message else { panic!() };
         *text = "[raw]".into();
@@ -90,8 +90,8 @@ fn existing_message_arguments_retain_nested_authority_without_interpreting_raw_k
     let text = scope("en", || LocalizedText::new(catalog()));
     assert_eq!(Message::from(text.clone()), catalog());
     assert_eq!(MessageValue::from(text.clone()), MessageValue::Message(Box::new(catalog())));
-    assert_eq!(Message::from(LocalizedText::raw("raw-key")), Message::from("raw-key"));
-    let nested = Message::paragraph(vec![Message::from(&text), Message::from(LocalizedText::raw("raw-key"))]);
+    assert_eq!(Message::from(LocalizedText::engine("raw-key")), Message::from("raw-key"));
+    let nested = Message::paragraph(vec![Message::from(&text), Message::from(LocalizedText::engine("raw-key"))]);
     assert!(scope("fr", || nested.render()).contains(if cfg!(feature = "locales") { "1,2K" } else { "1.2K" }));
     assert!(scope("fr", || nested.render()).ends_with("raw-key"));
     let english = scope("en", || crate::t!("model.source.failed", error = &text));

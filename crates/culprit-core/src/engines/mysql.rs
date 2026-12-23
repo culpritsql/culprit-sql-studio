@@ -233,10 +233,6 @@ impl super::NativeSourceVocabulary for Mysql {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_mysql_knowledge::redact::public_evidence_issues(source)
-    }
-
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
         culprit_mysql_knowledge::redact::replica_statuses(role)
     }

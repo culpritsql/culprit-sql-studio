@@ -5,6 +5,7 @@ use culprit_model::{
     finding::{Actionability, Category, SubjectKind},
     profile::{NativeReadingPresentation, ReportingProfile},
     resources::{DataIoAccounting, ResourceSample, SignalRule, SignalUnit, signal_id},
+    t,
 };
 
 use super::*;
@@ -62,15 +63,27 @@ fn declared_signal_key_governs_current_grade_and_zero_queue() {
     let mut signal = Signal::new(key, "test", 4.0, SignalUnit::Count, SignalScope::Now);
     signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
     assert_eq!(graded_check(&signal.key, declarations), Some((&declarations[0].id, SignalGradeKind::Queue)));
-    apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::Medium, "observed queue")].into_iter());
+    apply_grade(
+        &mut signal,
+        SignalGradeKind::Queue,
+        [(Severity::Medium, LocalizedText::engine("observed queue"))].into_iter(),
+    );
     assert_eq!(signal.status, SignalStatus::Watch);
     assert_eq!(signal.healthy.as_deref(), Some("observed queue"));
     signal.value = 0.0;
-    apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::High, "earlier queue")].into_iter());
+    apply_grade(
+        &mut signal,
+        SignalGradeKind::Queue,
+        [(Severity::High, LocalizedText::engine("earlier queue"))].into_iter(),
+    );
     assert_eq!(signal.status, SignalStatus::Good);
     assert_eq!(signal.healthy.as_deref(), Some(t!("health.queue_empty").as_str()));
     signal.scope = SignalScope::Cumulative;
-    apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::High, "cumulative queue")].into_iter());
+    apply_grade(
+        &mut signal,
+        SignalGradeKind::Queue,
+        [(Severity::High, LocalizedText::engine("cumulative queue"))].into_iter(),
+    );
     assert_eq!(signal.status, SignalStatus::Info);
 }
 
@@ -176,16 +189,26 @@ fn an_empty_signal_is_good_only_where_zero_means_nothing_waits() {
     let status = |kind, value: f64, scope, severity: Option<Severity>| {
         let mut read = signal("worker-queue", value, SignalScope::Now);
         read.measurement_scope = scope;
-        apply_grade(&mut read, kind, severity.map(|severity| (severity, "It waits.")).into_iter());
+        apply_grade(
+            &mut read,
+            kind,
+            severity.map(|severity| (severity, LocalizedText::engine("It waits."))).into_iter(),
+        );
         (read.status, read.healthy)
     };
     use SignalGradeKind::{CleanupHolder, Queue};
     let database = Some(MeasurementScope::Database);
     assert_eq!(status(Queue, 0.0, database, None).0, SignalStatus::Good);
     assert_eq!(status(Queue, 0.0, None, None), (SignalStatus::Info, None), "whose queue it is wasn't read");
-    assert_eq!(status(CleanupHolder, 0.0, None, None), (SignalStatus::Good, Some(t!("health.cleanup_holder"))));
+    assert_eq!(
+        status(CleanupHolder, 0.0, None, None),
+        (SignalStatus::Good, Some(message!("health.cleanup_holder").into()))
+    );
     assert_eq!(status(CleanupHolder, 5.0, None, None).0, SignalStatus::Info);
-    assert_eq!(status(CleanupHolder, 5.0, None, Some(Severity::High)), (SignalStatus::Bad, Some("It waits.".into())));
+    assert_eq!(
+        status(CleanupHolder, 5.0, None, Some(Severity::High)),
+        (SignalStatus::Bad, Some(LocalizedText::engine("It waits.")))
+    );
 }
 
 fn sample(at: &str) -> ResourceSample {

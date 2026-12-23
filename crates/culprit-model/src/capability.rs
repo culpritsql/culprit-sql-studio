@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{i18n::CatalogKey, wire_name};
+use crate::{
+    i18n::{CatalogKey, Message},
+    wire_name,
+};
 
 /// What an engine can answer (see [`Engine::abilities`]).
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,21 +223,21 @@ pub struct CapabilityAction {
 }
 
 impl MissingCapability {
-    pub fn new(capability: Capability, reason: impl Into<crate::i18n::Message>) -> Self {
-        Self { capability, reason: crate::LocalizedText::new(reason), fix: None, action: None }
+    pub fn new(capability: Capability, reason: Message) -> Self {
+        Self { capability, reason: reason.into(), fix: None, action: None }
     }
 
-    pub fn with_fix(mut self, fix: impl Into<crate::i18n::Message>) -> Self {
-        self.fix = Some(crate::LocalizedText::new(fix));
+    pub fn with_fix(mut self, fix: Message) -> Self {
+        self.fix = Some(fix.into());
         self
     }
 
     /// Keep a SQL-only repair in the action. Duplicating it as prose would bypass disclosure policy.
-    pub fn sql(capability: Capability, reason: impl Into<crate::i18n::Message>, sql: crate::AdviceSql) -> Self {
+    pub fn sql(capability: Capability, reason: Message, sql: crate::AdviceSql) -> Self {
         Self::new(capability, reason).with_action(sql, None)
     }
 
-    pub fn with_action(mut self, sql: crate::AdviceSql, detail: Option<crate::i18n::Message>) -> Self {
+    pub fn with_action(mut self, sql: crate::AdviceSql, detail: Option<Message>) -> Self {
         self.action = Some(CapabilityAction { sql, detail: detail.map(crate::LocalizedText::new) });
         self
     }

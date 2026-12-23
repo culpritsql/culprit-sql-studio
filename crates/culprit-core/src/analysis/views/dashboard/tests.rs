@@ -105,10 +105,12 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
     snapshot.workload = None;
     snapshot.server.missing = vec![MissingCapability::sql(
         Capability::IntervalHistory,
-        "La collecte n’est pas disponible.",
+        "La collecte n’est pas disponible.".into(),
         culprit_model::AdviceSql::from_fragment(culprit_mssql_portable::advice_fragments::ENABLE_CURRENT_QUERY_STORE),
     )];
-    snapshot.server.missing[0].fix = Some("Instructions mention CREATE TABLE example; without authorizing it.".into());
+    snapshot.server.missing[0].fix = Some(culprit_model::LocalizedText::engine(
+        "Instructions mention CREATE TABLE example; without authorizing it.",
+    ));
     let report = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -470,7 +472,7 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
         serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
     snapshot.workload = None;
     snapshot.server.missing =
-        vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
+        vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.".into())];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
     let tile = dashboard.tile(TileKey::Statistics).unwrap();
@@ -509,7 +511,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
         source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("Catalog unavailable")),
+        reason: Some(culprit_model::LocalizedText::engine("Catalog unavailable")),
     });
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     assert!(crate::ResolvedReport::resolve(&r, &roster).is_err());

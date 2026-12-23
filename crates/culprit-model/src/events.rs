@@ -501,7 +501,7 @@ mod saved_text_tests {
         assert_eq!(restored, cleared);
         crate::i18n::scope("en", || restored.refresh_language());
         assert_eq!(restored, original);
-        restored.title.set("raw title");
+        restored.title.set("raw title".into());
         restored = restored.detail("raw detail");
         crate::i18n::scope("es", || restored.refresh_language());
         assert_eq!(restored.title.text(), "raw title");

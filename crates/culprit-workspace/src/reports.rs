@@ -1125,7 +1125,11 @@ mod tests {
         let tracker_name = culprit_model::message!("provider.yugabyte.resources.root_tracker");
         let activity = culprit_core::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
         activity.period.source.set(activity_source.clone());
-        activity.period.notes = vec!["raw native context".into(), weights.clone().into(), "raw trailing note".into()];
+        activity.period.notes = vec![
+            culprit_model::LocalizedText::engine("raw native context"),
+            weights.clone().into(),
+            culprit_model::LocalizedText::engine("raw trailing note"),
+        ];
         culprit_core::facts::yugabyte::termination_history_mut(&mut snapshot)
             .unwrap()
             .visibility

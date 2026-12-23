@@ -14,6 +14,11 @@
       "source": "statistics",
       "state": "not-applicable",
       "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.sqlite.statistics.not_analyzed",
+          "arguments": {}
+        },
         "text": "The file has no sqlite_stat1 table; ANALYZE has not recorded planner statistics."
       }
     },
@@ -55,15 +60,34 @@
       {
         "capability": "statistics",
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.sqlite.capability.no_statistics",
+            "arguments": {}
+          },
           "text": "The file has no planner statistics (sqlite_stat1): the planner guesses how many rows each step reads."
         },
-        "fix": {
-          "text": "ANALYZE;"
+        "fix": null,
+        "action": {
+          "sql": {
+            "parts": [
+              {
+                "kind": "product",
+                "text": "ANALYZE;"
+              }
+            ]
+          },
+          "detail": null
         }
       },
       {
         "capability": "index-usage",
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.sqlite.capability.no_index_usage",
+            "arguments": {}
+          },
           "text": "SQLite keeps no record of which indexes queries use."
         },
         "fix": null
@@ -71,6 +95,11 @@
       {
         "capability": "wait-stats",
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.sqlite.capability.no_waits",
+            "arguments": {}
+          },
           "text": "SQLite has no server, so nothing records waits."
         },
         "fix": null
@@ -78,6 +107,11 @@
       {
         "capability": "sessions",
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.sqlite.capability.no_sessions",
+            "arguments": {}
+          },
           "text": "SQLite has no server, so no sessions to list."
         },
         "fix": null
@@ -1383,6 +1417,62 @@
     {
       "collector": "query log",
       "message": {
+        "source": {
+          "kind": "catalog",
+          "key": "engine.query_log.read",
+          "arguments": {
+            "statements": {
+              "kind": "message",
+              "value": {
+                "kind": "catalog",
+                "key": "engine.query_log.statements",
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 3500.0
+                  },
+                  "count": {
+                    "kind": "count",
+                    "value": 3500.0
+                  }
+                }
+              }
+            },
+            "log": {
+              "kind": "text",
+              "value": "development.log"
+            },
+            "format": {
+              "kind": "text",
+              "value": "Rails"
+            },
+            "shapes": {
+              "kind": "message",
+              "value": {
+                "kind": "catalog",
+                "key": "engine.query_log.shapes",
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 7.0
+                  },
+                  "count": {
+                    "kind": "count",
+                    "value": 7.0
+                  }
+                }
+              }
+            },
+            "kept": {
+              "kind": "number",
+              "value": 5.0
+            },
+            "planned": {
+              "kind": "number",
+              "value": 5.0
+            }
+          }
+        },
         "text": "Read 3.5K statements from development.log (Rails): 7 shapes, the 5 heaviest kept, 5 planned."
       }
     }

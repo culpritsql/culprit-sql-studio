@@ -3,8 +3,9 @@
 //! reads saved .xdl files; XML with a DTD is refused, so entities never resolve.
 
 pub mod capture;
+use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
-use culprit_model::{MeasurementScope, Result, t};
+use culprit_model::{MeasurementScope, Result, message, t};
 use culprit_protocol::activity::LockWait;
 use std::convert::Infallible;
 
@@ -69,8 +70,9 @@ pub fn database_session() -> String {
     t!("provider.mssql.deadlocks.database_session")
 }
 
-pub fn database_session_unreadable(error: &dyn std::fmt::Display) -> String {
-    t!("provider.mssql.deadlocks.database_session_unreadable", error = error.to_string())
+pub fn database_session_unreadable(error: &dyn std::fmt::Display) -> Message {
+    let error = MessageValue::private_engine_text(error.to_string());
+    message!("provider.mssql.deadlocks.database_session_unreadable", error = error)
 }
 
 /// The supported server-scoped configured-file source, named independently of its availability.
@@ -111,7 +113,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
             Ok(events) => {
                 report.scope = Some(MeasurementScope::Database);
                 report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
-                report.note = Some(t!("provider.mssql.deadlocks.database_session_recent"));
+                report.note = Some(message!("provider.mssql.deadlocks.database_session_recent").into());
             }
             Err(error) => {
                 report.note = Some(with_parser_note(database_session_unreadable(&error.error), error.parser));
@@ -128,21 +130,21 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
             report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
             Deadlock::sort_newest_first(&mut report.deadlocks);
             report.deadlocks.truncate(READ_LIMIT);
-            report.note = Some(t!("provider.mssql.deadlocks.configured_file_recent"));
+            report.note = Some(message!("provider.mssql.deadlocks.configured_file_recent").into());
             report.recent_only = true;
         }
         Err(error) => {
             report.note =
-                Some(with_parser_note(t!("provider.mssql.deadlocks.configured_file_unavailable"), error.parser));
+                Some(with_parser_note(message!("provider.mssql.deadlocks.configured_file_unavailable"), error.parser));
         }
     }
     Ok(report)
 }
 
-fn with_parser_note(recovery: String, failure: Option<culprit_mssql_portable::plan::XmlFailure>) -> String {
+fn with_parser_note(recovery: Message, failure: Option<culprit_mssql_portable::plan::XmlFailure>) -> LocalizedText {
     match failure {
-        Some(failure) => format!("{recovery}\n{failure}"),
-        None => recovery,
+        Some(failure) => Message::sequence(vec![recovery, failure.to_string().into()], "\n").into(),
+        None => recovery.into(),
     }
 }
 

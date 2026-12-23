@@ -10,7 +10,13 @@ impl Message {
     /// Product wording consists solely of registered templates and closed punctuation.
     pub fn is_catalog_message(&self) -> bool {
         let mut remaining = MAX_MESSAGE_NODES;
-        self.valid_catalog_tree(0, &mut remaining)
+        self.valid_catalog_tree(0, &mut remaining, false)
+    }
+
+    /// Product wording that can hold somebody else's words, such as an engine's message, in place of an argument.
+    pub fn is_our_sentence(&self) -> bool {
+        let mut remaining = MAX_MESSAGE_NODES;
+        self.valid_catalog_tree(0, &mut remaining, true)
     }
 
     /// The saved language can differ from the current reader's language.
@@ -25,28 +31,37 @@ impl Message {
         })
     }
 
-    fn valid_catalog_tree(&self, depth: usize, remaining: &mut usize) -> bool {
+    fn valid_catalog_tree(&self, depth: usize, remaining: &mut usize, foreign: bool) -> bool {
         if depth > MAX_MESSAGE_DEPTH || *remaining == 0 {
             return false;
         }
         *remaining -= 1;
+        if let Self::Text { .. } = self {
+            return foreign && depth > 0;
+        }
         if let Self::Sequence { messages, separator } = self {
             return !messages.is_empty()
                 && is_allowed_sequence_separator(separator)
-                && messages.iter().all(|message| message.valid_catalog_tree(depth + 1, remaining));
+                && messages.iter().all(|message| message.valid_catalog_tree(depth + 1, remaining, foreign));
         }
         let Some((key, arguments)) = self.as_catalog() else { return false };
         let english = english();
         let Some(template) = english.message_by_text(key) else { return false };
-        let Ok(kinds) = argument_kinds(template) else { return false };
+        let (Ok(kinds), Ok(branches)) = (argument_kinds(template), select_only_branches(template)) else {
+            return false;
+        };
         if !arguments.keys().eq(kinds.keys()) {
             return false;
         }
         arguments.iter().all(|(name, value)| match (kinds[name], value) {
-            ("select", MessageValue::Keyword(keyword)) => select_only_branches(template)
-                .is_ok_and(|branches| branches.get(name).is_some_and(|values| values.contains(keyword.as_str()))),
+            ("select", value) => match (branches.get(name), value) {
+                (Some(declared), MessageValue::Keyword(keyword)) => declared.contains(keyword.as_str()),
+                (Some(_), _) => false,
+                // The sentence also prints this one, so it is any text.
+                (None, value) => valid_scalar(value),
+            },
             ("plural", MessageValue::Number(number)) => number.is_finite(),
-            ("text", MessageValue::Message(nested)) => nested.valid_catalog_tree(depth + 1, remaining),
+            ("text", MessageValue::Message(nested)) => nested.valid_catalog_tree(depth + 1, remaining, foreign),
             ("text", value) => valid_scalar(value),
             _ => false,
         })

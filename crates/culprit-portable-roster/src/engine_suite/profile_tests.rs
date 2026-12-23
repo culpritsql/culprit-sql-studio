@@ -327,7 +327,6 @@ fn words(owner: culprit_model::Engine) -> Vec<String> {
             format!("{:?}", spec.session_advice(command).map(|s| s.to_string())),
         );
     }
-    line("deadlock_limitation", format!("{:?}", spec.deadlock_limitation().map(|s| s.to_string())));
     let servers: Vec<ServerInfo> = match engine {
         ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => vec![
             server(engine.clone(), "MySQL 8.4", "8.4.2", vec![Capability::PerformanceSchema]),
@@ -508,7 +507,6 @@ Mssql.metrics.runtime_cache_note.SQL Server: Some("The plan cache keeps the fast
 Mssql.session_advice.discard: Some("The driver or the connection pool sends this around the application's statements, not the application's own code: a pooled connection returns to the login's defaults each time it is reused (sp_reset_connection), so options set per session are sent again on every checkout. Set them once instead: as the database's or the login's defaults, or in the connection string where the driver allows.")
 Mssql.session_advice.reset: Some("The driver or the connection pool sends this around the application's statements, not the application's own code: a pooled connection returns to the login's defaults each time it is reused (sp_reset_connection), so options set per session are sent again on every checkout. Set them once instead: as the database's or the login's defaults, or in the connection string where the driver allows.")
 Mssql.session_advice.set: Some("The driver or the connection pool sends this around the application's statements, not the application's own code: a pooled connection returns to the login's defaults each time it is reused (sp_reset_connection), so options set per session are sent again on every checkout. Set them once instead: as the database's or the login's defaults, or in the connection string where the driver allows.")
-Mssql.deadlock_limitation: None
 Mssql.unused_index_advice.0.None: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 Mssql.unused_index_advice.0.Some("hypertable"): Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 Mssql.unused_index_advice.0.Some("timescale-chunk"): Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
@@ -579,7 +577,6 @@ Postgres.metrics.runtime_cache_note.TimescaleDB: None
 Postgres.session_advice.discard: Some("This resets session state and is commonly sent by a driver or connection pool; the statement statistics do not identify its caller or pooling mode. Inspect the application's connection lifecycle and the driver or pool configuration, and benchmark any change against the measured absolute cost shown here. Keep resets that prevent session state leaking between users. Npgsql arranges its reset on close and sends it on reuse; PgBouncer normally resets on release in session pooling, and normally does not in transaction pooling. Consider changing reset behavior only after verifying that every caller safely handles retained session state.")
 Postgres.session_advice.reset: Some("This resets session state and is commonly sent by a driver or connection pool; the statement statistics do not identify its caller or pooling mode. Inspect the application's connection lifecycle and the driver or pool configuration, and benchmark any change against the measured absolute cost shown here. Keep resets that prevent session state leaking between users. Npgsql arranges its reset on close and sends it on reuse; PgBouncer normally resets on release in session pooling, and normally does not in transaction pooling. Consider changing reset behavior only after verifying that every caller safely handles retained session state.")
 Postgres.session_advice.set: None
-Postgres.deadlock_limitation: Some("PostgreSQL keeps a cumulative deadlock count in SQL, but the graphs and statements are only in the server log. Import the relevant log entries to explain the pattern. Turning on log_lock_waits also logs waits longer than deadlock_timeout.")
 Postgres.unused_index_advice.0.None: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
 Postgres.unused_index_advice.0.Some("hypertable"): Save the definition first so you can recreate it. TimescaleDB does not support dropping hypertable indexes concurrently; schedule the drop for a maintenance window.
 Postgres.unused_index_advice.0.Some("timescale-chunk"): Save the definition first so you can recreate it. TimescaleDB does not support dropping hypertable indexes concurrently; schedule the drop for a maintenance window.
@@ -636,7 +633,6 @@ Yugabyte.metrics.runtime_cache_note.YugabyteDB: None
 Yugabyte.session_advice.discard: Some("This resets session state and is commonly sent by a driver or connection pool; the statement statistics do not identify its caller or pooling mode. Inspect the application's connection lifecycle and the driver or pool configuration, and benchmark any change against the measured absolute cost shown here. Keep resets that prevent session state leaking between users. Npgsql arranges its reset on close and sends it on reuse; PgBouncer normally resets on release in session pooling, and normally does not in transaction pooling. Consider changing reset behavior only after verifying that every caller safely handles retained session state.")
 Yugabyte.session_advice.reset: Some("This resets session state and is commonly sent by a driver or connection pool; the statement statistics do not identify its caller or pooling mode. Inspect the application's connection lifecycle and the driver or pool configuration, and benchmark any change against the measured absolute cost shown here. Keep resets that prevent session state leaking between users. Npgsql arranges its reset on close and sends it on reuse; PgBouncer normally resets on release in session pooling, and normally does not in transaction pooling. Consider changing reset behavior only after verifying that every caller safely handles retained session state.")
 Yugabyte.session_advice.set: None
-Yugabyte.deadlock_limitation: Some("DocDB's distributed deadlock detection is not PostgreSQL's heap lock accounting. A PostgreSQL deadlock counter does not establish this database's distributed deadlocks.")
 Yugabyte.unused_index_advice.0.None: Save its native definition and sharding keys before dropping it. Check a complete cluster-wide business cycle of usage, and measure the affected queries after the change.
 Yugabyte.unused_index_advice.0.Some("hypertable"): Save its native definition and sharding keys before dropping it. Check a complete cluster-wide business cycle of usage, and measure the affected queries after the change.
 Yugabyte.unused_index_advice.0.Some("timescale-chunk"): Save its native definition and sharding keys before dropping it. Check a complete cluster-wide business cycle of usage, and measure the affected queries after the change.
@@ -694,7 +690,6 @@ Mysql.metrics.runtime_cache_note.MariaDB: None
 Mysql.session_advice.discard: None
 Mysql.session_advice.reset: None
 Mysql.session_advice.set: None
-Mysql.deadlock_limitation: Some("InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the error log.")
 Mysql.unused_index_advice.0.None: Make it invisible first: the optimizer stops using it but it stays maintained, and `ALTER INDEX … VISIBLE` brings it back instantly. Drop it after a full business cycle without complaints.
 Mysql.unused_index_advice.0.Some("hypertable"): Make it invisible first: the optimizer stops using it but it stays maintained, and `ALTER INDEX … VISIBLE` brings it back instantly. Drop it after a full business cycle without complaints.
 Mysql.unused_index_advice.0.Some("timescale-chunk"): Make it invisible first: the optimizer stops using it but it stays maintained, and `ALTER INDEX … VISIBLE` brings it back instantly. Drop it after a full business cycle without complaints.
@@ -822,7 +817,6 @@ Sqlite.metrics.runtime_cache_note.SQLite: None
 Sqlite.session_advice.discard: None
 Sqlite.session_advice.reset: None
 Sqlite.session_advice.set: None
-Sqlite.deadlock_limitation: None
 Sqlite.unused_index_advice.0.None: Drop it: SQLite can't hide an index first, so keep its CREATE INDEX statement to put it back if a query slows down.
 Sqlite.unused_index_advice.0.Some("hypertable"): Drop it: SQLite can't hide an index first, so keep its CREATE INDEX statement to put it back if a query slows down.
 Sqlite.unused_index_advice.0.Some("timescale-chunk"): Drop it: SQLite can't hide an index first, so keep its CREATE INDEX statement to put it back if a query slows down.
@@ -871,7 +865,6 @@ Clickhouse.metrics.runtime_cache_note.ClickHouse: None
 Clickhouse.session_advice.discard: None
 Clickhouse.session_advice.reset: None
 Clickhouse.session_advice.set: None
-Clickhouse.deadlock_limitation: None
 Clickhouse.unused_index_advice.0.None: Inspect the sorting key and the parts and granules selected for this query.
 Clickhouse.unused_index_advice.0.Some("hypertable"): Inspect the sorting key and the parts and granules selected for this query.
 Clickhouse.unused_index_advice.0.Some("timescale-chunk"): Inspect the sorting key and the parts and granules selected for this query.

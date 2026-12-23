@@ -23,13 +23,13 @@ fn prepare(dir: &Path, count: usize) -> Result<(), Box<dyn std::error::Error>> {
     let mut input = report.snapshot.clone();
     input.notes.push(CollectorNote {
         collector: "profile".into(),
-        message: culprit_model::LocalizedText::raw("Retained input"),
+        message: culprit_model::LocalizedText::engine("Retained input"),
         table: None,
     });
     let mut collected = input.clone();
     collected.notes.push(CollectorNote {
         collector: "profile".into(),
-        message: culprit_model::LocalizedText::raw("Original collection"),
+        message: culprit_model::LocalizedText::engine("Original collection"),
         table: None,
     });
     report.evidence = Some(ReportEvidence {

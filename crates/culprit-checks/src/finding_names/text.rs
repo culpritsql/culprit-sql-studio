@@ -7,9 +7,8 @@
 use culprit_model::Profile;
 use culprit_model::finding::{Finding, FindingMessages};
 use culprit_model::i18n::{Message, MessageValue};
-use culprit_model::redact::{redact_recorded_value, redact_text_with};
+use culprit_model::redact::{redact_recorded_value, redact_text_with, shown_argument, shown_name};
 
-use culprit_check_kit::recipes;
 use std::collections::BTreeMap;
 
 /// What stands in for a value and for a whole text.
@@ -73,7 +72,7 @@ impl TextMask<'_> {
     fn value(&self, text: &mut String, recipe: Option<MessageValue>) -> Option<MessageValue> {
         match recipe {
             Some(MessageValue::Text(name)) if name == *text => {
-                *text = recipes::shown_name(text, self.owner.grammar());
+                *text = shown_name(text, self.owner.grammar());
                 Some(MessageValue::Text(text.clone()))
             }
             Some(MessageValue::Message(recipe)) => self.text(text, Some(*recipe)).map(MessageValue::from),
@@ -103,7 +102,7 @@ impl TextMask<'_> {
     }
 
     fn argument(&self, role: &str, value: &str) -> String {
-        recipes::shown_argument(role, value, self.owner.grammar()).unwrap_or_else(|| WITHHELD.into())
+        shown_argument(role, value, self.owner.grammar()).unwrap_or_else(|| WITHHELD.into())
     }
 }
 
@@ -143,14 +142,6 @@ mod tests {
         assert!(["nightly_job", "731204"].iter().all(|name| summary(held.clone()).contains(name)));
         let quoted = message!("check.query_family.caveat.sample", sample = "SELECT 'secret'");
         assert!(!summary(quoted).contains("secret"));
-    }
-
-    #[test]
-    fn an_argument_nobody_sorted_is_hidden() {
-        let grammar = engine().grammar();
-        for (role, shown) in [("table", true), ("login", true), ("literals", false), ("invented_role", false)] {
-            assert_eq!(recipes::shown_argument(role, "orders", grammar).is_some(), shown, "{role}");
-        }
     }
 
     #[test]

@@ -118,9 +118,13 @@ fn scheduler_value(
     masker: &IdentityMasker<'_>,
 ) -> Value {
     let allow_free_text = policy.is_none_or(SqlDisclosure::allows_original);
+    let source_reason = report.source_reason.as_ref().and_then(|reason| match policy {
+        Some(policy) => policy.sentence(reason.localized()),
+        None => Some(reason.to_string()),
+    });
     json!({
         "scope":report.scope, "title":bounded(&report.title), "summary":bounded(&report.summary), "source_state":report.source_state,
-        "source_reason":report.source_reason.as_deref().filter(|_| allow_free_text).map(bounded), "native_source":report.native_source,
+        "source_reason":source_reason.as_deref().map(bounded), "native_source":report.native_source,
         "read_complete":report.read_complete, "native_rows":report.native_rows, "observed_rows":report.observed_rows,
         "entries_limited":report.entries_limited, "population":bounded(&report.population),
         "original_read_bounds":report.context.as_ref().map(|context| { let (from,until)=context.bounds(); json!({"from":from,"until":until}) }),

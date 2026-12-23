@@ -144,7 +144,7 @@ export function HealthLine({ report, onOpen, nodeSummary }: { report: Report; on
         </span>
       ) : (
         notable.slice(0, 1).map((s) => (
-          <button type="button" key={s.key} className="health-pill" onClick={() => onOpen("health")} title={`${s.label}: ${signalValue(s)}${s.healthy ? ` (${s.healthy})` : ""}`}>
+          <button type="button" key={s.key} className="health-pill" onClick={() => onOpen("health")} title={`${s.label}: ${signalValue(s)}${s.healthy ? ` (${s.healthy.text})` : ""}`}>
             <i className={`sig-dot ${s.status}`} />
             <span className="health-pill-label">{s.label}</span> <b>{signalValue(s)}</b>
           </button>

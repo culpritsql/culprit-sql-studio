@@ -1415,9 +1415,19 @@ fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
     assert_eq!(mysql_dl, mysql_once, "MySQL redacted deadlock must be idempotent on pass 2");
     let mysql_wire = serde_json::to_string(&mysql_dl).unwrap();
     assert!(!mysql_wire.contains("CANARY_MYSQL_VAL"), "MySQL redacted deadlock leaked value canary: {mysql_wire}");
-    assert!(mysql_dl.headline.contains("canary_mysql_db.orders") && mysql_dl.headline.contains("canary_mysql_db.customers"));
-    assert!(mysql_dl.explanation.contains("canary_mysql_db.orders") && mysql_dl.explanation.contains("canary_mysql_db.customers"));
-    assert!(mysql_dl.fixes.iter().any(|f| f.detail.contains("canary_mysql_db.orders") && f.detail.contains("canary_mysql_db.customers")));
+    assert!(
+        mysql_dl.headline.contains("canary_mysql_db.orders") && mysql_dl.headline.contains("canary_mysql_db.customers")
+    );
+    assert!(
+        mysql_dl.explanation.contains("canary_mysql_db.orders")
+            && mysql_dl.explanation.contains("canary_mysql_db.customers")
+    );
+    assert!(
+        mysql_dl
+            .fixes
+            .iter()
+            .any(|f| f.detail.contains("canary_mysql_db.orders") && f.detail.contains("canary_mysql_db.customers"))
+    );
 
     // 2. SQL Server, with a linked server in front.
     let mut mssql_dl = Deadlock::new(

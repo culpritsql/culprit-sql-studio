@@ -55,15 +55,18 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
     };
     if !d.has_database_scope() {
         let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, t!("evidence.deadlocks.database_scope"));
-        tile.detail = d.note.clone();
+        tile.detail = d.note.as_ref().map(ToString::to_string);
         return tile;
     }
     let here: Vec<&Deadlock> = d.deadlocks.iter().collect();
     let graph_detail = || {
         if d.recent_only {
-            Some(crate::deadlocks::limited_history_note(d.note.as_deref()))
+            Some(crate::deadlocks::limited_history_note(d.note.as_ref()))
         } else {
-            d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)))
+            d.note
+                .as_ref()
+                .map(ToString::to_string)
+                .or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)))
         }
     };
     // Only a dated deadlock belongs to the recent window; undated snapshots are reported as informational.
@@ -175,7 +178,7 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
                 },
             )
         };
-        tile.detail = d.note.clone();
+        tile.detail = d.note.as_ref().map(ToString::to_string);
         tile.metrics = vec![TileMetric::measured(
             "counted",
             catalog_key!("view.dashboard.deadlocks.metric.counted"),
@@ -194,7 +197,7 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
         TileStatus::Good,
         t!("view.dashboard.deadlocks.none", when = last(d.since_hours)),
     );
-    tile.detail = d.note.clone();
+    tile.detail = d.note.as_ref().map(ToString::to_string);
     tile.metrics = vec![TileMetric::measured(
         "count",
         catalog_key!("view.dashboard.deadlocks.metric.count"),

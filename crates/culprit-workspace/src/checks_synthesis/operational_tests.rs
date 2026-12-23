@@ -1135,13 +1135,13 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     let report = replay_deadlocks(&db_basis);
     assert!(report.recent_only);
     let note = report.note.unwrap();
-    assert_eq!(note, "Some deadlocks may be missing from the retained history.");
+    assert_eq!(note.text(), "Some deadlocks may be missing from the retained history.");
     let finding_gold = policy().analyze_originals(&[&db_basis], RECORDED_AT, &display(), vec![]).unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
     assert_eq!(deadlock_finding.inputs, vec![db_basis.reference(0).unwrap()]);
-    assert!(deadlock_finding.finding.caveats.contains(&note));
+    assert!(deadlock_finding.finding.caveats.contains(&note.to_string()));
 }
 
 #[tokio::test]

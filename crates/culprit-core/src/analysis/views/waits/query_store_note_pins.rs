@@ -27,7 +27,7 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
             .map(|(reason, state)| SourceOutcome {
                 source: culprit_model::SourceId::parse(&source_id::QUERY_STORE_SETTINGS.to_ascii_uppercase()).unwrap(),
                 state,
-                reason: Some(LocalizedText::raw(reason)),
+                reason: Some(LocalizedText::engine(reason)),
             })
             .collect();
 

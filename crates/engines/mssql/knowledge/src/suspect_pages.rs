@@ -227,7 +227,7 @@ fn read_reason(source: &StateSourceCoverage) -> Option<LocalizedText> {
         Some(ErrorCode::Unsupported) => Some(message!("view.suspect_pages.unsupported").into()),
         code => source
             .stopped
-            .map(|stop| stop.error().message.into())
+            .map(|stop| stop.error().message_source().into())
             .or_else(|| code.map(|_| message!("view.suspect_pages.read_failed").into())),
     }
 }

@@ -68,8 +68,8 @@ fn shared_sections_preserve_table_order_and_distinguish_zero_from_missing() {
     let mut section = report(SuspectPageHistoryCase::Active);
     section.body.tables = vec![SectionTable {
         columns: vec![
-            SectionColumn { key: "zero".into(), label: "Measured".into() },
-            SectionColumn { key: "missing".into(), label: "Unavailable".into() },
+            SectionColumn { key: "zero".into(), label: culprit_model::LocalizedText::engine("Measured") },
+            SectionColumn { key: "missing".into(), label: culprit_model::LocalizedText::engine("Unavailable") },
         ],
         rows: vec![
             [

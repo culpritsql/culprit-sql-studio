@@ -89,7 +89,7 @@ fn with(mut s: Snapshot, deadlocks: Vec<Deadlock>, since_hours: f64, note: Optio
         deadlocks,
         source: "system_health event files".into(),
         since_hours,
-        note: note.map(str::to_string),
+        note: note.map(culprit_model::LocalizedText::engine),
         ..Default::default()
     });
     s
@@ -304,7 +304,7 @@ fn postgres_counts_deadlocks_it_does_not_keep() {
         counted: Some(400.0),
         counted_since: Some("2026-10-01T00:00:00Z".into()),
         since_hours: 24.0,
-        note: Some(note.into()),
+        note: Some(culprit_model::LocalizedText::engine(note)),
         ..Default::default()
     });
     pin(

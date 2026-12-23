@@ -560,7 +560,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Collected,
-            reason: Some(culprit_model::LocalizedText::raw("independently retained database compilation totals")),
+            reason: Some(culprit_model::LocalizedText::engine("independently retained database compilation totals")),
         });
         snapshot
     }
@@ -823,7 +823,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
-            reason: Some(culprit_model::LocalizedText::raw("native task read was empty")),
+            reason: Some(culprit_model::LocalizedText::engine("native task read was empty")),
         });
         let report = {
             let snapshot = snapshot.clone();
@@ -985,7 +985,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("bounded coordinator observations")),
+            reason: Some(culprit_model::LocalizedText::engine("bounded coordinator observations")),
         });
         let report = {
             let snapshot = snapshot.clone();

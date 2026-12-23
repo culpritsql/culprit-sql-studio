@@ -11,7 +11,9 @@ use culprit_model::{
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
-    SectionReason, SectionTable, SectionValue, SensitiveKind, disclosure::SqlDisclosure, redact::identity_kind_for_key,
+    SectionReason, SectionTable, SectionValue, SensitiveKind,
+    disclosure::SqlDisclosure,
+    redact::{identity_kind_for_key, shown_argument},
     redaction_token::StampLookup,
 };
 
@@ -180,7 +182,7 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
             masker.mask(kind, raw)
         } else {
             // This callback receives only free-form Text. Model validates the typed Digits, Timestamp and Number.
-            policy.opaque(raw).to_owned()
+            shown_argument(arg_name, raw, policy.grammar()).unwrap_or_else(|| policy.opaque(raw).to_owned())
         }
     });
 }
@@ -195,7 +197,7 @@ pub(crate) fn project_report_text(
     if policy.allows_original() {
         return text.clone();
     }
-    let Some(source) = text.source().filter(|message| message.is_catalog_message()) else {
+    let Some(source) = text.source().filter(|message| message.is_our_sentence()) else {
         return culprit_model::i18n::ReportText::display_only(policy.opaque(text));
     };
     let mut recipe = source.clone();
@@ -212,7 +214,7 @@ pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, mask
     if text.source().is_some() {
         text.redact(|message| mask_message(message, policy, masker));
     } else {
-        *text = LocalizedText::raw(policy.opaque(text.text()).to_owned());
+        *text = LocalizedText::engine(policy.opaque(text.text()).to_owned());
     }
 }
 
@@ -446,6 +448,7 @@ pub fn mask_source_outcome(
 mod tests {
     use super::*;
     use culprit_model::i18n::{Message, MessageValue};
+    use culprit_model::redact::shows_argument;
 
     #[test]
     fn a_shared_section_names_its_sources_and_hides_raw_text() {
@@ -466,7 +469,7 @@ mod tests {
         });
         jobs.header
             .unavailable_reasons
-            .push(SectionReason { source: other.clone(), message: LocalizedText::raw("private-section-error-217") });
+            .push(SectionReason { source: other.clone(), message: LocalizedText::engine("private-section-error-217") });
         jobs.rows[0].source = other.clone();
         project_jobs_section(&mut jobs, policy, &masker);
         assert_eq!(jobs.header.sources[0].source, registered);
@@ -572,19 +575,20 @@ mod tests {
         ];
         let named = SectionCell::Private { identity: SensitiveKind::SessionId, value: name.into() };
         let cell = |value: &str| SectionCell::Private { identity: SensitiveKind::PartitionId, value: value.into() };
-        let withheld = SectionCell::Text { text: LocalizedText::raw("…") };
+        let withheld = SectionCell::Text { text: LocalizedText::engine("…") };
         let cases = kept.into_iter().map(|cell| (cell.clone(), cell)).chain([
             (named.clone(), named),
             // A partition is named after the values in it.
             (cell("customer-804512"), cell(REDACTED_PLACEHOLDER)),
             // A number or a time in untyped text says nothing about what it is.
-            (SectionCell::Text { text: LocalizedText::raw(name) }, withheld.clone()),
-            (SectionCell::Text { text: LocalizedText::raw("2026-10-11T12:00:00Z") }, withheld),
+            (SectionCell::Text { text: LocalizedText::engine(name) }, withheld.clone()),
+            (SectionCell::Text { text: LocalizedText::engine("2026-10-11T12:00:00Z") }, withheld),
             (SectionCell::LocalTime { at: name.into() }, SectionCell::LocalTime { at: "…".into() }),
         ]);
         for (cell, shared) in cases {
             for key in ["session_id", "rows"] {
-                let mut value = SectionValue { key: key.into(), label: LocalizedText::raw("…"), cell: cell.clone() };
+                let mut value =
+                    SectionValue { key: key.into(), label: LocalizedText::engine("…"), cell: cell.clone() };
                 project_section_value(&mut value, policy, &IdentityMasker::unstamped());
                 assert_eq!(value.cell, shared, "{key}");
             }
@@ -777,10 +781,10 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
             let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
-            let argument = |role: &str| if identity_kind_for_key(role).is_some() { "shop_archive" } else { CANARY };
+            let argument = |role: &str| if shows_argument(role) { "shop_archive" } else { CANARY };
             let arguments: BTreeMap<String, MessageValue> =
                 arg_kinds.keys().map(|role| (role.clone(), MessageValue::Text(argument(role).into()))).collect();
-            let named = arg_kinds.keys().any(|role| identity_kind_for_key(role).is_some());
+            let named = arg_kinds.keys().any(|role| shows_argument(role));
             let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
             mask_localized_text(&mut text, policy, &masker);
             let wire = serde_json::to_string(&text).unwrap();
@@ -876,7 +880,7 @@ mod tests {
                 messages: vec![Message::Text { text: CANARY.to_owned() }],
                 separator: " ".to_owned(),
             }),
-            LocalizedText::raw(CANARY),
+            LocalizedText::engine(CANARY),
         ] {
             mask_localized_text(&mut raw, policy, &masker);
             assert!(!raw.text().contains(CANARY));

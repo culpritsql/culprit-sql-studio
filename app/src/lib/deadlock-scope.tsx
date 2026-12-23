@@ -12,7 +12,7 @@ export function emptyRetainedWindow(report: DeadlockReport | null | undefined) {
   if (report?.scope !== "database" || !report.recent_only || report.counted != null || report.deadlocks.length) return null;
   return {
     takeaway: t("evidence.deadlocks.none_retained"),
-    detail: report.note ?? t("evidence.deadlocks.limited_history"),
+    detail: report.note?.text ?? t("evidence.deadlocks.limited_history"),
   };
 }
 
@@ -30,6 +30,6 @@ export function DeadlockUnavailableHistory({ report }: { report: DeadlockReport 
   return <>
     <FileWarning size={22} />
     <DeadlockScopeNotice report={report} />
-    <p className="muted">{report.note ?? report.source}</p>
+    <p className="muted">{report.note?.text ?? report.source}</p>
   </>;
 }

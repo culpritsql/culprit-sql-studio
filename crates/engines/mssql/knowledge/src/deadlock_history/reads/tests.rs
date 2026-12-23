@@ -133,7 +133,7 @@ async fn recent_deadlock_refusals_show_only_classified_parser_diagnostics() {
     assert_eq!(report.scope, None);
     let wire = serde_json::to_string(&report).unwrap();
     let note = report.note.unwrap();
-    assert!(note.starts_with(&database_session_unreadable(&invalid_data())));
+    assert!(note.starts_with(&database_session_unreadable(&invalid_data()).render()));
     assert!(note.ends_with("mismatched XML tags at line 2, column 23"), "{note}");
     assert!(!wire.contains("private-event-sample"));
 

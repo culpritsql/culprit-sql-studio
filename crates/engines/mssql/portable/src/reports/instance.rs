@@ -143,7 +143,7 @@ pub struct SchedulerReport<ObservationContext> {
     pub context: Option<ObservationContext>,
     pub native_source: Option<StateSourceCoverage>,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     /// Original source records; partial/unavailable coverage does not establish the visible scheduler total.
     pub native_rows: Option<u32>,

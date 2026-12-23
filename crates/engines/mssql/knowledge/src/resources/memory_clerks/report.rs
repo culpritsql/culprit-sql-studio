@@ -309,7 +309,7 @@ fn entry(group: &Group<'_>) -> SectionEntry {
         counter.value.integer().map(Counter::new)
     };
     SectionEntry {
-        title: group.clerk_type.into(),
+        title: LocalizedText::engine(group.clerk_type),
         explanation: message!("collected.memory_clerks.entry.explanation").into(),
         values: [
             SectionValue::new("name", message!("collected.memory_clerks.native.name"), native(group.name)),

@@ -89,24 +89,24 @@ impl RequiredAnswers for MssqlFact {
                 snapshot::cached_runtime_disposition(source, result)
             }
             MssqlFact::IndexedViewOriginal(read) => {
-                hide_filter_versions(read, message!("view.indexed_views.invalid"), lookup)
+                hide_filter_versions(read, message!("view.indexed_views.invalid"), grammar)
             }
             MssqlFact::IndexConfiguration(read) => {
-                hide_filter_versions(read, message!("view.index_configuration.invalid"), lookup)
+                hide_filter_versions(read, message!("view.index_configuration.invalid"), grammar)
             }
-            MssqlFact::ManagedInstanceResources(read) => recorded(read, message!("view.mi_resources.invalid"), lookup),
-            MssqlFact::PoolSettings(read) => recorded(read, message!("view.pool_settings.invalid"), lookup),
-            MssqlFact::TableMemory(read) => recorded(read, message!("view.table_memory.invalid"), lookup),
+            MssqlFact::ManagedInstanceResources(read) => recorded(read, message!("view.mi_resources.invalid"), grammar),
+            MssqlFact::PoolSettings(read) => recorded(read, message!("view.pool_settings.invalid"), grammar),
+            MssqlFact::TableMemory(read) => recorded(read, message!("view.table_memory.invalid"), grammar),
             MssqlFact::FullTextPopulation(read) => {
-                recorded(read, message!("view.full_text_populations.invalid"), lookup)
+                recorded(read, message!("view.full_text_populations.invalid"), grammar)
             }
-            MssqlFact::NumaNodes(read) => recorded(read, message!("view.numa_nodes.invalid"), lookup),
-            MssqlFact::ProcessCpuOriginal(read) => recorded(read, message!("view.process_cpu.invalid"), lookup),
+            MssqlFact::NumaNodes(read) => recorded(read, message!("view.numa_nodes.invalid"), grammar),
+            MssqlFact::ProcessCpuOriginal(read) => recorded(read, message!("view.process_cpu.invalid"), grammar),
             MssqlFact::DatabasePerformanceCounters(read) => {
-                recorded(read, message!("view.performance_counters.invalid"), lookup)
+                recorded(read, message!("view.performance_counters.invalid"), grammar)
             }
             MssqlFact::ChangeCapture(histories) => {
-                histories.prepare_for_sharing(lookup);
+                histories.prepare_for_sharing(grammar);
                 FactShareDisposition::Keep
             }
             MssqlFact::HyperscaleLogComponents(read) => valid_read(
@@ -142,13 +142,13 @@ impl RequiredAnswers for MssqlFact {
 fn recorded<Row: Clone>(
     read: &mut RecordedRead<CapturedSnapshotRead<CollectionDescription, Row>>,
     invalid: Message,
-    lookup: &StampLookup<'_>,
+    grammar: &GrammarProfile,
 ) -> FactShareDisposition
 where
     CollectionDescription: CapturedPopulation<Row>,
     TelemetryRecord: From<Row>,
 {
-    read.keep_valid_for_sharing(CapturedSnapshotRead::is_valid, invalid, lookup);
+    read.keep_valid_for_sharing(CapturedSnapshotRead::is_valid, invalid, grammar);
     FactShareDisposition::Keep
 }
 
@@ -165,9 +165,9 @@ fn valid_read(valid: bool, (order, source): (u8, &'static str), message: Message
 fn hide_filter_versions(
     read: &mut RecordedOperationalRead,
     invalid: Message,
-    lookup: &StampLookup<'_>,
+    grammar: &GrammarProfile,
 ) -> FactShareDisposition {
-    read.prepare_for_sharing(invalid.clone(), lookup);
+    read.prepare_for_sharing(invalid.clone(), grammar);
     if let RecordedOperationalRead::Captured { read: rows } = read {
         let hidden = rows.hide_for_sharing(|row| match &mut row.body {
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))) => {

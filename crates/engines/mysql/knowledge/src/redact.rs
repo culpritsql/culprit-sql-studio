@@ -21,15 +21,6 @@ pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
     }
 }
 
-pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-    match source {
-        crate::jobs::SOURCE => &[culprit_model::catalog_key!("view.jobs.invalid")],
-        SESSION_MEMORY_SOURCE => &[culprit_model::catalog_key!("view.session_memory.invalid_capture")],
-        culprit_model::coverage::sources::REPLICATION => &[culprit_model::catalog_key!("view.replication.invalid")],
-        _ => &[],
-    }
-}
-
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
     pub fn snapshot_disposition(&self) -> FactShareDisposition {

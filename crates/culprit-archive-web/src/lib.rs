@@ -2085,12 +2085,9 @@ mod tests {
             window_app.dispatch(peer, "POST", "/api/archive/window", &headers, &win_body, &cancellation).await;
         assert_eq!(win_resp.status, 200, "{}", String::from_utf8_lossy(&win_resp.body));
         let win_wire = String::from_utf8(win_resp.body).unwrap();
-        for forbidden in [
-            "CANARY_DEADLOCK_SECRET",
-            disclosure_probe::PASSWORD,
-            "CANARY_SCHEMA_DEFAULT",
-            "CANARY_INCIDENT_SECRET",
-        ] {
+        for forbidden in
+            ["CANARY_DEADLOCK_SECRET", disclosure_probe::PASSWORD, "CANARY_SCHEMA_DEFAULT", "CANARY_INCIDENT_SECRET"]
+        {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();

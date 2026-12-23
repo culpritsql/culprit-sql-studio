@@ -134,18 +134,11 @@ impl SnapshotShare<'_, '_> {
     }
 
     pub(super) fn replication(&mut self, shared: &mut Snapshot) {
-        let issue = culprit_model::message!("view.replication.invalid");
-        let gap_message = if self.labels.public_evidence_issue(crate::source_id::REPLICATION, Some(&issue)) {
-            issue
-        } else {
-            culprit_model::message!("core.redact.collection_omitted")
-        };
-
         project_read(
             shared,
             |native| &mut native.replication,
             crate::source_id::REPLICATION,
-            gap_message,
+            culprit_model::message!("view.replication.invalid"),
             |read| self.labels.try_read(|labels| replication::redact(read, self.lookup, labels)),
         );
     }

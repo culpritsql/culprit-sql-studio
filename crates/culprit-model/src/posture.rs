@@ -144,7 +144,7 @@ mod tests {
         stored.clear_rendered();
         let mut posture = PostureSnapshot { coverage_notes: vec![stored], ..Default::default() };
         posture.record_coverage_note(recipe.clone().into());
-        posture.record_coverage_note(crate::LocalizedText::raw(recipe.render()));
+        posture.record_coverage_note(crate::LocalizedText::engine(recipe.render()));
         assert_eq!(posture.coverage_notes.len(), 2);
         assert_eq!(posture.coverage_notes[0].source(), Some(&recipe));
         assert!(posture.coverage_notes[1].source().is_none());
@@ -155,14 +155,14 @@ mod tests {
         let mut db = PostureSnapshot {
             unencrypted_sessions: Some(2),
             last_integrity_check_days: Some(21.0),
-            coverage_notes: vec!["db-note".into()],
+            coverage_notes: vec![crate::LocalizedText::engine("db-note")],
             ..Default::default()
         };
         db.merge(PostureSnapshot {
             public_network_access: Some(true),
             unencrypted_sessions: Some(0),
             backup_retention_days: Some(3),
-            coverage_notes: vec!["db-note".into(), "cloud-note".into()],
+            coverage_notes: vec![crate::LocalizedText::engine("db-note"), crate::LocalizedText::engine("cloud-note")],
             ..Default::default()
         });
         assert_eq!(db.unencrypted_sessions, Some(2));

@@ -6,9 +6,9 @@ use crate::{NativeTableFacts, ObservationBody};
 use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::redact::{
-    public, redact_catalog_settings, redact_deadlock_report, redact_identity_with,
-    redact_measurement_with, redact_native_identity, redact_partition_parent, redact_reference,
-    redact_resource_identity, redact_space_usage, redact_table_storage_partitions, sanitize_partition_expiry,
+    public, redact_catalog_settings, redact_deadlock_report, redact_identity_with, redact_measurement_with,
+    redact_native_identity, redact_partition_parent, redact_reference, redact_resource_identity, redact_space_usage,
+    redact_table_storage_partitions, sanitize_partition_expiry,
 };
 use culprit_model::resources::{CountBaseline, OperationalCounter, SizeBaseline};
 use culprit_model::snapshot_options::SnapshotOptions;
@@ -134,7 +134,7 @@ impl SnapshotShare<'_, '_> {
             *sample = self.statement(sample);
         }
         if let Some(report) = deadlocks {
-            redact_deadlock_report(report, profile, || culprit_model::t!("core.redact.deadlock_omitted"));
+            redact_deadlock_report(report, profile);
         }
 
         if let Some(CountBaseline { reference, measurement, count, restarted }) = evictions_before {
@@ -207,11 +207,19 @@ impl SnapshotShare<'_, '_> {
         masked((product, version, edition));
         public((engine, cloud, platform, database_size_bytes, started_at, read_only_session, capabilities));
         *database = self.lookup.mask(SensitiveKind::DatabaseName, database);
+        let grammar = self.profile.grammar();
         for MissingCapability { capability, reason, fix, action } in missing {
             public(capability);
-            reason.set(culprit_model::message!("core.redact.capability_omitted"));
-            *fix = None;
-            *action = None;
+            if !reason.share(grammar) {
+                reason.set(culprit_model::message!("core.redact.capability_omitted"));
+            }
+            *fix = fix.take().and_then(|mut fix| fix.share(grammar).then_some(fix));
+            *action = action.take().and_then(|culprit_model::CapabilityAction { sql, detail }| {
+                let sql =
+                    sql.redact(culprit_model::AdviceDisclosure::Redacted, self.profile.dialect(), grammar).ok()?;
+                let detail = detail.and_then(|mut detail| detail.share(grammar).then_some(detail));
+                Some(culprit_model::CapabilityAction { sql, detail })
+            });
         }
     }
 

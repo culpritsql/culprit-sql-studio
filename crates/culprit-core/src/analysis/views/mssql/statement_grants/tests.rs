@@ -54,7 +54,7 @@ fn independent_failed_reads_and_partial_positive_rows_keep_their_own_coverage() 
     let outcome = SourceOutcome {
         source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_model::LocalizedText::raw("One native selection failed")),
+        reason: Some(culprit_model::LocalizedText::engine("One native selection failed")),
     };
     let report = explain(&[good, failed], std::slice::from_ref(&outcome)).unwrap();
     assert_eq!(report.entries.len(), 1);

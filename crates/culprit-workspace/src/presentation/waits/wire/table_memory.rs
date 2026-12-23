@@ -16,7 +16,7 @@ pub fn value_with(report: &TableMemoryReport, policy: SqlDisclosure, masker: &Id
     } else {
         vec![]
     };
-    let source_reason = if policy.allows_original() { report.source.reason_text() } else { None };
+    let source_reason = report.source.reason.as_ref().and_then(|reason| policy.sentence(reason));
     let selected_target = original.map(|original| {
         json!({
             "database_id": original.target.database_id,
@@ -25,7 +25,7 @@ pub fn value_with(report: &TableMemoryReport, policy: SqlDisclosure, masker: &Id
             "table": masker.mask_if(policy, SensitiveKind::NativeIdentity, &original.metadata.name),
         })
     });
-    render(report, entries, source_reason, selected_target)
+    render(report, entries, source_reason.as_deref(), selected_target)
 }
 
 pub(crate) fn local_operator_value(report: &TableMemoryReport) -> Value {

@@ -3,10 +3,9 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use culprit_model::{
-    CaptureIdentity, Result, StampLookup,
+    CaptureIdentity, GrammarProfile, Result,
     error_detail::{CollectionStop, DeliveryProblem},
     i18n::Message,
-    redact::redact_scoped_message,
 };
 
 use crate::{DatasetFields, StateSnapshotDescription};
@@ -57,13 +56,13 @@ impl<Read: OperationalReceipt> SavedCapture for Read {
 }
 
 impl<Read> RecordedRead<Read> {
-    /// A shared copy holds a read that matches its receipt. A saved reason can be any text, so of that it holds the
-    /// catalog's words and the names.
+    /// A shared copy holds a read that matches its receipt. The reason of a missing read is written again from its
+    /// recipe, and a saved file can hold one that isn't our sentence.
     pub fn keep_valid_for_sharing(
         &mut self,
         valid: impl FnOnce(&Read) -> bool,
         invalid: Message,
-        lookup: &StampLookup<'_>,
+        grammar: &GrammarProfile,
     ) {
         match self {
             Self::Captured { read } => {
@@ -71,7 +70,7 @@ impl<Read> RecordedRead<Read> {
                     *self = Self::Unavailable { reason: invalid };
                 }
             }
-            Self::Unavailable { reason } => redact_scoped_message(reason, lookup),
+            Self::Unavailable { reason } => *reason = reason.shared(grammar).unwrap_or(invalid),
         }
     }
 }
@@ -85,8 +84,8 @@ impl<Read: SavedCapture> RecordedRead<Read> {
         }
     }
 
-    pub fn prepare_for_sharing(&mut self, invalid: Message, lookup: &StampLookup<'_>) {
-        self.keep_valid_for_sharing(|read| read.validate_saved().is_ok(), invalid, lookup);
+    pub fn prepare_for_sharing(&mut self, invalid: Message, grammar: &GrammarProfile) {
+        self.keep_valid_for_sharing(|read| read.validate_saved().is_ok(), invalid, grammar);
     }
 
     pub fn replay<'a>(records: impl IntoIterator<Item = &'a Self>) -> Vec<Result<&'a Self>>

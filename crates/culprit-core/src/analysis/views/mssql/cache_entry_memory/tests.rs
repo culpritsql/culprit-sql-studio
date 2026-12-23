@@ -190,7 +190,7 @@ fn unavailable_or_empty_selected_reads_never_claim_a_healthy_empty_cache() {
     let source = SourceOutcome {
         source: culprit_model::SourceId::parse("selected-cache-memory").expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("native metadata denied")),
+        reason: Some(culprit_model::LocalizedText::engine("native metadata denied")),
     };
     let report = explain(&context(), &[], Some(&source)).unwrap();
     assert!(report.entries.is_empty());

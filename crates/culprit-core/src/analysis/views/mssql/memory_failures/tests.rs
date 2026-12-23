@@ -129,7 +129,7 @@ fn empty_partial_and_unavailable_reads_never_establish_failure_absence_or_curren
     let empty = evidence(vec![]);
     for state in [SourceState::Empty, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable] {
         let mut source = source(&empty, state);
-        source.reason = Some("native source qualification".into());
+        source.reason = Some(culprit_model::LocalizedText::engine("native source qualification"));
         let report = explain(&empty, Some(&source)).expect("empty source qualification");
         assert!(report.entries.is_empty());
         assert_eq!(report.source_state, Some(state));
@@ -172,7 +172,7 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let mut custom = source(&captured, SourceState::Partial);
-    custom.reason = Some("bounded native read was partial".into());
+    custom.reason = Some(culprit_model::LocalizedText::engine("bounded native read was partial"));
     snapshot.sources = vec![custom.clone()];
     let report = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();

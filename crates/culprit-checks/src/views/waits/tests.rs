@@ -102,7 +102,7 @@ fn category(scan: ScanFixture, key: WaitClass) -> WaitCategory {
 fn history(events: Vec<ActivityEvent>) -> ActivityHistory {
     ActivityHistory {
         period: ActivityPeriod {
-            source: LocalizedText::raw("Recorded activity"),
+            source: LocalizedText::engine("Recorded activity"),
             requested_start: ScanFixture::WINDOW_START.into(),
             requested_end: ScanFixture::TAKEN_AT.into(),
             first_sample: None,
@@ -112,7 +112,7 @@ fn history(events: Vec<ActivityEvent>) -> ActivityHistory {
             observations: 0.0,
             weighted_observations: 0.0,
             partial: false,
-            notes: vec![LocalizedText::raw("Sampled every second")],
+            notes: vec![LocalizedText::engine("Sampled every second")],
         },
         events,
     }

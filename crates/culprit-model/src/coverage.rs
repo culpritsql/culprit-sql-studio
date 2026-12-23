@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Capability, Error, ErrorCode, MissingCapability, ServerInfo, error_detail::CollectionStop, ids::SourceId};
+use crate::{
+    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, error_detail::CollectionStop,
+    ids::SourceId,
+};
 
 pub const CATALOG_SOURCE: &str = "catalog";
 
@@ -297,7 +300,7 @@ impl Coverage {
 
     /// `capability` isn't available: the setting is off, the edition lacks it, the login can't read it. The first
     /// reason given for a capability is kept.
-    pub fn lacking(&mut self, capability: Capability, reason: impl Into<crate::i18n::Message>, fix: Option<String>) {
+    pub fn lacking(&mut self, capability: Capability, reason: crate::i18n::Message, fix: Option<crate::i18n::Message>) {
         let mut missing = MissingCapability::new(capability, reason);
         if let Some(fix) = fix {
             missing = missing.with_fix(fix);
@@ -487,14 +490,16 @@ pub fn consistent_source<'a>(
 /// Why one of these sources didn't deliver in full: its recorded outcome, partial or unavailable. Notes are prose,
 /// never read as a failure; a source the scan didn't record has no problem to report (and no clean result either).
 pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<String> {
+    source_gap(outcomes, names).map(|reason| reason.to_string())
+}
+
+/// [`source_problem`] with the recipe that a shared copy needs to show it.
+pub fn source_gap(outcomes: &[SourceOutcome], names: &[&str]) -> Option<LocalizedText> {
     names.iter().find_map(|name| {
         let outcome = source_outcome(outcomes, name)?;
         matches!(outcome.state, SourceState::Partial | SourceState::Unavailable).then(|| {
-            outcome
-                .reason
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_else(|| format!("{name} was not completely collected."))
+            let unexplained = || crate::message!("evidence.named_source_partial", name = *name).into();
+            outcome.reason.clone().unwrap_or_else(unexplained)
         })
     })
 }

@@ -542,9 +542,8 @@ fn validated_identifier_parts(
 pub(crate) fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile) -> Option<String> {
     let name = text.strip_prefix("….").unwrap_or(text);
     let parts = validated_identifier_parts(name, grammar, 4, false)?;
-    let empty = |&(start, end): &(usize, usize)| {
-        crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty()
-    };
+    let empty =
+        |&(start, end): &(usize, usize)| crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty();
     (!parts.iter().any(empty)).then(|| text.to_owned())
 }
 
@@ -596,8 +595,7 @@ impl super::PlanNode {
     ) -> (Option<String>, Option<String>) {
         let object = self.object.as_deref().and_then(|v| sanitize_scanner_identifier(v, grammar, 4, true));
         let index = self.index.as_deref().and_then(|v| {
-            sanitize_scanner_identifier(v, grammar, 2, false)
-                .or_else(|| plan.declared_fact("synthetic_index", v))
+            sanitize_scanner_identifier(v, grammar, 2, false).or_else(|| plan.declared_fact("synthetic_index", v))
         });
         (object, index)
     }

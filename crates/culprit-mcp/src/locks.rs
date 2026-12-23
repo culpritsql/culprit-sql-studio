@@ -45,11 +45,7 @@ pub fn deadlocks(
         report.counted_since.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at));
     let grammar = engine.grammar();
     let sanitize_object = |raw: &str| {
-        if policy.allows_original() {
-            raw.to_owned()
-        } else {
-            sanitize_relation_identifier(raw, grammar, 4)
-        }
+        if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4) }
     };
     let sanitize_index = |raw: &str| {
         if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4) }
@@ -111,17 +107,14 @@ pub fn deadlocks(
             "counted_since": counted_since,
         },
         "database_scope_note": (!database_scope).then(|| culprit_model::t!("evidence.deadlocks.database_scope")),
-        "note": report.note.as_deref().map(|note| {
-            if policy.allows_original() { note }
-            else { graph::collection_note(note, engine.spec().plan).unwrap_or_else(|| policy.opaque(note)) }
-        }),
+        "note": report.note.as_ref().map(|note| policy.sentence(note).unwrap_or_else(|| "…".into())),
         "deadlocks": graphs,
     }))
 }
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{Engine, deadlock::DeadlockReport};
+    use culprit_model::{Engine, LocalizedText, REDACTED_PLACEHOLDER, deadlock::DeadlockReport, i18n::Message};
 
     use super::*;
 
@@ -242,7 +235,7 @@ mod tests {
                     deadlocks: graphs,
                     counted: Some(72.0),
                     counted_since: Some("2026-11-01T00:00:00Z".into()),
-                    note: Some("Original source limitation".into()),
+                    note: Some(LocalizedText::engine("Original source limitation")),
                     ..Default::default()
                 };
                 for (policy, expected_note) in [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
@@ -264,46 +257,17 @@ mod tests {
     }
 
     #[test]
-    fn stats_keeps_a_static_deadlock_collection_sentence_and_drops_a_parser_appendix() {
-        let sentence = culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable");
+    fn a_note_keeps_our_sentence_and_loses_what_a_parser_quoted() {
+        let sentence = culprit_model::message!("provider.mssql.deadlocks.configured_file_unavailable");
+        let quoted = Message::from("<marker-plan>");
         let report = DeadlockReport {
-            note: Some(format!("{sentence}\n<marker-plan>")),
+            note: Some(Message::sequence(vec![sentence.clone(), quoted], "\n").into()),
             source: "system_health event files".into(),
             ..Default::default()
         };
-        let engine =
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let response =
-            deadlocks(&report, engine, SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None).unwrap();
-        assert_eq!(response["note"], sentence);
+        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None).unwrap();
+        assert_eq!(response["note"], format!("{}\n{REDACTED_PLACEHOLDER}", sentence.render()));
         assert!(!response.to_string().contains("marker-plan"));
-    }
-
-    #[test]
-    fn a_deadlock_collection_sentence_stays_only_for_the_engine_that_owns_it() {
-        let roster = culprit_portable_roster::builtin_roster();
-        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        for sentence in [
-            culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable"),
-            culprit_model::t!("provider.mssql.deadlocks.configured_file_recent"),
-            culprit_model::t!("provider.mssql.deadlocks.database_session_recent"),
-        ] {
-            let report = DeadlockReport {
-                note: Some(format!("{sentence}\n<marker-plan>")),
-                source: "system_health event files".into(),
-                ..Default::default()
-            };
-            let kept =
-                deadlocks(&report, mssql, SqlDisclosure::redacted(mssql), &IdentityMasker::unstamped(), None).unwrap();
-            let withheld =
-                deadlocks(&report, postgres, SqlDisclosure::redacted(postgres), &IdentityMasker::unstamped(), None)
-                    .unwrap();
-            assert_eq!(kept["note"], sentence);
-            assert_eq!(withheld["note"], "…");
-            assert!(!kept.to_string().contains("marker-plan"));
-            assert!(!withheld.to_string().contains("marker-plan"));
-        }
     }
 
     #[test]

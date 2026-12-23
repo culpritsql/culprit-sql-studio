@@ -13,14 +13,14 @@ pub fn value(report: &IndexConfigurationReport, policy: SqlDisclosure) -> Value 
 }
 
 pub fn value_with(report: &IndexConfigurationReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    let source_reason = report.source_reason.as_deref().filter(|_| policy.allows_original());
+    let source_reason = super::shown_reason(report.source_reason.as_ref(), policy);
     let entries = report
         .entries
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| entry_value_with(entry, policy, masker))
         .collect::<Vec<_>>();
-    render(report, source_reason, entries)
+    render(report, source_reason.as_deref(), entries)
 }
 
 pub(crate) fn local_operator_value(report: &IndexConfigurationReport) -> Value {

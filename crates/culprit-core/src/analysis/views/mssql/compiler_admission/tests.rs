@@ -104,7 +104,7 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
     let source = SourceOutcome {
         source: culprit_model::SourceId::parse(&raw.source).unwrap(),
         state: SourceState::Partial,
-        reason: Some(culprit_model::LocalizedText::raw("synthetic partial native read")),
+        reason: Some(culprit_model::LocalizedText::engine("synthetic partial native read")),
     };
     let report = raw.explain(Some(&source)).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Partial));

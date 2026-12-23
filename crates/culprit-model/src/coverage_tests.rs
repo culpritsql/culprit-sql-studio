@@ -41,11 +41,11 @@ mod tests {
         let mut first = Coverage::default();
         first.missing_capability(MissingCapability::sql(
             Capability::IntervalHistory,
-            "Une explication.",
+            "Une explication.".into(),
             crate::AdviceSql::from_fragment(ENABLE_HISTORY),
         ));
         let mut later = Coverage::default();
-        later.lacking(Capability::IntervalHistory, "Another diagnosis", None);
+        later.lacking(Capability::IntervalHistory, "Another diagnosis".into(), None);
         let mut combined = Coverage::default();
         combined.merge(first);
         combined.merge(later);
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn a_capability_the_probe_expected_can_be_lost() {
         let mut c = Coverage::with(vec![Capability::TableStats, Capability::IndexUsage], Vec::new());
-        c.lost_capability(MissingCapability::new(Capability::IndexUsage, "Reading it failed: timeout"));
+        c.lost_capability(MissingCapability::new(Capability::IndexUsage, "Reading it failed: timeout".into()));
         let (have, missing, _) = c.finish();
         assert_eq!(have, vec![Capability::TableStats]);
         assert_eq!(missing[0].capability, Capability::IndexUsage);

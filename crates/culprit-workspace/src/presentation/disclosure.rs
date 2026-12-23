@@ -576,7 +576,9 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     }
     for CheckAssessment { check, title, status, reason, assessed_queries } in assessments {
         public((check, title, status, assessed_queries));
-        mask_opt_string(reason, policy);
+        if let Some(reason) = reason.as_mut().filter(|_| !policy.allows_original()) {
+            reason.share(policy.grammar());
+        }
     }
 
     project_refinement(refinement, &finding_ids, policy, &masker);
@@ -688,9 +690,7 @@ pub fn drift(
     for item in &mut drift.items {
         item.subject = match item.kind {
             DriftKind::Table => sanitize_relation_identifier(&item.subject, grammar_a, 4),
-            DriftKind::Index | DriftKind::Column => {
-                sanitize_relation_identifier(&item.subject, grammar_a, 4)
-            }
+            DriftKind::Index | DriftKind::Column => sanitize_relation_identifier(&item.subject, grammar_a, 4),
             DriftKind::Setting => sanitize_relation_identifier(&item.subject, grammar_a, 2),
             DriftKind::Version => {
                 if matches!(item.subject.as_str(), "version" | "engine") {

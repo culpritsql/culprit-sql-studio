@@ -177,7 +177,7 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
         &self,
         snapshot: &crate::SnapshotDraft,
         judged: &dyn Fn(&str, &str) -> bool,
-    ) -> Option<String> {
+    ) -> Option<culprit_model::LocalizedText> {
         let missing = snapshot
             .indexes
             .iter()

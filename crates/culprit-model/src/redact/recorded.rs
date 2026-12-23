@@ -72,7 +72,7 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
 /// - Disallowed sequence separators become `" "`.
 /// - `MessageValue::Keyword` clamps to `"other"` unless listed in the catalog key's declared `select` branches.
 /// - Every non-empty uncataloged `Message::Text` leaf at any depth (direct, in `Sequence`, in `MessageValue::Message`,
-///   or via `LocalizedText::raw`) is withheld to [`REDACTED_PLACEHOLDER`].
+///   or via `LocalizedText::engine`) is withheld to [`REDACTED_PLACEHOLDER`].
 /// - `MessageValue::EngineError` is withheld to [`REDACTED_PLACEHOLDER`].
 /// - `MessageValue::Digits` and `MessageValue::DateSpan` are strictly validated and replaced with
 ///   [`REDACTED_PLACEHOLDER`] when invalid.
@@ -202,7 +202,9 @@ mod tests {
     #[test]
     fn a_stored_argument_is_hidden_by_its_role_and_not_by_its_look() {
         let hide = |_: &str| "?".to_owned();
-        for (role, name) in [("session", "61"), ("slot", "slot_2"), ("table", "orders_2024"), ("user", "'app'@'10.0.0.7'")] {
+        for (role, name) in
+            [("session", "61"), ("slot", "slot_2"), ("table", "orders_2024"), ("user", "'app'@'10.0.0.7'")]
+        {
             assert_eq!(redact_argument_values(role, name, hide), name, "{role}");
         }
         assert_eq!(redact_argument_values("application", "billing;Pwd=pa55", hide), "billing;Pwd=…");

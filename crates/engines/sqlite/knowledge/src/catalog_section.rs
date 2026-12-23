@@ -261,5 +261,11 @@ fn object(name: String) -> SectionCell {
 }
 
 fn entry(title: String, explanation: LocalizedText, values: Vec<SectionValue>) -> SectionEntry {
-    SectionEntry { title: LocalizedText::raw(title), explanation, values, investigation: vec![], verification: vec![] }
+    SectionEntry {
+        title: LocalizedText::engine(title),
+        explanation,
+        values,
+        investigation: vec![],
+        verification: vec![],
+    }
 }

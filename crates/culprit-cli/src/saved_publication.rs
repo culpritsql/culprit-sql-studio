@@ -278,7 +278,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     yugabyte::set_node_resources(
         &mut snapshot,
         Some(NodeResources {
-            source: culprit_model::LocalizedText::raw("Native cluster measurements"),
+            source: culprit_model::LocalizedText::engine("Native cluster measurements"),
             observed_from: "2026-10-01T10:00:00.001Z".into(),
             observed_until: "2026-10-01T10:00:01.999Z".into(),
             nodes_expected: Some(13),
@@ -305,12 +305,12 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         yugabyte::set_termination_history(
             &mut snapshot,
             available.then(|| TerminationHistory {
-                source: culprit_model::LocalizedText::raw("Native termination buffer"),
+                source: culprit_model::LocalizedText::engine("Native termination buffer"),
                 requested_start: "2026-09-30T10:00:00Z".into(),
                 requested_end: "2026-10-01T10:00:00Z".into(),
                 scope: culprit_model::workload::CounterScope::Node,
                 nodes: vec![],
-                visibility: culprit_model::LocalizedText::raw("Login scope"),
+                visibility: culprit_model::LocalizedText::engine("Login scope"),
                 partial: false,
                 notes: vec![],
                 events: vec![],
@@ -352,6 +352,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         let text = saved.publish(&["--format", "text", "waits", name]).await;
         assert!(!text.contains("wait-query-canary"));
         let resources = &cli["node_resources"];
+        assert_eq!(resources["source"]["text"], "Native cluster measurements");
         assert_eq!(resources["observed_until"], "2026-10-01T10:00:01.999Z");
         assert!(text.contains(resources["observed_until"].as_str().unwrap()));
         assert_eq!(resources["nodes_retained"], 13);
@@ -362,6 +363,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         assert_eq!(resources["nodes"][1]["cpu_user_fraction"], 0.0);
         if available {
             assert_eq!(cli["terminations"]["records_retained"], 0);
+            assert_eq!(cli["terminations"]["source"]["text"], "Native termination buffer");
             assert_eq!(cli["terminations"]["requested_end"], "2026-10-01T10:00:00Z");
             assert!(text.contains(cli["terminations"]["requested_end"].as_str().unwrap()));
             assert!(cli.get("terminations_unavailable").is_none());
@@ -388,12 +390,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         }
         assert!(resources.to_string().contains(&private_node));
         for public in [cli.to_string(), mcp.to_string(), granted.to_string(), text] {
-            for private in [
-                "Native cluster measurements",
-                "Native termination buffer",
-                "Login scope",
-                "Native termination history unavailable.",
-            ] {
+            for private in ["Login scope", "Native termination history unavailable."] {
                 assert!(!public.contains(private), "shared cluster output exposed {private}");
             }
         }

@@ -221,7 +221,7 @@ fn later_wait_completion_or_a_changed_request_never_rewrites_original_participan
 fn empty_partial_unavailable_and_unknown_sources_never_establish_absence_of_parallel_waits() {
     for state in [SourceState::Empty, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable] {
         let mut native = source(state);
-        native.reason = Some("native visibility unavailable".into());
+        native.reason = Some(culprit_model::LocalizedText::engine("native visibility unavailable"));
         let report = explain(&[], Some(&native)).unwrap();
         assert!(report.entries.is_empty());
         assert_eq!(report.summary, t!("view.page_waits.summary.empty"));

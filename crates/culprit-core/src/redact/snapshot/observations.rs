@@ -53,10 +53,7 @@ impl SnapshotShare<'_, '_> {
                 true
             }
             ObservationBody::Posture(posture) => {
-                // Control-plane coverage can include a provider error and a hint.
-                if !posture.coverage_notes.is_empty() {
-                    posture.coverage_notes.fill(culprit_model::message!("core.redact.collection_omitted").into());
-                }
+                posture.coverage_notes.iter_mut().for_each(|note| self.labels.reason(note));
                 true
             }
             ObservationBody::Space(_)
@@ -75,8 +72,10 @@ impl SnapshotShare<'_, '_> {
                     })
             }
             ObservationBody::SourceAcquisition(recorded) => {
-                recorded
-                    .prepare_for_sharing(culprit_model::message!("view.source_overhead.invalid_saved"), self.lookup);
+                recorded.prepare_for_sharing(
+                    culprit_model::message!("view.source_overhead.invalid_saved"),
+                    self.profile.grammar(),
+                );
                 true
             }
             // A bare sample has no enclosing read to establish its publication

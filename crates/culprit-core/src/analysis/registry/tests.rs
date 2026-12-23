@@ -2,7 +2,7 @@ use culprit_check_kit::{Applicability, SharedCheck};
 use culprit_checks::pipeline::detect;
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{Capability, CheckId};
+use culprit_model::{Capability, CheckId, LocalizedText};
 use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 use std::cell::RefCell;
 
@@ -32,9 +32,12 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         |&id| {
             checked.borrow_mut().push(id);
             match id {
-                "unavailable" => CheckEvidence::Unavailable("not collected".into()),
-                "partial" => CheckEvidence::Queries { assessed: vec!["one".into()], reason: Some("missing".into()) },
-                "excluded" => CheckEvidence::NotApplicable("different source".into()),
+                "unavailable" => CheckEvidence::Unavailable(LocalizedText::engine("not collected")),
+                "partial" => CheckEvidence::Queries {
+                    assessed: vec!["one".into()],
+                    reason: Some(LocalizedText::engine("missing")),
+                },
+                "excluded" => CheckEvidence::NotApplicable(LocalizedText::engine("different source")),
                 _ => CheckEvidence::Available,
             }
         },

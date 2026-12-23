@@ -12,7 +12,7 @@ use crate::identity::{
     BaselineReference, DatabaseIdentity, DatabaseLocation, NativeIdentity, ScanReference, SharedResourceIdentity,
 };
 use crate::native_counters::NativeCounterSet;
-use crate::redaction_token::{REDACTED_PLACEHOLDER, RedactionStamps, SensitiveKind, StampLookup};
+use crate::redaction_token::{RedactionStamps, SensitiveKind, StampLookup};
 use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
@@ -212,17 +212,8 @@ pub use pressure::PressureLabels;
 mod recorded;
 pub use recorded::*;
 
-/// Retained observation labels carry private scope identifiers separately from translated words.
-///
-/// Uses [`redact_message_with`] so uncataloged text leaves at any depth and non-empty `MessageValue::Text`
-/// arguments are withheld by default, unless their role is a name; closed static strings must be carried as validated
-/// [`MessageValue::Keyword`] select branches.
-pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
-    redact_message_with(message, &mut |name, text| match identity_kind_for_key(name) {
-        Some(kind) => lookup.mask(kind, text),
-        None => REDACTED_PLACEHOLDER.into(),
-    });
-}
+mod roles;
+pub use roles::{shown_argument, shown_name, shows_argument};
 
 pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     use crate::i18n::MessageLeaf;
@@ -794,18 +785,14 @@ pub fn visit_space_usage(space: &crate::resources::SpaceUsage, visit: &mut dyn F
     }
 }
 
-pub fn redact_deadlock_report(
-    report: &mut crate::deadlock::DeadlockReport,
-    profile: &crate::Profile,
-    omitted_note: impl FnOnce() -> String,
-) {
+pub fn redact_deadlock_report(report: &mut crate::deadlock::DeadlockReport, profile: &crate::Profile) {
     report.source = crate::plan::deadlock::disclosure::source(&report.source).to_owned();
     report.counted_since = report.counted_since.take().filter(|at| is_valid_timestamp(at));
     for deadlock in &mut report.deadlocks {
         crate::deadlock::redact_in(deadlock, profile);
     }
-    if report.note.is_some() {
-        report.note = Some(profile.deadlock_limitation().unwrap_or_else(omitted_note));
+    if let Some(note) = &mut report.note {
+        note.share(profile.grammar());
     }
 }
 
@@ -814,21 +801,15 @@ pub fn redact_pressure_signal_with(
     signal: &mut crate::resources::Signal,
     profile: &crate::Profile,
     lookup: &StampLookup<'_>,
-    render_explain: impl Fn(crate::i18n::CatalogKey<'static>) -> String,
 ) {
-    signal.redact_label(lookup, |key, scope| profile.scoped_signal_label(key, scope));
-    redact_signal_health(signal, profile, render_explain);
+    signal.redact_label(lookup, profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));
+    redact_signal_health(signal, profile);
 }
 
 #[cfg(feature = "native-profile")]
-fn redact_signal_health(
-    signal: &mut crate::resources::Signal,
-    profile: &crate::Profile,
-    render_explain: impl Fn(crate::i18n::CatalogKey<'static>) -> String,
-) {
-    if signal.healthy_message.take().is_some() || signal.healthy.as_ref().is_some_and(|text| !text.is_empty()) {
-        let explanation = profile.signal_rule(&signal.key).and_then(|rule| rule.explain);
-        signal.healthy = Some(explanation.map_or_else(|| "…".into(), render_explain));
+fn redact_signal_health(signal: &mut crate::resources::Signal, profile: &crate::Profile) {
+    if let Some(healthy) = &mut signal.healthy {
+        healthy.share(profile.grammar());
     }
 }
 
@@ -856,15 +837,15 @@ pub fn redact_pressure_base<'a, 's>(
     lookup: &'a StampLookup<'s>,
     transaction_states: &[&str],
     replica_statuses: impl Fn(crate::resources::ReplicaRole) -> ReplicaStatuses,
-    render_explain: impl Fn(crate::i18n::CatalogKey<'static>) -> String,
     replication_omitted: impl Fn() -> String,
 ) -> PressureLabels<'a, 's> {
-    let labels = p.redact_labels(selected, lookup, |key, scope| profile.scoped_signal_label(key, scope));
+    let labels =
+        p.redact_labels(selected, lookup, profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));
     if let Some(transaction) = &mut p.oldest_transaction {
         keep_declared(&mut transaction.state, transaction_states);
     }
     for signal in &mut p.signals {
-        redact_signal_health(signal, profile, &render_explain);
+        redact_signal_health(signal, profile);
     }
     for replica in &mut p.replicas {
         redact_replica_status(replica, replica_statuses(replica.role), &replication_omitted);
@@ -922,7 +903,7 @@ mod tests {
     use crate::identity::{BaselinePurpose, NativeActivityIdentity};
     use crate::measurement::CounterUnit;
     use crate::native_counters::{CounterNature, MeasurementValue, NativeCounterSample};
-    use crate::redaction_token::RedactionToken;
+    use crate::redaction_token::{REDACTED_PLACEHOLDER, RedactionToken};
     use crate::{EngineId, MeasurementScope};
 
     fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
@@ -1080,200 +1061,6 @@ mod tests {
             redact_recorded_value(&mut tampered_digits, &mask_all);
             assert_eq!(tampered_digits, MessageValue::Digits(REDACTED_PLACEHOLDER.into()));
         }
-    }
-
-    #[test]
-    fn redact_scoped_message_validates_timestamp_date_span_and_digits_r46a_h1() {
-        let mut msg = Message::catalog(
-            crate::catalog_key!("engine.query_log.statements"),
-            &[
-                ("ts_bad", MessageValue::Timestamp("CANARY_TS_999".into())),
-                ("ts_bad_date", MessageValue::Timestamp("2026-02-31T00:00:00Z".into())),
-                ("ts_ok", MessageValue::Timestamp("2020-01-01T10:00:00Z".into())),
-                (
-                    "span_bad",
-                    MessageValue::DateSpan { from: "2020-01-01T10:00:00Z".into(), to: "CANARY_SPAN_999".into() },
-                ),
-                ("digits_bad", MessageValue::Digits("CANARY_DIGITS_999".into())),
-                ("digits_long", MessageValue::Digits("1".repeat(40))),
-                ("digits_ok", MessageValue::Digits("12.345".into())),
-            ],
-        );
-        redact_scoped_message(&mut msg, &StampLookup::unstamped());
-        let wire = serde_json::to_string(&msg).unwrap();
-        for leak in ["CANARY_TS_999", "2026-02-31T00:00:00Z", "CANARY_SPAN_999", "CANARY_DIGITS_999", &"1".repeat(40)] {
-            assert!(!wire.contains(leak), "redact_scoped_message leaked {leak:?} in {wire}");
-        }
-        assert!(wire.contains("2020-01-01T10:00:00Z"), "valid timestamp must survive: {wire}");
-        assert!(wire.contains("12.345"), "valid digits must survive: {wire}");
-    }
-
-    #[cfg(not(culprit_browser_catalog))]
-    #[test]
-    fn redact_scoped_message_shows_only_the_arguments_that_name_something() {
-        const CANARY: &str = "CANARY_SCOPED_TEXT_SECRET_9876543";
-        let english = crate::i18n::english();
-        let lookup = StampLookup::unstamped();
-
-        for key in english.keys() {
-            let template = english.message(key).expect("english key has template");
-            let arg_kinds = crate::i18n::argument_kinds(template).expect("english template parses");
-            let mut arguments: BTreeMap<String, MessageValue> =
-                arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
-            arguments.insert("extra_undeclared".to_owned(), MessageValue::Text(CANARY.to_owned()));
-            arguments.retain(|role, _| identity_kind_for_key(role).is_none());
-            let names = arg_kinds.keys().filter(|role| identity_kind_for_key(role).is_some());
-            arguments.extend(names.map(|role| (role.clone(), MessageValue::Text("shop_archive".into()))));
-            let named = arguments.values().any(|value| *value == MessageValue::Text("shop_archive".into()));
-            let mut msg = Message::Catalog { key: key.to_owned(), arguments };
-            redact_scoped_message(&mut msg, &lookup);
-            assert_eq!(serde_json::to_string(&msg).unwrap().contains("shop_archive"), named, "{key} hid a name");
-            let wire = serde_json::to_string(&msg).unwrap();
-            let rendered = msg.render();
-            assert!(!wire.contains(CANARY), "redact_scoped_message leaked canary in wire JSON for {key}: {wire}");
-            assert!(
-                !rendered.contains(CANARY),
-                "redact_scoped_message leaked canary in rendered text for {key}: {rendered}"
-            );
-        }
-
-        // Closed static YSQL relation labels carried as MessageValue::Keyword survive redaction,
-        // while tampered Text or arbitrary deserialized Keyword values are withheld.
-        let node = "01234567-89ab-cdef-0123-456789abcdef";
-        for relation in ["yb_active_session_history", "yb_pg_stat_plans", "yb_terminated_queries"] {
-            let mut msg = crate::message!(
-                "model.observation.source.ysql",
-                relation = MessageValue::keyword(relation),
-                scope = MessageValue::keyword("node"),
-                node = node,
-                limited = MessageValue::keyword("no"),
-                role = ""
-            );
-            redact_scoped_message(&mut msg, &lookup);
-            let rendered = msg.render();
-            assert!(
-                rendered.contains(relation),
-                "closed relation keyword `{relation}` must survive redaction: {rendered}"
-            );
-            assert!(rendered.contains(node), "the node must be named: {rendered}");
-        }
-
-        let mut tampered_text = crate::message!(
-            "model.observation.source.ysql",
-            relation = CANARY,
-            scope = MessageValue::keyword("cluster"),
-            node = "",
-            limited = MessageValue::keyword("no"),
-            role = ""
-        );
-        redact_scoped_message(&mut tampered_text, &lookup);
-        assert!(!tampered_text.render().contains(CANARY));
-        assert!(!serde_json::to_string(&tampered_text).unwrap().contains(CANARY));
-
-        let tampered_kw_json = serde_json::json!({
-            "kind": "catalog",
-            "key": "model.observation.source.ysql",
-            "arguments": {
-                "relation": { "kind": "keyword", "value": CANARY },
-                "scope": { "kind": "keyword", "value": "cluster" },
-                "node": { "kind": "text", "value": "" },
-                "limited": { "kind": "keyword", "value": "no" },
-                "role": { "kind": "text", "value": "" }
-            }
-        });
-        let mut tampered_kw: Message = serde_json::from_value(tampered_kw_json).unwrap();
-        redact_scoped_message(&mut tampered_kw, &lookup);
-        assert!(!tampered_kw.render().contains(CANARY));
-        assert!(!serde_json::to_string(&tampered_kw).unwrap().contains(CANARY));
-    }
-
-    #[cfg(not(culprit_browser_catalog))]
-    #[test]
-    fn redact_scoped_message_withholds_nested_and_raw_text_leaves_at_every_depth() {
-        const CANARY: &str = "CANARY_NESTED_TEXT_LEAF_9876543";
-        let english = crate::i18n::english();
-        let lookup = StampLookup::unstamped();
-        let (sample_key, sample_arg) = english
-            .keys()
-            .find_map(|key| {
-                let template = english.message(key)?;
-                let arg_kinds = crate::i18n::argument_kinds(template).ok()?;
-                let arg = arg_kinds.keys().find(|arg| {
-                    let probe = Message::Catalog {
-                        key: key.to_owned(),
-                        arguments: BTreeMap::from([(arg.to_string(), MessageValue::Text(CANARY.to_owned()))]),
-                    };
-                    probe.render().contains(CANARY)
-                })?;
-                Some((key.to_owned(), arg.clone()))
-            })
-            .expect("catalog has at least one key that renders a text argument");
-
-        // Depth 1, 2, and 3 nested uncataloged Message::Text leaves in every argument of every registered key.
-        let depth_3 = Message::Catalog {
-            key: sample_key.clone(),
-            arguments: BTreeMap::from([(
-                sample_arg.clone(),
-                MessageValue::Message(Box::new(Message::Sequence {
-                    messages: vec![Message::Text { text: CANARY.to_owned() }],
-                    separator: ", ".to_owned(),
-                })),
-            )]),
-        };
-        assert!(
-            depth_3.render().contains(CANARY),
-            "depth-3 sample key `{sample_key}` arg `{sample_arg}` must interpolate into render() before redaction"
-        );
-        let depth_values = [
-            (1, MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() }))),
-            (
-                2,
-                MessageValue::Message(Box::new(Message::Sequence {
-                    messages: vec![Message::Text { text: CANARY.to_owned() }],
-                    separator: " ".to_owned(),
-                })),
-            ),
-            (3, MessageValue::Message(Box::new(depth_3))),
-        ];
-
-        for key in english.keys() {
-            let template = english.message(key).expect("english key has template");
-            let arg_kinds = crate::i18n::argument_kinds(template).expect("english template parses");
-            for (depth, val) in &depth_values {
-                let mut arguments: BTreeMap<String, MessageValue> =
-                    arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
-                arguments.insert("extra_undeclared".to_owned(), val.clone());
-                let mut msg = Message::Catalog { key: key.to_owned(), arguments };
-                redact_scoped_message(&mut msg, &lookup);
-                let wire = serde_json::to_string(&msg).unwrap();
-                let rendered = msg.render();
-                assert!(
-                    !wire.contains(CANARY),
-                    "redact_scoped_message leaked depth-{depth} nested Text leaf in wire JSON for {key}: {wire}"
-                );
-                assert!(
-                    !rendered.contains(CANARY),
-                    "redact_scoped_message leaked depth-{depth} nested Text leaf in rendered text for {key}: {rendered}"
-                );
-            }
-        }
-
-        // Three raw uncataloged forms: Message::Text, Message::Sequence([Message::Text]), LocalizedText::raw.
-        let mut raw_text = Message::Text { text: CANARY.to_owned() };
-        redact_scoped_message(&mut raw_text, &lookup);
-        assert!(!raw_text.render().contains(CANARY));
-        assert!(!serde_json::to_string(&raw_text).unwrap().contains(CANARY));
-
-        let mut raw_seq =
-            Message::Sequence { messages: vec![Message::Text { text: CANARY.to_owned() }], separator: " ".to_owned() };
-        redact_scoped_message(&mut raw_seq, &lookup);
-        assert!(!raw_seq.render().contains(CANARY));
-        assert!(!serde_json::to_string(&raw_seq).unwrap().contains(CANARY));
-
-        let mut raw_localized = crate::i18n::LocalizedText::raw(CANARY);
-        raw_localized.redact(|msg| redact_scoped_message(msg, &lookup));
-        assert!(!raw_localized.text().contains(CANARY));
-        assert!(!serde_json::to_string(&raw_localized).unwrap().contains(CANARY));
     }
 
     #[test]

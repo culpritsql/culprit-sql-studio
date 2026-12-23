@@ -14,7 +14,7 @@ pub struct ReportText(LocalizedText);
 impl ReportText {
     /// A wire value or an opaque placeholder has no replayable recipe.
     pub fn display_only(text: impl Into<String>) -> Self {
-        Self(LocalizedText::raw(text))
+        Self(LocalizedText::engine(text))
     }
 
     /// Forward the producer's recipe to a retained section without reinterpreting displayed text.
@@ -138,7 +138,7 @@ mod tests {
         let recorded = LocalizedText::new(recipe.clone());
         let shown = ReportText::from(&recorded);
         assert_eq!(shown.localized().source(), Some(&recipe));
-        let raw = LocalizedText::raw(recorded.text());
+        let raw = LocalizedText::engine(recorded.text());
         let mut stale = serde_json::to_value(&recorded).unwrap();
         stale["text"] = "stale-source-reason".into();
         for untrusted in [raw, serde_json::from_value(stale).unwrap()] {

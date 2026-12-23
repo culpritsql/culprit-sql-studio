@@ -153,7 +153,7 @@ mod tests {
             &mut snapshot,
             Some(culprit_model::waits::ActivityHistory {
                 period: culprit_model::waits::ActivityPeriod {
-                    source: culprit_model::LocalizedText::raw("Native recorded activity"),
+                    source: culprit_model::LocalizedText::engine("Native recorded activity"),
                     requested_start: "2026-10-01T00:00:00Z".into(),
                     requested_end: "2026-10-08T00:00:00Z".into(),
                     first_sample: Some("2026-10-07T00:00:00Z".into()),
@@ -163,7 +163,7 @@ mod tests {
                     observations: 999.0,
                     weighted_observations: 999.0,
                     partial: false,
-                    notes: vec![culprit_model::LocalizedText::raw("Weights are independent of elapsed query time")],
+                    notes: vec![culprit_model::LocalizedText::engine("Weights are independent of elapsed query time")],
                 },
                 events: [
                     ("cpu", "YSQL", "OnCpu_Active", 1.0),

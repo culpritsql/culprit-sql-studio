@@ -12,6 +12,7 @@ use crate::presentation::{
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{ResolvedReport, ResolvedSnapshot, SnapshotDraft, WaitSample};
+use culprit_model::i18n::ReportText;
 use culprit_model::waits::{WaitSampleCategory, WaitsReport};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
@@ -175,6 +176,11 @@ pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEv
     json!({"context": collected_context(context), "report": report})
 }
 
+/// Why a source gave nothing or only a part. An engine's own words are left out.
+fn shown_reason(reason: Option<&ReportText>, policy: SqlDisclosure) -> Option<String> {
+    policy.sentence(reason?.localized())
+}
+
 /// A displayable row may reveal text only from its full, matching workload statement.
 /// Apply the owner policy before any shortening or whitespace normalization.
 fn query_preview(
@@ -310,6 +316,7 @@ impl RetainedWaits<'_> {
             "pressure": self.pressure().map(|pressure| &pressure.base),
             "operations": self.overview.operations(),
         });
+        crate::presentation::records::explain_in_words(&mut record, "/pressure/signals");
         self.write_json(&mut record, masker)?;
         ReportSections::retained(self.admitted)?.projected(self.policy, masker).write_json(&mut record, job_rows);
         let notes: Vec<_> = self.overview.notes().collect();
@@ -402,7 +409,7 @@ pub fn compilation_value_with(
         "title": compilation.title,
         "summary": compilation.summary,
         "source_state": compilation.source_state,
-        "source_reason": compilation.source_reason.as_deref().filter(|_| policy.allows_original()),
+        "source_reason": shown_reason(compilation.source_reason.as_ref(), policy),
         "entries_retained": compilation.entries.len(),
         "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
             .map(|entry| compilation_entry(entry, policy, masker))
@@ -457,7 +464,7 @@ pub fn compiler_admission_value_with(
     json!({
         "title": admission.title, "summary": admission.summary,
         "source_state": admission.source_state,
-        "source_reason": admission.source_reason.as_deref().filter(|_| policy.allows_original()),
+        "source_reason": shown_reason(admission.source_reason.as_ref(), policy),
         "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
         "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
             "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
@@ -485,7 +492,7 @@ pub fn page_waits_value_with(
         "title": pages.title,
         "summary": pages.summary,
         "source_state": pages.source_state,
-        "source_reason": pages.source_reason.as_deref().filter(|_| policy.allows_original()),
+        "source_reason": shown_reason(pages.source_reason.as_ref(), policy),
         "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, policy, masker)),
         "entries_retained": pages.entries.len(),
         "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, policy, masker)).collect::<Vec<_>>(),
@@ -509,7 +516,7 @@ pub fn task_space_value_with(
         "title": tasks.title,
         "summary": tasks.summary,
         "source_state": tasks.source_state,
-        "source_reason": tasks.source_reason.as_deref().filter(|_| policy.allows_original()),
+        "source_reason": shown_reason(tasks.source_reason.as_ref(), policy),
         "entries_retained": tasks.entries.len(),
         "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, policy, masker)).collect::<Vec<_>>(),
         "limitations": tasks.limitations,

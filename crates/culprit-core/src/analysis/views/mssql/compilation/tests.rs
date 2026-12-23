@@ -165,7 +165,7 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
         let source = SourceOutcome {
             source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),
             state,
-            reason: Some(culprit_model::LocalizedText::raw("qualification")),
+            reason: Some(culprit_model::LocalizedText::engine("qualification")),
         };
         let report = explain_native(&[], Some(&source)).unwrap();
         assert_eq!(report.source_state, Some(state));

@@ -90,10 +90,6 @@ impl crate::engines::NativeSourceVocabulary for Mssql {
             || culprit_mssql::replication::samples::is_topology_source(source)
     }
 
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_mssql::redact::public_evidence_issues(source)
-    }
-
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
         culprit_mssql::redact::replica_statuses(role)
     }
