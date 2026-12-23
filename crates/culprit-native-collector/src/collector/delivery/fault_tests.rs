@@ -166,13 +166,13 @@ fn crash_child() {
             inner: FileTelemetrySink::open(&root.join("warehouse"), contract(), store).unwrap(),
             root: root.clone(),
         };
-        let mut journal = DeliveryJournal::open(&root.join("delivery"), contract()).unwrap();
-        let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+        let journal = DeliveryJournal::open(&root.join("delivery"), contract()).unwrap();
+        let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
         let driver = DeliveryDriver::new(
-            &mut journal,
+            &journal,
             &recovery,
             &sink,
-            &mut capabilities,
+            &capabilities,
             DeliveryPolicy { visibility_delay_ms: 1, ..Default::default() },
         )
         .unwrap();
@@ -297,14 +297,14 @@ async fn expired_notification_redrives_a_new_physical_attempt_with_identical_log
         hide_publication: false.into(),
         publications: Default::default(),
     };
-    let mut journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
+    let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
     journal.register(&prepared).await.unwrap();
-    let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+    let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
     let driver = DeliveryDriver::new(
-        &mut journal,
+        &journal,
         store.as_ref(),
         &sink,
-        &mut capabilities,
+        &capabilities,
         DeliveryPolicy { visibility_delay_ms: 1, ..Default::default() },
     )
     .unwrap();
@@ -342,13 +342,13 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
         hide_publication: false.into(),
         publications: Default::default(),
     };
-    let mut journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
+    let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
     journal.register(&prepared).await.unwrap();
     let policy = DeliveryPolicy { visibility_delay_ms: 1, request_timeout_ms: 1, ..Default::default() };
     let mut now = 0;
     {
-        let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
-        let driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut capabilities, policy).unwrap();
+        let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+        let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &capabilities, policy).unwrap();
         let mut awaiting = false;
         for _ in 0..16 {
             let state = driver.step(&id, &owner, now).await.unwrap();
@@ -374,8 +374,8 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
     let status = journal.status(&id).await.unwrap();
     assert_eq!(status.phase, DeliveryPhase::AwaitingData);
     assert_eq!(status.attempt, 1);
-    let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
-    let driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut capabilities, policy).unwrap();
+    let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+    let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &capabilities, policy).unwrap();
     let status = driver.step(&id, &owner, now + 10_000).await.unwrap();
     assert_eq!(status.phase, DeliveryPhase::PublicationPending);
     assert_eq!(sink.attempts.lock().unwrap().len(), 1);
@@ -401,14 +401,14 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
             publications: Default::default(),
         };
         let path = root.path().join("delivery");
-        let mut journal = DeliveryJournal::create(&path, contract()).unwrap();
+        let journal = DeliveryJournal::create(&path, contract()).unwrap();
         journal.register(&prepared).await.unwrap();
         let policy =
             DeliveryPolicy { visibility_delay_ms: 1000, visibility_timeout_ms: Some(6000), ..Default::default() };
-        let mut cache = super::committed_cache::CommittedRangeCache::default();
+        let cache = super::committed_cache::CommittedRangeCache::default();
         let mut now = 0;
         {
-            let driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
+            let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &cache, policy).unwrap();
             for _ in 0..20 {
                 let status = driver.step(&id, &owner, now).await.unwrap();
                 now += 1000;
@@ -422,10 +422,10 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         let deadline = waiting.state.visibility_deadline_ms.unwrap();
         let attempt = waiting.state.attempt.clone().unwrap();
         drop(journal);
-        let mut journal = DeliveryJournal::open(&path, contract()).unwrap();
+        let journal = DeliveryJournal::open(&path, contract()).unwrap();
         assert_eq!(journal.load::<NativeRange>(&id).await.unwrap().state.visibility_deadline_ms, Some(deadline));
         {
-            let driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
+            let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &cache, policy).unwrap();
             for tick in [deadline - 4000, deadline - 2000] {
                 assert_eq!(driver.step(&id, &owner, tick).await.unwrap().phase, DeliveryPhase::AwaitingData);
                 assert_eq!(sink.attempts.lock().unwrap().len(), 1);
@@ -443,7 +443,7 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         }
         now = deadline + 2000;
         {
-            let driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
+            let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &cache, policy).unwrap();
             for _ in 0..20 {
                 let status = driver.step(&id, &owner, now).await.unwrap();
                 now += 1000;
@@ -456,8 +456,8 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         assert_eq!(waiting.state.phase, DeliveryPhase::AwaitingPublication);
         let deadline = waiting.state.visibility_deadline_ms.unwrap();
         drop(journal);
-        let mut journal = DeliveryJournal::open(&path, contract()).unwrap();
-        let driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
+        let journal = DeliveryJournal::open(&path, contract()).unwrap();
+        let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &cache, policy).unwrap();
         for tick in [deadline - 4000, deadline - 2000] {
             assert_eq!(driver.step(&id, &owner, tick).await.unwrap().phase, DeliveryPhase::AwaitingPublication);
             assert_eq!(sink.publications.lock().unwrap().len(), 1);

@@ -92,7 +92,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
         corrupt_final: false,
     };
     let path = root.path().join("delivery");
-    let mut journal = DeliveryJournal::create(&path, contract()).unwrap();
+    let journal = DeliveryJournal::create(&path, contract()).unwrap();
     journal.register(&prepared).await.unwrap();
     let policy = DeliveryPolicy {
         visibility_delay_ms: 1,
@@ -103,9 +103,9 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     };
     let mut now = 0;
     {
-        let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+        let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
         for _ in 0..32 {
-            let driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
+            let driver = DeliveryDriver::new(&journal, &store, &sink, &capabilities, policy).unwrap();
             driver.step(&id, &owner, now).await.unwrap();
             now += 1000;
             let pending = journal.load::<NativeRange>(&id).await.unwrap();
@@ -124,16 +124,16 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     assert_eq!(sink.dispatches.load(Ordering::SeqCst), required);
     drop(pending);
     drop(journal);
-    let mut journal = DeliveryJournal::open(&path, contract()).unwrap();
+    let journal = DeliveryJournal::open(&path, contract()).unwrap();
     let mut timeouts = 0;
     let mut retired = false;
     let mut first_pass = false;
     {
-        let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+        let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
         for _ in 0..80 {
             now += 1000;
             let result = {
-                let driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
+                let driver = DeliveryDriver::new(&journal, &store, &sink, &capabilities, policy).unwrap();
                 driver.step(&id, &owner, now).await
             };
             let phase = match result {

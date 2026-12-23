@@ -35,14 +35,14 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     assert_eq!(journal.status(&id).await.unwrap().phase, DeliveryPhase::Committed);
     restore_page(&journal, &*store, None, 1, 0).await.unwrap();
     drop(journal);
-    let mut journal = DeliveryJournal::open(&directory, contract()).unwrap();
+    let journal = DeliveryJournal::open(&directory, contract()).unwrap();
     let next = restore_page(&journal, &*store, page.next_cursor.as_deref(), 1, 0).await.unwrap();
     assert!(next.next_cursor.is_none());
     assert_eq!(next.high_sequence, 2);
     let sink = FileTelemetrySink::create(&remote.path().join("warehouse"), contract(), store.clone()).unwrap();
     let policy = DeliveryPolicy { visibility_delay_ms: 1, ..Default::default() };
-    let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
-    let driver = DeliveryDriver::new(&mut journal, &*store, &sink, &mut capabilities, policy).unwrap();
+    let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
+    let driver = DeliveryDriver::new(&journal, &*store, &sink, &capabilities, policy).unwrap();
     let mut now = 0;
     for _ in 0..10 {
         let status = driver.step(&id, &owner, now).await.unwrap();
