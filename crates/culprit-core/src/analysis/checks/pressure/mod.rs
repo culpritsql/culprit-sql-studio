@@ -19,8 +19,6 @@ pub(crate) use culprit_model::{
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;
-#[cfg(test)]
-pub(crate) mod kit;
 pub(crate) mod network_wait;
 #[cfg(test)]
 mod resource_accounting_tests;

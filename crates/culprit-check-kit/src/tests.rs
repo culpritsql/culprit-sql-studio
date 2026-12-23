@@ -77,6 +77,19 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
 }
 
 #[test]
+fn a_scan_that_names_its_database_refuses_evidence_that_names_none() {
+    let database = DatabaseIdentity::server(profile::ID, "orders", "fixture.invalid", 1000, None);
+    let fixture = ScanFixture::healthy().with(|fields| fields.identity = Some(database)).admit();
+    let scan = fixture.scan();
+    assert!(scan.require_origin(&fixture.origin()).is_ok());
+    let unnamed = SectionProvenance { database: None, ..fixture.origin() };
+    assert_eq!(
+        scan.require_origin(&unnamed).unwrap_err().code,
+        culprit_model::Error::from(EngineRefusal::InvalidSource).code
+    );
+}
+
+#[test]
 fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
     let fixture = ScanFixture::healthy().admit();
     let base = fixture.base();
