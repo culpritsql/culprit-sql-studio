@@ -5,6 +5,7 @@ use crate::reads::native::{
     local_context::{self, Context},
     metadata::{self, Metadata},
 };
+use crate::reads::recipes::TELEMETRY;
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, StateSourceCoverage,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -214,20 +215,17 @@ fn visible_actor(frame: &native_activity::ActivityFrame) -> Result<Option<&crate
         .transpose()
 }
 
-// Setup, two database/member bounds, two actor reads, eight paired closure reads, resources and selected SQL.
-const MAX_BLOCKING_QUERIES: u32 = 25;
-const MAX_BLOCKING_BYTES: u32 = 1024 * 1024;
+/// The session's own setup, two database and member bounds, two actor reads, eight paired closure reads, the
+/// locks and the selected SQL.
+pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+    max_queries: 25,
+    max_snapshot_rows: MAX_BLOCKING_PARTICIPANTS,
+    page_rows: MAX_BLOCKING_PARTICIPANTS,
+    total_bytes: 1024 * 1024,
+    page_bytes: 1024 * 1024,
+    ..TELEMETRY
+};
 
 pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
     (budget.total_bytes as usize / 8).min(MAX_BLOCKING_SQL_BYTES)
-}
-
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_queries = budget.max_queries.min(MAX_BLOCKING_QUERIES);
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
-    budget.page_rows = budget.page_rows.min(MAX_BLOCKING_PARTICIPANTS);
-    budget.total_bytes = budget.total_bytes.min(MAX_BLOCKING_BYTES);
-    budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
-    budget
 }

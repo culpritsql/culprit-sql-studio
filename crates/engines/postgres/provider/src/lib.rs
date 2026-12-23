@@ -20,6 +20,7 @@ use culprit_postgres_knowledge::probe;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_postgres_knowledge::reads::catalog;
 use culprit_postgres_knowledge::reads::pressure;
+pub use culprit_postgres_knowledge::reads::recipes;
 use culprit_postgres_knowledge::reads::{native, recorded};
 pub use native_plan::PostgresPlan;
 mod progress;

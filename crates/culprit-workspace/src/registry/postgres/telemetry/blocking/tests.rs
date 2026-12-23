@@ -100,7 +100,7 @@ fn request(focus: ActivityRequestFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(focus),
-        budget: bounded_budget(&CollectionBudget::default()),
+        budget: Route::Blocking.bounded(&CollectionBudget::default()),
     }
 }
 fn focus() -> ActivityRequestFocus {
@@ -401,7 +401,7 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
 #[test]
 fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_connection() {
     for requested in [CollectionBudget::default(), CollectionBudget::upper_limits()] {
-        let profile = bounded_budget(&requested);
+        let profile = Route::Blocking.bounded(&requested);
         profile.validate().expect("source profile preserves coherent page/total byte bounds");
         assert_eq!(profile.total_bytes, 1024 * 1024);
         assert_eq!(profile.page_bytes, 1024 * 1024);
@@ -434,7 +434,7 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
     strict.page_bytes = 1024;
     strict.total_bytes = 1024;
     strict.validate().unwrap();
-    assert_eq!(bounded_budget(&strict), strict);
+    assert_eq!(Route::Blocking.bounded(&strict), strict);
 }
 
 #[cfg(feature = "collector")]

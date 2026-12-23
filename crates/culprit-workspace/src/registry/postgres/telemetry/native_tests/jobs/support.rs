@@ -7,6 +7,7 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_JOB_RUNS_SOURCE, TimescaleJobRun, TimescaleJobState,
 };
 use culprit_postgres_provider::native_test_support::case;
+use culprit_postgres_provider::recipes::Route;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
@@ -28,7 +29,7 @@ pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: culprit_postgres_provider::capture::job_budget(&CollectionBudget::default()),
+        budget: Route::Jobs.bounded(&CollectionBudget::default()),
     }
 }
 

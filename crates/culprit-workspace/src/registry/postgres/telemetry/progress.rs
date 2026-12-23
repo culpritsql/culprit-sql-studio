@@ -17,8 +17,8 @@ pub(crate) fn profile_source(
 ) -> Result<Box<TelemetrySource>> {
     let (mode, _) = postgres_progress_focus(request)?;
     let expected = match mode {
-        FocusedProgress::CurrentWork => current_work_budget(&request.budget),
-        _ => progress_budget(&request.budget),
+        FocusedProgress::CurrentWork => Route::CurrentRequestWork.bounded(&request.budget),
+        _ => Route::MaintenanceProgress.bounded(&request.budget),
     };
     if expected != request.budget {
         return Err(invalid());
@@ -37,8 +37,8 @@ fn open(
     let origin = focus.request_origin().into_owned();
     let mut request = request.clone();
     request.budget = match mode {
-        FocusedProgress::CurrentWork => current_work_budget(&request.budget),
-        FocusedProgress::Maintenance => progress_budget(&request.budget),
+        FocusedProgress::CurrentWork => Route::CurrentRequestWork.bounded(&request.budget),
+        FocusedProgress::Maintenance => Route::MaintenanceProgress.bounded(&request.budget),
     };
     let reader = driver.read_progress(mode, origin, request.budget.clone(), profile.clone())?;
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_focused_frame, &request)?;
@@ -72,7 +72,7 @@ mod tests {
                 SnapshotDataset::CurrentRequestWork,
                 original_focus(),
             ),
-            budget: current_work_budget(&CollectionBudget::default()),
+            budget: Route::CurrentRequestWork.bounded(&CollectionBudget::default()),
         }
     }
 
@@ -80,7 +80,7 @@ mod tests {
     async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_frozen_source() {
         let mut strict = request();
         strict.budget.max_queries = 7;
-        assert_eq!(current_work_budget(&strict.budget).max_queries, 7);
+        assert_eq!(Route::CurrentRequestWork.bounded(&strict.budget).max_queries, 7);
         let mut io = progress_reader(180_000, 0, Some(copy_progress(&[])));
         io.query_limit = Some(6); // One of the seven caller tasks is consumed by shared ReadSession setup.
         let mut source = super::fixture_source(io, &strict);
@@ -125,7 +125,7 @@ mod tests {
                 SnapshotDataset::MaintenanceProgress,
                 fixtures::original_focus(),
             ),
-            budget: progress_budget(&CollectionBudget::default()),
+            budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
         };
         fixture_source(io, &request)
     }

@@ -1,0 +1,403 @@
+//! Every row runs against servers that answer by the text of a statement, so a row and its reader must agree on that text.
+use super::*;
+use crate::{
+    backend_activity, family,
+    fixtures::{
+        cache_rows, job_rows,
+        scripted::{AT, BACKEND, REQUEST, member, row},
+    },
+    instance::{MetadataCatalogs, decode_instance, instance_sql, metadata_sql},
+    memory,
+    reads::{
+        fixture_owner,
+        native::{
+            activity::{blocking::capture as locks, decode_row},
+            jobs,
+            local_context::Context,
+            readable_secondary_recovery::acquire as recovery,
+            transaction_metadata as transaction,
+        },
+        paged::PageRequest,
+        progress::reader::{self as progress, Mode},
+    },
+    retention::{self, RetentionCoverage},
+    statements::GUARDED_COLUMNS,
+};
+use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_protocol::{
+    CollectionSubject, LocalResourceReadScope, NativeReadContext,
+    request_work::RequestOrigin,
+    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row},
+};
+use std::collections::BTreeSet;
+
+const HOST: &str = "fixture.invalid";
+const PORT: u16 = 9;
+const VERSIONS: [u32; 7] = [120_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000];
+
+/// A server's role and two permissions or extension states, which no statement reads at once.
+#[derive(Clone, Copy)]
+struct Host {
+    version: u32,
+    standby: bool,
+    first: bool,
+    second: bool,
+    profiled: bool,
+}
+
+impl Host {
+    fn cases(version: u32) -> impl Iterator<Item = Self> {
+        (0..16).map(move |case| Self {
+            version,
+            standby: case & 1 != 0,
+            first: case & 2 != 0,
+            second: case & 4 != 0,
+            profiled: case & 8 != 0,
+        })
+    }
+
+    fn metadata(&self) -> Row {
+        let flag = |set| Some(if set { "t" } else { "f" });
+        let columns = serde_json::to_string(GUARDED_COLUMNS).unwrap();
+        row(&[
+            ("build", Some(&format!("PostgreSQL {}.0", self.version / 10_000))),
+            ("database_oid", Some("16384")),
+            ("database", Some("shop")),
+            ("version", Some(&self.version.to_string())),
+            ("block_bytes", Some("8192")),
+            ("standby", flag(self.standby)),
+            ("started_at", Some("2026-11-14T00:00:00Z")),
+            ("observed_at", Some(AT)),
+            ("full_visibility", flag(true)),
+            ("counter_member_access", flag(self.first)),
+            ("replay_pause_requested_access", flag(self.first)),
+            ("replay_pause_state_access", flag(self.second)),
+            ("pgss_schema", Some("public")),
+            ("pgss_columns", Some(&columns)),
+            ("pgss_info", flag(self.first)),
+            ("pgss_version", Some("1.12")),
+            ("pgss_max_entries", Some("5000")),
+        ])
+    }
+
+    /// The first state gives the aggregates their newest column. The second hides the older views and the catalog.
+    fn job_views(&self) -> Vec<Row> {
+        let hidden = |row: Row| {
+            let row = job_rows::replace(&row, "columns", None);
+            job_rows::replace(&job_rows::replace(&row, "view_oid", None), "can_select", None)
+        };
+        let mut views = job_rows::catalog();
+        views[4] = aggregates(&views[4], self.first, !self.second);
+        if self.second {
+            views[1] = hidden(views[1].clone());
+            views[2] = hidden(views[2].clone());
+        }
+        views
+    }
+}
+
+fn aggregates(view: &Row, granular: bool, materialization: bool) -> Row {
+    let name = |name| serde_json::json!({"name": name, "oid": 19});
+    let flag = |name| serde_json::json!({"name": name, "oid": 16});
+    let mut columns: Vec<_> = [
+        "hypertable_schema",
+        "hypertable_name",
+        "view_schema",
+        "view_name",
+        "view_owner",
+        "materialization_hypertable_schema",
+        "materialization_hypertable_name",
+    ]
+    .map(name)
+    .into();
+    columns.extend(["materialized_only", "compression_enabled"].map(flag));
+    columns.extend(granular.then(|| flag("granular_refresh_enabled")));
+    [
+        ("columns", Some(serde_json::to_string(&columns).unwrap())),
+        ("view_oid", Some("18004".into())),
+        ("can_select", Some("t".into())),
+        ("materialization_catalog", materialization.then(|| "_timescaledb_catalog".into())),
+    ]
+    .iter()
+    .fold(view.clone(), |row, (field, value)| job_rows::replace(&row, field, value.as_deref()))
+}
+
+struct Session {
+    host: Host,
+    sent: Vec<String>,
+}
+
+#[async_trait::async_trait]
+impl QueryRead for Session {
+    fn connection_generation(&self) -> Option<u64> {
+        Some(1)
+    }
+    async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
+        self.sent.push(sql.into());
+        Ok(self.answer(sql))
+    }
+    async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        self.query(sql, limit).await
+    }
+}
+impl MeteredQuery for Session {
+    fn queries(&self) -> u32 {
+        self.sent.len() as u32
+    }
+}
+
+impl Session {
+    fn answer(&self, sql: &str) -> Vec<Row> {
+        let version = self.host.version;
+        let is = |known: String| shape(&known) == shape(sql);
+        let catalogs = [MetadataCatalogs::Activity, MetadataCatalogs::Statements, MetadataCatalogs::Operational];
+        let coverage = |standby| serde_json::to_string(&retention::read::coverage(standby)).unwrap();
+        match sql {
+            _ if catalogs.into_iter().any(|catalogs| sql == metadata_sql(catalogs)) => vec![self.host.metadata()],
+            _ if sql == instance_sql(version).unwrap() => vec![member("127.0.0.1")],
+            _ if sql == memory::access_sql() => {
+                vec![row(&[("can_read", Some(if self.host.second { "t" } else { "f" }))])]
+            }
+            _ if sql == family::catalog::statistics_visibility_sql() => vec![row(&[("visible", Some("t"))])],
+            _ if sql == backend_activity::blocking_edges_sql() => {
+                vec![row(&[("pid", Some("42")), ("owners", Some("[43]"))])]
+            }
+            _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into())) => {
+                vec![session("43", version)]
+            }
+            _ if sql.contains("cleanup_holders") => vec![row(&[
+                ("native_source", Some(RetentionCoverage::SOURCE)),
+                ("native_values", Some(&coverage(self.host.standby))),
+            ])],
+            _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
+            _ if sql.contains("pg_recovery_process") => recovery_rows(),
+            _ if sql.contains("pg_stat_progress") || sql.contains("query_bytes") || sql.contains("snapshot_rows") => {
+                vec![]
+            }
+            _ if sql.contains("pg_stat_activity") || sql.contains("pg_stat_get_activity") => {
+                vec![session("42", version)]
+            }
+            _ => vec![],
+        }
+    }
+}
+
+/// Session 42 waits for a snapshot that session 43 holds, and overflowed its subtransaction cache.
+fn session(pid: &str, version: u32) -> Row {
+    let waits = pid == "42";
+    row(&[
+        ("observed_at", Some(AT)),
+        ("pid", Some(pid)),
+        ("backend_type", Some("client backend")),
+        ("backend_start", Some(BACKEND)),
+        ("query_start", Some(REQUEST)),
+        ("transaction_start", Some(REQUEST)),
+        ("database_oid", Some("16384")),
+        ("database", Some("shop")),
+        ("state", Some("active")),
+        ("elapsed_ms", Some("60000")),
+        ("transaction_ms", Some("60000")),
+        ("wait_event_type", waits.then_some("Lock")),
+        ("wait_event", waits.then_some("virtualxid")),
+        ("blocking_waiters", Some("[42]")),
+        ("native_backend_id", Some("7")),
+        ("native_cached_subxids", Some("64")),
+        ("native_overflowed", Some("true")),
+        ("native_slrus", Some(&if version >= 160_000 { cache_rows::slrus(version) } else { "[]".into() })),
+    ])
+}
+
+fn recovery_rows() -> Vec<Row> {
+    let raw = |source, id, values: serde_json::Value| {
+        row(&[("native_source", Some(source)), ("native_id", Some(id)), ("native_values", Some(&values.to_string()))])
+    };
+    vec![
+        raw(
+            "pg_stat_database_conflicts",
+            "16384",
+            serde_json::json!({
+                "datid":"16384","datname":"shop","confl_lock":1,"stats_reset":"2026-11-14T01:00:00Z","observed_at":AT,
+                "postmaster_started_at":"2026-11-14T00:00:00Z","stats_fetch_consistency":"cache"
+            }),
+        ),
+        raw(
+            "pg_recovery",
+            "local",
+            serde_json::json!({
+                "kind":"standby","name":"this server","server_version_num":"180000","read_database_oid":"16384",
+                "read_standby":true,"observed_at":AT,"full_visibility":true,"receive_lsn":"0/2000",
+                "replay_lsn":"0/1000","behind":"4096","receiver":"streaming","streaming_configured":true,"delay_s":"0"
+            }),
+        ),
+    ]
+}
+
+struct Admitted;
+impl ReadBinding for Admitted {
+    fn ensure_active(&self) -> Result<()> {
+        Ok(())
+    }
+    fn check_connection(&self, _: Option<u64>) -> Result<()> {
+        Ok(())
+    }
+    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+        Ok(())
+    }
+    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The request that an earlier activity read saw on this server.
+struct Seen {
+    context: NativeReadContext,
+    actor: ActivityKey,
+    statement: NativeIdentity,
+}
+impl Seen {
+    async fn on(host: Host) -> Result<Self> {
+        let mut session = Session { host, sent: vec![] };
+        let metadata = native::metadata::activity(&mut session, HOST, PORT).await?;
+        let owner = Context::observe(&mut session, &metadata).await?.unwrap();
+        let point = decode_row(super::tests::session("42", host.version), "16384")?.facts.unwrap();
+        let statement = point.statement_identity.unwrap();
+        Ok(Self { context: owner.read_context()?, actor: point.key, statement })
+    }
+    fn origin(&self) -> RequestOrigin<'_> {
+        RequestOrigin {
+            target: &self.context.target,
+            partition: &self.context.partition,
+            database_writable: self.context.database_writable,
+            observed_at: AT,
+            actor: &self.actor,
+            statement_identity: &self.statement,
+        }
+    }
+}
+
+async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<()> {
+    let budget = CollectionBudget::default().intersection(&read.limit);
+    let grammar = fixture_owner().grammar();
+    let profile: Option<&dyn ReadBinding> = host.profiled.then_some(&Admitted);
+    let seen = Seen::on(host).await?;
+    match read.route {
+        Route::Activity => activity::capture(session, HOST, PORT, &budget, profile, None).await.map(drop),
+        Route::MaintenanceProgress | Route::CurrentRequestWork => {
+            let mode =
+                if matches!(read.route, Route::MaintenanceProgress) { Mode::Retained } else { Mode::CurrentWork };
+            progress::capture(session, (HOST, PORT), 42, Some(seen.origin()), &budget, mode, grammar).await.map(drop)
+        }
+        Route::Jobs => jobs::capture_with_objectives(session, HOST, PORT, &budget, &Default::default()).await.map(drop),
+        Route::Blocking => {
+            let selection = locks::BlockingSelection {
+                origin: seen.origin(),
+                original_database_oid: Some("16384"),
+                budget: &budget,
+                grammar,
+            };
+            Box::pin(locks::capture(session, HOST, PORT, selection, profile, Ok(None))).await.map(drop)
+        }
+        Route::ReadableSecondaryRecovery => {
+            let execution = LocalResourceReadScope::from_context(&seen.context)?;
+            let selection =
+                recovery::RecoverySelection { execution: &execution, original: seen.origin(), budget: &budget };
+            Box::pin(recovery::capture(session, HOST, PORT, selection, profile, Ok(None))).await.map(drop)
+        }
+        Route::TransactionMetadata => {
+            let selection = transaction::TransactionSelection {
+                execution: &LocalResourceReadScope::from_context(&seen.context)?,
+                key: &seen.actor,
+                statement: &seen.statement,
+                continuation: None,
+            };
+            Box::pin(transaction::capture(session, HOST, PORT, selection, &budget, grammar)).await.map(drop)
+        }
+        Route::Snapshot(recipe) => {
+            let subject = match read.subject {
+                Database => CollectionSubject::Database,
+                Shared(_) => CollectionSubject::Shared { resource: decode_instance(&member("127.0.0.1"))?.identity },
+            };
+            let owner = fixture_owner();
+            let request =
+                PageRequest { owner, subject, required_major: None, budget, recipe, host: HOST.into(), port: PORT };
+            let metadata = request.metadata(session).await?;
+            let (_, statement, observation) = request.describe(session, metadata, profile).await?;
+            session.sent.push(statement.sql);
+            let after = observation.metadata(session).await?;
+            observation.recheck(session, after).await.map(drop)
+        }
+    }
+}
+
+/// A smaller budget and another object change only the numbers in a statement.
+fn shape(sql: &str) -> String {
+    let mut shape = String::with_capacity(sql.len());
+    for letter in sql.chars() {
+        if !letter.is_ascii_digit() {
+            shape.push(letter);
+        } else if !shape.ends_with('#') {
+            shape.push('#');
+        }
+    }
+    shape
+}
+
+#[tokio::test]
+async fn every_read_sends_exactly_the_statements_of_its_row() {
+    for read in REGISTRATIONS {
+        let mut finished = false;
+        for version in VERSIONS {
+            let row = read.statements(version);
+            let refused = row.is_err();
+            let declared: BTreeSet<_> = row.unwrap_or_default().iter().map(|sql| shape(sql)).collect();
+            let mut sent = BTreeSet::new();
+            let mut finished_here = false;
+            for host in Host::cases(version) {
+                let mut session = Session { host, sent: vec![] };
+                let outcome = run(read, &mut session, host).await;
+                assert!(!refused || outcome.is_err(), "{} has no statements for {version}", read.id);
+                finished_here |= outcome.is_ok();
+                sent.extend(session.sent.iter().map(|sql| shape(sql)));
+            }
+            if refused {
+                continue;
+            }
+            let undeclared: Vec<_> = sent.difference(&declared).collect();
+            assert!(undeclared.is_empty(), "{} sends {version} what its row leaves out: {undeclared:#?}", read.id);
+            if finished_here {
+                // The recovery row also has the text for a login that the reader refuses.
+                let unsent: Vec<_> =
+                    declared.difference(&sent).filter(|sql| !sql.contains("'full_visibility',false")).collect();
+                assert!(unsent.is_empty(), "{} never sends {version} a statement of its row: {unsent:#?}", read.id);
+            }
+            finished |= finished_here;
+        }
+        assert!(finished, "{} finishes on no server, so its row is not proven", read.id);
+    }
+}
+
+#[test]
+fn each_capture_keeps_its_queries_and_its_deadline() {
+    for read in REGISTRATIONS {
+        assert_eq!(read.route.declared().id, read.id);
+        assert_eq!(read.guarded_templates().is_ok(), read.guarded, "{}", read.id);
+        read.limit.validate().unwrap();
+        let queries = match read.route {
+            Route::Activity | Route::Snapshot(Settings | Statements | Definitions) => 6,
+            Route::CurrentRequestWork => 8,
+            Route::ReadableSecondaryRecovery | Route::Jobs => 9,
+            Route::MaintenanceProgress => 11,
+            Route::TransactionMetadata => 12,
+            Route::Blocking => 25,
+            Route::Snapshot(_) => {
+                assert_eq!(read.limit, CollectionBudget::upper_limits());
+                continue;
+            }
+        };
+        assert_eq!(read.limit.max_queries, queries, "{}", read.id);
+        assert_eq!((read.limit.statement_timeout_ms, read.limit.total_timeout_ms), (1_000, 5_000));
+        let tighter =
+            CollectionBudget { statement_timeout_ms: 37, total_timeout_ms: 43, max_queries: 1, ..read.limit.clone() };
+        assert_eq!(read.route.bounded(&tighter), tighter);
+    }
+}

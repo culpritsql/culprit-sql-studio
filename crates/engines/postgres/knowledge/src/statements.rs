@@ -430,22 +430,15 @@ impl PointRead<'_> {
     }
 }
 
-/// Native identifiers vary by installation. Use one canonical schema and database to
-/// fingerprint the projection selected by the guarded extension layout.
-pub(crate) fn guarded_counter_template(version: u32, database_oid: u32, limit: usize) -> Result<String> {
-    let catalog = StatementCatalog {
+/// The layout that the guard above admits, installed under an example schema.
+pub(crate) fn guarded_catalog() -> StatementCatalog {
+    StatementCatalog {
         schema: "public".into(),
         columns: GUARDED_COLUMNS.iter().copied().map(String::from).collect(),
         info: true,
         extension_version: Some(GUARDED_EXTENSION.into()),
         max_entries: None,
-    };
-    PointRead { catalog: &catalog, version, database_oid, block_bytes: 8192 }.sql(
-        false,
-        limit,
-        0,
-        &culprit_postgres_portable::PROFILE,
-    )
+    }
 }
 
 pub fn entry_identity(

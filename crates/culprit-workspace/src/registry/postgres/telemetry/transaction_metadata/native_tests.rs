@@ -127,7 +127,7 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     fixture.begin_transaction_probe();
-    let budget = bounded_budget(&CollectionBudget::upper_limits());
+    let budget = Route::TransactionMetadata.bounded(&CollectionBudget::upper_limits());
     let mut reader = Box::new(ReadSession::new(
         culprit_postgres_provider::native_test_support::inspection::connector(&fixture.specification, engine).unwrap(),
         budget.clone(),

@@ -17,7 +17,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Curren
         ("fixture.invalid", 9),
         42,
         Some(focus),
-        &progress::current_work_budget(&CollectionBudget::default()),
+        &Route::CurrentRequestWork.bounded(&CollectionBudget::default()),
         progress::reader::Mode::CurrentWork,
         inspection::owner().grammar(),
     )
@@ -62,7 +62,10 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
             7,
             "six actor/context points plus one COPY view; shared ReadSession setup consumes the eighth query"
         );
-        assert_eq!(current_work_budget(&CollectionBudget::upper_limits()).max_queries, io.calls.len() as u32 + 1);
+        assert_eq!(
+            Route::CurrentRequestWork.bounded(&CollectionBudget::upper_limits()).max_queries,
+            io.calls.len() as u32 + 1
+        );
         assert_eq!(io.calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_stat_progress_copy")).count(), 1);
         assert!(
             !io.calls

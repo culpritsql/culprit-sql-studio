@@ -17,8 +17,15 @@ fn maintenance_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMainten
 }
 
 async fn capture(io: &mut Reader) -> Result<MaintenanceProgressSnapshot> {
-    capture_from(io, "fixture.invalid", 9, "42", Some(&original_focus()), &bounded_budget(&CollectionBudget::default()))
-        .await
+    capture_from(
+        io,
+        "fixture.invalid",
+        9,
+        "42",
+        Some(&original_focus()),
+        &Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+    )
+    .await
 }
 
 #[tokio::test]

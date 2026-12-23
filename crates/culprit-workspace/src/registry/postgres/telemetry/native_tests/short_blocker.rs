@@ -10,6 +10,7 @@ use culprit_native_collector::collector::{
     outbox::Outbox,
 };
 use culprit_postgres_provider::native_test_support::{actor::Actor, owner, specification};
+use culprit_postgres_provider::recipes::Route;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy,
@@ -98,7 +99,7 @@ async fn sample_while_blocked(
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(*focus),
-        budget: crate::registry::postgres::telemetry::blocking::bounded_budget(&CollectionBudget::default()),
+        budget: Route::Blocking.bounded(&CollectionBudget::default()),
     };
     let focused = capture_reserved(outbox, source, request, cancellation).await;
     let observed_owner = focused.records.iter().any(|record| {

@@ -1,5 +1,6 @@
 //! Select and authenticate a native page read on the session provided by the caller.
 mod rows;
+mod statements;
 #[cfg(test)]
 mod tests;
 use super::{
@@ -7,7 +8,7 @@ use super::{
         self,
         metadata::{self, Metadata},
     },
-    statement_profile,
+    recipes::TELEMETRY,
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
@@ -17,6 +18,7 @@ use culprit_protocol::{
     SnapshotScope, SourcePartition,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, check_declaration_limit},
 };
+pub(super) use statements::statements;
 
 pub struct PageRequest {
     pub owner: Engine,
@@ -43,17 +45,41 @@ pub struct PageObservation {
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
 }
+// PG18's documented startup default. This bounds entries visited/materialized by the native SRF;
+// an outer database filter/LIMIT does not. It is not a measured CPU, latency or cost claim.
+// https://www.postgresql.org/docs/18/pgstatstatements.html#PGSTATSTATEMENTS-CONFIG-PARAMS
+const MAX_NATIVE_ENTRIES: u32 = 5_000;
+
+/// The session's own setup, two database and member bounds, and one read of the counters without their text.
+pub(super) const STATEMENTS_LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: MAX_NATIVE_ENTRIES,
+    page_rows: 500,
+    page_bytes: 512 * 1024,
+    total_bytes: 8 * 1024 * 1024,
+    max_queries: 6,
+    ..TELEMETRY
+};
+
+/// External query-text file materialization in `pg_stat_statements(true)` is not bounded by SQL `LIMIT`
+/// or a file-size preflight, so no safety policy covers this read. Its limit bounds the session and the output.
+pub(super) const DEFINITIONS_LIMIT: CollectionBudget =
+    CollectionBudget { total_bytes: 16 * 1024 * 1024, max_sql_bytes: 16 * 1024, ..STATEMENTS_LIMIT };
+
+/// The session's own setup, two database and member bounds, and the selected settings.
+pub(super) const SETTINGS_LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: native::settings::capture_rows(),
+    page_rows: native::settings::capture_rows(),
+    max_queries: 6,
+    ..TELEMETRY
+};
+
 // Opening and closing identity checks around the ordinary four-statement snapshot.
 const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
 
 impl PageRequest {
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
         self.require_owner()?;
-        match self.recipe {
-            Recipe::Replication => metadata::activity(io, &self.host, self.port).await,
-            Recipe::Operational => metadata::operational(io, &self.host, self.port).await,
-            _ => metadata::read(io, &self.host, self.port).await,
-        }
+        metadata::read_context(io, &self.host, self.port, statements::catalogs(self.recipe)).await
     }
     fn require_owner(&self) -> Result<()> {
         if self.owner.id() != crate::ID {
@@ -73,7 +99,7 @@ impl PageRequest {
         match self.recipe {
             Recipe::Settings => (),
             Recipe::Statements | Recipe::Definitions => {
-                native::statements::validate_guarded_counters(metadata, statement_profile::MAX_NATIVE_ENTRIES)?
+                native::statements::validate_guarded_counters(metadata, MAX_NATIVE_ENTRIES)?
             }
             _ => return Err(native::invalid()),
         }
@@ -87,8 +113,7 @@ impl PageRequest {
         self.budget.max_queries >= OWNER_BRACKETED_SNAPSHOT_QUERIES
             && (matches!(self.recipe, Recipe::Replication)
                 || matches!(self.recipe, Recipe::Statements | Recipe::Definitions)
-                    && native::statements::validate_guarded_counters(meta, statement_profile::MAX_NATIVE_ENTRIES)
-                        .is_ok())
+                    && native::statements::validate_guarded_counters(meta, MAX_NATIVE_ENTRIES).is_ok())
     }
 
     async fn acquire(

@@ -11,7 +11,6 @@ use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::capture::TransactionRequest;
 use culprit_read::{FrozenSource, bind_profiled_source};
 
-pub(in crate::registry::postgres) use culprit_postgres_provider::capture::transaction_metadata_budget as bounded_budget;
 pub(in crate::registry::postgres) fn source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
@@ -23,7 +22,7 @@ pub(in crate::registry::postgres) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    if bounded_budget(&request.budget) != request.budget {
+    if Route::TransactionMetadata.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
     open(driver, request, Some(admission.open_guard(request)?))
@@ -36,7 +35,7 @@ fn open(
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
+    request.budget = Route::TransactionMetadata.bounded(&request.budget);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), profile.clone(), Ok(None));
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_transaction, &request)?;
     Ok(bind_profiled_source(frozen, profile))

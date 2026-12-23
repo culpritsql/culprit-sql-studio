@@ -63,7 +63,7 @@ def verify_driver_module(engine, path, source):
 EXECUTION_LIMITS = {
     "sqlite": {"METADATA_TIMEOUT_MS"},
     "mysql": {"MAX_LIVE_QUERIES"},
-    "postgres": {"STATEMENT_TIMEOUT_MS", "TOTAL_TIMEOUT_MS", "MAX_LIVE_PROGRESS_QUERIES"},
+    "postgres": {"MAX_LIVE_PROGRESS_QUERIES"},
     "clickhouse": {"LIVE_SQL_BYTES"},
     "mssql": {"QUERY_STORE_TIMEOUT_MS", "OPERATIONS_TIMEOUT_MS", "SNAPSHOT_RESOURCE_TIMEOUT_MS",
               "RESOURCE_COUNTER_STATEMENT_TIMEOUT_MS", "RESOURCE_COUNTER_TOTAL_TIMEOUT_MS",

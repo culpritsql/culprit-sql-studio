@@ -5,6 +5,7 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata::{self, Metadata},
 };
+use crate::reads::recipes::TELEMETRY;
 use crate::{
     retention::MAX_TRANSACTION_METADATA_RETAINERS,
     transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, NativeTransactionPoint, TransactionRead},
@@ -173,19 +174,15 @@ pub async fn observe_point<R: QueryRead>(
     Ok(Some(Box::new(point)))
 }
 
-const MAX_QUERIES: u32 = 12;
-const MAX_BYTES: u32 = 1024 * 1024;
+pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+    max_queries: 12,
+    max_snapshot_rows: MAX_TRANSACTION_METADATA_BACKENDS as u32,
+    page_rows: MAX_TRANSACTION_METADATA_BACKENDS as u32,
+    total_bytes: 1024 * 1024,
+    page_bytes: 1024 * 1024,
+    ..TELEMETRY
+};
 
 pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
     (budget.total_bytes as usize / 8).min(budget.page_bytes as usize / 4).min(MAX_SQL_POOL)
-}
-
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_queries = budget.max_queries.min(MAX_QUERIES);
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_TRANSACTION_METADATA_BACKENDS as u32);
-    budget.page_rows = budget.page_rows.min(budget.max_snapshot_rows);
-    budget.total_bytes = budget.total_bytes.min(MAX_BYTES);
-    budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
-    budget
 }

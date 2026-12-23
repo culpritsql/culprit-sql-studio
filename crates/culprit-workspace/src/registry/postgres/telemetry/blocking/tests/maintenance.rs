@@ -170,7 +170,7 @@ async fn original_with_identity(outbox: &mut Outbox, lock_wait: bool, member: Re
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_activity(),
-            budget: crate::registry::postgres::telemetry::activity::bounded_budget(&CollectionBudget::default()),
+            budget: Route::Activity.bounded(&CollectionBudget::default()),
         },
     )
     .await
@@ -231,7 +231,7 @@ async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captu
                 SnapshotDataset::MaintenanceProgress,
                 focus.clone(),
             ),
-            budget: culprit_postgres_provider::capture::progress_budget(&CollectionBudget::default()),
+            budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
         },
     )
     .await

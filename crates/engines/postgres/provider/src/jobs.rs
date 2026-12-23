@@ -5,6 +5,7 @@ use crate::{
     read::{NativeRead, ReadSession},
 };
 use culprit_model::Result;
+use culprit_postgres_knowledge::reads::recipes::Route;
 use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJobs};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -17,7 +18,7 @@ pub(crate) async fn collect(
     scope: crate::read::ApplicationReadScope,
     freshness: &FreshnessObjectives,
 ) -> SettledJobs {
-    let budget = crate::execution::job_budget(&CollectionBudget::default());
+    let budget = Route::Jobs.bounded(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone()).under_scope(scope);
     collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await
 }

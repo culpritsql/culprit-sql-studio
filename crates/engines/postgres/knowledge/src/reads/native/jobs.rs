@@ -2,6 +2,7 @@
 #[cfg(test)]
 use super::Row;
 use super::{QueryRead, invalid, metadata};
+use crate::reads::recipes::TELEMETRY;
 #[cfg(test)]
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility,
@@ -25,27 +26,21 @@ use crate::timescale::jobs::evidence::decode;
 mod discovery;
 mod sql;
 use discovery::Discovery;
+pub(in crate::reads) use sql::statements;
 
 pub(crate) const MAX_JOB_STATE_ROWS: u32 = 256;
 pub(crate) const MAX_JOB_RUN_ROWS: u32 = 256;
 // Eight native statements suffice normally. Reserve the ninth for public configuration if
 // privileges on the optional materialization tables change after discovery.
-const MAX_JOBS_QUERIES: u32 = 9;
-const MAX_JOBS_PAGE_BYTES: u32 = 512 * 1024;
-const MAX_JOBS_BYTES: u32 = 4 * 1024 * 1024;
-const MAX_JOBS_PAGE_ROWS: u32 = 64;
-const MAX_JOBS_PAGES: u32 = 16;
-
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
-    budget.page_rows = budget.page_rows.min(MAX_JOBS_PAGE_ROWS);
-    budget.page_bytes = budget.page_bytes.min(MAX_JOBS_PAGE_BYTES);
-    budget.total_bytes = budget.total_bytes.min(MAX_JOBS_BYTES);
-    budget.max_pages = budget.max_pages.min(MAX_JOBS_PAGES);
-    budget.max_queries = budget.max_queries.min(MAX_JOBS_QUERIES);
-    budget
-}
+pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: MAX_TIMESCALE_JOB_OBSERVATIONS as u32,
+    page_rows: 64,
+    page_bytes: 512 * 1024,
+    total_bytes: 4 * 1024 * 1024,
+    max_pages: 16,
+    max_queries: 9,
+    ..TELEMETRY
+};
 
 pub async fn capture_with_objectives<R: QueryRead>(
     reader: &mut R,
@@ -74,7 +69,7 @@ pub async fn capture_with_objectives<R: QueryRead>(
             remaining,
             &mut observations,
             continuous_aggregates::MaterializationRead {
-                available: materialization_catalog.is_some() && budget.max_queries >= MAX_JOBS_QUERIES,
+                available: materialization_catalog.is_some() && budget.max_queries >= LIMIT.max_queries,
                 objectives: freshness,
                 server_started_at: &before.started_at,
             },

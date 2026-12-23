@@ -17,7 +17,7 @@ pub(super) async fn progress(
                 SnapshotDataset::MaintenanceProgress,
                 original.focus.clone(),
             ),
-            budget: culprit_postgres_provider::capture::progress_budget(&CollectionBudget::default()),
+            budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
         },
         cancellation,
     )

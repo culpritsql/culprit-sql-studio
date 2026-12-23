@@ -1,4 +1,5 @@
 //! Bounds and native progress observation for a selected PostgreSQL backend.
+use super::recipes::TELEMETRY;
 use culprit_protocol::{CollectionBudget, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES};
 pub(crate) mod analyze;
 pub(crate) mod cluster;
@@ -14,24 +15,10 @@ pub(crate) mod vacuum;
 #[cfg(feature = "native-test-support")]
 pub use {copy::read as read_copy, maintenance::read as read_maintenance};
 
-/// One owned setup, two database/member bounds, two actor points and at most four maintenance views.
-pub const MAX_PROGRESS_QUERIES: u32 = 11;
-// One setup, two native metadata/member bounds, two actor points and one selected COPY read.
-const MAX_CURRENT_WORK_QUERIES: u32 = 8;
-const MAX_PROGRESS_ROWS: u32 = 1;
+/// The session's own setup, two database and member bounds, two actor points and up to four maintenance views.
+pub const LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 11, ..TELEMETRY };
 
-/// The limits for a recorded maintenance observation, including the selected actor and waits.
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
-    budget.page_rows = budget.page_rows.min(MAX_PROGRESS_ROWS);
-    budget
-}
-
-pub fn current_work_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = data_limits(requested);
-    budget.max_queries = budget.max_queries.min(MAX_CURRENT_WORK_QUERIES);
-    budget.max_sql_bytes = budget.max_sql_bytes.min(MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32);
-    budget
-}
+/// The same bounds and actor points around one selected COPY read.
+pub(super) const CURRENT_WORK_LIMIT: CollectionBudget =
+    CollectionBudget { max_queries: 8, max_sql_bytes: MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32, ..LIMIT };

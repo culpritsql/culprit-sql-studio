@@ -137,7 +137,7 @@ fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
+        budget: Route::Snapshot(PageRead::Settings).bounded(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }
 fn settings() -> Vec<Row> {
@@ -479,7 +479,7 @@ async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_se
 #[test]
 fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_native_cost() {
     let upper = CollectionBudget::upper_limits();
-    let bounded = bounded_budget(&upper);
+    let bounded = Route::Snapshot(PageRead::Settings).bounded(&upper);
     assert_eq!(bounded.max_queries, 6);
     assert_eq!(bounded.max_snapshot_rows, inspection::settings::capture_rows());
     for budget in [
@@ -495,7 +495,7 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
         },
     ] {
         budget.validate().unwrap();
-        let actual = bounded_budget(&budget);
+        let actual = Route::Snapshot(PageRead::Settings).bounded(&budget);
         actual.validate().unwrap();
         assert_eq!(actual, actual.intersection(&budget));
     }

@@ -5,6 +5,7 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata::{self, Metadata},
 };
+use crate::reads::recipes::TELEMETRY;
 use crate::secondary_recovery::RecoveryRead;
 use culprit_model::{
     Error, ErrorCode, Result,
@@ -135,16 +136,12 @@ pub async fn capture<R: QueryRead>(
     })
 }
 
-const MAX_QUERIES: u32 = 9; // metadata/member2 + actor1 + endpoint2 + actor1 + final metadata/member2 + SET1
-const MAX_TOTAL_BYTES: u32 = 256 * 1024;
-const MAX_PAGE_BYTES: u32 = 64 * 1024;
-const MAX_RECORDS: u32 = 1;
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut value = requested.clone();
-    value.max_queries = value.max_queries.min(MAX_QUERIES);
-    value.max_snapshot_rows = value.max_snapshot_rows.min(MAX_RECORDS);
-    value.page_rows = value.page_rows.min(MAX_RECORDS);
-    value.total_bytes = value.total_bytes.min(MAX_TOTAL_BYTES);
-    value.page_bytes = value.page_bytes.min(MAX_PAGE_BYTES).min(value.total_bytes);
-    value
-}
+/// The session's own setup, two database and member bounds, two actor reads and both recovery endpoints.
+pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+    max_queries: 9,
+    max_snapshot_rows: 1,
+    page_rows: 1,
+    total_bytes: 256 * 1024,
+    page_bytes: 64 * 1024,
+    ..TELEMETRY
+};

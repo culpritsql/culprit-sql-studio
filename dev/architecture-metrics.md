@@ -60,7 +60,7 @@ the file and pass `--rebuild culprit-<engine>-provider` to the report.
 | Engine | Control | Temporary edit |
 |---|---|---|
 | sqlite | `METADATA_TIMEOUT_MS` | 250 to 249 |
-| postgres | `STATEMENT_TIMEOUT_MS` | 1,000 to 999 |
+| postgres | `MAX_LIVE_PROGRESS_QUERIES` | `progress::LIMIT.max_queries + 1` to `progress::LIMIT.max_queries` |
 | clickhouse | `LIVE_SQL_BYTES` | 4,096 to 4,095 |
 | mssql | `QUERY_STORE_TIMEOUT_MS` | 120,000 to 119,999 |
 | mysql | `MAX_LIVE_QUERIES` | `MAX_SOURCE_QUERIES + 1` to `MAX_SOURCE_QUERIES` |

@@ -2,6 +2,10 @@
 use super::*;
 pub mod capture;
 mod relation_locks;
+
+/// The oldest release whose `pg_locks` says since when a session waits.
+pub(in crate::reads) const MIN_LOCK_VERSION: u32 = 140_000;
+
 #[derive(Clone, Copy)]
 pub enum LockProjection {
     Labels,
@@ -220,7 +224,7 @@ pub async fn observe_blocking<R: QueryRead, D: DatabaseOid + ?Sized>(
         status = BlockingClosureStatus::DepthLimit;
     }
     culprit_protocol::activity::ActivityIndex::new(&frame.observations())?;
-    if status == BlockingClosureStatus::Observed && !closure.visited.is_empty() && options.version >= 140_000 {
+    if status == BlockingClosureStatus::Observed && !closure.visited.is_empty() && options.version >= MIN_LOCK_VERSION {
         match options.lock_projection {
             LockProjection::FocusedRelations => {
                 if relation_locks::read(reader, frame, &closure.by_pid, &closure.visited).await? {

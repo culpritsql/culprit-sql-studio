@@ -66,8 +66,13 @@ impl SettingsRead {
         self.0.iter().flat_map(|group| group.iter().copied())
     }
 
-    pub fn rows(self) -> usize {
-        self.0.iter().map(|group| group.len()).sum()
+    pub const fn rows(self) -> usize {
+        let (mut rows, mut group) = (0, 0);
+        while group < self.0.len() {
+            rows += self.0[group].len();
+            group += 1;
+        }
+        rows
     }
 
     pub fn sql(self, limit: usize) -> String {

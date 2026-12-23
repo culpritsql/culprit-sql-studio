@@ -2,8 +2,8 @@ use culprit_core::{read_adapter::bind_postgres_jobs, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_provider::capture::JobReader;
 use culprit_postgres_provider::{
-    capture::job_budget as bounded_budget,
     native_test_support::{inspection::collect_jobs as collect_from, job_rows as test_support},
+    recipes::Route,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::FrozenSource;
@@ -11,7 +11,7 @@ fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: bounded_budget(&CollectionBudget::default()),
+        budget: Route::Jobs.bounded(&CollectionBudget::default()),
     };
     let reader = JobReader::from_fixture(io, request.budget.clone());
     Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request).unwrap())
@@ -21,7 +21,7 @@ async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
     use culprit_core::SnapshotOptIn;
     let mut io = test_support::reader();
     let (capture, coverage) =
-        collect_from(&mut io, "fixture.invalid", 5432, &bounded_budget(&CollectionBudget::default()))
+        collect_from(&mut io, "fixture.invalid", 5432, &Route::Jobs.bounded(&CollectionBudget::default()))
             .await
             .bind(culprit_core::facts::postgres::bind_timescale_job_read);
     assert!(capture.is_some());
@@ -59,7 +59,7 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
             io.replies[3] = Ok(vec![]);
         }
         let (snapshot, coverage) =
-            collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default()))
+            collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
                 .await
                 .bind(culprit_core::facts::postgres::bind_timescale_job_read);
         assert!(snapshot.is_none());
@@ -73,7 +73,7 @@ async fn source_failure_survives_shutdown_failure_without_a_success_or_reconnect
     io.unconfirmed = true;
     io.replies[2] = Err(CollectionStop::Cancelled.error());
     let (snapshot, coverage) =
-        collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default()))
+        collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
             .await
             .bind(culprit_core::facts::postgres::bind_timescale_job_read);
     assert!(snapshot.is_none());

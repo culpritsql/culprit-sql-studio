@@ -130,6 +130,13 @@ pub struct ReplayPauseAccess {
 }
 
 impl ReplayPauseAccess {
+    pub(crate) const ALL: [Self; 4] = [
+        Self { requested: false, state: false },
+        Self { requested: false, state: true },
+        Self { requested: true, state: false },
+        Self { requested: true, state: true },
+    ];
+
     pub fn from_row(row: &impl culprit_protocol::NativeRow) -> Result<Self> {
         let flag = |name| match row.value(name).flatten() {
             Some("t" | "true" | "on" | "1") => Ok(true),

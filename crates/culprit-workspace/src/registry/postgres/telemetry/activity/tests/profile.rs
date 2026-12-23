@@ -59,7 +59,7 @@ fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
-        budget: bounded_budget(&CollectionBudget::default()),
+        budget: Route::Activity.bounded(&CollectionBudget::default()),
     }
 }
 fn native(writable: bool) -> Read {

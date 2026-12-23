@@ -22,6 +22,13 @@ enum View {
 }
 
 impl View {
+    /// A command reports to one of them, so the search ends at the first row.
+    fn answering(version: u32) -> impl Iterator<Item = Self> {
+        [Self::Index, Self::Vacuum, Self::Analyze, Self::Cluster]
+            .into_iter()
+            .filter(move |view| version >= view.minimum_version())
+    }
+
     fn minimum_version(self) -> u32 {
         match self {
             Self::Index | Self::Cluster => 120_000,
@@ -63,12 +70,13 @@ impl View {
     }
 }
 
+pub(in crate::reads) fn statements(database: &str, actor: &ActivityKey, version: u32) -> Result<Vec<String>> {
+    View::answering(version).map(|view| Ok(view.sql(database, actor, version)?.sql)).collect()
+}
+
 pub async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, actor: &ActivityKey, version: u32) -> Result<Read> {
     let mut unavailable = None;
-    for view in [View::Index, View::Vacuum, View::Analyze, View::Cluster]
-        .into_iter()
-        .filter(|view| version >= view.minimum_version())
-    {
+    for view in View::answering(version) {
         let query = view.sql(database_oid, actor, version)?;
         match reader
             .query_array_rows(&query.sql, culprit_protocol::text_query::ArrayParameter::Text(query.params), 2)

@@ -82,7 +82,7 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                     execution: Box::new(original.execution),
                 }
             }
-            _ => match registration.route.collection() {
+            _ => match collection(registration.route) {
                 TelemetryCollection::Activity => CollectionSelection::plain_activity(),
                 TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
                 _ => panic!("the catalog contains only implemented current sources"),
@@ -100,7 +100,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
     let driver = driver();
     for (registration, descriptor) in REGISTRATIONS.iter().zip(declarations) {
         let request = request(registration, CollectionBudget::default());
-        assert_eq!(descriptor, registration.descriptor());
+        assert_eq!(descriptor, bind_descriptor(registration));
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
         assert_eq!(
             descriptor.version,
@@ -116,7 +116,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
             }
         );
         assert!(descriptor.accepts(&request));
-        assert_eq!(REGISTRATIONS.iter().filter(|route| route.accepts(&request)).count(), 1);
+        assert_eq!(REGISTRATIONS.iter().filter(|route| accepts(route, &request)).count(), 1);
         let source = open(&driver, &request).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
@@ -142,7 +142,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
-        assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
+        assert!(REGISTRATIONS.iter().all(|route| !accepts(route, &request)));
         assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
     }
@@ -167,16 +167,14 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
     maximum.validate().unwrap();
     for registration in REGISTRATIONS {
         let request = request(registration, maximum.clone());
-        let bounded = registration.bounded_request(&request);
+        let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget, activity::bounded_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 6);
             assert_eq!(bounded.budget.max_snapshot_rows, 500);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::Snapshot(Recipe::Statements)) {
-            assert_eq!(bounded.budget, statement_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 6);
             assert_eq!(bounded.budget.max_snapshot_rows, 5000);
             assert_eq!(bounded.budget.page_rows, 500);
@@ -185,9 +183,8 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.statement_timeout_ms, 1000);
             assert_eq!(bounded.budget.total_timeout_ms, 5000);
         } else if matches!(registration.route, Route::Snapshot(Recipe::Definitions)) {
-            assert_eq!(bounded.budget, definition_budget(&maximum));
-            assert_eq!(registration.descriptor().purpose, RecipePurpose::Investigation);
-            assert!(matches!(registration.descriptor().admission, RecipeAdmission::Unqualified));
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
+            assert!(matches!(bind_descriptor(registration).admission, RecipeAdmission::Unqualified));
             assert_eq!(bounded.budget.max_queries, 6);
             assert_eq!(bounded.budget.max_snapshot_rows, 5000);
             assert_eq!(bounded.budget.page_rows, 500);
@@ -197,43 +194,37 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.statement_timeout_ms, 1000);
             assert_eq!(bounded.budget.total_timeout_ms, 5000);
         } else if matches!(registration.route, Route::Snapshot(Recipe::Settings)) {
-            assert_eq!(bounded.budget, settings_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 6);
             assert_eq!(bounded.budget.max_snapshot_rows, inspection::settings::capture_rows());
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::Blocking) {
-            assert_eq!(bounded.budget, blocking::bounded_budget(&maximum));
             assert!(bounded.budget.max_queries < maximum.max_queries);
             assert!(bounded.budget.max_snapshot_rows < maximum.max_snapshot_rows);
             assert_eq!(bounded.budget.page_bytes, bounded.budget.total_bytes);
         } else if matches!(registration.route, Route::Jobs) {
-            assert_eq!(bounded.budget, culprit_postgres_provider::capture::job_budget(&maximum));
-            assert_eq!(registration.descriptor().purpose, RecipePurpose::Investigation);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
             assert_eq!(bounded.budget.max_snapshot_rows, MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
             assert_eq!(bounded.budget.max_queries, 9);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::CurrentRequestWork) {
-            assert_eq!(bounded.budget, culprit_postgres_provider::capture::current_work_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 8);
             assert_eq!(bounded.budget.max_snapshot_rows, 1);
             assert_eq!(bounded.budget.page_rows, 1);
             assert_eq!(bounded.budget.max_sql_bytes, MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
-            assert_eq!(registration.descriptor().purpose, RecipePurpose::Investigation);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
         } else if matches!(registration.route, Route::ReadableSecondaryRecovery) {
-            assert_eq!(bounded.budget, readable_secondary_recovery::bounded_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 9);
             assert_eq!((bounded.budget.max_snapshot_rows, bounded.budget.page_rows), (1, 1));
             assert_eq!(bounded.budget.page_bytes, 64 * 1024);
             assert_eq!(bounded.budget.total_bytes, 256 * 1024);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
-            assert_eq!(registration.descriptor().purpose, RecipePurpose::Investigation);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
         } else if matches!(registration.route, Route::TransactionMetadata) {
-            assert_eq!(bounded.budget, transaction_metadata::bounded_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 12);
             assert_eq!(bounded.budget.max_snapshot_rows, MAX_TRANSACTION_METADATA_BACKENDS as u32);
             assert_eq!(bounded.budget.page_rows, MAX_TRANSACTION_METADATA_BACKENDS as u32);
@@ -241,9 +232,8 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.total_bytes, 1024 * 1024);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
-            assert_eq!(registration.descriptor().purpose, RecipePurpose::Investigation);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
         } else if matches!(registration.route, Route::MaintenanceProgress) {
-            assert_eq!(bounded.budget, culprit_postgres_provider::capture::progress_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 11);
             assert_eq!(bounded.budget.max_snapshot_rows, 1);
             assert_eq!(bounded.budget.page_rows, 1);
@@ -253,7 +243,7 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget, maximum, "{}", registration.id);
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
-        assert_eq!(registration.descriptor().budget, bounded.budget);
+        assert_eq!(bind_descriptor(registration).budget, bounded.budget);
         assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
     }
 }
@@ -286,7 +276,7 @@ fn every_stricter_caller_dimension_survives_catalog_and_source_construction() {
     strict.validate().unwrap();
     for registration in REGISTRATIONS {
         let request = request(registration, strict.clone());
-        assert_eq!(registration.bounded_request(&request).budget, strict, "{}", registration.id);
+        assert_eq!(bounded_request(registration, &request).budget, strict, "{}", registration.id);
         assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
     }
 }
@@ -319,7 +309,7 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::MaintenanceProgress),
         budget: CollectionBudget::default(),
     };
-    assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
+    assert!(REGISTRATIONS.iter().all(|route| !accepts(route, &request)));
     let error = open(&driver, &request).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);

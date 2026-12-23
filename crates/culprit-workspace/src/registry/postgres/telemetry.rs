@@ -13,10 +13,8 @@ use culprit_read::SnapshotSource;
 
 use culprit_postgres_provider::{
     PostgresProvider,
-    capture::{
-        ActivityReader, FocusedProgress, PostgresSnapshotReader, SnapshotIo, current_work_budget, job_budget,
-        progress_budget,
-    },
+    capture::{ActivityReader, FocusedProgress, PostgresSnapshotReader, SnapshotIo},
+    recipes::Route,
 };
 pub(super) mod activity;
 pub(super) mod blocking;
@@ -110,7 +108,7 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
         return Err(invalid());
     }
     let mut request = request.clone();
-    request.budget = job_budget(&request.budget);
+    request.budget = Route::Jobs.bounded(&request.budget);
     let reader = driver.read_jobs(request.budget.clone());
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request)?))
 }
