@@ -6,6 +6,7 @@ import type { Changes } from "../lib/report-events";
 import type { ChangeStatus } from "../gen/ChangeStatus";
 import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";
+import type { WorkloadDirection } from "../gen/WorkloadDirection";
 import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Report } from "../gen/Report";
 import { api, type ApiError } from "../lib/api";
@@ -362,13 +363,14 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
   );
 }
 
+const WORKLOAD_TONE: Record<WorkloadDirection, string> = { rose: "high", fell: "good", same: "" };
+
 export function ChangesSummary({ changes }: { changes: Changes }) {
+  const { workload } = changes;
   const rate = (s: PeriodStats, p: { start: string; end: string }) => s.total_ms == null ? null : s.total_ms / Math.max(hoursOf(p), 1 / 3600);
   const short = hoursOf(changes.baseline) < 1 || hoursOf(changes.recent) < 1;
   const before = rate(changes.baseline_total, changes.baseline);
   const after = rate(changes.recent_total, changes.recent);
-  const ratio = before != null && before > 0 && after != null ? after / before : null;
-  const tone = ratio == null ? "" : ratio >= 1.15 ? "high" : ratio <= 1 / 1.15 ? "good" : "";
   const counts = (status: ChangeStatus) => changes.queries.filter((q) => q.status === status).length;
   return (
     <div className="wc-summary">
@@ -378,7 +380,7 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
           {short ? duration(changes.baseline_total.total_ms) : duration(before)}
           <ArrowRight size={13} />
           <b>{short ? duration(changes.recent_total.total_ms) : duration(after)}</b>
-          {ratio != null && Number.isFinite(ratio) && <span className={`wc-ratio ${tone}`}>{t("ui.what_changed.rate", { ratio: decimal(ratio, ratio >= 10 ? 0 : 1) })}</span>}
+          {workload && <span className={`wc-ratio ${WORKLOAD_TONE[workload.direction]}`}>{t("ui.what_changed.rate", { ratio: decimal(workload.ratio, workload.ratio >= 10 ? 0 : 1) })}</span>}
         </span>
         {short && (
           <span className="hint">

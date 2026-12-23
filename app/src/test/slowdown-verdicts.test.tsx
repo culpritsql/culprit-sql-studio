@@ -2,9 +2,11 @@
 // a view that decides again shows the numbers' answer and fails here.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ChangesSummary } from "../components/WhatChanged";
 import type { QueryChange } from "../gen/QueryChange";
 import type { WarehouseWindowComparison } from "../gen/WarehouseWindowComparison";
 import { t } from "../lib/i18n";
+import type { Changes } from "../lib/report-events";
 import { SlowerQueries } from "../views/archives/ArchiveWindowCompare";
 import { partial } from "./fixtures";
 import { windowComparisonCase } from "./warehouse-windows";
@@ -34,4 +36,16 @@ test("windows the server did not compare never read as no slower queries", () =>
   const html = renderToStaticMarkup(<SlowerQueries comparison={comparison(null, ["REASON"])} />);
   expect(html).toContain("REASON");
   expect(html).not.toContain(t("ui.archives.window_compare.slower_count", { slower: 0 }));
+});
+
+test("the workload's factor and its colour are the server's", () => {
+  const summary = (workload: Changes["workload"]) => renderToStaticMarkup(<ChangesSummary changes={partial<Changes>({
+    source: "native-intervals", baseline_coverage: 1, queries: [], workload,
+    baseline: { start: "2026-11-21T06:00:00Z", end: "2026-11-21T07:00:00Z" },
+    recent: { start: "2026-11-21T07:00:00Z", end: "2026-11-21T08:00:00Z" },
+    baseline_total: period(10), recent_total: period(90),
+  })} />);
+  expect(summary({ ratio: 1.1, direction: "same" })).toContain('<span class="wc-ratio ">1.1× rate</span>');
+  expect(summary({ ratio: 0.5, direction: "fell" })).toContain('<span class="wc-ratio good">0.5× rate</span>');
+  expect(summary(null)).not.toContain("wc-ratio");
 });

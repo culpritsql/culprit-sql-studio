@@ -243,6 +243,45 @@ impl Default for CompareOptions {
     }
 }
 
+/// How all the database's time moved from the baseline to the recent period, each at its own rate per hour.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct WorkloadChange {
+    /// The recent rate over the baseline's.
+    pub ratio: f64,
+    pub direction: WorkloadDirection,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum WorkloadDirection {
+    Rose,
+    Fell,
+    Same,
+}
+
+impl WorkloadChange {
+    /// The total moves by this factor before it counts as changed. Averages of single queries need more.
+    const THRESHOLD: f64 = 1.15;
+
+    pub fn between(baseline: &Period, before: &PeriodStats, recent: &Period, after: &PeriodStats) -> Option<Self> {
+        let rate = |period, stats: &PeriodStats| {
+            stats.total_ms.map(|total| per_hour(total, period)).filter(|rate| *rate > 0.0)
+        };
+        let ratio = rate(recent, after)? / rate(baseline, before)?;
+        let direction = if ratio >= Self::THRESHOLD {
+            WorkloadDirection::Rose
+        } else if ratio <= 1.0 / Self::THRESHOLD {
+            WorkloadDirection::Fell
+        } else {
+            WorkloadDirection::Same
+        };
+        Some(Self { ratio, direction })
+    }
+}
+
 /// One admitted engine's measured periods and their correlated native timeline.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -255,6 +294,8 @@ pub struct Changes<Identity> {
     pub recent: Period,
     pub baseline_total: PeriodStats,
     pub recent_total: PeriodStats,
+    /// `None` when either period measured no database time.
+    pub workload: Option<WorkloadChange>,
     pub baseline_coverage: f64,
     pub min_executions: f64,
     /// How much slower or faster (×) counts as a change.
@@ -321,10 +362,11 @@ pub fn compare_queries<Identity>(
             _ => t!("core.changes.coverage.native_intervals", share = share),
         });
     }
+    let workload = WorkloadChange::between(&data.baseline, &data.baseline_total, &data.recent, &data.recent_total);
     // A comparison that couldn't be made says so first, rather than "no queries ran".
     let summary = match &data.unavailable {
         Some(why) => [t!("core.changes.unavailable"), why.clone()].join(" "),
-        None => summarize(&judged, &data.baseline, &data.recent, &data.baseline_total, &data.recent_total),
+        None => summarize(&judged, workload, &data.baseline, &data.recent, &data.baseline_total, &data.recent_total),
     };
     Changes {
         connection: connection.into(),
@@ -335,6 +377,7 @@ pub fn compare_queries<Identity>(
         recent: data.recent,
         baseline_total: data.baseline_total,
         recent_total: data.recent_total,
+        workload,
         baseline_coverage: data.baseline_coverage,
         min_executions: min,
         threshold: options.threshold,
@@ -606,80 +649,75 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
     }
 }
 
+fn per_hour(total_ms: f64, period: &Period) -> f64 {
+    if period.hours() > 0.0 { total_ms / period.hours() } else { 0.0 }
+}
+
 fn summarize(
     queries: &[QueryChange],
+    workload: Option<WorkloadChange>,
     baseline: &Period,
     recent: &Period,
     baseline_total: &PeriodStats,
     recent_total: &PeriodStats,
 ) -> String {
     use crate::format::duration;
-    let per_hour = |total_ms: f64, p: &Period| if p.hours() > 0.0 { total_ms / p.hours() } else { 0.0 };
     // Rates per hour are only honest when the periods are at least that long; otherwise say what was measured.
     let short = baseline.hours() < crate::time::RATE_MIN_HOURS || recent.hours() < crate::time::RATE_MIN_HOURS;
     let count = |status: ChangeStatus| queries.iter().filter(|q| q.status == status).count();
     let (slower, new, faster) =
         (count(ChangeStatus::Regressed), count(ChangeStatus::New), count(ChangeStatus::Improved));
-    let workload = if let (Some(baseline_ms), Some(recent_ms)) = (baseline_total.total_ms, recent_total.total_ms) {
-        let before = per_hour(baseline_ms, baseline);
-        let after = per_hour(recent_ms, recent);
-        if before > 0.0 && after > 0.0 {
-            let ratio = after / before;
-            let (rose, fell) = (ratio >= 1.15, ratio <= 1.0 / 1.15);
-            if short {
-                let (before, before_span) = (duration(baseline_ms), span_words(baseline.hours()));
-                let (after, after_span) = (duration(recent_ms), span_words(recent.hours()));
-                if rose {
-                    t!(
-                        "core.changes.workload.covered_rose",
-                        factor = times(ratio),
-                        before = before,
-                        before_span = before_span,
-                        after = after,
-                        after_span = after_span
-                    )
-                } else if fell {
-                    t!(
-                        "core.changes.workload.covered_fell",
-                        share = format::percent(ratio),
-                        before = before,
-                        before_span = before_span,
-                        after = after,
-                        after_span = after_span
-                    )
-                } else {
-                    t!(
-                        "core.changes.workload.covered_same",
-                        before = before,
-                        before_span = before_span,
-                        after = after,
-                        after_span = after_span
-                    )
-                }
-            } else if rose {
-                t!(
-                    "core.changes.workload.per_hour_rose",
+    let workload = match (baseline_total.total_ms, recent_total.total_ms, workload) {
+        (Some(baseline_ms), Some(recent_ms), Some(WorkloadChange { ratio, direction })) => {
+            let (before, after) = if short {
+                (duration(baseline_ms), duration(recent_ms))
+            } else {
+                (duration(per_hour(baseline_ms, baseline)), duration(per_hour(recent_ms, recent)))
+            };
+            let (before_span, after_span) = (span_words(baseline.hours()), span_words(recent.hours()));
+            match (direction, short) {
+                (WorkloadDirection::Rose, true) => t!(
+                    "core.changes.workload.covered_rose",
                     factor = times(ratio),
-                    before = duration(before),
-                    after = duration(after)
-                )
-            } else if fell {
-                t!(
+                    before = before,
+                    before_span = before_span,
+                    after = after,
+                    after_span = after_span
+                ),
+                (WorkloadDirection::Fell, true) => t!(
+                    "core.changes.workload.covered_fell",
+                    share = format::percent(ratio),
+                    before = before,
+                    before_span = before_span,
+                    after = after,
+                    after_span = after_span
+                ),
+                (WorkloadDirection::Same, true) => t!(
+                    "core.changes.workload.covered_same",
+                    before = before,
+                    before_span = before_span,
+                    after = after,
+                    after_span = after_span
+                ),
+                (WorkloadDirection::Rose, false) => {
+                    t!("core.changes.workload.per_hour_rose", factor = times(ratio), before = before, after = after)
+                }
+                (WorkloadDirection::Fell, false) => t!(
                     "core.changes.workload.per_hour_fell",
                     share = format::percent(ratio),
-                    before = duration(before),
-                    after = duration(after)
-                )
-            } else {
-                t!("core.changes.workload.per_hour_same", before = duration(before), after = duration(after))
+                    before = before,
+                    after = after
+                ),
+                (WorkloadDirection::Same, false) => {
+                    t!("core.changes.workload.per_hour_same", before = before, after = after)
+                }
             }
-        } else if after > 0.0 {
-            t!("core.changes.workload.recent_only", after = duration(after))
-        } else {
-            t!("core.changes.workload.none")
         }
-    } else {
-        [t!("core.changes.unavailable"), t!("core.changes.reason.no_data")].join(" ")
+        (Some(_), Some(recent_ms), None) => match per_hour(recent_ms, recent) {
+            after if after > 0.0 => t!("core.changes.workload.recent_only", after = duration(after)),
+            _ => t!("core.changes.workload.none"),
+        },
+        _ => [t!("core.changes.unavailable"), t!("core.changes.reason.no_data")].join(" "),
     };
     let mut parts: Vec<String> = Vec::new();
     if slower > 0 {
@@ -845,5 +883,23 @@ mod tests {
         assert_eq!((a.as_str(), b.as_str()), ("Sun Oct 4 18:00 UTC", "Sun Oct 11 18:00 UTC"));
         let (a, b) = range_times("2026-10-11T12:00:00Z", "2026-10-11T18:00:00Z");
         assert_eq!((a.as_str(), b.as_str()), ("Sun 12:00 UTC", "Sun 18:00 UTC"));
+    }
+
+    /// The words, the arrow's colour and the factor beside it all follow this one answer.
+    #[test]
+    fn the_whole_workload_moves_by_its_rate_per_hour_and_only_when_both_periods_did_work() {
+        use super::{Period, PeriodStats, WorkloadChange, WorkloadDirection};
+        let hours =
+            |count: u32| Period { start: "2020-01-01T00:00:00Z".into(), end: format!("2020-01-01T{count:02}:00:00Z") };
+        let moved = |before: f64, after: f64| {
+            let (before, after) = (PeriodStats::measured(10.0, before), PeriodStats::measured(10.0, after));
+            WorkloadChange::between(&hours(2), &before, &hours(1), &after)
+        };
+        let change = |ratio, direction| Some(WorkloadChange { ratio, direction });
+        assert_eq!(moved(2000.0, 1000.0), change(1.0, WorkloadDirection::Same), "half the time in half the hours");
+        assert_eq!(moved(2000.0, 1150.0), change(1.15, WorkloadDirection::Rose));
+        assert_eq!(moved(2000.0, 500.0), change(0.5, WorkloadDirection::Fell));
+        assert_eq!(moved(2000.0, 0.0), None, "nothing measured is not a faster workload");
+        assert_eq!(moved(0.0, 1000.0), None);
     }
 }

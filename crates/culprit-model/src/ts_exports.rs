@@ -393,6 +393,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::changes::PlanSwitch::export(&config)?;
     crate::changes::QueryChange::export(&config)?;
     crate::changes::Changes::<()>::export(&config)?;
+    crate::changes::WorkloadChange::export(&config)?;
+    crate::changes::WorkloadDirection::export(&config)?;
     crate::reports::blocking_explanations::BlockingExplanation::export(&config)?;
     crate::reports::source_overhead::SourceNativeIntervalExplanation::export(&config)?;
     crate::reports::source_overhead::SourceConnectionExplanation::export(&config)?;

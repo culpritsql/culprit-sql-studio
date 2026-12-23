@@ -654,6 +654,7 @@ mod leak {
             },
             baseline_total: Default::default(),
             recent_total: Default::default(),
+            workload: None,
             baseline_coverage: 1.0,
             min_executions: 1.0,
             threshold: 1.5,

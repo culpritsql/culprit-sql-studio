@@ -2265,6 +2265,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
         recent: Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T14:00:00Z".into() },
         baseline_total: PeriodStats::measured(100.0, 200.0),
         recent_total: PeriodStats::measured(100.0, 8000.0),
+        workload: None,
         baseline_coverage: 1.0,
         min_executions: 10.0,
         threshold: 1.5,

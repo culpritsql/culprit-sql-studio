@@ -6,11 +6,16 @@ import type { Period } from "./Period";
 import type { PeriodStats } from "./PeriodStats";
 import type { QueryChange } from "./QueryChange";
 import type { TimelineSource } from "./TimelineSource";
+import type { WorkloadChange } from "./WorkloadChange";
 
 /**
  * One admitted engine's measured periods and their correlated native timeline.
  */
-export type Changes<Identity> = { connection: string, engine: Engine, source: TimelineSource, population: NativeIdentity | null, baseline: Period, recent: Period, baseline_total: PeriodStats, recent_total: PeriodStats, baseline_coverage: number, min_executions: number, 
+export type Changes<Identity> = { connection: string, engine: Engine, source: TimelineSource, population: NativeIdentity | null, baseline: Period, recent: Period, baseline_total: PeriodStats, recent_total: PeriodStats, 
+/**
+ * `None` when either period measured no database time.
+ */
+workload: WorkloadChange | null, baseline_coverage: number, min_executions: number, 
 /**
  * How much slower or faster (×) counts as a change.
  */
