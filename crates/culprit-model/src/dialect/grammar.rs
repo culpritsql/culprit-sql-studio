@@ -96,9 +96,7 @@ pub struct GrammarProfile {
     pub redact_parameter_markers: &'static [&'static str],
     /// Declared pattern operators directly preceding a single-quoted literal whose `%` wildcard shape is kept (S2).
     pub redact_pattern_operators: &'static [&'static str],
-    /// Whether a two-part relation name leads with a database rather than a schema (N2).
-    pub two_part_relation_leads_with_database: bool,
-    /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
+    /// Built-in leading names that suggested SQL reads as a schema and not as a database (lowercase ASCII).
     pub redact_two_part_builtin_qualifiers: &'static [&'static str],
     /// Optional statement-level recompile directive extracted as a typed boolean at ingress before cut clauses run.
     pub compilation_recheck_directive: Option<CompilationDirective>,

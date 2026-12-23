@@ -74,7 +74,7 @@ pub(crate) fn digest_advice(
         Ok(())
     };
     let identifier = |value: &mut String| {
-        *value = sanitize_relation_identifier(value, policy.grammar(), 1, 1);
+        *value = sanitize_relation_identifier(value, policy.grammar(), 1);
     };
     for create in &mut advice.create {
         project(&mut create.table, &mut create.sql)?;
@@ -119,7 +119,7 @@ pub fn index_advice(
     public((connection, engine, counters, rewrites, notes));
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
-        *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
+        *raw = sanitize_relation_identifier(raw, grammar, 1);
     };
     let sanitize_opt_ident = |raw: &mut Option<String>| {
         if let Some(value) = raw {

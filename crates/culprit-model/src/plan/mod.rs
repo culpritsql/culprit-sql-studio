@@ -60,8 +60,8 @@ pub use redact::{
     is_valid_subplan_name, matches_plan_metric, redact_json_plan_for_policy, redact_json_plan_for_profile,
     redact_json_prop_for_profile, redact_operator_description, redact_plan_expression_for_grammar,
     redact_text_plan_for_policy, redact_text_plan_for_profile, sanitize_plan_index_hint, sanitize_plan_relation_name,
-    sanitize_scanner_identifier, sanitize_scanner_identifier_keep, sanitize_sql_type_name,
-    strip_expression_db_qualifiers,
+    sanitize_scanner_identifier, sanitize_sql_type_name,
+    mask_invalid_name_parts,
 };
 pub use view::*;
 pub use wire::{

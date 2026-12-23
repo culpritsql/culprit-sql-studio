@@ -247,7 +247,7 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
         let example = &examples.examples[0];
         assert!(example.is_valid());
         assert_eq!(example.focus.database, "private.events_db");
-        assert_eq!(example.tables, ["private.events_db.events", "….checkout"]);
+        assert_eq!(example.tables, ["private.events_db.events", "unrelated_db.checkout"]);
         assert_eq!(example.read_rows, 13);
         assert_eq!(example.endpoint.as_deref(), Some("private_endpoint"));
         view.redact_for_sharing(&lookup).unwrap();
@@ -255,7 +255,7 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
         let ClickHouseObservation::ViewEvent(row) = &view else { unreachable!() };
         assert_eq!(row.database, "private.events_db");
         assert_eq!(row.view_name, "private.events_db.sales");
-        assert_eq!(row.view_target, "….totals");
+        assert_eq!(row.view_target, "unrelated_db.totals");
         assert_eq!(row.written_rows, 8);
         failure.redact_for_sharing(&lookup).unwrap();
         let ClickHouseObservation::Failure(row) = &failure else { unreachable!() };

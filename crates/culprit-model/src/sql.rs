@@ -306,7 +306,6 @@ mod provenance_tests {
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
         redact_pattern_operators: &[],
-        two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     };

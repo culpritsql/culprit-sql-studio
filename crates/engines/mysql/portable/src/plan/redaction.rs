@@ -163,6 +163,7 @@ pub const JSON_KEYS: &[(&str, JsonKeyRole)] = &[
     ("rows", JsonKeyRole::Metric(Uint)),
     ("rows_examined_per_scan", JsonKeyRole::Metric(Uint)),
     ("rows_produced_per_join", JsonKeyRole::Metric(Uint)),
+    ("schema_name", JsonKeyRole::Ident),
     ("select_id", JsonKeyRole::Metric(Uint)),
     ("select_list_subqueries", JsonKeyRole::Container),
     ("sort_cost", JsonKeyRole::Metric(Decimal)),

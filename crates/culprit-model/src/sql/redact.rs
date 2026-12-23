@@ -4,9 +4,7 @@
 //! lexical class across all modeled modes in `grammar.modes`, the statement class, and data declared by the grammar
 //! and the position of names in the SQL token stream.
 
-use super::qualifiers::{
-    DefinitionKind, Position, Tok, TokKind, apply_qualifier_edits, qualifier_edits, relation_parts,
-};
+use super::qualifiers::{Tok, TokKind, mask_parts, parts_that_name_nothing};
 use std::collections::VecDeque;
 
 use super::scanner::{RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid};
@@ -485,6 +483,14 @@ fn is_unquoted_hex_hash(word: &str) -> bool {
 // Per-statement emitter & N1 / N2 / N3 name qualification rules
 // ---------------------------------------------------------------------------
 
+/// The kind of object that a DDL statement is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Defines {
+    Table,
+    View,
+    Other,
+}
+
 #[derive(Clone, Copy)]
 enum StmtItem<'a> {
     Trivia(&'a str),
@@ -493,7 +499,6 @@ enum StmtItem<'a> {
     Ellipsis,
     Word(&'a str),
     QuotedIdent(&'a str),
-    Definition { spelling: &'a str, kind: DefinitionKind, drop_list: bool },
     AmbiguousDq,
 }
 
@@ -501,16 +506,14 @@ impl<'a> StmtItem<'a> {
     fn text(self) -> &'a str {
         match self {
             Self::Trivia(s) | Self::Raw(s) | Self::Dot(s) | Self::Word(s) | Self::QuotedIdent(s) => s,
-            Self::Definition { spelling, .. } => spelling,
             Self::Ellipsis => "…",
             Self::AmbiguousDq => "\"?\"",
         }
     }
 }
 
-/// Use the positions of tokens admitted by the multimode scanner. In particular, text inside
-/// strings, comments and quoted names can never change the relation or cast state.
-fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, position: Position) -> Option<String> {
+/// Join the tokens that the multimode scanner admitted, and mask the parts of names that can hold a value.
+fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile) -> Option<String> {
     let mut text = String::new();
     let mut tokens = Vec::with_capacity(items.len());
     for &item in items {
@@ -521,7 +524,6 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, position: Posi
             StmtItem::Trivia(_) => continue,
             StmtItem::Word(w) if !crate::dialect::is_valid_quoted_identifier_content(w) => TokKind::InvalidQuotedIdent,
             StmtItem::Word(w) => TokKind::Word(w),
-            StmtItem::Definition { kind, drop_list, .. } => TokKind::Definition { kind, drop_list },
             StmtItem::QuotedIdent(raw) if !grammar.is_valid_quoted_identifier_token(raw) => TokKind::InvalidQuotedIdent,
             StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq | StmtItem::Raw("?") => TokKind::ChainPart,
             StmtItem::Ellipsis => TokKind::EllipsisPart,
@@ -535,12 +537,12 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, position: Posi
         };
         tokens.push(Tok { start, end, kind });
     }
-    let edits = qualifier_edits(&text, &tokens, grammar, relation_parts(grammar), position)?;
-    if edits.is_empty() { Some(text) } else { apply_qualifier_edits(&text, &edits) }
+    let masked = parts_that_name_nothing(&tokens)?;
+    if masked.is_empty() { Some(text) } else { mask_parts(&text, &masked) }
 }
 
 fn flush_statement(items: &[StmtItem<'_>], grammar: &GrammarProfile, out: &mut String) {
-    out.push_str(render_items(items, grammar, Position::Statement).as_deref().unwrap_or("…"));
+    out.push_str(render_items(items, grammar).as_deref().unwrap_or("…"));
 }
 
 fn unquote_identifier(raw: &str, grammar: &GrammarProfile) -> String {
@@ -629,13 +631,12 @@ impl ActiveStmtState {
         s
     }
 
-    fn from_ddl(verb_upper: &str, kind: DefinitionKind) -> Self {
+    fn from_ddl(verb_upper: &str, kind: Defines) -> Self {
         let mut s = Self::default();
-        s.is_alter_table = verb_upper == "ALTER" && kind == DefinitionKind::Table;
+        s.is_alter_table = verb_upper == "ALTER" && kind == Defines::Table;
         s.alter_table_awaits_action = s.is_alter_table;
         s.drop_awaits_if = verb_upper == "DROP";
-        s.create_view_awaits_as_select =
-            verb_upper == "CREATE" && matches!(kind, DefinitionKind::View | DefinitionKind::MaterializedView);
+        s.create_view_awaits_as_select = verb_upper == "CREATE" && kind == Defines::View;
         s
     }
 }
@@ -1277,28 +1278,22 @@ fn classify_ddl<'a>(
 
     // Check the next non-trivia token(s) against the closed set of template DDL object kinds.
     let kind_match = if let Some(after) = match_token_sequence(scanner, cur, &["MATERIALIZED", "VIEW"])? {
-        Some((DefinitionKind::MaterializedView, after))
+        Some((Defines::View, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["TABLE"])? {
-        Some((DefinitionKind::Table, after))
+        Some((Defines::Table, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["INDEX"])? {
-        Some((DefinitionKind::Index, after))
+        Some((Defines::Other, after))
     } else if let Some(after) = match_token_sequence(scanner, cur, &["VIEW"])? {
-        Some((DefinitionKind::View, after))
+        Some((Defines::View, after))
     } else {
-        match_token_sequence(scanner, cur, &["SEQUENCE"])?.map(|after| (DefinitionKind::Sequence, after))
+        match_token_sequence(scanner, cur, &["SEQUENCE"])?.map(|after| (Defines::Other, after))
     };
 
     if let Some((kind, after_kind)) = kind_match {
-        for offset in 0..after_kind {
+        for _ in 0..after_kind {
             let RawStep::Token(tok) = scanner.pop()? else { unreachable!() };
             update_line_start(tok.kind, prev_was_line_start);
-            if offset + 1 == after_kind
-                && let TokenKind::Word(spelling) = tok.kind
-            {
-                items.push(StmtItem::Definition { spelling, kind, drop_list: verb_upper == "DROP" });
-            } else {
-                push_value_token(tok.kind, false, false, items);
-            }
+            push_value_token(tok.kind, false, false, items);
         }
         return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, kind)));
     }
@@ -1975,7 +1970,7 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
     if withheld && !matches!(items.last(), Some(StmtItem::Ellipsis)) {
         items.push(StmtItem::Ellipsis);
     }
-    Ok(render_items(&items, grammar, Position::Expression).unwrap_or_else(|| "…".into()))
+    Ok(render_items(&items, grammar).unwrap_or_else(|| "…".into()))
 }
 
 /// `SETTINGS name =` — a relation named `settings` is not this clause. The value is still a secret
@@ -2145,8 +2140,6 @@ pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile)
 
 /// Validate and redact a standalone single dotted relation identifier chain (1..=4 parts, e.g. `dbo.orders` or
 /// `secret_db.dbo.orders`) through the canonical multi-mode scanner.
-/// Keeps at most the grammar's trailing relation parts (`1` when two-part names lead with a database unless the
-/// leading qualifier is a declared two-part builtin, `2` otherwise), replacing any preceding qualifiers with `…`.
 /// Returns `None` if the input contains whitespace, comments, literals, quotes that can be strings in any modeled
 /// mode, control or Unicode format/BiDi characters, extra punctuation, or anything other than an unambiguous chain.
 pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile) -> Option<String> {
@@ -2204,7 +2197,7 @@ pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile)
         }
         items.push(part);
     }
-    render_items(&items, grammar, Position::Relation).filter(|out| !out.is_empty() && out.len() <= 256)
+    render_items(&items, grammar).filter(|out| !out.is_empty() && out.len() <= 256)
 }
 
 /// Redact literals, comments, and markers in an identifier or fragment without statement classification or N2 stripping.
@@ -3171,7 +3164,6 @@ mod tests {
             redact_external_relation_functions: &[],
             redact_parameter_markers: &["?", "$N"],
             redact_pattern_operators: &["LIKE", "ILIKE", "~~", "~~*", "!~~", "!~~*"],
-            two_part_relation_leads_with_database: false,
             redact_two_part_builtin_qualifiers: &[],
             compilation_recheck_directive: None,
         }

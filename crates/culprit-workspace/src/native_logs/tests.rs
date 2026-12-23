@@ -103,7 +103,7 @@ fn log_publication_keeps_native_edges_and_numeric_context_but_never_native_diagn
     let edges = &row.deadlock.as_ref().unwrap().resources;
     assert_eq!(edges.len(), 2);
     assert_eq!((&edges[0].waiter, &edges[0].holder), (&raw.waiter, &raw.holder));
-    assert_eq!(edges[0].relation.as_deref(), Some("….public.orders"));
+    assert_eq!(edges[0].relation.as_deref(), Some("private_database.public.orders"));
     assert_eq!(edges[1].kind, "transaction");
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(!wire.contains("private-") && !wire.contains("foreign-db"), "{wire}");

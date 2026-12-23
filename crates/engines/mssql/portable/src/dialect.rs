@@ -515,7 +515,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &["openquery", "openrowset", "opendatasource", "openxml"],
     redact_parameter_markers: &["?", "@name"],
     redact_pattern_operators: &["LIKE"],
-    two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: Some(culprit_model::dialect::CompilationDirective {
         clause: "option",

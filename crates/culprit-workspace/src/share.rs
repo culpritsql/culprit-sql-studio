@@ -1114,8 +1114,7 @@ mod context_tests {
                         )?;
                         assert!(!file.contents.contains("OPTION ("));
                         if matches!(format, ExportFormat::Html) {
-                            assert!(file.contents.contains("….[shop].[orders].[customer_id]"));
-                            assert!(!file.contents.contains("culprit_demo"));
+                            assert!(file.contents.contains("[culprit_demo].[shop].[orders].[customer_id]"));
                         }
                         assert_eq!(culprit_model::plan::digest(file.contents.as_bytes()), parent_digest, "{format:?}");
                     }

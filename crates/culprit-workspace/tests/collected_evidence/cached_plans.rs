@@ -212,23 +212,22 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
 }
 
 #[tokio::test]
-async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_capture_target() {
+async fn a_join_namespace_cannot_be_reconstructed_from_an_authenticated_capture_target() {
     let (original_source, original_records) = object_definition_hydration_evidence();
     let original_key = definition(&original_records[1]).key.clone();
     for evidence in [
         "original",
         "other-capture-database",
-        "capture-database-named-database",
+        "capture-database-of-the-plan",
         "missing-native-database",
         "missing-module",
     ] {
         let mut source = original_source.clone();
         let mut records = original_records.clone();
-        if matches!(evidence, "other-capture-database" | "capture-database-named-database") {
+        if matches!(evidence, "other-capture-database" | "capture-database-of-the-plan") {
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.database =
-                if evidence == "capture-database-named-database" { "database" } else { "other-captured-database" }
-                    .into();
+                if evidence == "capture-database-of-the-plan" { "db" } else { "other-captured-database" }.into();
         }
         replace_fact(&mut records[1], |fact| {
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -241,7 +240,7 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
                 native.module_parameters = None;
             } else if evidence == "missing-native-database" {
                 let DefinitionPayload::Available { text, .. } = &native.estimated_plan.payload else { panic!() };
-                let changed = text.replace("Database=\"[database]\"", "");
+                let changed = text.replace("Database=\"[db]\"", "");
                 assert_ne!(&changed, text, "the counterexample must change the original native namespace");
                 native.estimated_plan = payload(&changed);
             }
@@ -268,7 +267,7 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
         assert_eq!(
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             RelationalInputKind::Unknown,
-            "a redacted Object.Database is not the original namespace: {evidence}"
+            "a stored plan does not say which database its statement ran in: {evidence}"
         );
         assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
         assert!(plan.root.warnings.contains(&culprit_model::plan::PlanWarning::NoJoinPredicate));

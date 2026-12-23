@@ -568,7 +568,7 @@ fn sql_server_literals_go_names_and_markers_stay() {
             "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],0) AND [x]=(42)",
             mssql_grammar
         ),
-        "….[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],?) AND [x]=(?)"
+        "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],?) AND [x]=(?)"
     );
     assert_eq!(
         redact_expression_for_grammar("WHERE [it's] = 'it''s' AND b = 0x1F", mssql_grammar),
@@ -634,7 +634,7 @@ fn mysql_literals_go_names_and_markers_stay() {
     assert_eq!(escaped_dq, "SELECT `id` FROM orders WHERE note = …");
     assert_eq!(
         redact_expression_for_grammar("(`shop`.`orders`.`customer_id` = 7)", mysql_grammar),
-        "(….`orders`.`customer_id` = ?)"
+        "(`shop`.`orders`.`customer_id` = ?)"
     );
     assert_eq!(redact_sql_for_grammar("SELECT 1--2", mysql_grammar), "SELECT ?--?");
     assert_eq!(redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar), "SELECT /* … */ ?");
@@ -652,20 +652,6 @@ fn mysql_literals_go_names_and_markers_stay() {
             crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar()
         ),
         r"SELECT `col\`name` FROM t WHERE body = '?'"
-    );
-}
-
-#[test]
-fn database_names_drop_from_four_part_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
-    assert_eq!(
-        redact_expression_for_grammar("[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]", mssql,),
-        "….[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=? AND [a]"
-    );
-    assert_eq!(
-        redact_expression_for_grammar("CONVERT_IMPLICIT(nvarchar(200),[db].[s].[t].[c],0)", mssql),
-        "CONVERT_IMPLICIT(nvarchar(200),….[s].[t].[c],?)"
     );
 }
 
@@ -700,8 +686,8 @@ fn showplan_attributes_are_redacted_and_stay_valid_xml() {
     assert!(out.contains(r#"StatementId="1""#));
     let named = r#"<Object Database="[shop_prod]" Schema="[dbo]" Table="[orders]" /><ScalarOperator ScalarString="[shop_prod].[dbo].[orders].[id]=(1)"/>"#;
     let out = redact_native_in(named, mssql_plan_policy);
-    assert!(!out.contains("shop_prod"), "{out}");
-    assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="….[dbo].[orders].[id]=(?)""#));
+    assert!(out.contains(r#"Database="[shop_prod]""#), "{out}");
+    assert!(out.contains(r#"ScalarString="[shop_prod].[dbo].[orders].[id]=(?)""#), "{out}");
 }
 
 #[test]
@@ -872,8 +858,8 @@ fn a_shared_scan_hides_the_literals_of_its_catalog_and_names_every_scan_it_refer
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.server.database = "private-database-canary".into();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-    query.object_name = Some("private_db_canary.public.report".into());
-    query.resolved_write_target = Some("private_db_canary.public.orders".into());
+    query.object_name = Some("reports.public.report".into());
+    query.resolved_write_target = Some("reports.public.orders".into());
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::POSTGRES,
         &snapshot.server.database,
@@ -916,10 +902,9 @@ fn a_shared_scan_hides_the_literals_of_its_catalog_and_names_every_scan_it_refer
     assert!(!output.contains("literal-value-canary"));
     assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
     assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
-    assert!(!output.contains("private_db_canary"));
     let query = &shared.workload.as_ref().unwrap().queries[0];
-    assert_eq!(query.object_name.as_deref(), Some("….public.report"));
-    assert_eq!(query.resolved_write_target.as_deref(), Some("….public.orders"));
+    assert_eq!(query.object_name.as_deref(), Some("reports.public.report"));
+    assert_eq!(query.resolved_write_target.as_deref(), Some("reports.public.orders"));
     let baseline = shared.evictions_before.as_ref().unwrap();
     assert_eq!(baseline.count, snapshot.evictions_before.as_ref().unwrap().count);
     assert_eq!(baseline.reference.database, shared.identity);
@@ -1130,19 +1115,20 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
     let mut report: crate::Report =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let plan = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap();
-    let value = "[plan-database-canary].[dbo].[orders].[tenant] = 'literal-value-canary'";
+    let value = "[orders-archive].[dbo].[orders].[tenant] = 'literal-value-canary'";
     plan.edit_portable(|plan| {
         plan.props.insert("PlanAffectingConvert".into(), value.into());
         let facts = &mut plan.root.facts;
         facts.output_columns = Some(vec![value.into()]);
         facts.columns_without_statistics = vec![value.into()];
-        facts.user_functions = vec!["[plan-database-canary].[dbo].[function_name]".into()];
+        facts.user_functions = vec!["[orders-archive].[dbo].[function_name]".into()];
         Ok(())
     })
     .unwrap();
     let redacted =
         serde_json::to_string(&crate::redact::redact_plan_in(crate::test_support::plan(&roster, plan))).unwrap();
-    assert!(!redacted.contains("plan-database-canary"));
+    assert!(redacted.contains("[orders-archive].[dbo].[orders].[tenant]"));
+    assert!(redacted.contains("[orders-archive].[dbo].[function_name]"));
     assert!(!redacted.contains("literal-value-canary"));
     let finding = &mut report.findings[0];
     finding.facts.statement = Some(culprit_model::finding::StatementEvidence {
@@ -1176,11 +1162,12 @@ fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
     for quote in ['\'', '"'] {
         let xml = format!("<?xml version=\"1.0\"?>\n<StmtSimple\n\tStatementText \n= {quote}SELECT * FROM t WHERE token = &apos;PLANTED-secret&apos;{quote}>
 <ColumnReference ParameterCompiledValue={quote}&apos;PLANTED-value&apos;{quote}/>
-<Object Database={quote}[PLANTED-database]{quote} Server={quote}[PLANTED-host]{quote}/>
+<Object Database={quote}[orders-archive]{quote} Server={quote}[db-host-2]{quote}/>
 <!-- PLANTED-comment --></StmtSimple>");
         let out = redact_native_in(&xml, mssql_plan_policy);
         assert!(!redact_native_in(&format!("\u{feff}{xml}"), mssql_plan_policy).contains("PLANTED"));
         assert!(!out.contains("PLANTED"), "{out}");
+        assert!(out.contains("[orders-archive]") && out.contains("[db-host-2]"), "{out}");
         assert!(out.starts_with("<?xml version=\"1.0\"?>"));
         assert_eq!(
             culprit_mssql_portable::plan::showplan::test_xml_attribute(&out, "StmtSimple", "StatementText").as_deref(),
@@ -1218,16 +1205,11 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
         let grammar = fixture_owner.grammar();
         for name in ["PLANTED_NAME_CANARY\u{202e}".into(), format!("PLANTED_NAME_CANARY{}", "x".repeat(129))] {
             let quoted = grammar.quote_strict(&name).unwrap();
-            for chain in ["PLANTED_DB.orders.id", "PLANTED_SERVER.PLANTED_DB.orders.id"] {
-                let relation = chain.strip_suffix(".id").unwrap();
-                let relation = if grammar.two_part_relation_leads_with_database {
-                    relation.to_owned()
-                } else {
-                    relation.replace(".orders", ".public.orders")
-                };
+            for relation in ["shop.orders", "archive.shop.orders"] {
                 let sql = format!("SELECT {quoted} FROM {relation} WHERE id = 'PLANTED_OPEN");
                 let masked = redact_sql_for_grammar(&sql, grammar);
                 assert!(!masked.contains("PLANTED_"), "{engine:?}: {masked}");
+                assert!(masked.contains(&format!("FROM {relation} ")), "{engine:?}: {masked}");
                 assert_eq!(redact_sql_for_grammar(&masked, grammar), masked);
             }
         }
@@ -2337,20 +2319,20 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
         .and_then(|t| t.storage.as_ref())
         .and_then(|s| s.partition_expiry.as_ref())
         .expect("real expiring partition table must recompute PartitionExpiryFacts");
-    assert_eq!(recomputed.parent, "….public.events");
+    assert_eq!(recomputed.parent, "secret_db.public.events");
     assert_eq!(recomputed.last_part, "events_2026_02");
     assert_eq!(recomputed.ends_on, "2026-02-28");
     assert_eq!(recomputed.parts, 1);
 }
 
 #[test]
-fn sharing_masks_partition_qualifiers_without_reclassifying_child_tables_or_indexes_as_roots() {
+fn sharing_keeps_the_partition_parent_and_masks_a_literal_in_its_place() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     for (parent, expected) in [
-        ("hidden_partition_db.public.events", "….public.events"),
+        ("archive.public.events", "archive.public.events"),
         ("public.events", "public.events"),
-        ("hidden_partition_db.public.'private_partition_literal'", "…"),
+        ("archive.public.'private_partition_literal'", "…"),
     ] {
         snapshot.tables[0].partition_of = Some(parent.into());
         snapshot.indexes[0].partition_of = Some(parent.into());
@@ -2358,145 +2340,20 @@ fn sharing_masks_partition_qualifiers_without_reclassifying_child_tables_or_inde
         assert_eq!(shared.tables[0].partition_of.as_deref(), Some(expected));
         assert_eq!(shared.indexes[0].partition_of.as_deref(), Some(expected));
         let wire = serde_json::to_string(&shared).unwrap();
-        assert!(!wire.contains("hidden_partition_db"));
         assert!(!wire.contains("private_partition_literal"));
     }
 }
 
 #[test]
-fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r45b_h2() {
+fn a_name_chain_keeps_every_part_and_is_refused_with_characters_no_name_has() {
     let roster = culprit_portable_roster::builtin_roster();
-
-    // Two-part-database engines (MySQL, ClickHouse, SQLite): ident_keep_parts = 1.
-    for id in [
-        culprit_portable_roster::engine_ids::MYSQL,
-        culprit_portable_roster::engine_ids::CLICKHOUSE,
-        culprit_portable_roster::engine_ids::SQLITE,
-    ] {
-        let g = crate::test_support::engine(&roster, &id).grammar();
-        assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} 2-part"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("cat.secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} 3-part must not leak secret_db"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("srv.cat.secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} 4-part must not leak secret_db"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} pre-prefixed 3-part must not leak secret_db"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} idempotent"
-        );
-        // Built-in two-part qualifiers come strictly from grammar data (Policy N2: SQLite `main` and `temp` only).
-        for &builtin_qualifier in g.redact_two_part_builtin_qualifiers {
-            let two_part = format!("{builtin_qualifier}.orders");
-            assert_eq!(
-                culprit_model::sql::redact_identifier_chain_for_grammar(&two_part, g).as_deref(),
-                Some(two_part.as_str()),
-                "{id:?} declared builtin {two_part:?} stays intact"
-            );
-            let three_part = format!("cat.{builtin_qualifier}.orders");
-            assert_eq!(
-                culprit_model::sql::redact_identifier_chain_for_grammar(&three_part, g).as_deref(),
-                Some("….orders"),
-                "{id:?} 3-part {three_part:?} strips leading qualifiers"
-            );
+    for owner in roster.engines() {
+        let shared = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, owner.grammar());
+        for name in ["orders", "shop.orders", "archive.shop.orders", "reports.archive.shop.orders", "….shop.orders"] {
+            assert_eq!(shared(name).as_deref(), Some(name), "{:?}", owner.id());
         }
-    }
-    // Policy N2 explicit checks: SQLite keeps `main` and `temp`, while MySQL `information_schema` and ClickHouse
-    // `system` are not declared two-part builtins and strip to `….<table>`.
-    let sqlite_g = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).grammar();
-    assert_eq!(sqlite_g.redact_two_part_builtin_qualifiers, &["main", "temp"]);
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("main.orders", sqlite_g).as_deref(),
-        Some("main.orders")
-    );
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("temp.orders", sqlite_g).as_deref(),
-        Some("temp.orders")
-    );
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("cat.main.orders", sqlite_g).as_deref(),
-        Some("….orders")
-    );
-    let mysql_g = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
-    assert!(mysql_g.redact_two_part_builtin_qualifiers.is_empty());
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("information_schema.tables", mysql_g).as_deref(),
-        Some("….tables")
-    );
-    let clickhouse_g = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
-    assert!(clickhouse_g.redact_two_part_builtin_qualifiers.is_empty());
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("system.parts", clickhouse_g).as_deref(),
-        Some("….parts")
-    );
-
-    // Schema-leading engines (PostgreSQL, YugabyteDB, MSSQL): ident_keep_parts = 2.
-    for id in [
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::YUGABYTE,
-        culprit_portable_roster::engine_ids::MSSQL,
-    ] {
-        let g = crate::test_support::engine(&roster, &id).grammar();
-        assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("dbo.orders", g).as_deref(),
-            Some("dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("secret_db.dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("srv.secret_db.dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….srv.dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-    }
-
-    // All 6 engines reject Unicode Cf / BiDi / format characters in identifier chains.
-    for id in [
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::YUGABYTE,
-        culprit_portable_roster::engine_ids::MYSQL,
-        culprit_portable_roster::engine_ids::MSSQL,
-        culprit_portable_roster::engine_ids::SQLITE,
-        culprit_portable_roster::engine_ids::CLICKHOUSE,
-    ] {
-        let g = crate::test_support::engine(&roster, &id).grammar();
-        for bad in [
-            "dbo.\u{202E}orders",
-            "dbo.\u{200B}orders",
-            "dbo.\u{FEFF}orders",
-            "dbo.\u{2066}orders",
-            "dbo.\u{061C}orders",
-        ] {
-            assert_eq!(
-                culprit_model::sql::redact_identifier_chain_for_grammar(bad, g),
-                None,
-                "{id:?} must reject format/BiDi char in {bad:?}"
-            );
+        for character in ['\u{202E}', '\u{200B}', '\u{FEFF}', '\u{2066}', '\u{061C}'] {
+            assert_eq!(shared(&format!("dbo.{character}orders")), None, "{:?} {character:?}", owner.id());
         }
     }
 }

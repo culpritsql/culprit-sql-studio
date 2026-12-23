@@ -61,8 +61,8 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
 fn unicode_identifier_tokens_follow_the_owning_grammar_and_shared_content_bounds() {
     let owner = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let grammar = grammar_of(&owner);
-    let query = "SELECT “orders”.“status” FROM “private_db”.“orders”";
-    assert_eq!(assert_sql_clean(&owner, query, &["private_db"]), "SELECT “orders”.“status” FROM ….“orders”");
+    let query = "SELECT “orders”.“status” FROM “shop”.“orders”";
+    assert_eq!(assert_sql_clean(&owner, query, &[]), query);
     assert!(grammar.is_valid_quoted_identifier_token("“col_name”"));
     assert!(!grammar_of(&culprit_portable_roster::engine_ids::POSTGRES).is_valid_quoted_identifier_token("“col_name”"));
     for token in ["‘private’", "“”", "“unterminated", "“a””tail”", "“a\u{202e}tail”", &format!("“{}”", "a".repeat(129))]

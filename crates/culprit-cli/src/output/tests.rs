@@ -2275,7 +2275,7 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
     assert_eq!(projected["queries"][0]["query_id"], "q-42");
     assert_eq!(projected["queries"][0]["ratio"], 40.0);
     assert_eq!(projected["unchanged"], 3);
-    assert_eq!(projected["queries"][0]["object_name"], "shop.usp_secret_orders");
+    assert_eq!(projected["queries"][0]["object_name"], "canary_db.shop.usp_secret_orders");
 
     let root = tempfile::tempdir().unwrap();
     let ws = saved_workspace(root.path());

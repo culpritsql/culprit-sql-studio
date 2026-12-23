@@ -86,7 +86,7 @@ fn hidden(finding: &Finding) -> BTreeSet<String> {
     let own = [&messages.title, &messages.summary, &messages.fix_summary].into_iter().flatten();
     for recipe in own.chain(&messages.verify).chain(&messages.other).chain(texts) {
         redact_message_with(&mut Message::clone(recipe), &mut |role, value| {
-            if value.contains('…') && !value.starts_with("….") {
+            if value.contains('…') {
                 hidden.insert(role.to_owned());
             }
             value.to_owned()

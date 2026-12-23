@@ -2611,11 +2611,12 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
                     deadlock_advice_sql(&body),
                     "ALTER DATABASE [canary_secret_database_8471] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;"
                 );
-                assert!(body["deadlocks"][0]["objects"].as_array().unwrap().contains(&json!("shop.orders")));
+                let table = format!("{DATABASE_CANARY}.shop.orders");
+                assert!(body["deadlocks"][0]["objects"].as_array().unwrap().contains(&json!(table)));
                 assert_eq!(body["deadlocks"][0]["processes"][0]["session"], SESSION_CANARY);
                 let lock = &body["deadlocks"][0]["resources"][0];
-                assert_eq!(lock["object"], "shop.orders", "deadlocks lock object must strip DB qualifier: {lock}");
-                assert_eq!(lock["index"], "ix_orders_cust", "deadlocks lock index must keep leaf index name: {lock}");
+                assert_eq!(lock["object"], table, "a lock names its table with its database: {lock}");
+                assert_eq!(lock["index"], format!("{table}.ix_orders_cust"), "and its index too: {lock}");
                 assert_eq!(lock["holders"][0]["process"], BLOCKER_SESSION);
                 assert_eq!(lock["waiters"][0]["process"], SESSION_CANARY);
             }

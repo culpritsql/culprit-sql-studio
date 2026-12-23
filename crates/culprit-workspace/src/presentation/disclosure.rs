@@ -591,15 +591,14 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     Ok(report)
 }
 
-/// Sanitize a schema/object/index identifier using the scanner identifier rule, cutting leading database qualifiers
-/// down to `keep_parts` and withholding non-identifiers as [`culprit_model::REDACTED_PLACEHOLDER`].
+/// Sanitize a schema/object/index identifier using the scanner identifier rule, withholding non-identifiers as
+/// [`culprit_model::REDACTED_PLACEHOLDER`].
 pub fn sanitize_relation_identifier(
     text: &str,
     grammar: &culprit_model::dialect::GrammarProfile,
     max_parts: usize,
-    keep_parts: usize,
 ) -> String {
-    culprit_model::plan::sanitize_scanner_identifier_keep(text.trim(), grammar, max_parts, keep_parts, false)
+    culprit_model::plan::sanitize_scanner_identifier(text.trim(), grammar, max_parts, false)
         .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.to_owned())
 }
 
@@ -660,7 +659,6 @@ pub fn drift(
     roster: &culprit_model::Roster,
 ) -> Result<()> {
     use culprit_model::REDACTED_PLACEHOLDER;
-    use culprit_model::disclosure::SqlFragment;
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::t;
 
@@ -670,8 +668,6 @@ pub fn drift(
     let engine_a = roster.require(&drift.a.engine)?;
     let engine_b = roster.require(&drift.b.engine)?;
     let grammar_a = engine_a.grammar();
-    let keep_parts = usize::from(engine_a.spec().plan.plan_ident_keep_parts.max(1))
-        .min(usize::from(engine_b.spec().plan.plan_ident_keep_parts.max(1)));
 
     drift.a.database = masker_a.mask_if(a, SensitiveKind::DatabaseName, &drift.a.database);
     drift.b.database = masker_b.mask_if(b, SensitiveKind::DatabaseName, &drift.b.database);
@@ -691,11 +687,11 @@ pub fn drift(
 
     for item in &mut drift.items {
         item.subject = match item.kind {
-            DriftKind::Table => sanitize_relation_identifier(&item.subject, grammar_a, 4, keep_parts),
+            DriftKind::Table => sanitize_relation_identifier(&item.subject, grammar_a, 4),
             DriftKind::Index | DriftKind::Column => {
-                sanitize_relation_identifier(&item.subject, grammar_a, 4, keep_parts + 1)
+                sanitize_relation_identifier(&item.subject, grammar_a, 4)
             }
-            DriftKind::Setting => sanitize_relation_identifier(&item.subject, grammar_a, 2, 2),
+            DriftKind::Setting => sanitize_relation_identifier(&item.subject, grammar_a, 2),
             DriftKind::Version => {
                 if matches!(item.subject.as_str(), "version" | "engine") {
                     item.subject.clone()
@@ -764,7 +760,7 @@ pub fn drift(
                     .b
                     .as_deref()
                     .and_then(|def| def.split_whitespace().next())
-                    .map(|tok| sanitize_relation_identifier(tok, engine_b.grammar(), 1, 1))
+                    .map(|tok| sanitize_relation_identifier(tok, engine_b.grammar(), 1))
                     .unwrap_or_else(|| REDACTED_PLACEHOLDER.to_owned());
                 t!(
                     "view.drift.index_renamed",
@@ -822,11 +818,11 @@ pub(crate) fn project_advice_relation(schema: &mut String, table: &mut String, p
     let full = format!("{schema}.{table}");
     let grammar = policy.grammar();
     *schema = if policy.object_name(&full).as_deref() == Some(full.as_str()) {
-        sanitize_relation_identifier(schema, grammar, 1, 1)
+        sanitize_relation_identifier(schema, grammar, 1)
     } else {
         culprit_model::REDACTED_PLACEHOLDER.into()
     };
-    *table = sanitize_relation_identifier(table, grammar, 1, 1);
+    *table = sanitize_relation_identifier(table, grammar, 1);
 }
 
 mod advisor;
@@ -889,7 +885,6 @@ pub fn changes(
         return Ok(());
     }
     let grammar = owner.grammar();
-    let keep_parts = usize::from(owner.spec().plan.plan_ident_keep_parts.max(1));
     let culprit_core::Changes {
         connection,
         engine,
@@ -954,7 +949,7 @@ pub fn changes(
         public((query_id, status, baseline, recent, ratio, impact_ms, recent_share, same_plan));
         *text = policy.sql(text).into_owned();
         if let Some(object) = object_name {
-            *object = sanitize_relation_identifier(object, grammar, 4, keep_parts);
+            *object = sanitize_relation_identifier(object, grammar, 4);
         }
         if let Some(culprit_model::changes::PlanSwitch { from, to, from_label, to_label, at, what }) = plan_switch {
             public((from, to));

@@ -346,7 +346,7 @@ fn native_exports_keep_their_format_and_open_again() {
 }
 
 #[test]
-fn sql_server_exports_drop_the_database_name() {
+fn sql_server_exports_name_the_database_and_drop_the_values() {
     let a = plan("mssql-seek.sqlplan");
     let raw = a.raw.clone().unwrap();
     assert!(raw.contains("[culprit_demo]"), "fixture names its database");
@@ -368,7 +368,7 @@ fn sql_server_exports_drop_the_database_name() {
     )
     .unwrap()
     .contents;
-    assert!(!md.contains("culprit_demo") && !html.contains("culprit_demo"));
+    assert!(md.contains("culprit_demo") || html.contains("culprit_demo"), "{md}");
 }
 
 #[test]

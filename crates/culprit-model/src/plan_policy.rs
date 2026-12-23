@@ -101,20 +101,8 @@ impl PlanPolicy {
         self.plan.supports_memory_grant_feedback
     }
 
-    pub fn redact_database_qualifiers(self) -> bool {
-        self.plan.redact_database_qualifiers
-    }
-
     pub fn preserve_subplan_references(self) -> bool {
         self.plan.preserve_subplan_references
-    }
-
-    pub fn redact_function_to_two_parts(self) -> bool {
-        self.plan.redact_function_to_two_parts
-    }
-
-    pub fn redact_parameter_type_schema(self) -> bool {
-        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(self) -> bool {

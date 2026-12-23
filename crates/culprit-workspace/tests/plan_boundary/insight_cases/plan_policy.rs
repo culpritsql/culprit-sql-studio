@@ -564,9 +564,7 @@ fn fixture_policy(
         nested_loop_conditions_support_cross_join_inference: base
             .plan
             .nested_loop_conditions_support_cross_join_inference,
-        redact_database_qualifiers: base.plan.redact_database_qualifiers,
         preserve_subplan_references: base.plan.preserve_subplan_references,
-        redact_function_to_two_parts: base.plan.redact_function_to_two_parts,
         redact_parameter_type: base.plan.redact_parameter_type,
         xml_plan_redaction: base.plan.xml_plan_redaction,
         plan_operators: base.plan.plan_operators,

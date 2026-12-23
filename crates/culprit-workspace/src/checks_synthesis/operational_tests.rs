@@ -1635,8 +1635,8 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
     let json = serde_json::to_string(&deadlock_finding).unwrap();
-    assert!(!json.contains(canary_db), "retained deadlock finding leaked db canary: {json}");
-    assert!(json.contains("….dbo.Orders"), "retained deadlock finding must retain placeholder schema.table: {json}");
+    let table = format!("{canary_db}.dbo.Orders");
+    assert!(json.contains(&table), "a stored deadlock finding names its table: {json}");
 
     // Exercise the incident explanation path (`explanations.rs:527`) on the same canary deadlock capture (R47a-M3).
     let expected_rcsi = format!(
@@ -1673,8 +1673,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     }
     let victim_summary =
         incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
-    assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");
-    assert!(!victim_summary.contains(canary_db), "incident explanation victim_summary leaked db: {victim_summary}");
+    assert!(victim_summary.contains(&table), "an incident explanation names the table: {victim_summary}");
     let action = incident_explanation.action.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
     assert!(!action.contains(canary_db), "incident explanation action leaked db: {action}");

@@ -289,9 +289,7 @@ pub struct PlanProfile {
     pub has_uncosted_plan_sort_and_temp_steps: bool,
     pub supports_memory_grant_feedback: bool,
     pub nested_loop_conditions_support_cross_join_inference: bool,
-    pub redact_database_qualifiers: bool,
     pub preserve_subplan_references: bool,
-    pub redact_function_to_two_parts: bool,
     /// Native parameter syntax with owner-specific qualifier and size rules.
     pub redact_parameter_type: Option<fn(&str) -> Option<String>>,
     pub xml_plan_redaction: Option<&'static XmlPlanRedaction>,
@@ -1659,20 +1657,8 @@ impl Profile {
         self.plan.nested_loop_conditions_support_cross_join_inference
     }
 
-    pub fn redact_database_qualifiers(&self) -> bool {
-        self.plan.redact_database_qualifiers
-    }
-
     pub fn preserve_subplan_references(&self) -> bool {
         self.plan.preserve_subplan_references
-    }
-
-    pub fn redact_function_to_two_parts(&self) -> bool {
-        self.plan.redact_function_to_two_parts
-    }
-
-    pub fn redact_parameter_type_schema(&self) -> bool {
-        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(&self) -> bool {

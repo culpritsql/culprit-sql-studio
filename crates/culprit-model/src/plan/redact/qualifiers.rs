@@ -1,54 +1,43 @@
 //! Plan expressions can contain numeric name components and already masked identifiers.
-//! Resolve ambiguous spans in each grammar mode before applying the shared position rules.
+//! Resolve ambiguous spans in each grammar mode before reading the names.
 
 use crate::{
     GrammarProfile,
     dialect::SqlMode,
     sql::{
-        qualifiers::{CLAUSE_TERMINATORS, Position, QualifierEdit, Tok, TokKind, qualifier_edits},
+        qualifiers::{MaskedPart, Tok, TokKind, parts_that_name_nothing},
         scanner::{RawSpan, ScanOptions, Scanner},
     },
 };
 
-pub(super) fn compute_qualifier_edits(
-    expr: &str,
-    grammar: &GrammarProfile,
-    keep_parts: usize,
-) -> Option<Vec<QualifierEdit>> {
+pub(super) fn invalid_name_parts(expr: &str, grammar: &GrammarProfile) -> Option<Vec<MaskedPart>> {
     let modes = grammar.modes;
     if modes.is_empty() {
-        return compute_qualifier_edits_in_mode(
+        return invalid_name_parts_in_mode(
             expr,
             grammar,
             SqlMode {
                 backslash: crate::dialect::Backslash::Literal,
                 double_quote: crate::dialect::DoubleQuote::Identifier,
             },
-            keep_parts,
         );
     }
-    let first = compute_qualifier_edits_in_mode(expr, grammar, modes[0], keep_parts)?;
+    let first = invalid_name_parts_in_mode(expr, grammar, modes[0])?;
     for &mode in &modes[1..] {
-        let next = compute_qualifier_edits_in_mode(expr, grammar, mode, keep_parts)?;
-        if next != first {
+        if invalid_name_parts_in_mode(expr, grammar, mode)? != first {
             return None;
         }
     }
     Some(first)
 }
 
-fn compute_qualifier_edits_in_mode(
-    expr: &str,
-    grammar: &GrammarProfile,
-    mode: SqlMode,
-    keep_parts: usize,
-) -> Option<Vec<QualifierEdit>> {
+fn invalid_name_parts_in_mode(expr: &str, grammar: &GrammarProfile, mode: SqlMode) -> Option<Vec<MaskedPart>> {
     let raw = expression_tokens(expr, grammar, mode)?;
     let mut tokens = Vec::with_capacity(raw.len());
     for (index, token) in raw.iter().enumerate() {
         token.resolve(expr, raw.get(index + 1), &mut tokens);
     }
-    qualifier_edits(expr, &tokens, grammar, keep_parts, Position::Expression)
+    parts_that_name_nothing(&tokens)
 }
 
 #[derive(Clone, Copy)]
@@ -101,7 +90,6 @@ fn expression_tokens<'a>(expr: &'a str, grammar: &GrammarProfile, mode: SqlMode)
             }
             RawSpan::Punct(p) if p.contains('.') => Resolved(TokKind::Unclassifiable),
             RawSpan::Punct(p) => Resolved(TokKind::punctuation(p)),
-            RawSpan::Semicolon => Resolved(TokKind::Semicolon),
             RawSpan::OpaqueText(_) => Resolved(TokKind::Unclassifiable),
             _ => Resolved(TokKind::Other),
         };
@@ -177,6 +165,26 @@ fn previous_name(text: &str, previous: Option<&Tok<'_>>, start: usize) -> bool {
     }
     // A keyword separated by a comment can still precede a fractional literal.
     const BEFORE_VALUE: &[&str] = &[
+        "WHERE",
+        "GROUP",
+        "HAVING",
+        "ORDER",
+        "LIMIT",
+        "OFFSET",
+        "FETCH",
+        "WINDOW",
+        "SET",
+        "VALUES",
+        "SELECT",
+        "WITH",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+        "RETURNING",
+        "FOR",
+        "QUALIFY",
+        "SETTINGS",
+        "FORMAT",
         "FROM",
         "JOIN",
         "STRAIGHT_JOIN",
@@ -200,7 +208,7 @@ fn previous_name(text: &str, previous: Option<&Tok<'_>>, start: usize) -> bool {
         "ILIKE",
         "BY",
     ];
-    !CLAUSE_TERMINATORS.iter().chain(BEFORE_VALUE).any(|kw| word.eq_ignore_ascii_case(kw))
+    !BEFORE_VALUE.iter().any(|kw| word.eq_ignore_ascii_case(kw))
 }
 
 /// A standalone .5 or .5e-2 is a literal. A suffix such as .2026orders names a component.

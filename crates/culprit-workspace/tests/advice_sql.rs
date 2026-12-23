@@ -1356,7 +1356,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
 }
 
 #[test]
-fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_prose() {
+fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
     use culprit_model::deadlock::{DeadlockResource, LockHolder};
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
 
@@ -1365,7 +1365,7 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     let mssql = roster.require(&MSSQL).unwrap();
     let pg = roster.require(&POSTGRES).unwrap();
 
-    // 1. MySQL 2-part InnoDB names (`canary_mysql_db.orders`, `canary_mysql_db.sp_checkout`) must strip DB qualifier.
+    // 1. MySQL
     let mut mysql_dl = Deadlock::new(
         "InnoDB status",
         Some("2026-10-25T03:30:00Z".into()),
@@ -1412,22 +1412,21 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     );
     culprit_model::deadlock::classify_in(mysql.spec(), &mut mysql_dl);
     culprit_model::deadlock::redact_in(&mut mysql_dl, mysql.spec());
-    assert_eq!(mysql_dl.resources[0].object.as_deref(), Some("….orders"));
-    assert_eq!(mysql_dl.resources[1].object.as_deref(), Some("….customers"));
-    assert_eq!(mysql_dl.processes[0].procedure.as_deref(), Some("….sp_checkout"));
-    assert_eq!(mysql_dl.processes[1].procedure.as_deref(), Some("….`sp_billing`"));
-    assert_eq!(mysql_dl.objects, vec!["….customers", "….orders"]);
+    assert_eq!(mysql_dl.resources[0].object.as_deref(), Some("canary_mysql_db.orders"));
+    assert_eq!(mysql_dl.resources[1].object.as_deref(), Some("canary_mysql_db.customers"));
+    assert_eq!(mysql_dl.processes[0].procedure.as_deref(), Some("canary_mysql_db.sp_checkout"));
+    assert_eq!(mysql_dl.processes[1].procedure.as_deref(), Some("`canary_mysql_db`.`sp_billing`"));
+    assert_eq!(mysql_dl.objects, vec!["canary_mysql_db.customers", "canary_mysql_db.orders"]);
     let mysql_once = mysql_dl.clone();
     culprit_model::deadlock::redact_in(&mut mysql_dl, mysql.spec());
     assert_eq!(mysql_dl, mysql_once, "MySQL redacted deadlock must be idempotent on pass 2");
     let mysql_wire = serde_json::to_string(&mysql_dl).unwrap();
-    assert!(!mysql_wire.contains("canary_mysql_db"), "MySQL redacted deadlock leaked db canary: {mysql_wire}");
     assert!(!mysql_wire.contains("CANARY_MYSQL_VAL"), "MySQL redacted deadlock leaked value canary: {mysql_wire}");
-    assert!(mysql_dl.headline.contains("….orders") && mysql_dl.headline.contains("….customers"));
-    assert!(mysql_dl.explanation.contains("….orders") && mysql_dl.explanation.contains("….customers"));
-    assert!(mysql_dl.fixes.iter().any(|f| f.detail.contains("….orders") && f.detail.contains("….customers")));
+    assert!(mysql_dl.headline.contains("canary_mysql_db.orders") && mysql_dl.headline.contains("canary_mysql_db.customers"));
+    assert!(mysql_dl.explanation.contains("canary_mysql_db.orders") && mysql_dl.explanation.contains("canary_mysql_db.customers"));
+    assert!(mysql_dl.fixes.iter().any(|f| f.detail.contains("canary_mysql_db.orders") && f.detail.contains("canary_mysql_db.customers")));
 
-    // 2. MSSQL 3-part and 4-part names must strip database/server qualifiers down to schema.table / schema.proc.
+    // 2. SQL Server, with a linked server in front.
     let mut mssql_dl = Deadlock::new(
         "system_health",
         Some("2026-10-25T03:30:00Z".into()),
@@ -1472,20 +1471,18 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     );
     culprit_model::deadlock::classify_in(mssql.spec(), &mut mssql_dl);
     culprit_model::deadlock::redact_in(&mut mssql_dl, mssql.spec());
-    assert_eq!(mssql_dl.resources[0].object.as_deref(), Some("….dbo.orders"));
-    assert_eq!(mssql_dl.resources[1].object.as_deref(), Some("….dbo.customers"));
-    assert_eq!(mssql_dl.processes[0].procedure.as_deref(), Some("….dbo.sp_secret"));
-    assert_eq!(mssql_dl.processes[1].procedure.as_deref(), Some("….[dbo].[sp_other]"));
-    assert_eq!(mssql_dl.objects, vec!["….dbo.customers", "….dbo.orders"]);
+    assert_eq!(mssql_dl.resources[0].object.as_deref(), Some("canary_mssql_db.dbo.orders"));
+    assert_eq!(mssql_dl.resources[1].object.as_deref(), Some("srv_canary.canary_mssql_db.dbo.customers"));
+    assert_eq!(mssql_dl.processes[0].procedure.as_deref(), Some("canary_mssql_db.dbo.sp_secret"));
+    assert_eq!(mssql_dl.processes[1].procedure.as_deref(), Some("[srv_canary].[canary_mssql_db].[dbo].[sp_other]"));
+    assert_eq!(mssql_dl.objects, vec!["canary_mssql_db.dbo.orders", "srv_canary.canary_mssql_db.dbo.customers"]);
     let mssql_once = mssql_dl.clone();
     culprit_model::deadlock::redact_in(&mut mssql_dl, mssql.spec());
     assert_eq!(mssql_dl, mssql_once, "MSSQL redacted deadlock must be idempotent on pass 2");
     let mssql_wire = serde_json::to_string(&mssql_dl).unwrap();
-    assert!(!mssql_wire.contains("canary_mssql_db"), "MSSQL redacted deadlock leaked db canary: {mssql_wire}");
-    assert!(!mssql_wire.contains("srv_canary"), "MSSQL redacted deadlock leaked server canary: {mssql_wire}");
     assert!(!mssql_wire.contains("CANARY_MS_VAL"), "MSSQL redacted deadlock leaked value canary: {mssql_wire}");
 
-    // 2b. PostgreSQL 3-part object/procedure/database stripping and pass-2 idempotence (R47a-M4).
+    // 2b. PostgreSQL
     let mut pg_dl = Deadlock::new(
         "postgres log",
         Some("2026-10-25T03:30:00Z".into()),
@@ -1530,18 +1527,17 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     );
     culprit_model::deadlock::classify_in(pg.spec(), &mut pg_dl);
     culprit_model::deadlock::redact_in(&mut pg_dl, pg.spec());
-    assert_eq!(pg_dl.resources[0].object.as_deref(), Some("….public.orders"));
-    assert_eq!(pg_dl.resources[0].index.as_deref(), Some("….ix_orders_status"));
-    assert_eq!(pg_dl.resources[1].object.as_deref(), Some("….public.customers"));
-    assert_eq!(pg_dl.processes[0].procedure.as_deref(), Some("….public.fn_checkout"));
-    assert_eq!(pg_dl.processes[1].procedure.as_deref(), Some("….\"public\".\"fn_billing\""));
+    assert_eq!(pg_dl.resources[0].object.as_deref(), Some("canary_pg_db.public.orders"));
+    assert_eq!(pg_dl.resources[0].index.as_deref(), Some("canary_pg_db.public.ix_orders_status"));
+    assert_eq!(pg_dl.resources[1].object.as_deref(), Some("canary_pg_db.public.customers"));
+    assert_eq!(pg_dl.processes[0].procedure.as_deref(), Some("canary_pg_db.public.fn_checkout"));
+    assert_eq!(pg_dl.processes[1].procedure.as_deref(), Some("\"canary_pg_db\".\"public\".\"fn_billing\""));
     assert!(pg_dl.processes.iter().all(|p| p.database.is_none()));
-    assert_eq!(pg_dl.objects, vec!["….public.customers", "….public.orders"]);
+    assert_eq!(pg_dl.objects, vec!["canary_pg_db.public.customers", "canary_pg_db.public.orders"]);
     let pg_once = pg_dl.clone();
     culprit_model::deadlock::redact_in(&mut pg_dl, pg.spec());
     assert_eq!(pg_dl, pg_once, "Postgres redacted deadlock must be idempotent on pass 2");
     let pg_wire = serde_json::to_string(&pg_dl).unwrap();
-    assert!(!pg_wire.contains("canary_pg_db"), "Postgres redacted deadlock leaked db canary: {pg_wire}");
     assert!(!pg_wire.contains("CANARY_PG_VAL"), "Postgres redacted deadlock leaked value canary: {pg_wire}");
 
     // 3. Malformed / empty-component / multi-token identifiers must be withheld completely.
@@ -1641,9 +1637,8 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
     let story_wire = serde_json::to_string(&story_dl).unwrap();
     assert!(!story_wire.contains("CANARY_STORY_SECRET_A"), "story leaked A: {story_wire}");
     assert!(!story_wire.contains("CANARY_STORY_SECRET_B"), "story leaked B: {story_wire}");
-    assert!(!story_wire.contains("canary_db_s"), "story leaked db qualifier: {story_wire}");
 
-    // 5. Retained DeadlockEvent redaction must collapse qualifiers to `….` across MSSQL and MySQL (R47a-M4).
+    // 5. A stored deadlock follows the same rule.
     let mut event = culprit_protocol::DeadlockEvent {
         position: culprit_model::plan::digest(b"pos-h2"),
         file_id: culprit_model::plan::digest(b"file-h2"),
@@ -1668,14 +1663,12 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
         pattern: DeadlockPattern::Cycle,
     };
     event.redact_in(mssql.spec());
-    assert_eq!(event.resources[0].object.as_deref(), Some("….dbo.orders"));
-    assert_eq!(event.processes[0].procedure.as_deref(), Some("….dbo.sp_ev"));
+    assert_eq!(event.resources[0].object.as_deref(), Some("canary_ev_db.dbo.orders"));
+    assert_eq!(event.processes[0].procedure.as_deref(), Some("canary_ev_db.dbo.sp_ev"));
     assert!(event.processes[0].database.is_none());
     let event_once = event.clone();
     event.redact_in(mssql.spec());
     assert_eq!(event, event_once, "MSSQL DeadlockEvent redaction must be idempotent on pass 2");
-    let event_wire = serde_json::to_string(&event).unwrap();
-    assert!(!event_wire.contains("canary_ev_db"), "DeadlockEvent leaked db canary: {event_wire}");
 
     let mut mysql_event = culprit_protocol::DeadlockEvent {
         position: culprit_model::plan::digest(b"pos-mysql-h2"),
@@ -1701,17 +1694,13 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
         pattern: DeadlockPattern::Cycle,
     };
     mysql_event.redact_in(mysql.spec());
-    assert_eq!(mysql_event.resources[0].object.as_deref(), Some("….orders"));
-    assert_eq!(mysql_event.processes[0].procedure.as_deref(), Some("….sp_ev"));
+    assert_eq!(mysql_event.resources[0].object.as_deref(), Some("canary_mysql_ev_db.orders"));
+    assert_eq!(mysql_event.processes[0].procedure.as_deref(), Some("canary_mysql_ev_db.sp_ev"));
     assert!(mysql_event.processes[0].database.is_none());
     let mysql_event_once = mysql_event.clone();
     mysql_event.redact_in(mysql.spec());
     assert_eq!(mysql_event, mysql_event_once, "MySQL DeadlockEvent redaction must be idempotent on pass 2");
     let mysql_event_wire = serde_json::to_string(&mysql_event).unwrap();
-    assert!(
-        !mysql_event_wire.contains("canary_mysql_ev_db"),
-        "MySQL DeadlockEvent leaked db canary: {mysql_event_wire}"
-    );
     assert!(
         !mysql_event_wire.contains("CANARY_MYSQL_EV_VAL"),
         "MySQL DeadlockEvent leaked val canary: {mysql_event_wire}"
@@ -2023,8 +2012,8 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
     assert!(unclassified.explanation.is_empty(), "redact_in must not classify an unclassified deadlock");
     assert!(unclassified.fixes.is_empty(), "redact_in must not synthesize fixes on redaction");
     assert!(unclassified.processes[0].database.is_none());
-    assert_eq!(unclassified.processes[0].procedure.as_deref(), Some("….dbo.sp_raw"));
-    assert_eq!(unclassified.resources[0].object.as_deref(), Some("….dbo.orders"));
+    assert_eq!(unclassified.processes[0].procedure.as_deref(), Some("canary_db.dbo.sp_raw"));
+    assert_eq!(unclassified.resources[0].object.as_deref(), Some("canary_db.dbo.orders"));
 }
 
 #[test]

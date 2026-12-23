@@ -150,9 +150,7 @@ static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
-    redact_database_qualifiers: false,
     preserve_subplan_references: false,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: &[],
@@ -387,7 +385,6 @@ const fn make_grammar(
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
         redact_pattern_operators: &[],
-        two_part_relation_leads_with_database: false,
         redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     }

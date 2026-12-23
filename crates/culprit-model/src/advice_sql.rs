@@ -1876,10 +1876,7 @@ mod tests {
         }
     }
 
-    const fn test_grammar(
-        two_part_relation_leads_with_database: bool,
-        redact_two_part_builtin_qualifiers: &'static [&'static str],
-    ) -> GrammarProfile {
+    const fn test_grammar(redact_two_part_builtin_qualifiers: &'static [&'static str]) -> GrammarProfile {
         GrammarProfile {
             editor_batch_word: None,
             editor_configuration_section: None,
@@ -1940,12 +1937,11 @@ mod tests {
             redact_cut_clauses: &[],
             redact_external_relation_functions: &[],
             redact_parameter_markers: &[],
-            two_part_relation_leads_with_database,
             redact_two_part_builtin_qualifiers,
         }
     }
 
-    static TEST_GRAMMAR: GrammarProfile = test_grammar(false, &[]);
+    static TEST_GRAMMAR: GrammarProfile = test_grammar(&[]);
 
     fn granted_disclosure() -> SqlDisclosure {
         // Test-only disclosure helper via public SqlDisclosure::at_publication on a synthetic engine.
@@ -2031,9 +2027,7 @@ mod tests {
             has_uncosted_plan_sort_and_temp_steps: false,
             supports_memory_grant_feedback: false,
             nested_loop_conditions_support_cross_join_inference: false,
-            redact_database_qualifiers: false,
             preserve_subplan_references: false,
-            redact_function_to_two_parts: false,
             redact_parameter_type: None,
             xml_plan_redaction: None,
             plan_operators: &[],
@@ -2408,7 +2402,7 @@ mod tests {
 
     #[test]
     fn qualified_relation_classifies_by_position_and_refuses_empty_components() {
-        static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
+        static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(&["main", "temp"]);
 
         for (grammar, keep_parts) in [(&TEST_GRAMMAR, 2u8), (&TWO_PART_DB_GRAMMAR, 1u8)] {
             // Empty interior component (`db..orders`): `secret_db` must NEVER land in a SchemaObject slot,
@@ -2518,7 +2512,7 @@ mod tests {
 
     #[test]
     fn a_shared_relation_keeps_each_part_of_its_name() {
-        static ONE_PART_KEEP_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
+        static ONE_PART_KEEP_GRAMMAR: GrammarProfile = test_grammar(&["main", "temp"]);
 
         for (parts, grammar, keep_parts) in [
             (&["shop", "orders"][..], &ONE_PART_KEEP_GRAMMAR, 1u8),
@@ -2596,63 +2590,15 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_deadlock_identifier_honors_builtin_qualifiers_and_withholds_malformed_names() {
-        static TWO_PART_DB: GrammarProfile = test_grammar(true, &["main", "temp"]);
-        static TWO_PART_SCHEMA: GrammarProfile = test_grammar(false, &[]);
+    fn a_deadlock_keeps_a_whole_name_and_withholds_a_malformed_one() {
+        static DATABASE_FIRST: GrammarProfile = test_grammar(&["main", "temp"]);
+        static SCHEMA_FIRST: GrammarProfile = test_grammar(&[]);
 
-        // Builtin two-part qualifiers survive unprefixed on 1-part-keep grammars; non-builtins collapse to `….leaf`.
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("main.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("main.orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("TEMP.staging", &TWO_PART_DB, 1).as_deref(),
-            Some("TEMP.staging")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("\"main\".\"orders\"", &TWO_PART_DB, 1).as_deref(),
-            Some("\"main\".\"orders\"")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("canary_db.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("….orders")
-        );
-        assert_eq!(crate::plan::sanitize_deadlock_identifier("….orders", &TWO_PART_DB, 1).as_deref(), Some("….orders"));
-        // 3+ parts and pre-prefixed chains collapse every non-leaf part behind one `….`, even for builtin names.
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("def.main.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("….orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("….main.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("….orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("srv.def.canary_db.orders", &TWO_PART_DB, 1).as_deref(),
-            Some("….orders")
-        );
-
-        // 2-part-schema grammars keep up to 2 parts unprefixed and collapse leading server/database parts to one `….`.
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
-            Some("dbo.orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("canary_db.dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("….dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("srv.canary_db.dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            crate::plan::sanitize_deadlock_identifier("….canary_db.dbo.orders", &TWO_PART_SCHEMA, 2).as_deref(),
-            Some("….dbo.orders")
-        );
+        for name in ["orders", "main.orders", "\"shop\".\"orders\"", "shop.dbo.orders", "srv.shop.dbo.orders", "….orders"] {
+            for grammar in [&DATABASE_FIRST, &SCHEMA_FIRST] {
+                assert_eq!(crate::plan::sanitize_deadlock_identifier(name, grammar).as_deref(), Some(name));
+            }
+        }
 
         // Malformed, empty-component, double-prefixed, path-like, BiDi/control/line-sep, and multi-token names are withheld.
         for bad in [
@@ -2672,16 +2618,9 @@ mod tests {
             "a.b.c.d.e",
             "orders; DROP TABLE x",
         ] {
-            assert_eq!(
-                crate::plan::sanitize_deadlock_identifier(bad, &TWO_PART_DB, 1),
-                None,
-                "malformed name `{bad}` must be withheld on 1-part grammar"
-            );
-            assert_eq!(
-                crate::plan::sanitize_deadlock_identifier(bad, &TWO_PART_SCHEMA, 2),
-                None,
-                "malformed name `{bad}` must be withheld on 2-part grammar"
-            );
+            for grammar in [&DATABASE_FIRST, &SCHEMA_FIRST] {
+                assert_eq!(crate::plan::sanitize_deadlock_identifier(bad, grammar), None, "`{bad}`");
+            }
         }
     }
 }

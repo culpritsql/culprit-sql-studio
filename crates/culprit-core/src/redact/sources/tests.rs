@@ -88,7 +88,7 @@ fn every_source_keeps_its_name() {
 }
 
 #[test]
-fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
+fn a_collector_note_keeps_its_whole_table_name() {
     let lookup = StampLookup::unstamped();
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
@@ -100,9 +100,7 @@ fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
             message: LocalizedText::raw(PRIVATE),
         };
         labels.note(&mut note, profile.grammar());
-        let expected =
-            if profile.grammar().two_part_relation_leads_with_database { "….orders" } else { "commerce.orders" };
-        assert_eq!(note.table.as_deref(), Some(expected), "{}", profile.id);
+        assert_eq!(note.table.as_deref(), Some("commerce.orders"), "{}", profile.id);
         assert_eq!(note.collector, culprit_model::coverage::sources::TABLES);
     }
 }

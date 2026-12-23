@@ -1171,11 +1171,15 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
         let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
-        assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "{id:?} leaked: {wire}");
-        assert_eq!(redacted.portable().root.object.as_deref(), Some("public.orders"), "{id:?}");
+        assert!(!wire.contains("CANARY_"), "{id:?} leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("prod_db.public.orders"), "{id:?}");
         assert_eq!(redacted.portable().root.facts.subplan_name.as_deref(), Some("SubPlan 1"), "{id:?}");
         assert_eq!(redacted.portable().root.facts.aggregate_strategy.as_deref(), Some("Hashed"), "{id:?}");
-        assert_eq!(redacted.portable().facts.trigger_timings[0].relation.as_deref(), Some("public.orders"), "{id:?}");
+        assert_eq!(
+            redacted.portable().facts.trigger_timings[0].relation.as_deref(),
+            Some("prod_db.public.orders"),
+            "{id:?}"
+        );
     }
 
     // MySQL owner-admitted facts.
@@ -1227,8 +1231,8 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
         let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
-        assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "MySQL leaked: {wire}");
-        assert_eq!(redacted.portable().root.object.as_deref(), Some("orders"));
+        assert!(!wire.contains("CANARY_"), "MySQL leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("prod_db.orders"));
         assert_eq!(redacted.portable().root.facts.join_buffer.as_deref(), Some("hash join"));
         assert_eq!(redacted.portable().root.facts.possible_index_names, vec!["ix_orders_cust".to_string()]);
     }
@@ -1292,8 +1296,8 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
         let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
-        assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "MSSQL leaked: {wire}");
-        assert_eq!(redacted.portable().root.object.as_deref(), Some("[dbo].[orders]"));
+        assert!(!wire.contains("CANARY_"), "MSSQL leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("[prod_db].[dbo].[orders]"));
         assert_eq!(redacted.portable().facts.parallelism_blocker.as_deref(), Some("MaxDOPSetToOne"));
         assert_eq!(redacted.portable().facts.query_hash.as_deref(), Some("0x0123456789ABCDEF"));
     }
@@ -1355,16 +1359,13 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
         let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
-        assert!(!wire.contains("CANARY_") && !wire.contains("attached_vault"), "SQLite leaked: {wire}");
-        assert_eq!(redacted.portable().root.object.as_deref(), Some("orders"));
+        assert!(!wire.contains("CANARY_"), "SQLite leaked: {wire}");
+        assert_eq!(redacted.portable().root.object.as_deref(), Some("attached_vault.orders"));
         let auto = redacted.portable().root.facts.automatic_index.as_ref().unwrap();
         let relation = redacted.portable().root.names.relation.as_ref().unwrap();
         assert_eq!(relation.relation.as_str(), "orders");
-        assert!(relation.schema.is_none());
-        assert_eq!(
-            auto.on_catalog_table, None,
-            "a copy without the schema must not say the table is not a catalog one"
-        );
+        assert_eq!(relation.schema.as_ref().map(culprit_model::SqlIdent::as_str), Some("attached_vault"));
+        assert_eq!(auto.on_catalog_table, None, "a copy that lost a key column must not offer the index");
         assert!(redacted.portable().root.automatic_index_target().is_none());
         assert_eq!(auto.columns, vec!["customer_id".to_string()]);
     }
@@ -1402,7 +1403,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
     let roster = culprit_portable_roster::builtin_roster();
 
-    // Critical #7: SQLite VIRTUAL TABLE INDEX tails and attached database qualifiers.
+    // Critical #7: SQLite VIRTUAL TABLE INDEX tails. The name of an attached database stays.
     let sqlite_policy = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     let sqlite_vtab = "|--SCAN vtab_csv VIRTUAL TABLE INDEX 0:filename=/etc/passwd&token=SECRET_VTAB";
     let sqlite_vtab_out = redact_native_in(sqlite_vtab, sqlite_policy);
@@ -1413,9 +1414,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
     let sqlite_attached = "|--SCAN attached_vault.orders";
     let sqlite_attached_out = redact_native_in(sqlite_attached, sqlite_policy);
-    assert!(!sqlite_attached_out.contains("attached_vault"), "sqlite attached db leaked: {sqlite_attached_out:?}");
-    assert!(sqlite_attached_out.contains("orders"), "sqlite table should stay: {sqlite_attached_out:?}");
-    assert_eq!(redact_native_in(&sqlite_attached_out, sqlite_policy), sqlite_attached_out);
+    assert_eq!(sqlite_attached_out, sqlite_attached);
 
     let sqlite_junk = "|--SCAN orders host=prod.internal /etc/passwd";
     let sqlite_junk_out = redact_native_in(sqlite_junk, sqlite_policy);
@@ -1425,19 +1424,17 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
     );
     assert_eq!(redact_native_in(&sqlite_junk_out, sqlite_policy), sqlite_junk_out);
 
-    // Critical #7: MySQL EXPLAIN TREE database qualifier stripping and arbitrary tail rejection.
+    // Critical #7: MySQL EXPLAIN TREE keeps the database name and refuses an arbitrary tail.
     let mysql_policy = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_tree = "-> Index lookup on prod_db.orders using ix (k='(cost=1 rows=1) SECRET_MYSQL')  (cost=1 rows=1)";
     let mysql_out = redact_native_in(mysql_tree, mysql_policy);
-    for canary in ["prod_db", "SECRET_MYSQL"] {
-        assert!(!mysql_out.contains(canary), "mysql tree leaked {canary}: {mysql_out:?}");
-    }
-    assert!(mysql_out.contains("orders") && mysql_out.contains("(cost=1 rows=1)"), "{mysql_out:?}");
+    assert!(!mysql_out.contains("SECRET_MYSQL"), "mysql tree leaked a value: {mysql_out:?}");
+    assert!(mysql_out.contains("prod_db.orders") && mysql_out.contains("(cost=1 rows=1)"), "{mysql_out:?}");
     assert_eq!(redact_native_in(&mysql_out, mysql_policy), mysql_out);
 
     let mysql_backtick = "-> Index lookup on `prod_db`.`orders` using `ix` (k='SECRET_BT')  (cost=1 rows=1)";
     let mysql_bt_out = redact_native_in(mysql_backtick, mysql_policy);
-    assert!(!mysql_bt_out.contains("prod_db") && !mysql_bt_out.contains("SECRET_BT"), "{mysql_bt_out:?}");
+    assert!(mysql_bt_out.contains("`prod_db`.`orders`") && !mysql_bt_out.contains("SECRET_BT"), "{mysql_bt_out:?}");
     assert_eq!(redact_native_in(&mysql_bt_out, mysql_policy), mysql_bt_out);
 
     let mysql_junk = "-> Nested loop inner join host=prod.internal secret=CANARY_MY_JUNK  (cost=1 rows=1)";
@@ -1447,7 +1444,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         "{mysql_junk_out:?}"
     );
 
-    // Critical #7: ClickHouse remote/URL endpoints and database qualifiers.
+    // Critical #7: a ClickHouse remote endpoint is withheld as a whole, and a local table keeps its database.
     let ch_policy = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     for (input, canaries) in [
         (
@@ -1458,7 +1455,6 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             "ReadFromRemoteParallelReplicas (prod-shard-02.internal:9440, secret_db.events)",
             &["prod-shard", "internal", "9440", "secret_db"][..],
         ),
-        ("ReadFromMergeTree (secret_db.events)", &["secret_db"][..]),
     ] {
         let out = redact_native_in(input, ch_policy);
         for canary in canaries {
@@ -1466,6 +1462,8 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         }
         assert_eq!(redact_native_in(&out, ch_policy), out);
     }
+    let local = "ReadFromMergeTree (secret_db.events)";
+    assert_eq!(redact_native_in(local, ch_policy), local);
 
     // Critical #7: PostgreSQL / YugabyteDB InitPlan, CTE, and 3-/4-part Foreign/Seq Scan lines.
     for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
@@ -1487,9 +1485,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
         let foreign = "Foreign Scan on prod_db.public.t  (cost=0.00..1.00 rows=1 width=4)";
         let out = redact_native_in(foreign, policy);
-        assert!(!out.contains("prod_db"), "{id:?} foreign scan leaked db: {out:?}");
-        assert!(out.contains("public.t") && out.contains("(cost=0.00..1.00 rows=1 width=4)"), "{id:?}: {out:?}");
-        assert_eq!(redact_native_in(&out, policy), out);
+        assert_eq!(out, foreign, "{id:?}");
 
         let arbitrary = "Seq Scan on orders host=prod.internal secret=CANARY_PG_JUNK  (cost=0.00..1.00 rows=1 width=4)";
         let out = redact_native_in(arbitrary, policy);
@@ -1516,7 +1512,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
         }
     }
 
-    // Critical #9: PlanNode.facts.user_functions must strip server/DB qualifiers and drop non-identifiers on all 6 engines.
+    // Critical #9: PlanNode.facts.user_functions keeps whole names and drops non-identifiers on all 6 engines.
     for owner in roster.engines() {
         let id = owner.id();
         let policy = owner.plan_policy();
@@ -1568,38 +1564,26 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             view: None,
         };
         let redacted = redact_fixture(&portable, policy);
-        assert_plan_fact_qualifier_limits(portable.clone(), policy);
+        assert_plan_facts_keep_qualifiers(portable.clone(), policy);
         let funcs = &redacted.root.facts.user_functions;
         let wire = serde_json::to_string(funcs).unwrap();
-        assert!(!wire.contains("prod_srv"), "{id:?} user_functions leaked server: {wire}");
         assert!(
             !wire.contains("SECRET_UF") && !wire.contains("fn_bad"),
             "{id:?} user_functions leaked non-ident: {wire}"
         );
-        assert!(funcs.iter().any(|f| f == "fn_ok"), "{id:?} lost valid user function: {wire}");
-        if id == culprit_portable_roster::engine_ids::MYSQL
-            || id == culprit_portable_roster::engine_ids::CLICKHOUSE
-            || id == culprit_portable_roster::engine_ids::SQLITE
-        {
-            assert!(!wire.contains("prod_db"), "{id:?} user_functions leaked 2-part db qualifier: {wire}");
-            assert!(!wire.contains("dbo"), "{id:?} user_functions must keep 1 part: {wire}");
-            assert!(funcs.iter().any(|f| f == "fn_x"), "{id:?} expected fn_x: {wire}");
-            assert!(funcs.iter().any(|f| f == "fn_z"), "{id:?} expected fn_z: {wire}");
-        } else {
-            assert!(!wire.contains("prod_db.dbo"), "{id:?} user_functions leaked 3-/4-part db qualifier: {wire}");
-            assert!(funcs.iter().any(|f| f == "dbo.fn_x"), "{id:?} expected dbo.fn_x: {wire}");
+        for name in ["prod_srv.prod_db.dbo.fn_x", "prod_db.fn_z", "fn_ok"] {
+            assert!(funcs.iter().any(|f| f == name), "{id:?} lost {name}: {wire}");
         }
         if id == culprit_portable_roster::engine_ids::MSSQL {
             let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
             let full = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
-            let full_wire = serde_json::to_string(&full.portable().root.facts.user_functions).unwrap();
-            assert!(!full_wire.contains("prod_srv") && !full_wire.contains("prod_db.dbo"), "{full_wire}");
-            assert!(full.portable().root.facts.user_functions.iter().any(|f| f == "[dbo].[fn_y]"), "{full_wire}");
+            assert_eq!(&full.portable().root.facts.user_functions, funcs);
+            assert!(funcs.iter().any(|f| f == "[prod_srv].[prod_db].[dbo].[fn_y]"), "{wire}");
         }
     }
 }
 
-fn assert_plan_fact_qualifier_limits(mut plan: culprit_model::plan::PortablePlan, policy: culprit_model::PlanPolicy) {
+fn assert_plan_facts_keep_qualifiers(mut plan: culprit_model::plan::PortablePlan, policy: culprit_model::PlanPolicy) {
     use culprit_model::plan::{PlanIndexColumns, TriggerTiming};
 
     let qualified = "shop.ix_orders";
@@ -1616,18 +1600,16 @@ fn assert_plan_fact_qualifier_limits(mut plan: culprit_model::plan::PortablePlan
     plan.root.facts.table_indexes = Some(vec![index]);
 
     let once = redact_fixture(&plan, policy);
-    let prefix = if policy.plan_ident_keep_parts() == 1 { "" } else { "shop." };
-    let expected = format!("{prefix}ix_orders");
-    assert_eq!(once.facts.virtual_indexes, [expected.as_str()]);
-    assert_eq!(once.root.facts.possible_index_names, [expected.as_str()]);
+    assert_eq!(once.facts.virtual_indexes, [qualified]);
+    assert_eq!(once.root.facts.possible_index_names, [qualified]);
     for indexes in [&once.root.facts.table_indexes, &once.root.facts.possible_index_columns] {
         let index = &indexes.as_ref().unwrap()[0];
-        assert_eq!(index.name, expected);
+        assert_eq!(index.name, qualified);
         assert_eq!(index.columns, ["order_id"]);
     }
     let trigger = &once.facts.trigger_timings[0];
-    assert_eq!(trigger.name, format!("{prefix}audit_orders"));
-    assert_eq!(trigger.relation.as_ref().unwrap(), &format!("{prefix}orders"));
+    assert_eq!(trigger.name, "shop.audit_orders");
+    assert_eq!(trigger.relation.as_deref(), Some("shop.orders"));
     let twice = redact_fixture(&once, policy);
     assert_eq!(once.facts, twice.facts);
     assert_eq!(once.root.facts, twice.root.facts);
@@ -1702,12 +1684,8 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         let qualified = redact_fixture(&make_plan(id.clone(), "public.14_sensor_readings_pkey", op), policy);
         assert_eq!(
             qualified.root.index.as_deref(),
-            Some(if policy.plan_ident_keep_parts() == 1 {
-                "14_sensor_readings_pkey"
-            } else {
-                "public.14_sensor_readings_pkey"
-            }),
-            "{id:?} must keep the admitted parts of the digit-prefixed index"
+            Some("public.14_sensor_readings_pkey"),
+            "{id:?} must keep both parts of the digit-prefixed index"
         );
 
         // 2. Position decides, not shape: single bounded digit-leading identifier tokens with a letter
@@ -1881,7 +1859,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
     }
 
     // EXPLAIN JSON and text plans preserve single bounded digit-leading names in name slots
-    // while stripping DB qualifiers and masking digit-leading tokens in expressions and non-identifiers.
+    // while masking digit-leading tokens in expressions and non-identifiers.
     let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     let pg_json = redact_native_in(
         r#"{"Plan":{"Node Type":"Index Scan","Index Name":"14_sensor_readings_pkey","Relation Name":"_hyper_1_14_chunk"}}"#,
@@ -1910,10 +1888,10 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         mysql,
     );
     assert!(
-        mysql_text.contains("2026orders") && mysql_text.contains("14_sensor_readings_pkey"),
+        mysql_text.contains("prod_db.2026orders") && mysql_text.contains("14_sensor_readings_pkey"),
         "MySQL EXPLAIN text lost digit-prefixed ident: {mysql_text}"
     );
-    assert!(!mysql_text.contains("prod_db") && !mysql_text.contains("42"), "MySQL EXPLAIN text leaked: {mysql_text}");
+    assert!(!mysql_text.contains("42"), "MySQL EXPLAIN text leaked: {mysql_text}");
 }
 
 #[test]
@@ -2014,8 +1992,8 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
     let roster = culprit_portable_roster::builtin_roster();
 
     // 1. PostgreSQL & YugabyteDB: `Worker N:` recurses into single-line redaction on its body,
-    //    never passing arbitrary unlisted labels to SQL redaction; DB qualifiers in expressions
-    //    are stripped to 2-part relations / 3-part columns; continuation lines refuse labels.
+    //    never passing arbitrary unlisted labels to SQL redaction; names in expressions stay
+    //    whole; continuation lines refuse labels.
     for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
 
@@ -2042,16 +2020,18 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
             assert_eq!(redact_native_in(good, policy), good, "{id:?} valid Worker line should survive");
         }
 
-        let qual = redact_native_in("Filter: (prod_db.public.orders.k = 1)", policy);
-        assert!(!qual.contains("prod_db"), "{id:?} leaked DB qualifier in Filter: {qual:?}");
-        assert!(qual.contains("public.orders.k = ?"), "{id:?} lost schema.table.col: {qual:?}");
-        assert_eq!(redact_native_in("Filter: (public.orders.k = 1)", policy), "Filter: (public.orders.k = ?)");
+        for name in ["public.orders.k", "prod_db.public.orders.k"] {
+            let filter = format!("Filter: ({name} = 1)");
+            assert_eq!(redact_native_in(&filter, policy), format!("Filter: ({name} = ?)"), "{id:?}");
+        }
         let subq = redact_native_in(
             "Filter: (EXISTS (SELECT 1 FROM prod_db.public.orders WHERE prod_db.public.orders.k = 1))",
             policy,
         );
-        assert!(!subq.contains("prod_db"), "{id:?} leaked DB qualifier in subquery: {subq:?}");
-        assert!(subq.contains("public.orders") && subq.contains("public.orders.k = ?"), "{id:?}: {subq:?}");
+        assert!(
+            subq.contains("FROM prod_db.public.orders ") && subq.contains("prod_db.public.orders.k = ?"),
+            "{id:?}: {subq:?}"
+        );
 
         for (cont, canaries) in [
             ("Filter: (x = 1)\n  AND Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
@@ -2065,11 +2045,10 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
             assert_eq!(redact_native_in(&out, policy), out);
         }
         let cont_qual = redact_native_in("Filter: (x = 1)\n  AND (prod_db.public.orders.y = 2)", policy);
-        assert!(!cont_qual.contains("prod_db"), "{id:?} continuation leaked DB qualifier: {cont_qual:?}");
-        assert!(cont_qual.contains("public.orders.y = ?"), "{id:?}: {cont_qual:?}");
+        assert!(cont_qual.contains("prod_db.public.orders.y = ?"), "{id:?}: {cont_qual:?}");
     }
 
-    // 2. MySQL: closed declared `<...>` synthetic target set; DB qualifiers stripped in expressions;
+    // 2. MySQL: closed declared `<...>` synthetic target set; names in expressions stay whole;
     //    continuation lines refuse labels.
     let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     for good in [
@@ -2094,21 +2073,12 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
 
     let mysql_paren =
         redact_native_in("-> Index lookup on orders using ix (prod_db.orders.k = 1)  (cost=1.0 rows=1)", mysql);
-    assert!(!mysql_paren.contains("prod_db"), "MySQL paren leaked DB qualifier: {mysql_paren:?}");
-    assert!(mysql_paren.contains("orders.k = ?"), "MySQL paren lost table.col: {mysql_paren:?}");
+    assert!(mysql_paren.contains("(prod_db.orders.k = ?)"), "{mysql_paren:?}");
     let mysql_quoted_paren =
         redact_native_in("-> Index lookup on orders using ix (`prod_db`.`orders`.`k` = 1)  (cost=1.0 rows=1)", mysql);
-    assert!(!mysql_quoted_paren.contains("prod_db"), "MySQL quoted paren leaked DB qualifier: {mysql_quoted_paren:?}");
-    assert!(
-        mysql_quoted_paren.contains("`orders`.`k` = ?"),
-        "MySQL quoted paren lost table.col: {mysql_quoted_paren:?}"
-    );
+    assert!(mysql_quoted_paren.contains("(`prod_db`.`orders`.`k` = ?)"), "{mysql_quoted_paren:?}");
     let mysql_filter = redact_native_in("-> Filter: (prod_db.orders.k = 1 AND o.customer_id = 7)", mysql);
-    assert!(!mysql_filter.contains("prod_db"), "MySQL Filter leaked DB qualifier: {mysql_filter:?}");
-    assert!(
-        mysql_filter.contains("orders.k = ?") && mysql_filter.contains("o.customer_id = ?"),
-        "MySQL Filter lost table.col: {mysql_filter:?}"
-    );
+    assert_eq!(mysql_filter, "-> Filter: (prod_db.orders.k = ? AND o.customer_id = ?)");
     for (cont, canaries) in [
         ("-> Filter: (x = 1)\n  AND Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
         ("-> Filter: (x = 1)\n  AND Remote:prod_billing_srv", &["Remote", "prod_billing_srv"][..]),
@@ -2120,15 +2090,14 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
         assert_eq!(redact_native_in(&out, mysql), out);
     }
 
-    // 3. SQLite: DB qualifiers stripped inside parenthesized expressions (`ident_keep_parts = 1`).
+    // 3. SQLite: names inside parenthesized expressions stay whole.
     let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     for (input, expected_frag) in [
-        ("|--SEARCH orders USING INDEX ix (attached_vault.orders.k = 1)", "orders.k = ?"),
-        ("|--BLOOM FILTER ON orders (attached_vault.orders.k = 1)", "orders.k = ?"),
+        ("|--SEARCH orders USING INDEX ix (attached_vault.orders.k = 1)", "(attached_vault.orders.k = ?)"),
+        ("|--BLOOM FILTER ON orders (attached_vault.orders.k = 1)", "(attached_vault.orders.k = ?)"),
     ] {
         let out = redact_native_in(input, sqlite);
-        assert!(!out.contains("attached_vault"), "SQLite paren leaked DB qualifier: {out:?}");
-        assert!(out.contains(expected_frag), "SQLite paren lost table.col: {out:?}");
+        assert!(out.contains(expected_frag), "{out:?}");
         assert_eq!(redact_native_in(&out, sqlite), out);
     }
 
@@ -2136,11 +2105,15 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
     //    safe phase descriptions where declared, and `(…)` otherwise; sensitive storage/URL operators
     //    mask their target to `(…)`.
     let ch = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
-    assert_eq!(redact_native_in("ReadFromMergeTree (secret_db.events)", ch), "ReadFromMergeTree (events)");
-    assert_eq!(redact_native_in("ReadFromTable (secret_db.orders)", ch), "ReadFromTable (orders)");
-    assert_eq!(redact_native_in("ReadFromMemoryStorage (secret_db.tmp_buf)", ch), "ReadFromMemoryStorage (tmp_buf)");
-    assert_eq!(redact_native_in("Expression (Before ORDER BY)", ch), "Expression (Before ORDER BY)");
-    assert_eq!(redact_native_in("Filter (Where)", ch), "Filter (Where)");
+    for shown in [
+        "ReadFromMergeTree (secret_db.events)",
+        "ReadFromTable (secret_db.orders)",
+        "ReadFromMemoryStorage (secret_db.tmp_buf)",
+        "Expression (Before ORDER BY)",
+        "Filter (Where)",
+    ] {
+        assert_eq!(redact_native_in(shown, ch), shown);
+    }
     for (input, expected, canary) in [
         ("Expression (prod_secret_host)", "Expression (…)", "prod_secret_host"),
         ("Filter (internal_cluster_token)", "Filter (…)", "internal_cluster_token"),
@@ -2216,8 +2189,8 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
         );
         assert_eq!(
             redact_native_in("Filter: (x = 'a\nb')\nSeq Scan on prod_db.public.orders", policy),
-            "Filter: (x = '?')\nSeq Scan on public.orders",
-            "{id:?} valid operator line after multiline Filter must strip DB qualifier"
+            "Filter: (x = '?')\nSeq Scan on prod_db.public.orders",
+            "{id:?} valid operator line after multiline Filter must survive"
         );
         assert_eq!(
             redact_native_in("Filter: (x = 'a\nb') AND (y = 'c\nd')", policy),
@@ -2234,8 +2207,8 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
     );
     assert_eq!(
         redact_native_in("-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders  (cost=1.0 rows=1)", mysql,),
-        "-> Filter: (k = '?')\n-> Table scan on orders  (cost=1.0 rows=1)",
-        "MySQL operator line after multiline Filter must strip DB qualifier"
+        "-> Filter: (k = '?')\n-> Table scan on prod_db.orders  (cost=1.0 rows=1)",
+        "MySQL operator line after multiline Filter must survive"
     );
 }
 
@@ -2357,10 +2330,6 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
                     assert!(
                         !native_once.contains("prod_billing_srv") && !native_once.contains("SecretEndpoint"),
                         "{id:?} redact_native_in leaked canary in {native_once:?} (from {combined:?})"
-                    );
-                    assert!(
-                        !native_once.contains("prod_db"),
-                        "{id:?} redact_native_in leaked prod_db in {native_once:?} (from {combined:?})"
                     );
 
                     let text_once = redact_text_plan_for_policy(&combined, &policy);
@@ -2561,17 +2530,17 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
             "-> Index lookup on prod_db.2026orders using 14_sensor_readings_pkey (k = 1_000e5)  (cost=1.0 rows=1)",
             mysql,
         ),
-        "-> Index lookup on 2026orders using 14_sensor_readings_pkey (k = ?)  (cost=1.0 rows=1)"
+        "-> Index lookup on prod_db.2026orders using 14_sensor_readings_pkey (k = ?)  (cost=1.0 rows=1)"
     );
     let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     assert_eq!(
         redact_native_in("|--SEARCH attached_vault.2026orders USING INDEX 14_sensor_readings_pkey (k = 100ms)", sqlite,),
-        "|--SEARCH 2026orders USING INDEX 14_sensor_readings_pkey (k = ?)"
+        "|--SEARCH attached_vault.2026orders USING INDEX 14_sensor_readings_pkey (k = ?)"
     );
     let ch = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     assert_eq!(
         redact_native_in("ReadFromMergeTree (prod_db.14_sensor_readings_pkey)", ch),
-        "ReadFromMergeTree (14_sensor_readings_pkey)"
+        "ReadFromMergeTree (prod_db.14_sensor_readings_pkey)"
     );
 
     // 5. TimescaleDB compare scenario (`timescale-index.json` vs `timescale-scan.json`) stays restored.
@@ -2701,7 +2670,7 @@ fn operator_descriptions_require_known_owners_and_product_ids_require_known_oper
         assert_eq!(parsed["Nodes"][i]["Description"], "…");
     }
     assert_eq!(parsed["Nodes"][0]["NodeId"], "ReadFromRemote_4");
-    assert_eq!(parsed["Nodes"][3]["Description"], "events");
+    assert_eq!(parsed["Nodes"][3]["Description"], "secret_db.events");
     assert_eq!(parsed["Nodes"][4]["Description"], "Before ORDER BY");
     assert_eq!(parsed["Nodes"][6]["NodeId"], "-7");
     assert_eq!(parsed["Nodes"][6]["Children"], serde_json::json!(["ReadFromRemote_4", "1", "…"]));
@@ -2880,243 +2849,7 @@ fn round43b_m2_splits_nul_like_line_break() {
 }
 
 #[test]
-fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_and_engines() {
-    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan};
-
-    let roster = culprit_portable_roster::builtin_roster();
-
-    for owner in roster.engines() {
-        let id = owner.id();
-        let policy = owner.plan_policy();
-        let grammar = owner.grammar();
-        let keep = policy.plan_ident_keep_parts();
-        let op = policy.plan_profile().plan_operators[0];
-
-        for comment_mode in ["none", "block", "line"] {
-            let cm = match comment_mode {
-                "none" => "",
-                "block" => "/*c*/",
-                "line" => "-- c\n",
-                _ => unreachable!(),
-            };
-            let sep = match comment_mode {
-                "none" => ".",
-                "block" => "/*c*/./*c*/",
-                "line" => "-- c\n.-- c\n",
-                _ => unreachable!(),
-            };
-
-            for quote_mode in ["bare", "double_quote", "native_quote", "mixed_double_quote"] {
-                let q = |ident: &str| -> String {
-                    match quote_mode {
-                        "bare" => ident.to_owned(),
-                        "double_quote" => format!("\"{ident}\""),
-                        "native_quote" => grammar.quote_strict(ident).unwrap(),
-                        "mixed_double_quote" => {
-                            if ident == "orders" || ident == "k" || ident == "my_type" || ident == "my_fn" {
-                                format!("\"{ident}\"")
-                            } else {
-                                ident.to_owned()
-                            }
-                        }
-                        _ => unreachable!(),
-                    }
-                };
-                let join = |parts: &[&str]| -> String { parts.iter().map(|p| q(p)).collect::<Vec<_>>().join(sep) };
-
-                let rel =
-                    if keep >= 2 { join(&["canary_db", "public", "orders"]) } else { join(&["canary_db", "orders"]) };
-                let over_rel = if keep >= 2 {
-                    join(&["srv_a", "cat_b", "canary_db", "public", "orders"])
-                } else {
-                    join(&["srv_a", "cat_b", "canary_db", "orders"])
-                };
-                let ty =
-                    if keep >= 2 { join(&["canary_db", "public", "my_type"]) } else { join(&["canary_db", "my_type"]) };
-                let fun =
-                    if keep >= 2 { join(&["canary_db", "public", "my_fn"]) } else { join(&["canary_db", "my_fn"]) };
-                let col = if keep >= 2 {
-                    join(&["canary_db", "public", "orders", "k"])
-                } else {
-                    join(&["canary_db", "orders", "k"])
-                };
-                let over_col = if keep >= 2 {
-                    join(&["srv_a", "cat_b", "canary_db", "public", "orders", "k"])
-                } else {
-                    join(&["srv_a", "cat_b", "canary_db", "orders", "k"])
-                };
-                let q_canary = q("canary_db");
-                let q_orders = q("orders");
-                let q_k = q("k");
-
-                let cases: Vec<(&str, String, Option<&str>)> = vec![
-                    ("from", format!("(EXISTS (SELECT 1 FROM {cm} {rel}))"), Some("orders")),
-                    ("join", format!("(EXISTS (SELECT 1 FROM a JOIN {cm} {rel} ON a.id = orders.id))"), Some("orders")),
-                    ("into", format!("(INSERT INTO {cm} {rel} VALUES (1))"), Some("orders")),
-                    ("update", format!("(UPDATE {cm} {rel} SET k = 1)"), Some("orders")),
-                    ("table", format!("(TABLE {cm} {rel})"), Some("orders")),
-                    ("using_delete", format!("(DELETE FROM a USING {cm} {rel} WHERE a.id = 1)"), Some("orders")),
-                    ("using_merge", format!("(MERGE INTO a USING {cm} {rel} ON a.id = 1)"), Some("orders")),
-                    ("using_comma", format!("(DELETE FROM a USING b, {cm} {rel} WHERE a.id = 1)"), Some("orders")),
-                    ("from_comma", format!("(EXISTS (SELECT 1 FROM a, {cm} {rel}))"), Some("orders")),
-                    ("from_only", format!("(EXISTS (SELECT 1 FROM ONLY {cm} {rel}))"), Some("orders")),
-                    ("from_lateral", format!("(EXISTS (SELECT 1 FROM LATERAL {cm} {rel}))"), Some("orders")),
-                    ("from_paren", format!("(EXISTS (SELECT 1 FROM ({cm} {rel})))"), Some("orders")),
-                    ("from_paren_comma", format!("(EXISTS (SELECT 1 FROM (a, {cm} {rel})))"), Some("orders")),
-                    ("over_cap_rel", format!("(EXISTS (SELECT 1 FROM {cm} {over_rel}))"), Some("orders")),
-                    ("cast_double_colon", format!("(x::{cm}{ty} = 1)"), Some("my_type")),
-                    ("cast_as", format!("(CAST(x AS {cm} {ty}) = 1)"), Some("my_type")),
-                    ("function", format!("({fun}{cm}(1) = 1)"), Some("my_fn")),
-                    ("wildcard", format!("(SELECT {rel}{cm}.{cm}* FROM a)"), Some("orders")),
-                    ("double_paren_field", format!("((({rel})).{q_k} = 1)"), Some("orders")),
-                    ("triple_paren_field", format!("(((({rel}))).{q_k} = 1)"), Some("orders")),
-                    ("empty_star", format!("(SELECT {q_canary}{cm}..{cm}* FROM a)"), None),
-                    ("empty_triple_star", format!("(SELECT {q_canary}{cm}...{cm}* FROM a)"), None),
-                    ("empty_table", format!("(EXISTS (SELECT 1 FROM {q_canary}{cm}..{cm}{q_orders}))"), Some("orders")),
-                    ("empty_col", format!("({q_canary}{cm}..{cm}{q_orders}{sep}{q_k} = 1)"), Some("orders")),
-                    ("plain_col", format!("({col} = 1)"), Some("orders")),
-                    ("over_cap_col", format!("({over_col} = 1)"), Some("orders")),
-                ];
-
-                for (pos, expr, expected_kept_leaf) in cases {
-                    // 1. Portable plan expression redaction across ALL 6 engines.
-                    let plan = PortablePlan {
-                        engine: id.clone(),
-                        kind: PlanKind::Estimated,
-                        statement: None,
-                        total_cost: 1.0,
-                        root: PlanNode {
-                            id: 0,
-                            names: PlanNodeNames::default(),
-                            op: op.to_owned(),
-                            kind: NodeKind::Scan,
-                            detail: None,
-                            object: None,
-                            index: None,
-                            seek_predicate: None,
-                            predicate: Some(expr.clone()),
-                            est_rows: 1.0,
-                            est_executions: 1.0,
-                            act_rows: None,
-                            act_executions: None,
-                            rows_read: None,
-                            table_rows: None,
-                            subtree_cost: 1.0,
-                            self_cost: 1.0,
-                            act_time_ms: None,
-                            runtime: None,
-                            warnings: vec![],
-                            props: Default::default(),
-                            facts: PlanNodeFacts::default(),
-                            children: vec![],
-                        },
-                        warnings: vec![],
-                        index_hints: vec![],
-                        props: Default::default(),
-                        facts: PlanFacts::default(),
-                        raw: None,
-                        insights: None,
-                        view: None,
-                    };
-                    let once = redact_fixture(&plan, policy);
-                    let pred_once = once.root.predicate.as_deref().unwrap_or("");
-                    assert!(
-                        !pred_once.contains("canary_db")
-                            && !pred_once.contains("srv_a")
-                            && !pred_once.contains("cat_b"),
-                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) leaked DB qualifier in {pred_once:?} (from {expr:?})"
-                    );
-                    // The qualifier pass runs before S9. Parenthesized non-query
-                    // statements still exercise that pass, then lose the entire body.
-                    let lead = expr.trim_start_matches('(').split_whitespace().next().unwrap();
-                    let qualifier_output = if matches!(lead, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "TABLE")
-                        && grammar.redact_template_leads.contains(&lead)
-                    {
-                        assert_eq!(pred_once, "(…", "{id:?} parenthesized {pos} must be withheld");
-                        culprit_model::plan::strip_expression_db_qualifiers(&expr, grammar, keep).unwrap()
-                    } else {
-                        pred_once.to_owned()
-                    };
-                    assert!(
-                        !qualifier_output.contains("canary_db")
-                            && !qualifier_output.contains("srv_a")
-                            && !qualifier_output.contains("cat_b")
-                    );
-                    assert!(
-                        qualifier_output.contains("…."),
-                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) must replace dropped prefix with ONE `….`: {qualifier_output:?}"
-                    );
-                    assert!(
-                        !qualifier_output.contains("….…."),
-                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) emitted multiple leading ellipses: {qualifier_output:?}"
-                    );
-                    if quote_mode == "bare"
-                        && let Some(leaf) = expected_kept_leaf
-                    {
-                        assert!(
-                            qualifier_output.contains(leaf),
-                            "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) withheld instead of preserving {leaf:?}: {qualifier_output:?}"
-                        );
-                    }
-                    let twice = redact_fixture(&once, policy);
-                    assert_eq!(
-                        twice.root.predicate, once.root.predicate,
-                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) not idempotent: {pred_once:?}"
-                    );
-
-                    // 2. Native text / JSON plan redaction on every engine with text/JSON expression carriers.
-                    //    Line-comment (`-- c\n`) cases contain newlines that intentionally split single-line
-                    //    SQLite text lines, so keep those in JSON/PG/MySQL multiline carriers while running
-                    //    single-line block/none modes across all native carriers.
-                    let native_inputs: Vec<String> = if id == culprit_portable_roster::engine_ids::POSTGRES
-                        || id == culprit_portable_roster::engine_ids::YUGABYTE
-                    {
-                        vec![
-                            format!("Filter: {expr}"),
-                            format!(
-                                r#"{{"Plan":{{"Node Type":"Seq Scan","Filter":{}}}}}"#,
-                                serde_json::to_string(&expr).unwrap()
-                            ),
-                        ]
-                    } else if id == culprit_portable_roster::engine_ids::MYSQL {
-                        vec![
-                            format!("-> Filter: {expr}"),
-                            format!(
-                                r#"{{"query_block":{{"table":{{"attached_condition":{}}}}}}}"#,
-                                serde_json::to_string(&expr).unwrap()
-                            ),
-                        ]
-                    } else if id == culprit_portable_roster::engine_ids::SQLITE && comment_mode != "line" {
-                        vec![format!("|--SEARCH orders USING INDEX ix {expr}")]
-                    } else if id == culprit_portable_roster::engine_ids::CLICKHOUSE {
-                        vec![format!(
-                            r#"{{"Plan":{{"Node Type":"Filter","Description":{}}}}}"#,
-                            serde_json::to_string(&expr).unwrap()
-                        )]
-                    } else {
-                        vec![]
-                    };
-
-                    for native_in in native_inputs {
-                        let out = redact_native_in(&native_in, policy);
-                        assert!(
-                            !out.contains("canary_db") && !out.contains("srv_a") && !out.contains("cat_b"),
-                            "{id:?} native {pos} ({quote_mode}, comment={comment_mode}) leaked DB qualifier in {out:?} (from {native_in:?})"
-                        );
-                        assert_eq!(
-                            redact_native_in(&out, policy),
-                            out,
-                            "{id:?} native {pos} ({quote_mode}, comment={comment_mode}) not idempotent: {out:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn text_plan_qualifiers_survive_mixed_multiline_boundaries_only_after_disclosure() {
+fn a_text_plan_keeps_a_name_that_a_comment_splits_over_lines() {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     for separator in [
@@ -3125,10 +2858,10 @@ fn text_plan_qualifiers_survive_mixed_multiline_boundaries_only_after_disclosure
         &" \n".repeat(16_384),
     ] {
         let input =
-            format!("Filter: (PRIVATE_DB{separator}.public.orders.k = 'PRIVATE_LITERAL')\nIndex Cond: (id = 'a\nb')");
+            format!("Filter: (archive{separator}.public.orders.k = 'PRIVATE_LITERAL')\nIndex Cond: (id = 'a\nb')");
         let once = redact_native_in(&input, policy);
         assert!(!once.contains("PRIVATE_"));
-        assert!(once.contains("public.orders.k"));
+        assert!(once.contains("archive") && once.contains("public.orders.k"));
         assert!(once.ends_with("\nIndex Cond: (id = '?')"));
         assert_eq!(redact_native_in(&once, policy), once);
     }
@@ -3142,37 +2875,37 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
     for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
 
-        for (input, must_drop, must_keep) in [
-            ("Filter: (prod_db/*c*/.public.orders.k = 1)", "prod_db", Some("public.orders.k")),
-            ("Filter: (EXISTS (SELECT 1 FROM /*c*/ prod_db.public.orders))", "prod_db", Some("public.orders")),
-            ("Filter: (prod_db.public.my_fn/*c*/(1))", "prod_db", Some("public.my_fn")),
-            ("Filter: (EXISTS (SELECT 1 FROM a, prod_db.public.orders))", "prod_db", Some("public.orders")),
-            ("Filter: (EXISTS (SELECT 1 FROM ONLY prod_db.public.orders))", "prod_db", Some("public.orders")),
-            ("Filter: (EXISTS (SELECT 1 FROM (prod_db.public.orders)))", "prod_db", Some("public.orders")),
-            ("Filter: (x::prod_db.public.my_enum = 'a')", "prod_db", Some("public.my_enum")),
-            ("Filter: (CAST(x AS prod_db.public.my_enum) = 'a')", "prod_db", Some("public.my_enum")),
-            ("Filter: (SELECT prod_db..* FROM t)", "prod_db", None),
-            ("Filter: (SELECT prod_db...* FROM t)", "prod_db", None),
+        for (input, name) in [
+            ("Filter: (EXISTS (SELECT 1 FROM /*c*/ prod_db.public.orders))", "prod_db.public.orders"),
+            ("Filter: (prod_db.public.my_fn/*c*/(1))", "prod_db.public.my_fn"),
+            ("Filter: (EXISTS (SELECT 1 FROM a, prod_db.public.orders))", "prod_db.public.orders"),
+            ("Filter: (EXISTS (SELECT 1 FROM ONLY prod_db.public.orders))", "prod_db.public.orders"),
+            ("Filter: (EXISTS (SELECT 1 FROM (prod_db.public.orders)))", "prod_db.public.orders"),
+            ("Filter: (x::prod_db.public.my_enum = 'a')", "prod_db.public.my_enum"),
+            ("Filter: (CAST(x AS prod_db.public.my_enum) = 'a')", "prod_db.public.my_enum"),
         ] {
             let out = redact_native_in(input, policy);
-            assert!(!out.contains(must_drop), "{id:?} leaked {must_drop} in {out:?} (from {input:?})");
-            if let Some(keep) = must_keep {
-                assert!(out.contains(keep), "{id:?} lost {keep} in {out:?} (from {input:?})");
-            }
+            assert!(out.contains(name), "{id:?} lost {name} in {out:?} (from {input:?})");
+            assert!(!out.contains("/*c*/") && !out.contains("'a'") && !out.contains('1'), "{id:?} {out:?}");
+            assert_eq!(redact_native_in(&out, policy), out, "{id:?} not idempotent: {out:?}");
+        }
+        let commented = redact_native_in("Filter: (prod_db/*c*/.public.orders.k = 1)", policy);
+        assert!(commented.contains("prod_db") && commented.contains(".public.orders.k = ?"), "{id:?} {commented:?}");
+        assert_eq!(redact_native_in(&commented, policy), commented);
+        for empty_parts in ["Filter: (SELECT prod_db..* FROM t)", "Filter: (SELECT prod_db...* FROM t)"] {
+            let out = redact_native_in(empty_parts, policy);
             assert_eq!(redact_native_in(&out, policy), out, "{id:?} not idempotent: {out:?}");
         }
 
-        // Object-name labels capped at keep_parts (= 2 on PG/YB).
-        assert_eq!(redact_native_in("Relation: prod_db.public.orders", policy), "Relation: public.orders");
-        assert_eq!(redact_native_in("Trigger: prod_db.public.trg_audit", policy), "Trigger: public.trg_audit");
-        assert_eq!(
-            redact_native_in("Conflict Arbiter Indexes: prod_db.public.idx_orders", policy),
-            "Conflict Arbiter Indexes: public.idx_orders"
-        );
-        assert_eq!(
-            redact_native_in("Conflict Arbiter Indexes: prod_db.public.idx_a, prod_db.public.idx_b", policy),
-            "Conflict Arbiter Indexes: public.idx_a, public.idx_b"
-        );
+        // An object-name label keeps the whole name.
+        for label in [
+            "Relation: prod_db.public.orders",
+            "Trigger: prod_db.public.trg_audit",
+            "Conflict Arbiter Indexes: prod_db.public.idx_orders",
+            "Conflict Arbiter Indexes: prod_db.public.idx_a, prod_db.public.idx_b",
+        ] {
+            assert_eq!(redact_native_in(label, policy), label, "{id:?}");
+        }
         // Hostile tails on object-name labels withhold.
         assert_eq!(redact_native_in("Relation: prod_db.public.orders WHERE x = 'CANARY'", policy), "…");
         assert_eq!(redact_native_in("Trigger: prod_db/*c*/.public.trg_audit", policy), "…");
@@ -3181,7 +2914,6 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         for bad in ["Filter: (prod_db. = 1)", "Filter: (prod_db.. = 1)", "Filter: ('x'.prod_db.public.orders = 1)"] {
             let out = redact_native_in(bad, policy);
             assert_eq!(out, "…", "{id:?} backstop must withhold {bad:?}, got {out:?}");
-            assert!(!out.contains("prod_db"));
         }
 
         // Positive control: plain 3-part column and standalone decimal literals stay readable.
@@ -3203,7 +2935,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         "-> Filter: (CAST(x AS prod_db.my_type) = 1)",
     ] {
         let out = redact_native_in(input, mysql);
-        assert!(!out.contains("prod_db"), "MySQL leaked prod_db in {out:?} (from {input:?})");
+        assert!(out.contains("prod_db") && !out.contains("= 1)"), "MySQL {out:?} (from {input:?})");
         assert_eq!(redact_native_in(&out, mysql), out, "MySQL not idempotent: {out:?}");
     }
     assert_eq!(redact_native_in("-> Filter: ('x'.prod_db.orders = 1)", mysql), "…");
@@ -3223,7 +2955,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
         "|--SEARCH orders USING INDEX ix (EXISTS (SELECT 1 FROM (attached_vault.orders)))",
     ] {
         let out = redact_native_in(input, sqlite);
-        assert!(!out.contains("attached_vault"), "SQLite leaked attached_vault in {out:?} (from {input:?})");
+        assert!(out.contains("attached_vault") && !out.contains("= 1)"), "SQLite {out:?} (from {input:?})");
         assert_eq!(redact_native_in(&out, sqlite), out, "SQLite not idempotent: {out:?}");
     }
     assert_eq!(redact_native_in("|--SEARCH orders USING INDEX ix ('x'.attached_vault.orders = 1)", sqlite), "…");
@@ -3350,21 +3082,22 @@ fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
     );
     assert!(!pg_bidi_json.contains("CANARY"), "PG JSON_IDENT leaked Cf char: {pg_bidi_json}");
 
-    // MySQL `schema_name` is a database qualifier (ident_keep_parts == 1) and must be masked in JSON too.
+    // MySQL `schema_name` names the database and stays.
     let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_v2 = redact_native_in(
-        r#"{"operation":"Table scan on orders","table_name":"orders","schema_name":"CANARY_MYSQL_DB","index_name":"ix\u202ECANARY"}"#,
+        r#"{"operation":"Table scan on orders","table_name":"orders","schema_name":"shop","index_name":"ix\u202ECANARY"}"#,
         mysql,
     );
-    assert!(!mysql_v2.contains("CANARY_MYSQL_DB"), "MySQL JSON schema_name leaked DB: {mysql_v2}");
+    assert!(mysql_v2.contains(r#""schema_name": "shop""#), "MySQL valid schema_name lost: {mysql_v2}");
     assert!(!mysql_v2.contains("CANARY"), "MySQL JSON_IDENT leaked Cf char: {mysql_v2}");
     assert!(mysql_v2.contains(r#""table_name": "orders""#), "MySQL valid table_name lost: {mysql_v2}");
 
     // Showplan XML Class-1 bracketed attributes reject Cf/BiDi chars while keeping valid bracketed names.
     let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy();
-    let xml = r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Index Scan" LogicalOp="Index Scan"><IndexScan><Object Database="[CANARY_DB]" Schema="[s.on]" Table="[bad&#x202E;CANARY]" Index="[PK]]_Orders]" Alias="[a&#x200B;CANARY]" /></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+    let xml = r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Index Scan" LogicalOp="Index Scan"><IndexScan><Object Database="[shop]" Schema="[s.on]" Table="[bad&#x202E;CANARY]" Index="[PK]]_Orders]" Alias="[a&#x200B;CANARY]" /></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let redacted_xml = redact_native_in(xml, mssql);
-    assert!(!redacted_xml.contains("CANARY"), "Showplan XML leaked DB or Cf attr: {redacted_xml}");
+    assert!(!redacted_xml.contains("CANARY"), "Showplan XML leaked Cf attr: {redacted_xml}");
+    assert!(redacted_xml.contains("[shop]"), "Showplan XML lost the database: {redacted_xml}");
     assert!(redacted_xml.contains("[s.on]"), "Showplan XML lost valid bracketed schema: {redacted_xml}");
     assert!(redacted_xml.contains("[PK]]_Orders]"), "Showplan XML lost valid bracketed index: {redacted_xml}");
 
@@ -3399,6 +3132,11 @@ fn assert_plan_never_unquoted(
     format: PlanRenderFormat,
     context: &str,
 ) {
+    // Markdown puts a table's whole name into one code span, with the database when the plan names it.
+    let in_one_span = |first: &str, second: &str| {
+        ["", "sales_catalog."]
+            .map(|catalog| culprit_plans::export::markdown::code(&format!("{catalog}{first}.{second}")))
+    };
     for &req in required_present {
         let q = grammar.quote_strict(req).unwrap();
         let present = match format {
@@ -3408,8 +3146,7 @@ fn assert_plan_never_unquoted(
                     || rendered.contains(&culprit_plans::export::markdown::code(&q))
                     || hostile_names.iter().any(|&other| {
                         let qo = grammar.quote_strict(other).unwrap();
-                        rendered.contains(&culprit_plans::export::markdown::code(&format!("{q}.{qo}")))
-                            || rendered.contains(&culprit_plans::export::markdown::code(&format!("{qo}.{q}")))
+                        in_one_span(&q, &qo).iter().chain(&in_one_span(&qo, &q)).any(|name| rendered.contains(name))
                     })
             }
             PlanRenderFormat::Html => rendered.contains(&culprit_plans::export::svg::escape(&q)),
@@ -3437,7 +3174,7 @@ fn assert_plan_never_unquoted(
             let qa = grammar.quote_strict(a).unwrap();
             for &b in hostile_names {
                 let qb = grammar.quote_strict(b).unwrap();
-                quoted_forms.push(culprit_plans::export::markdown::code(&format!("{qa}.{qb}")));
+                quoted_forms.extend(in_one_span(&qa, &qb));
             }
         }
     }
@@ -3621,7 +3358,6 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
         let id = owner.id();
         let policy = owner.plan_policy();
         let grammar = policy.grammar();
-        let keep_schema = policy.plan.plan_ident_keep_parts >= 2;
         let op = policy.plan.plan_operators[0];
         let parent_kind = policy.plan.parent_advice_kinds.first().map(|&k| k.to_owned());
 
@@ -3654,14 +3390,14 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 id: node_id,
                 names: PlanNodeNames {
                     relation: Some(PlanRelationName {
-                        catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+                        catalog: Some(SqlIdent::new("sales_catalog").unwrap()),
                         schema: Some(SqlIdent::new(schema_raw).unwrap()),
                         relation: SqlIdent::new(rel_raw).unwrap(),
                     }),
                     index: Some(SqlIdent::new(idx_raw).unwrap()),
                     alias: Some(SqlIdent::new(alias_raw).unwrap()),
                     partition_parent: Some(PlanRelationName {
-                        catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
+                        catalog: Some(SqlIdent::new("sales_catalog").unwrap()),
                         schema: Some(SqlIdent::new(schema_raw).unwrap()),
                         relation: SqlIdent::new(parent_raw).unwrap(),
                     }),
@@ -3708,7 +3444,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 warnings: vec![],
                 index_hints: vec![PlanIndexHint {
                     target: Some(PlanRelationName {
-                        catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
+                        catalog: Some(SqlIdent::new("sales_catalog").unwrap()),
                         schema: Some(SqlIdent::new(schema_raw).unwrap()),
                         relation: SqlIdent::new(hint_rel_raw).unwrap(),
                     }),
@@ -3741,31 +3477,17 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 "{id:?} Class-1 redaction not idempotent"
             );
 
-            // Structural DB cutting & single-component survival.
+            // Every part of a name survives.
             let rel = redacted.root.names.relation.as_ref().expect("Class-1 relation must survive");
-            assert!(rel.catalog.is_none(), "{id:?} must drop catalog");
-            if keep_schema {
-                assert_eq!(rel.schema.as_ref().map(SqlIdent::as_str), Some(schema_raw));
-            } else {
-                assert!(rel.schema.is_none(), "{id:?} must drop schema when ident_keep_parts == 1");
-            }
+            assert_eq!(rel.catalog.as_ref().map(SqlIdent::as_str), Some("sales_catalog"));
+            assert_eq!(rel.schema.as_ref().map(SqlIdent::as_str), Some(schema_raw));
             assert_eq!(rel.relation.as_str(), rel_raw);
             assert_eq!(redacted.root.names.index.as_ref().map(SqlIdent::as_str), Some(idx_raw));
             assert_eq!(redacted.root.names.alias.as_ref().map(SqlIdent::as_str), Some(alias_raw));
-            let wire = serde_json::to_string(&redacted).unwrap();
-            assert!(
-                !wire.contains("CANARY_CATALOG")
-                    && !wire.contains("CANARY_PARENT_CAT")
-                    && !wire.contains("CANARY_HINT_CAT")
-            );
 
             let q_rel = grammar.quote_strict(rel_raw).unwrap();
             let q_idx = grammar.quote_strict(idx_raw).unwrap();
-            let q_rel_full = if keep_schema {
-                format!("{}.{q_rel}", grammar.quote_strict(schema_raw).unwrap())
-            } else {
-                q_rel.clone()
-            };
+            let q_rel_full = format!("sales_catalog.{}.{q_rel}", grammar.quote_strict(schema_raw).unwrap());
             let q_hint_rel = grammar.quote_strict(hint_rel_raw).unwrap();
             let q_hint_eq = grammar.quote_strict(hint_eq_raw).unwrap();
             let q_hint_ineq = grammar.quote_strict(hint_ineq_raw).unwrap();
@@ -3773,18 +3495,11 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             let q_parent = grammar.quote_strict(parent_raw).unwrap();
             // Lookup-only Class-1 fields (`names.alias` and `facts.changed_columns`) are not interpolated into
             // plan text renderings; verify their structural survival directly on the redacted portable plan.
-            if keep_schema {
-                assert_eq!(
-                    redacted.facts.changed_columns[0].schema.as_ref().map(SqlIdent::as_str),
-                    Some(chg_sch_raw),
-                    "{id:?} must keep Class-1 changed_columns schema"
-                );
-            } else {
-                assert!(
-                    redacted.facts.changed_columns[0].schema.is_none(),
-                    "{id:?} must drop changed_columns schema when ident_keep_parts == 1"
-                );
-            }
+            assert_eq!(
+                redacted.facts.changed_columns[0].schema.as_ref().map(SqlIdent::as_str),
+                Some(chg_sch_raw),
+                "{id:?} must keep Class-1 changed_columns schema"
+            );
             let notes = vec![ExportNote {
                 title: "Step note".into(),
                 detail: Some("Step detail".into()),
@@ -3793,12 +3508,11 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             }];
             let opts = ExportOptions { redact: true, notes };
 
-            // 1. Plan tree text rendering (`format_plan_tree_in`): surfaces relation (+ schema when
-            //    `ident_keep_parts >= 2`) and index; does not render alias, partition_parent, hints, or changed_columns.
+            // 1. Plan tree text rendering (`format_plan_tree_in`): surfaces relation, schema
+            //    and index; does not render alias, partition_parent, hints, or changed_columns.
             let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy).unwrap();
             let tree = culprit_plans::export::format_plan_tree_in(input);
-            let tree_req: Vec<&str> =
-                if keep_schema { vec![schema_raw, rel_raw, idx_raw] } else { vec![rel_raw, idx_raw] };
+            let tree_req = [schema_raw, rel_raw, idx_raw];
             assert!(tree.contains(&q_rel_full), "{id:?} tree must quote relation {q_rel_full:?}: {tree}");
             assert!(tree.contains(&q_idx), "{id:?} tree must quote index {q_idx:?}: {tree}");
             assert_plan_never_unquoted(
@@ -3831,13 +3545,9 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             );
 
             // 3. Markdown rendering (`plan_markdown_in` with redact: true + notes) + explicit 8-check restoration
-            //    + escaping check. Surfaces schema (when kept), relation, index, and all 4 index_hint names;
+            //    + escaping check. Surfaces schema, relation, index, and all 4 index_hint names;
             //    lookup-only fields (`alias`, `changed_columns`) and `partition_parent` (insights-only) do not render here.
-            let q_hint_rel_full = if keep_schema {
-                format!("{}.{q_hint_rel}", grammar.quote_strict(schema_raw).unwrap())
-            } else {
-                q_hint_rel.clone()
-            };
+            let q_hint_rel_full = format!("sales_catalog.{}.{q_hint_rel}", grammar.quote_strict(schema_raw).unwrap());
             let md = culprit_plans::export::plan_markdown_in(
                 culprit_plans::insights::PlanInput::for_policy(&plan, policy).unwrap(),
                 "Plan",
@@ -3861,10 +3571,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 "{id:?} md must contain quoted+escaped hint inequality {md_q_ineq:?}: {md}"
             );
             assert!(md.contains(&md_q_inc), "{id:?} md must contain quoted+escaped hint include {md_q_inc:?}: {md}");
-            let mut md_req: Vec<&str> = vec![rel_raw, idx_raw, hint_rel_raw, hint_eq_raw, hint_ineq_raw, hint_inc_raw];
-            if keep_schema {
-                md_req.push(schema_raw);
-            }
+            let md_req = [schema_raw, rel_raw, idx_raw, hint_rel_raw, hint_eq_raw, hint_ineq_raw, hint_inc_raw];
             assert_plan_never_unquoted(
                 &md,
                 grammar,
@@ -4043,7 +3750,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             // 7. Insights text (portable + engine-specific hooks + catalog-attached `scan_filter` `has_index`
             //    + MSSQL `stale_index_statistics_detail`).
             //    Surfaces relation on all 6 engines, index + hostile key column (`R49a-L1`) via `scan_filter`
-            //    `has_index` on all 6, schema on `ident_keep_parts >= 2` engines, partition_parent on engines
+            //    `has_index` on all 6, the schema, partition_parent on engines
             //    with `parent_advice_kinds`, and index_hint names + `stale_index_statistics_in` (including a
             //    hostile column name for `R49a-L1`) on MSSQL where those native facts are owned.
             //    `alias` and `changed_columns` are lookup-only and never interpolated into insight prose.
@@ -4126,10 +3833,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             }
             let mut insights_all: Vec<&str> = all_ten.to_vec();
             insights_all.push(hostile_col);
-            let mut insights_req: Vec<&str> = vec![rel_raw, idx_raw, hostile_col];
-            if keep_schema {
-                insights_req.push(schema_raw);
-            }
+            let mut insights_req: Vec<&str> = vec![schema_raw, rel_raw, idx_raw, hostile_col];
             if parent_kind.is_some() {
                 insights_req.push(parent_raw);
             }
@@ -4319,8 +4023,8 @@ fn round44b_h2_subplan_sentinel_is_linear_on_adversarial_collision_chain() {
 fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backslash_safety() {
     use culprit_model::plan::{
         NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
-        is_valid_decoded_plan_ident, redact_plan_expression_for_grammar, sanitize_sql_type_name,
-        strip_expression_db_qualifiers,
+        is_valid_decoded_plan_ident, mask_invalid_name_parts, redact_plan_expression_for_grammar,
+        sanitize_sql_type_name,
     };
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -4334,7 +4038,7 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
     }
 
     // 2. R47a-H2: every closed quoted-identifier site in `plan/redact.rs` (`scan_sql_type_tokens`,
-    //    `strip_expression_db_qualifiers`, `redact_plan_expression_for_grammar`) enforces the shared
+    //    `mask_invalid_name_parts`, `redact_plan_expression_for_grammar`) enforces the shared
     //    predicate and turns rejected quoted identifiers into `…` across all 6 roster engines.
     let overbound_ident = "a".repeat(129);
     let bad_bodies: Vec<String> = vec![
@@ -4348,37 +4052,36 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
         let id = owner.id();
         let policy = owner.plan_policy();
         let grammar = policy.grammar();
-        let keep = policy.plan_ident_keep_parts();
 
         for body in &bad_bodies {
             let quoted = grammar.quote_strict(body).unwrap();
             // `scan_sql_type_tokens` (:488)
             assert!(
-                sanitize_sql_type_name(&quoted, grammar, false).is_none(),
+                sanitize_sql_type_name(&quoted, grammar).is_none(),
                 "{id:?} sanitize_sql_type_name must reject invalid quoted type {quoted:?}"
             );
             assert!(
-                sanitize_sql_type_name(&format!("public.{quoted}"), grammar, true).is_none(),
+                sanitize_sql_type_name(&format!("public.{quoted}"), grammar).is_none(),
                 "{id:?} sanitize_sql_type_name must reject schema-qualified invalid quoted type {quoted:?}"
             );
 
-            // `strip_expression_db_qualifiers` (:1713) — standalone and in dotted chain.
+            // `mask_invalid_name_parts` (:1713) — standalone and in dotted chain.
             for expr in [
                 format!("({quoted} = 1)"),
                 format!("(prod_db.public.{quoted} = 1)"),
                 format!("(prod_db.public.orders.{quoted} = 1)"),
             ] {
-                let stripped = strip_expression_db_qualifiers(&expr, grammar, keep);
+                let stripped = mask_invalid_name_parts(&expr, grammar);
                 if let Some(ref s) = stripped {
                     assert!(
                         !s.contains("CANARY") && !s.contains(&overbound_ident),
-                        "{id:?} strip_expression_db_qualifiers leaked invalid quoted ident in {s:?} (from {expr:?})"
+                        "{id:?} mask_invalid_name_parts leaked invalid quoted ident in {s:?} (from {expr:?})"
                     );
                     assert!(s.contains('…'), "{id:?} rejected quoted ident must become `…`: {s:?}");
                     assert_eq!(
-                        strip_expression_db_qualifiers(s, grammar, keep).as_deref(),
+                        mask_invalid_name_parts(s, grammar).as_deref(),
                         Some(s.as_str()),
-                        "{id:?} strip_expression_db_qualifiers not idempotent on {s:?}"
+                        "{id:?} mask_invalid_name_parts not idempotent on {s:?}"
                     );
                 }
 
@@ -4400,8 +4103,8 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
             }
         }
 
-        // 3. Coordinator condition 3: backslash-ambiguous literal before DB-qualified name never leaks `prod_db`
-        //    and is idempotent on all 6 engines.
+        // 3. Coordinator condition 3: a backslash that leaves open where a literal ends cuts the text there.
+        //    What follows can be a value, so it stays out on all 6 engines.
         for tricky in [
             "x = 'C:\\' AND prod_db.public.orders.k = 1 AND y = '",
             "x = 'C:\\' AND y = ' AND prod_db.public.orders.k = 1",
@@ -4496,25 +4199,7 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
     //    parts, idempotency, `?` adjacent to `.`), R46b-M2 item 3 (multiple `)` before `.`), and
     //    Coordinator condition 2 (PG & YB jsonb `?`, `?|`, `?&` operators).
     for (name, policy) in [("postgres", pg), ("yugabyte", yb)] {
-        for (expr, qualified) in [
-            (
-                "(DELETE FROM a USING canary_db.public.orders WHERE id = 1)",
-                "(DELETE FROM a USING ….public.orders WHERE id = 1)",
-            ),
-            (
-                "(MERGE INTO a USING canary_db.public.orders ON a.id = 1)",
-                "(MERGE INTO a USING ….public.orders ON a.id = 1)",
-            ),
-        ] {
-            assert_eq!(
-                culprit_model::plan::strip_expression_db_qualifiers(
-                    expr,
-                    policy.grammar(),
-                    policy.plan_ident_keep_parts()
-                )
-                .as_deref(),
-                Some(qualified)
-            );
+        for expr in ["(DELETE FROM a USING shop.public.orders WHERE id = 1)", "(MERGE INTO a USING b ON a.id = 1)"] {
             let out = redact_native_in(&format!("Filter: {expr}"), policy);
             assert_eq!(out, "Filter: (…");
             assert_eq!(redact_native_in(&out, policy), out);
@@ -4523,26 +4208,15 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
             redact_native_in("Filter: (SELECT 1 FROM a JOIN b USING (id))", policy),
             "Filter: (SELECT ? FROM a JOIN b USING (id))"
         );
-        assert_eq!(
-            redact_native_in("Filter: (srv.cat.prod_db.public.orders.k = 1)", policy),
-            "Filter: (….public.orders.k = ?)"
-        );
-        assert_eq!(redact_native_in("Filter: (….public.orders.k = ?)", policy), "Filter: (….public.orders.k = ?)");
-        assert_eq!(
-            redact_native_in("Filter: (….prod_db.public.orders.k = 1)", policy),
-            "Filter: (….public.orders.k = ?)"
-        );
-        assert_eq!(redact_native_in("Filter: (….….public.orders.k = 1)", policy), "Filter: (….public.orders.k = ?)");
-        assert_eq!(
-            redact_native_in("Filter: (EXISTS (SELECT 1 FROM ?.prod_db.public.orders))", policy),
-            "Filter: (EXISTS (SELECT ? FROM ….public.orders))"
-        );
-        assert_eq!(
-            redact_native_in("Filter: (((prod_db.public.orders)).k = 1)", policy),
-            "Filter: (((….public.orders)).k = ?)"
-        );
-        assert_eq!(redact_native_in("Filter: (SELECT prod_db..* FROM t)", policy), "Filter: (SELECT ….* FROM t)");
-        assert_eq!(redact_native_in("Filter: (SELECT ….* FROM t)", policy), "Filter: (SELECT ….* FROM t)");
+        for (raw, expected) in [
+            ("Filter: (archive.public.orders.k = 1)", "Filter: (archive.public.orders.k = ?)"),
+            ("Filter: (….public.orders.k = 1)", "Filter: (….public.orders.k = ?)"),
+            ("Filter: (((archive.public.orders)).k = 1)", "Filter: (((archive.public.orders)).k = ?)"),
+            ("Filter: (SELECT archive.orders.* FROM t)", "Filter: (SELECT archive.orders.* FROM t)"),
+        ] {
+            assert_eq!(redact_native_in(raw, policy), expected, "{name}");
+            assert_eq!(redact_native_in(expected, policy), expected, "{name}");
+        }
         // PG & YB jsonb operators `?`, `?|`, `?&` survive with literals masked and pass Pass 2 unchanged.
         for (raw, expected) in [
             ("Filter: (data ? 'secret_k')", "Filter: (data ? '?')"),
@@ -4556,24 +4230,14 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
         }
     }
 
-    // MySQL 1-part keep_parts: USING, multi-paren, `?.prod_db.orders`, and `prod_db.2026orders.k` idempotency.
-    let delete = "(DELETE FROM a USING canary_db.orders WHERE id = 1)";
-    assert_eq!(
-        culprit_model::plan::strip_expression_db_qualifiers(delete, mysql.grammar(), mysql.plan_ident_keep_parts())
-            .as_deref(),
-        Some("(DELETE FROM a USING ….orders WHERE id = 1)")
-    );
-    let out = redact_native_in(&format!("-> Filter: {delete}"), mysql);
+    // MySQL: USING, several parentheses, and a table whose name starts with a digit.
+    let out = redact_native_in("-> Filter: (DELETE FROM a USING shop.orders WHERE id = 1)", mysql);
     assert_eq!(out, "-> Filter: (…");
     assert_eq!(redact_native_in(&out, mysql), out);
-    assert_eq!(
-        redact_native_in("-> Filter: (EXISTS (SELECT 1 FROM ?.prod_db.orders))", mysql),
-        "-> Filter: (EXISTS (SELECT ? FROM ….orders))"
-    );
-    assert_eq!(redact_native_in("-> Filter: ((((prod_db.orders))).k = 1)", mysql), "-> Filter: ((((….orders))).k = ?)");
+    assert_eq!(redact_native_in("-> Filter: ((((shop.orders))).k = 1)", mysql), "-> Filter: ((((shop.orders))).k = ?)");
     let mysql_digit =
-        redact_native_in("-> Index lookup on orders using ix (prod_db.2026orders.k = 1)  (cost=1.0 rows=1)", mysql);
-    assert_eq!(mysql_digit, "-> Index lookup on orders using ix (….k = ?)  (cost=1.0 rows=1)");
+        redact_native_in("-> Index lookup on orders using ix (shop.2026orders.k = 1)  (cost=1.0 rows=1)", mysql);
+    assert!(!mysql_digit.contains("= 1)"), "{mysql_digit}");
     assert_eq!(redact_native_in(&mysql_digit, mysql), mysql_digit);
     let mysql_q = "-> Index lookup on orders using ix (?.k = ?)  (cost=1.0 rows=1)";
     assert_eq!(redact_native_in(mysql_q, mysql), mysql_q);

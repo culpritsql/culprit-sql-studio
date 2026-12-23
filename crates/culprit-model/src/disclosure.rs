@@ -189,18 +189,12 @@ impl SqlDisclosure {
         crate::sql::redact_identifier_chain_for_grammar(name, self.grammar)
     }
 
-    /// Index and trigger labels have at most two parts and obey the plan owner's namespace rules.
+    /// Index and trigger labels have at most two parts.
     pub fn plan_schema_object(self, name: &str) -> Option<String> {
         if self.allows_original() {
             return Some(name.to_owned());
         }
-        crate::plan::sanitize_scanner_identifier_keep(
-            name,
-            self.grammar,
-            2,
-            usize::from(self.plan.plan_ident_keep_parts.max(1)),
-            false,
-        )
+        crate::plan::sanitize_scanner_identifier(name, self.grammar, 2, false)
     }
 
     /// Summary views use the same validated labels as a full plan projection.
@@ -217,7 +211,7 @@ impl SqlDisclosure {
                 .names
                 .relation
                 .as_ref()
-                .and_then(|name| sanitize_plan_relation_name(name, self.plan))
+                .and_then(sanitize_plan_relation_name)
                 .map(|name| format_plan_relation_for_grammar(&name, self.grammar));
             let typed_index = node
                 .names
@@ -232,7 +226,7 @@ impl SqlDisclosure {
     pub fn plan_index_hint<'a>(self, hint: &'a crate::plan::PlanIndexHint) -> Cow<'a, crate::plan::PlanIndexHint> {
         let mut result = Cow::Borrowed(hint);
         if !self.allows_original() {
-            crate::plan::sanitize_plan_index_hint(result.to_mut(), self.plan);
+            crate::plan::sanitize_plan_index_hint(result.to_mut());
         }
         result
     }
@@ -271,7 +265,7 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
         ..Default::default()
     };
     for hint in &mut plan.index_hints {
-        crate::plan::sanitize_plan_index_hint(hint, policy.plan);
+        crate::plan::sanitize_plan_index_hint(hint);
     }
     project_plan_node(&mut plan.root, policy);
     if let Some(insights) = &mut plan.insights {
@@ -292,7 +286,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
         item.verify = crate::i18n::ReportText::display_only(policy.opaque(&item.verify));
         item.fix_sql = item.fix_sql.as_ref().map(|sql| policy.redact_advice(sql)).transpose()?;
         if let Some(hint) = &mut item.index_hint {
-            crate::plan::sanitize_plan_index_hint(hint, policy.plan);
+            crate::plan::sanitize_plan_index_hint(hint);
         }
     }
     Ok(())

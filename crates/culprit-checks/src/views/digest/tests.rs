@@ -314,7 +314,7 @@ fn with_deadlocks(deadlocks: Vec<Deadlock>) -> DeadlockReport {
 }
 
 #[test]
-fn masked_deadlock_tables_do_not_merge_independent_patterns() {
+fn deadlock_tables_shown_alike_do_not_merge_independent_patterns() {
     let source = with_deadlocks(vec![
         deadlock("2026-10-11T11:00:00Z", "opposite-order", &["first.orders"]),
         deadlock("2026-10-11T10:00:00Z", "opposite-order", &["second.orders"]),
@@ -323,12 +323,12 @@ fn masked_deadlock_tables_do_not_merge_independent_patterns() {
     let original = &source;
     let mut displayed = original.clone();
     for deadlock in &mut displayed.deadlocks {
-        deadlock.objects = vec!["….orders".into()];
+        deadlock.objects = vec!["orders".into()];
     }
     let result = projected_deadlocks(Some(&displayed), Some(original), None, None, 10, str::to_owned);
     assert_eq!(result.count, Some(3));
     assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
-    assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
+    assert!(result.patterns.iter().all(|pattern| pattern.tables == ["orders"]));
 }
 
 #[test]

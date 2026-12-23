@@ -1081,7 +1081,7 @@ mod leak {
             }
             // Two engines record the login of a session in a scan.
             let login = [engine_ids::MSSQL, engine_ids::POSTGRES].contains(&engine).then_some(LOGIN);
-            let names = [DATABASE, HOST, TENANT, SOURCE, SHOWN_CLIENT, SESSION].into_iter().chain(login);
+            let names = [DATABASE, SERVER, HOST, TENANT, SOURCE, SHOWN_CLIENT, SESSION].into_iter().chain(login);
             let hidden = hidden_names(&text, &names.collect::<Vec<_>>());
             found.extend(hidden.iter().map(|name| format!("{}: hid {name}", engine.as_str())));
             let changed = comparison.differences(&json(&report), &shared_json);

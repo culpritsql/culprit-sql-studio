@@ -82,7 +82,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(portable.verify, live.verify);
     let query = retained.query.as_ref().expect("associated family from the same capture");
     assert_eq!(query.identity.query_id, "941122");
-    assert!(matches!(&query.sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO ….orders VALUES (?)"));
+    assert!(matches!(&query.sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO sales.orders VALUES (?)"));
 
     let original = capture.verified_original().unwrap();
     let position = original

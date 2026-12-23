@@ -741,7 +741,6 @@ struct MessageRedaction<'a> {
     participants: disclosure::Participants,
     plan: Option<&'a crate::PlanProfile>,
     grammar: &'a crate::dialect::GrammarProfile,
-    keep_parts: usize,
     /// The who-ran-what story's `first_sql` and `second_sql`, clipped from the two participants' statements after
     /// they were redacted in full; `None` withholds the argument.
     story_sql: [Option<String>; 2],
@@ -755,8 +754,7 @@ impl<'a> MessageRedaction<'a> {
         participants: disclosure::Participants,
         plan: Option<&'a crate::PlanProfile>,
         grammar: &'a crate::dialect::GrammarProfile,
-        keep_parts: usize,
-    ) -> Self {
+        ) -> Self {
         let story_sql = story_participants(processes).map_or([None, None], |participants| {
             participants.map(|p| {
                 p.statement
@@ -764,7 +762,7 @@ impl<'a> MessageRedaction<'a> {
                     .map(|sql| crate::sql::scanner::one_line_template(sql, grammar, STORY_SQL_MAX_CHARS))
             })
         });
-        Self { grammar, keep_parts, story_sql, participants, plan }
+        Self { grammar, story_sql, participants, plan }
     }
 }
 
@@ -804,7 +802,7 @@ fn redact_deadlock_arg(key: &str, arg_name: &str, value: &mut MessageValue, reda
 }
 
 fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &MessageRedaction<'_>) -> String {
-    let (grammar, keep_parts) = (redaction.grammar, redaction.keep_parts);
+    let grammar = redaction.grammar;
     match (key, arg_name) {
         // The recorded argument is a raw clip: it is replaced, never redacted (R49b-H2).
         ("core.deadlock.story.ran", "first_sql") => {
@@ -835,7 +833,7 @@ fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &Messa
         )
         | ("core.deadlock.story.held", "held" | "wanted")
         | ("common.list.pair", "first" | "last")
-        | ("common.list.more", "first") => crate::plan::redact::sanitize_deadlock_identifier(text, grammar, keep_parts)
+        | ("common.list.more", "first") => crate::plan::redact::sanitize_deadlock_identifier(text, grammar)
             .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned()),
         (
             "core.deadlock.headline.key_lookup"
@@ -844,7 +842,7 @@ fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &Messa
             | "core.deadlock.story.row_of"
             | "core.deadlock.fix.skip_lookup.detail",
             "index",
-        ) => crate::plan::redact::sanitize_deadlock_identifier(text, grammar, 1)
+        ) => crate::plan::redact::sanitize_deadlock_identifier(text, grammar)
             .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned()),
         ("core.deadlock.participant.session" | "core.deadlock.participant.session_opening", "id") => {
             redaction.participants.session(text)
@@ -885,21 +883,16 @@ fn redact_recorded_prose(
     }
 }
 
-fn deadlock_ident_keep_parts(plan_ident_keep_parts: u8) -> usize {
-    usize::from(plan_ident_keep_parts.max(1)).min(2)
-}
-
-fn redact_processes_with_keep(
+fn redact_processes(
     processes: &mut [DeadlockProcess],
     grammar: &crate::dialect::GrammarProfile,
-    keep_parts: usize,
 ) {
     for process in processes {
         process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
         process.procedure = process
             .procedure
             .as_deref()
-            .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar, keep_parts));
+            .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar));
         process.login = None;
         process.host = None;
         process.application = None;
@@ -907,20 +900,19 @@ fn redact_processes_with_keep(
     }
 }
 
-fn redact_resources_with_keep(
+fn redact_resources(
     resources: &mut [DeadlockResource],
     grammar: &crate::dialect::GrammarProfile,
-    keep_parts: usize,
 ) {
     for resource in resources {
         resource.object = resource
             .object
             .as_deref()
-            .and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar, keep_parts));
+            .and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar));
         resource.index = resource
             .index
             .as_deref()
-            .and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar, 1));
+            .and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar));
     }
 }
 
@@ -930,15 +922,13 @@ pub fn redact_processes_and_resources_in(
     profile: &crate::Profile,
 ) {
     let grammar = profile.grammar();
-    let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
     disclosure::Participants::project(processes, resources);
-    redact_processes_with_keep(processes, grammar, keep_parts);
-    redact_resources_with_keep(resources, grammar, keep_parts);
+    redact_processes(processes, grammar);
+    redact_resources(resources, grammar);
 }
 
 fn redact_deadlock_body(
     grammar: &crate::dialect::GrammarProfile,
-    keep_parts: usize,
     plan: Option<&crate::PlanProfile>,
     deadlock: &mut Deadlock,
 ) {
@@ -946,17 +936,17 @@ fn redact_deadlock_body(
     deadlock.at = deadlock.at.take().filter(|at| disclosure::is_timestamp(at));
     deadlock.source = disclosure::source(&deadlock.source).into();
     let participants = disclosure::Participants::project(&mut deadlock.processes, &mut deadlock.resources);
-    redact_processes_with_keep(&mut deadlock.processes, grammar, keep_parts);
-    redact_resources_with_keep(&mut deadlock.resources, grammar, keep_parts);
+    redact_processes(&mut deadlock.processes, grammar);
+    redact_resources(&mut deadlock.resources, grammar);
     deadlock.objects = deadlock
         .objects
         .iter()
-        .filter_map(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar, keep_parts))
+        .filter_map(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
 
-    let redaction = MessageRedaction::after_redacting(&deadlock.processes, participants, plan, grammar, keep_parts);
+    let redaction = MessageRedaction::after_redacting(&deadlock.processes, participants, plan, grammar);
     redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, MessageSlot::Headline, &redaction);
     redact_recorded_prose(
         &mut deadlock.explanation,
@@ -990,8 +980,7 @@ pub fn redact_for_policy(policy: &crate::PlanPolicy, deadlock: &mut Deadlock) {
 
 fn redact_with_policy(plan: &crate::PlanProfile, grammar: &crate::GrammarProfile, deadlock: &mut Deadlock) {
     let dialect = plan.dialect;
-    let keep_parts = deadlock_ident_keep_parts(plan.plan_ident_keep_parts);
-    redact_deadlock_body(grammar, keep_parts, Some(plan), deadlock);
+    redact_deadlock_body(grammar, Some(plan), deadlock);
     for fix in &mut deadlock.fixes {
         fix.sql = fix.sql.as_ref().map(|sql| {
             sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)
@@ -1002,8 +991,7 @@ fn redact_with_policy(plan: &crate::PlanProfile, grammar: &crate::GrammarProfile
 
 fn redact_with_parts(target: crate::AdvicePresentation, deadlock: &mut Deadlock) -> crate::Result<()> {
     let (dialect, grammar) = (target.dialect, target.grammar);
-    let keep_parts = deadlock_ident_keep_parts(target.ident_keep_parts);
-    redact_deadlock_body(grammar, keep_parts, target.plan, deadlock);
+    redact_deadlock_body(grammar, target.plan, deadlock);
     for fix in &mut deadlock.fixes {
         if let Some(sql) = &fix.sql {
             fix.sql = Some(sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar)?);

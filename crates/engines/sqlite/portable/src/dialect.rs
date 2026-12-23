@@ -278,7 +278,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &["load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"],
     redact_parameter_markers: &["?", "$N", "@name", ":name"],
     redact_pattern_operators: &["LIKE"],
-    two_part_relation_leads_with_database: true,
     redact_two_part_builtin_qualifiers: &["main", "temp"],
     compilation_recheck_directive: None,
 };

@@ -19,8 +19,8 @@ pub(super) fn parameters(statement: Node<'_, '_>, namespace: Namespace<'_>) -> O
         Namespace::Retained => crate::plan::sql::mssql_redacted_relational_references(text),
         Namespace::Unknown | Namespace::Original(_) => mssql_relational_references(text),
     }?;
-    // Stored XML removes native database names. An authenticated outer target cannot reconstruct those names;
-    // positive archived named-relation binding needs typed proof retained before redaction.
+    // Stored XML names the database of each object, not the one the statement ran in, and an authenticated outer
+    // target can't supply it. Binding a stored named relation needs typed proof recorded with the plan.
     if matches!(namespace, Namespace::Unknown)
         && references.iter().any(|reference| matches!(reference.name, MssqlRelationName::Named(_)))
     {

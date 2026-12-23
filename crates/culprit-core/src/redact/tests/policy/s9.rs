@@ -64,8 +64,8 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
     // MSSQL bracketed expression, implicit EXEC cut, and OPENQUERY external function cut.
     let mssql = culprit_portable_roster::engine_ids::MSSQL;
     assert_eq!(
-        assert_expr_clean(&mssql, "[private_db].[dbo].[orders].[status] = N'open'", &["open", "private_db"]),
-        "….[dbo].[orders].[status] = '?'"
+        assert_expr_clean(&mssql, "[shop].[dbo].[orders].[status] = N'open'", &["open"]),
+        "[shop].[dbo].[orders].[status] = '?'"
     );
     assert_expr_clean(&mssql, "x = 1 EXEC dbo.p SECRET", &["SECRET", "dbo.p"]);
     assert_eq!(assert_expr_clean(&mssql, "OPENQUERY(prod_srv, 'SELECT 1')", &["prod_srv"]), "…");

@@ -872,23 +872,6 @@ pub fn redact_pressure_base<'a, 's>(
     labels
 }
 
-pub fn redact_catalog_schema_names<'a>(
-    grammar: &crate::dialect::grammar::GrammarProfile,
-    lookup: &StampLookup<'_>,
-    schemas: impl IntoIterator<Item = &'a mut String>,
-) {
-    if !grammar.two_part_relation_leads_with_database {
-        return;
-    }
-    for schema in schemas {
-        if !schema.is_empty()
-            && !grammar.redact_two_part_builtin_qualifiers.iter().any(|name| name.eq_ignore_ascii_case(schema))
-        {
-            *schema = lookup.mask(SensitiveKind::DatabaseName, schema);
-        }
-    }
-}
-
 /// Every setting is shown. Only a password inside a value is cut.
 pub fn redact_catalog_settings(settings: &mut [crate::catalog::Setting]) {
     for setting in settings {

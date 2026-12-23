@@ -6,7 +6,7 @@ use crate::{NativeTableFacts, ObservationBody};
 use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::redact::{
-    public, redact_catalog_schema_names, redact_catalog_settings, redact_deadlock_report, redact_identity_with,
+    public, redact_catalog_settings, redact_deadlock_report, redact_identity_with,
     redact_measurement_with, redact_native_identity, redact_partition_parent, redact_reference,
     redact_resource_identity, redact_space_usage, redact_table_storage_partitions, sanitize_partition_expiry,
 };
@@ -70,8 +70,6 @@ impl SnapshotShare<'_, '_> {
             redact_identity_with(identity, self.lookup);
         }
 
-        // In some engines a schema is a database, whose name is private.
-        let mut schemas = Vec::new();
         for table in &mut *tables {
             self.table(table);
         }
@@ -80,19 +78,16 @@ impl SnapshotShare<'_, '_> {
                 storage.partition_expiry = sanitize_partition_expiry(&facts, grammar);
             }
         }
-        schemas.extend(tables.iter_mut().map(|table| &mut table.base.schema));
         for index in indexes {
-            schemas.push(self.index(index));
+            self.index(index);
         }
         for ColumnInfo { schema, table, name, data_type, nullable, default, generated, ordinal } in columns {
-            public((table, name, data_type, nullable, generated, ordinal));
+            public((schema, table, name, data_type, nullable, generated, ordinal));
             *default = default.as_deref().map(|expr| redact_expression_for_grammar(expr, grammar));
-            schemas.push(schema);
         }
         for ForeignKey { name, schema, table, columns, ref_schema, ref_table, ref_columns, delete_rule } in foreign_keys
         {
-            public((name, table, columns, ref_table, ref_columns, delete_rule));
-            schemas.extend([schema, ref_schema]);
+            public((name, schema, table, columns, ref_schema, ref_table, ref_columns, delete_rule));
         }
         for missing in missing_indexes {
             let MissingIndex {
@@ -109,33 +104,23 @@ impl SnapshotShare<'_, '_> {
                 query_hashes,
             } = missing;
             public((table, equality, inequality, include, seeks, scans, avg_query_cost, avg_impact_pct));
-            public((last_used, query_hashes));
-            schemas.push(schema);
+            public((schema, last_used, query_hashes));
         }
         for row in statistics {
             let StatisticsInfo { schema, table, name, last_updated, rows, rows_sampled, modifications, auto_created } =
                 row;
-            public((table, name, last_updated, rows, rows_sampled, modifications, auto_created));
-            schemas.push(schema);
+            public((schema, table, name, last_updated, rows, rows_sampled, modifications, auto_created));
         }
         for ConstraintIssue { schema, table, name, kind, disabled, inheritance_child } in constraints {
-            public((table, name, kind, disabled, inheritance_child));
-            schemas.push(schema);
+            public((schema, table, name, kind, disabled, inheritance_child));
         }
         for ColumnHistogram { schema, table, column, kind, buckets } in histograms.iter_mut().flatten() {
-            public((table, column, kind, buckets));
-            schemas.push(schema);
+            public((schema, table, column, kind, buckets));
         }
-        redact_catalog_schema_names(grammar, self.lookup, schemas);
         if let Some(SizeBaseline { taken_at, tables: sizes, reference }) = sizes_before {
             public(taken_at);
             self.reference(reference.as_mut());
-            // Each key leads with the schema. The size of a table that is gone has no reader.
-            if grammar.two_part_relation_leads_with_database {
-                let key = |table: &TableStat| format!("{}.{}", table.schema, table.name).to_ascii_lowercase();
-                let named = self.original.tables.iter().map(key).zip(tables.iter().map(key));
-                *sizes = named.filter_map(|(original, shared)| Some((shared, sizes.remove(&original)?))).collect();
-            }
+            public(sizes);
         }
         redact_catalog_settings(settings);
 
@@ -305,7 +290,7 @@ impl SnapshotShare<'_, '_> {
         }
     }
 
-    fn index<'i>(&self, index: &'i mut IndexStat) -> &'i mut String {
+    fn index(&self, index: &mut IndexStat) {
         let IndexStat { mssql, base, contention, docdb } = index;
         public((mssql, docdb));
         if let Some(contention) = contention {
@@ -335,6 +320,5 @@ impl SnapshotShare<'_, '_> {
             self.profile.grammar(),
             self.lookup,
         );
-        &mut base.schema
     }
 }

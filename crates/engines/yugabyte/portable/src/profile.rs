@@ -214,9 +214,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: true,
-    redact_database_qualifiers: false,
     preserve_subplan_references: true,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: family::plan::redaction::OPERATORS,
@@ -322,7 +320,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: family::REDACT_EXTERNAL_RELATION_FUNCTIONS,
     redact_parameter_markers: family::REDACT_PARAMETER_MARKERS,
     redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
-    two_part_relation_leads_with_database: false,
     redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };

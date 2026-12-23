@@ -44,16 +44,15 @@ pub fn deadlocks(
     let counted_since =
         report.counted_since.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at));
     let grammar = engine.grammar();
-    let keep_parts = usize::from(engine.spec().plan.plan_ident_keep_parts.max(1));
     let sanitize_object = |raw: &str| {
         if policy.allows_original() {
             raw.to_owned()
         } else {
-            sanitize_relation_identifier(raw, grammar, 4, keep_parts)
+            sanitize_relation_identifier(raw, grammar, 4)
         }
     };
     let sanitize_index = |raw: &str| {
-        if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4, 1) }
+        if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4) }
     };
     let graphs = report
         .deadlocks
@@ -445,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn deadlocks_strips_database_qualifier_from_index_and_withholds_unknown_source_isolation_kind_and_mode_on_stats() {
+    fn a_shared_deadlock_names_its_index_whole_and_withholds_an_unknown_isolation_kind_and_mode() {
         use culprit_model::{
             MeasurementScope,
             deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
@@ -460,11 +459,11 @@ mod tests {
             }
         }
 
-        // 1. R44b-H5: 3-part MSSQL/PG and 2-part MySQL index qualifiers must keep only the leaf index name.
+        // 1. The name of an index keeps its database and its schema.
         for (engine_id, raw_index) in [
-            (culprit_portable_roster::engine_ids::MSSQL, "secret_prod_db.dbo.ix_orders"),
-            (culprit_portable_roster::engine_ids::POSTGRES, "secret_prod_db.public.ix_orders"),
-            (culprit_portable_roster::engine_ids::MYSQL, "secret_prod_db.ix_orders"),
+            (culprit_portable_roster::engine_ids::MSSQL, "shop.dbo.ix_orders"),
+            (culprit_portable_roster::engine_ids::POSTGRES, "shop.public.ix_orders"),
+            (culprit_portable_roster::engine_ids::MYSQL, "shop.ix_orders"),
         ] {
             let engine = roster.require(&engine_id).unwrap();
             let policy = SqlDisclosure::redacted(engine);
@@ -475,13 +474,13 @@ mod tests {
                 vec![DeadlockResource {
                     id: "r1".into(),
                     kind: "keylock".into(),
-                    object: Some("secret_prod_db.dbo.orders".into()),
+                    object: Some("shop.dbo.orders".into()),
                     index: Some(raw_index.into()),
                     holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
                     waiters: vec![],
                 }],
             );
-            d.objects = vec!["secret_prod_db.dbo.orders".into()];
+            d.objects = vec!["shop.dbo.orders".into()];
             let report = DeadlockReport {
                 scope: Some(MeasurementScope::Database),
                 source: "system_health".into(),
@@ -490,11 +489,7 @@ mod tests {
                 ..Default::default()
             };
             let redacted = deadlocks(&report, engine, policy, &masker, None).unwrap();
-            assert!(
-                !redacted.to_string().contains("secret_prod_db"),
-                "{engine_id} leaked database qualifier from index `{raw_index}`: {redacted}"
-            );
-            assert_eq!(redacted["deadlocks"][0]["resources"][0]["index"], "ix_orders", "{engine_id}");
+            assert_eq!(redacted["deadlocks"][0]["resources"][0]["index"], raw_index, "{engine_id}");
         }
 
         // 2. R44b-M2: unknown source/isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
