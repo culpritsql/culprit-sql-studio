@@ -382,9 +382,11 @@ impl OutboxDelivery {
         Ok(next)
     }
     /// The limit that refused the last write, until something frees room.
+    #[cfg(any(test, feature = "analytical-delivery"))]
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
     }
+    #[cfg(feature = "analytical-delivery")]
     pub(crate) fn free_room(&self) {
         self.room.free();
     }

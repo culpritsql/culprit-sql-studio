@@ -33,6 +33,7 @@ impl Room {
         }
         full
     }
+    #[cfg(any(test, feature = "analytical-delivery"))]
     pub fn refusal(&self) -> Option<Error> {
         self.refusal.borrow().clone()
     }
