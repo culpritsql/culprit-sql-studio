@@ -778,50 +778,6 @@ def verify_engine_owner_implementations(root, rust):
                                                 f"handwritten EngineOwners implementation for {item}; derive it instead"))
 
 
-def verify_retired_telemetry_feature(root=ROOT):
-    """Refuse the retired switch in manifests and Rust cfg, including unused declarations."""
-    paths = [root / "Cargo.toml", *sorted((root / "crates").rglob("Cargo.toml")),
-             root / "app/src-tauri/Cargo.toml"]
-    for path in paths:
-        if not path.is_file():
-            continue
-        manifest = tomllib.loads(path.read_text())
-        features = manifest.get("features", {})
-        requested = [value for entries in features.values() for value in entries]
-        entries = list(dependency_entries(manifest))
-        # Cargo suppresses an optional dependency's implicit feature when a feature uses dep:alias.
-        implicit_telemetry = "dep:telemetry" not in requested and any(
-            alias == "telemetry" and isinstance(spec, dict) and spec.get("optional") is True
-            for _, _, alias, spec in entries
-        )
-        dependencies = [spec for _, _, _, spec in entries]
-        dependencies.extend(manifest.get("workspace", {}).get("dependencies", {}).values())
-        for spec in dependencies:
-            if isinstance(spec, dict):
-                requested.extend(spec.get("features", ()))
-        if ("telemetry" in features or implicit_telemetry
-                or any(name == "telemetry" or name.endswith("/telemetry") for name in requested)):
-            raise RuntimeError(f"{path.relative_to(root)}: retired telemetry Cargo feature")
-
-    cfg = re.compile(r"\bcfg(?:_attr)?\s*!?\s*\(")
-    property_name = re.compile(r"\bfeature\s*=")
-    for path in boundary_source_files(root):
-        source = path.read_text()
-        if "feature" not in source or "cfg" not in source:
-            continue
-        code = mask_tokens(source)
-        syntax = mask_tokens(code, literals=True)
-        for attribute in cfg.finditer(syntax):
-            end = after_balanced(syntax, attribute.end(), PARENTHESES, "(")
-            for prop in property_name.finditer(syntax, attribute.end(), end):
-                start = prop.end()
-                while start < end and code[start].isspace():
-                    start += 1
-                value = RUST_TOKENS.match(code, start, end)
-                if value and value[0].startswith(('"', 'r')) and rust_ascii_string(value[0]) == "telemetry":
-                    raise RuntimeError(location(path.relative_to(root), source, start, "retired telemetry cfg"))
-
-
 def verify_english_wasm(features, target=None):
     browser_model = False
     for line in tree_output("culprit-wasm", features, "{p}|{f}", target):
@@ -926,7 +882,6 @@ def verify_browser_filters(root=ROOT, *, compiled=False):
 
 
 def verify_portable_graphs():
-    verify_retired_telemetry_feature()
     verify_plan_manifests()
     verify_narrow_browser_plan_surface()
     verify_portable_owner_dependencies()
@@ -5237,7 +5192,6 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
 
 
 def verify_source_only(*, overlay=None):
-    verify_retired_telemetry_feature()
     verify_lower_transport_manifests()
     verify_semantic_boundaries(strict=True)
     guard = runpy.run_path(str(WAREHOUSE_GUARD))

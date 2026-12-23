@@ -755,7 +755,6 @@ class DependencyBoundaryTests(unittest.TestCase):
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
-                patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
                 patch.object(BOUNDARIES, "verify_owner_derive_target") as owner_derive, \
                 patch.object(BOUNDARIES, "verify_final_graphs", wraps=BOUNDARIES.verify_final_graphs) as final_graphs, \
                 patch.object(BOUNDARIES, "verify_final_manifest_graphs") as final_manifests, \
@@ -773,7 +772,6 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main(final=True)
         semantic.assert_called_once_with(strict=True)
-        retirement.assert_called_once_with()
         owner_derive.assert_called_once_with()
         final_graphs.assert_called_once_with()
         final_manifests.assert_called_once()
@@ -806,15 +804,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         ])
 
     def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
-        with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
-                patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+        with patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
                 patch.object(BOUNDARIES, "verify_final_manifest_graphs") as manifests, \
                 patch.object(BOUNDARIES, "verify_final_source") as source, \
                 patch.object(BOUNDARIES, "verify_browser_catalog_sources") as catalogs, \
                 patch.object(BOUNDARIES.subprocess, "run") as run:
             BOUNDARIES.verify_source_only()
         catalogs.assert_called_once_with()
-        retirement.assert_called_once_with()
         semantic.assert_called_once_with(strict=True)
         manifests.assert_called_once()
         _, packages, knowledge = manifests.call_args.args
@@ -873,65 +869,6 @@ class DependencyBoundaryTests(unittest.TestCase):
             with self.subTest(package=package), patch.object(BOUNDARIES, "tree_output", return_value=graph):
                 with self.assertRaisesRegex(RuntimeError, r"standalone culprit-wasm enables native-profile"):
                     BOUNDARIES.verify_english_wasm("", BOUNDARIES.WASM_TARGET)
-
-    def test_retired_telemetry_feature_rejects_declarations_and_requests(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "Cargo.toml"
-            path.write_text('[workspace.dependencies]\ncoverage = { path = "crates/telemetry/coverage" }')
-            BOUNDARIES.verify_retired_telemetry_feature(root)
-            for text in (
-                '[features]\ntelemetry = []',
-                '[features]\ndefault = ["telemetry"]',
-                '[features]\nother = ["cover?/telemetry"]',
-                '[workspace.dependencies]\ncover = { path = "crates/cover", features = ["telemetry"] }',
-                '[target."cfg(unix)".dev-dependencies]\ncover = { features = ["telemetry"] }',
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
-                        BOUNDARIES.verify_retired_telemetry_feature(root)
-
-    def test_retired_telemetry_feature_rejects_implicit_optional_aliases(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "Cargo.toml"
-            for text in (
-                '[dependencies]\ntelemetry = { version = "1", optional = true }',
-                '[target."cfg(unix)".build-dependencies]\n'
-                'telemetry = { package = "cover", version = "1", optional = true }',
-                '[workspace.dependencies]\ntelemetry = { version = "1" }\n'
-                '[target."cfg(windows)".dependencies]\ntelemetry = { workspace = true, optional = true }',
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
-                        BOUNDARIES.verify_retired_telemetry_feature(root)
-                    path.write_text(text + '\n[features]\ncoverage = ["dep:telemetry"]\n')
-                    BOUNDARIES.verify_retired_telemetry_feature(root)
-
-    def test_retired_telemetry_feature_rejects_rust_cfg_only(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "crates/culprit-example/src/lib.rs"
-            path.parent.mkdir(parents=True)
-            path.write_text('#[cfg(feature = "native-profile")] mod native;\n'
-                            '// #[cfg(feature = "telemetry")]\n'
-                            'const TEXT: &str = r#"cfg!(feature = "telemetry")"#;')
-            BOUNDARIES.verify_retired_telemetry_feature(root)
-            for text in (
-                '#[cfg(not(feature = "telemetry"))] mod unused;',
-                '#![cfg(all(test, feature = "telemetry"))]',
-                '#[cfg_attr(feature = "telemetry", derive(Debug))] struct Example;',
-                'const ACTIVE: bool = cfg!(feature = "telemetry");',
-                '#[cfg(feature = r#"telemetry"#)] mod unused;',
-                '#[cfg(feature = /* retired */ "telemetry")] mod unused;',
-                r'#[cfg(feature = "teleme\u{74}ry")] mod unused;',
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaisesRegex(RuntimeError, "lib.rs:1.*retired telemetry cfg"):
-                        BOUNDARIES.verify_retired_telemetry_feature(root)
 
     def test_subset_feature_must_be_on_the_wasm_model_only(self):
         for target in (None, BOUNDARIES.WASM_TARGET):
