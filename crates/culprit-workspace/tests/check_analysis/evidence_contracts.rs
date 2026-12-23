@@ -1046,8 +1046,6 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
 }
 
 fn snapshot_with_slow_file() -> Snapshot {
-    use culprit_model::{RedactionStamps, SensitiveKind};
-
     let mut s = snapshot();
     s.pressure.get_or_insert_default().files = vec![culprit_model::resources::FileIo {
         context: culprit_model::resources::FileIoContext {
@@ -1055,7 +1053,6 @@ fn snapshot_with_slow_file() -> Snapshot {
             ..culprit_model::resources::FileIoContext::STORAGE
         },
         name: "/private/file-path-canary/data.db".into(),
-        name_token: None,
         kind: culprit_model::FileKind::Data,
         database: Some(s.server.database.to_ascii_uppercase()),
         reads: 5000.0,
@@ -1072,16 +1069,6 @@ fn snapshot_with_slow_file() -> Snapshot {
         maximum_size: None,
         write_operation: None,
     }];
-    // A native scan binds the entire file population to its snapshot, including
-    // the selected database and any native replica/reset labels.
-    let mut entries = std::collections::BTreeMap::new();
-    culprit_core::redact::visit_snapshot_sensitive(&s, &mut |kind, raw| {
-        let token = super::fixture_file_token(&format!("{kind:?}:{raw}"));
-        entries.insert((kind, raw.to_owned()), token);
-    });
-    let file = &mut s.pressure.as_mut().unwrap().files[0];
-    file.name_token = Some(entries[&(SensitiveKind::FilePath, file.name.clone())].clone());
-    s.redaction_stamps = Some(RedactionStamps::from_entries(entries));
     s
 }
 
@@ -1117,7 +1104,7 @@ fn sharing_file_evidence_keeps_finding_links_and_the_path() {
         linked.facts.storage_files.contains(&reference),
         "shared finding evidence still refers to its displayed source row"
     );
-    let identities = culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref());
+    let identities = culprit_model::resources::StorageIdentities::new(&s.server.database);
     let original_file = &s.pressure.as_ref().unwrap().files[0];
     let key = identities.key(&original_file.reference()).unwrap();
     assert_eq!(reference.custody_key().unwrap(), key);
@@ -1129,9 +1116,6 @@ fn sharing_file_evidence_keeps_finding_links_and_the_path() {
     let row = report.findings.iter().find(|f| f.check == "slow-storage").unwrap();
     assert_eq!(row.facts.storage_files, published.facts.storage_files);
     assert_eq!(published.facts.storage_files, [reference]);
-    let mut forged = original_file.reference();
-    forged.name_token = Some(super::fixture_file_token("another-file"));
-    assert_eq!(identities.key(&forged).as_ref(), Some(&key), "the name tells which file it is, not a token");
     let mut unbound = original_file.reference();
     unbound.context.replica_id = Some("unbound-replica".into());
     assert_ne!(identities.key(&unbound).unwrap(), key, "the same path on another replica is another file");
@@ -1162,45 +1146,17 @@ fn sharing_file_evidence_keeps_finding_links_and_the_path() {
 }
 
 #[test]
-fn a_mismatched_file_token_changes_nothing_about_the_file() {
-    let mut snapshot = snapshot_with_slow_file();
-    let honest = snapshot.clone();
-    let forged = super::fixture_file_token("another-file");
-    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
-    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-    let owner = roster.require(&snapshot.server.engine).unwrap();
-    let source = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(&source).unwrap();
-    let file = &shared.pressure.as_ref().unwrap().files[0];
-    assert_ne!(file.name, forged.as_str());
-    assert!(file.name_token.is_none());
-    let replay: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    let [honest, forged, replay] = [honest, snapshot, replay].map(|input| {
-        let report = culprit_core::analysis::analyze_admitted(input, &[], &roster, owner).unwrap();
-        report.findings.iter().find(|finding| finding.check == "slow-storage").unwrap().id.clone()
-    });
-    assert_eq!((&forged, &replay), (&honest, &honest));
-}
-
-#[test]
-fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
+fn a_finding_keeps_its_id_in_a_loose_file_and_in_a_saved_report() {
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
 
     let snapshot = snapshot_with_slow_file();
     let roster =
         Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap());
     let engine = roster.require(&snapshot.server.engine).unwrap();
-    let file = &snapshot.pressure.as_ref().unwrap().files[0];
-    let token = file.name_token.clone().unwrap();
-    let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-    let finding_id = report.findings.iter().find(|f| f.check == "slow-storage").unwrap().id.clone();
-    let evidence = report.evidence.as_mut().unwrap();
-    let mut collected = evidence.input.clone();
-    collected.pressure.as_mut().unwrap().files[0].name = "/data/different-file.db".into();
-    evidence.collected = Some(collected);
-
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+    let id = report.findings.iter().find(|f| f.check == "slow-storage").unwrap().id.clone();
     let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("detached.json");
+    let path = home.path().join("loose.json");
     let ws = Workspace::create_in(
         home.path().join("workspace"),
         roster,
@@ -1208,24 +1164,9 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     )
     .unwrap();
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+    let (loose, linked) = ws.reports().select_from_file(&path, |view| Ok(view.finding_index(id.as_str()))).unwrap();
+    assert_eq!(loose.findings[linked.unwrap()].id, id);
 
-    let (selected_report, linked) =
-        ws.reports().select_from_file(&path, |view| Ok(view.finding_index(finding_id.as_str()))).unwrap();
-    assert!(linked.is_some(), "a file without a key keeps the links to its findings");
-    for detached in [ws.reports().analyze_file(&path).unwrap(), selected_report] {
-        assert!(detached.findings.iter().any(|finding| finding.id == finding_id));
-        let evidence = detached.evidence.unwrap();
-        for snapshot in [&detached.snapshot, &*evidence.input, evidence.collected.as_deref().unwrap()] {
-            assert!(snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
-        }
-    }
-
-    // A trusted publication can mint route tokens on the analysis input. It cannot confer
-    // authority on the token carried by the imported file, even when both copies agree.
-    let evidence = report.evidence.as_mut().unwrap();
-    let mut collected = evidence.input.clone();
-    collected.pressure.as_mut().unwrap().files[0].reads += 1.0;
-    evidence.collected = Some(collected);
     let name = "orders";
     ws.connections()
         .add(NewConnection {
@@ -1237,31 +1178,13 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
         .unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
-    let route = ws.agent_read(name).unwrap();
-    let owned = route.report(None, None).unwrap().unwrap();
-    let finding = owned.findings.iter().find(|f| f.check == "slow-storage").unwrap();
-    let masker = route.identity_masker().unwrap();
-    let published_id = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
-    let path_name = &owned.snapshot.pressure.as_ref().unwrap().files[0].name;
-    let route_token = masker.stamp(culprit_model::SensitiveKind::FilePath, path_name).unwrap();
-    assert_ne!(route_token, token);
-    assert_eq!(finding.id, finding_id, "the key of a workspace has no part in the ID of a finding");
-    let (selected, index) = route
-        .select_report_finding(None, None, &published_id, culprit_model::error::Error::not_found("fixture finding"))
+    let (saved, index) = ws
+        .agent_read(name)
+        .unwrap()
+        .select_report_finding(None, None, id.as_str(), culprit_model::error::Error::not_found("fixture finding"))
         .unwrap()
         .unwrap();
-    assert_eq!(selected.findings[index].id, finding.id);
-    let active_id = finding.id.clone();
-    for scoped in [owned, selected] {
-        assert!(scoped.findings.iter().any(|finding| finding.id == active_id));
-        let evidence = scoped.evidence.unwrap();
-        for snapshot in [&scoped.snapshot, &*evidence.input] {
-            assert_eq!(snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref(), Some(&route_token));
-        }
-        let collected = evidence.collected.unwrap();
-        assert!(collected.redaction_stamps.is_none());
-        assert!(collected.pressure.as_ref().unwrap().files[0].name_token.is_none());
-    }
+    assert_eq!(saved.findings[index].id, id);
 }
 
 #[test]

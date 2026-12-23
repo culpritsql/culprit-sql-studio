@@ -519,17 +519,6 @@ pub enum CleanupHolder {
     PreparedTransaction,
 }
 
-impl CleanupHolder {
-    /// The same holder in a summary and its native evidence must receive the same label.
-    pub fn sensitive_kind(self) -> crate::SensitiveKind {
-        match self {
-            Self::Session => crate::SensitiveKind::SessionId,
-            Self::ReplicationSlot => crate::SensitiveKind::Replica,
-            Self::PreparedTransaction => crate::SensitiveKind::NativeIdentity,
-        }
-    }
-}
-
 /// What an open transaction (or a slot, or a prepared transaction) is doing, as its provider establishes it: what
 /// held-cleanup decides on, said from the catalog ([`OpenTransaction::state_words`]). `Reported` leaves the engine's own
 /// word in [`OpenTransaction::state`].
@@ -782,9 +771,6 @@ pub enum FileWriteOperation {
 pub struct FileIo {
     /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub context: FileIoContext,
     /// The database the file belongs to, when the engine says (tempdb, the scanned database).
@@ -847,9 +833,6 @@ pub struct SpaceUsage {
     pub origin: Option<StoragePointRef>,
     pub parts: Vec<SpacePart>,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub scope: FileScope,
     pub total_bytes: f64,
@@ -863,9 +846,6 @@ pub struct SpaceUsage {
 #[engine_owners(api = crate)]
 pub struct SpacePart {
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub name_token: Option<crate::RedactionToken>,
     pub bytes: f64,
 }
 
@@ -874,9 +854,6 @@ pub struct SpacePart {
 #[engine_owners(api = crate)]
 pub struct FileReference {
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub context: FileIoContext,
     pub database: Option<String>,
@@ -885,18 +862,10 @@ pub struct FileReference {
     pub write_operation: Option<FileWriteOperation>,
 }
 
-impl file_identity::ProjectedFile {
-    /// Match the canonical wire identity of a fully projected file, excluding measured counters.
-    fn key(self) -> Option<String> {
-        crate::Digest::json(&self).ok().map(crate::Digest::into_string)
-    }
-}
-
 impl FileIo {
     pub fn reference(&self) -> FileReference {
         FileReference {
             name: self.name.clone(),
-            name_token: self.name_token.clone(),
             kind: self.kind,
             context: self.context.clone(),
             database: self.database.clone(),
@@ -1555,7 +1524,6 @@ mod signal_tests {
     fn log(context: FileIoContext) -> FileIo {
         FileIo {
             name: "native-log".into(),
-            name_token: Some(crate::RedactionToken::parse(&format!("redacted-{}", "c".repeat(64))).unwrap()),
             kind: crate::FileKind::Log,
             context,
             database: Some("shop".into()),
@@ -1610,9 +1578,7 @@ mod signal_tests {
         ];
         for context in contexts {
             let other = log(context);
-            let files = [physical.clone(), other.clone()];
-            let stamps = StorageIdentities::fixture_stamps("shop", &files);
-            let identities = StorageIdentities::new("shop", Some(&stamps));
+            let identities = StorageIdentities::new("shop");
             assert_ne!(identities.key(&physical.reference()).unwrap(), identities.key(&other.reference()).unwrap());
         }
     }
@@ -1620,8 +1586,7 @@ mod signal_tests {
     #[test]
     fn source_reference_identity_excludes_counters_but_keeps_native_period_and_replica() {
         let original = log(FileIoContext::STORAGE);
-        let stamps = StorageIdentities::fixture_stamps("shop", std::slice::from_ref(&original));
-        let identities = StorageIdentities::new("shop", Some(&stamps));
+        let identities = StorageIdentities::new("shop");
         let mut later = original.clone();
         later.writes = 5000.0;
         later.write_ms = Some(30001.0);

@@ -9,7 +9,7 @@ use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 use std::mem::discriminant;
@@ -47,7 +47,7 @@ impl RequiredAnswers for SqliteFact {
         Ok(())
     }
 
-    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         FactShareDisposition::Keep
     }
 
@@ -56,16 +56,9 @@ impl RequiredAnswers for SqliteFact {
         _: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
-        _: &mut SourceLabels<'_, '_>,
-        lookup: &StampLookup<'_>,
+        _: &mut SourceLabels,
     ) -> FactShareDisposition {
-        crate::redact::redact_counter_reference(&mut self.file_health_mut().before, lookup)
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        if let Some(reference) = self.file_health().before.as_ref().and_then(|before| before.reference.as_ref()) {
-            crate::redact::visit::visit_reference(reference, visit);
-        }
+        crate::redact::redact_counter_reference(&mut self.file_health_mut().before)
     }
 }
 

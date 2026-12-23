@@ -91,12 +91,6 @@ fn record_compilation_policy(engine: &culprit_model::EngineId, query: &mut culpr
         culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(&query.text, owner.grammar());
 }
 
-/// Stand in for a file identity already stamped by the workspace on live intake.
-fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
-    let digest = culprit_model::plan::digest(name.as_bytes());
-    culprit_model::RedactionToken::parse(&format!("redacted-{digest}")).unwrap()
-}
-
 /// Record `source`'s outcome in `s`, in place of any the scan recorded for it.
 pub fn record(
     s: &mut culprit_core::SnapshotDraft,

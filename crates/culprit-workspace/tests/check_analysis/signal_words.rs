@@ -161,7 +161,6 @@ fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culpr
         origin: None,
         parts: Vec::new(),
         name: "shop".into(),
-        name_token: None,
         kind,
         scope,
         total_bytes: total_gb * GB,
@@ -182,11 +181,8 @@ fn storage_capacity(spaces: Vec<culprit_model::resources::SpaceUsage>) -> Vec<Ow
 fn storage_capacity_at_a_hard_limit() {
     let mut data = space(FileKind::Data, FileScope::Database, 100.0, 97.0);
     data.growth_enabled = Some(false);
-    data.parts = vec![culprit_model::resources::SpacePart {
-        name: "shop_data".into(),
-        name_token: None,
-        bytes: 97.0 * 1024.0 * 1024.0 * 1024.0,
-    }];
+    data.parts =
+        vec![culprit_model::resources::SpacePart { name: "shop_data".into(), bytes: 97.0 * 1024.0 * 1024.0 * 1024.0 }];
     says(
         &storage_capacity(vec![data]),
         r#"id: storage-capacity:shop
@@ -2072,7 +2068,6 @@ fn file(
     culprit_model::resources::FileIo {
         context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
-        name_token: Some(super::fixture_file_token(name)),
         kind,
         database: Some(db.into()),
         reads: reads.0,
@@ -2096,10 +2091,6 @@ fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_model::resourc
     let p = s.pressure.get_or_insert_with(Default::default);
     p.uptime_hours = uptime_hours;
     p.files = files;
-    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &s.server.database,
-        &s.pressure.as_ref().unwrap().files,
-    ));
     s
 }
 
@@ -2109,8 +2100,7 @@ fn slow_storage_findings(snapshot: &Snapshot) -> Vec<OwnedFinding> {
     let findings = run("slow-storage", snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let source = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
-    let identities =
-        culprit_model::resources::StorageIdentities::new(&snapshot.server.database, snapshot.redaction_stamps.as_ref());
+    let identities = culprit_model::resources::StorageIdentities::new(&snapshot.server.database);
     for (_, finding) in &findings {
         let displayed = culprit_core::redact::redact_finding_in(finding, &source).unwrap();
         assert_eq!(finding.id, displayed.id);

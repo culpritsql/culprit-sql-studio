@@ -1,11 +1,9 @@
 use super::{ConnectionOutcomeSnapshot, ResetMarker, redact};
-use crate::redact::visit;
 use culprit_model::{
     MeasurementScope,
     identity::DatabaseIdentity,
     resources::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation},
 };
-use culprit_model::{RedactionStamps, StampLookup};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -14,10 +12,6 @@ use culprit_model::{
 };
 use culprit_protocol::ObservationReadContext;
 use std::collections::BTreeMap;
-
-fn stamp(read: &ConnectionOutcomeSnapshot) -> RedactionStamps {
-    visit::test_stamps::stamps_for(|record| visit::visit_connection_outcomes(read, record))
-}
 
 fn sample() -> Box<ConnectionOutcomeSnapshot> {
     let row = ConnectionOutcomeObservation {
@@ -71,15 +65,14 @@ fn sample() -> Box<ConnectionOutcomeSnapshot> {
 fn shared_connection_counts_keep_their_rate_and_the_server_they_were_read_from() {
     let read = sample();
     let before = read.rate(ConnectionOutcomeMetricKind::SessionsEstablished);
-    let stamps = stamp(&read);
-    let redacted = redact(read, &stamps.lookup()).unwrap();
+    let redacted = redact(read).unwrap();
     assert_eq!(redacted.rate(ConnectionOutcomeMetricKind::SessionsEstablished), before);
     let json = serde_json::to_string(&redacted).unwrap();
     for name in ["private-oid", "private-physical-member", "private-native-incarnation"] {
         assert!(json.contains(name), "{name}");
     }
     assert!(!json.contains("user:secret"));
-    assert_eq!(serde_json::to_string(&redact(redacted, &StampLookup::shared()).unwrap()).unwrap(), json);
+    assert_eq!(serde_json::to_string(&redact(redacted).unwrap()).unwrap(), json);
 }
 
 #[test]
@@ -105,8 +98,7 @@ fn a_property_of_another_engine_keeps_its_value_hidden() {
     counter.native_object = row.source.clone();
     counter.scope = MeasurementScope::Server;
     assert!(read.is_valid());
-    let stamps = stamp(&read);
-    let shared = redact(read.clone(), &stamps.lookup()).unwrap();
+    let shared = redact(read.clone()).unwrap();
     let point = &shared.observations[0];
     assert!(shared.is_valid());
     assert_eq!(point.counters.counters, read.observations[0].counters.counters);
@@ -127,8 +119,7 @@ fn a_property_with_an_invalid_value_keeps_it_hidden() {
     properties.remove("counter_observed_at");
     properties.remove("datname");
     assert!(read.is_valid());
-    let stamps = stamp(&read);
-    let shared = redact(read, &stamps.lookup()).unwrap();
+    let shared = redact(read).unwrap();
     assert!(shared.is_valid());
     let point = &shared.observations[0];
     assert!(shared.profile(point).is_some());
@@ -160,7 +151,7 @@ fn a_shared_connection_ratio_keeps_the_inputs_it_refers_to() {
         observed_at: None,
     });
     assert!(read.is_valid());
-    let shared = redact(read.clone(), &stamp(&read).lookup()).unwrap();
+    let shared = redact(read.clone()).unwrap();
     let [shared, point] = [&shared, &read].map(|read| &read.observations[0].counters);
     assert_eq!((&shared.ratios, &shared.ratio_gaps), (&point.ratios, &point.ratio_gaps));
 }
@@ -279,9 +270,7 @@ fn shared_connection_counts_keep_their_names_and_hide_a_password_in_one() {
             })
             .collect::<Vec<_>>()
     };
-    let stamps = stamp(&read);
-    let lookup = stamps.lookup();
-    let redacted = redact(read.clone(), &lookup).unwrap();
+    let redacted = redact(read.clone()).unwrap();
     assert!(redacted.is_valid());
     assert_eq!(measurements(&redacted), measurements(&read));
     assert_eq!(redacted.rate(ConnectionOutcomeMetricKind::SessionsEstablished), Some(rate));
@@ -311,7 +300,7 @@ fn shared_connection_counts_keep_their_names_and_hide_a_password_in_one() {
     }
     assert!(json.contains("9007199254740993") && json.contains("18446744073709551615"));
     assert_eq!(
-        serde_json::to_value(redact(redacted, &StampLookup::shared()).unwrap()).unwrap(),
+        serde_json::to_value(redact(redacted).unwrap()).unwrap(),
         serde_json::from_str::<serde_json::Value>(&json).unwrap()
     );
     assert_eq!(serde_json::to_value(read).unwrap(), original);
@@ -322,8 +311,7 @@ fn an_unknown_row_does_not_hide_a_source_that_another_row_proves() {
     let mut read = sample();
     add_row(&mut read, unmapped_row("pg_stat_database", "private-unrecognized-schema"));
     assert!(read.is_valid());
-    let stamps = stamp(&read);
-    let redacted = redact(read, &stamps.lookup()).unwrap();
+    let redacted = redact(read).unwrap();
     assert_eq!(redacted.sources[0].source, "pg_stat_database");
     assert_eq!(redacted.sources[0].records, 2);
     assert!(redacted.observations.iter().all(|row| row.source == "pg_stat_database"));

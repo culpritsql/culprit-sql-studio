@@ -4,7 +4,7 @@ use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
 use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
-use culprit_workspace::presentation::{mask::IdentityMasker, records};
+use culprit_workspace::presentation::records;
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -27,10 +27,9 @@ fn plan_json(
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
-    masker: &IdentityMasker<'_>,
     roster: &Roster,
 ) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::query_progress(progress, masker, roster)?;
+    let projected = super::disclosure::query_progress(progress, roster)?;
     let mut value = records::progress(&projected)?;
     // The plan of one execution doesn't change, so `--watch` sends it once.
     value["plan"] = if again { Value::Null } else { json!(projected.plan) };
@@ -303,10 +302,9 @@ impl Out {
         progress: &culprit_core::QueryProgress,
         again: bool,
         roster: &Roster,
-        publication_masker: impl FnOnce() -> culprit_model::Result<IdentityMasker<'static>>,
     ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            self.json(&query_progress_json(progress, again, &publication_masker()?, roster)?);
+            self.json(&query_progress_json(progress, again, roster)?);
         } else {
             roster.admit_value(progress)?;
             self.progress_text(progress);

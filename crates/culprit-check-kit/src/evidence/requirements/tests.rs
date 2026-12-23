@@ -520,7 +520,6 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         }],
         files: vec![FileIo {
             name: "data".into(),
-            name_token: None,
             kind: FileKind::Data,
             context: FileIoContext::STORAGE,
             database: None,

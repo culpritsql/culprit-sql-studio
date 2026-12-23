@@ -43,7 +43,6 @@ pub struct SnapshotNative {
     pub wait_categories: BTreeMap<usize, String>,
     pub pressure: Option<PressureNative>,
     pub facts: Option<NativeSnapshotFacts>,
-    pub redaction_stamps: Option<culprit_model::RedactionStamps>,
 }
 
 #[derive(Clone, Debug, culprit_model::EngineOwners)]
@@ -81,7 +80,6 @@ impl SnapshotNative {
             wait_categories: BTreeMap::new(),
             pressure: None,
             facts: None,
-            redaction_stamps: None,
         }
     }
 
@@ -222,7 +220,6 @@ impl TryFrom<SnapshotDraft> for Snapshot {
             wait_categories,
             pressure: native_pressure,
             facts: draft.native,
-            redaction_stamps: draft.redaction_stamps,
         };
         let base = SnapshotBase::assemble(
             SnapshotBaseFields {
@@ -307,7 +304,6 @@ impl Snapshot {
             evictions_before: base.evictions_before,
             sizes_before: base.sizes_before,
             sources: base.sources,
-            redaction_stamps: native.redaction_stamps,
         })
     }
 }

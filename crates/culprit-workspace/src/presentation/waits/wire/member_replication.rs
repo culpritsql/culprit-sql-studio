@@ -1,16 +1,33 @@
 //! Bounded compact output omits native identities and authenticated receipt internals.
 use culprit_check_kit::replication::{MemberReportSurface, MemberReportView};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::hide_secrets;
 use culprit_model::replication::ReplicationField;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{IdentityMasker, is_exact_measurement, is_timestamp, mask_source_outcome};
+use crate::presentation::mask::{is_exact_measurement, is_timestamp, mask_source_outcome};
 
-pub(super) fn mask_replication_field(
-    field: &ReplicationField,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> ReplicationField {
+/// A field with one of these words in its key names something, also where its text is an error.
+const NAMING_KEYS: [&str; 16] = [
+    "file",
+    "path",
+    "host",
+    "endpoint",
+    "address",
+    "server",
+    "database",
+    "user",
+    "login",
+    "slot",
+    "channel",
+    "member",
+    "replica",
+    "group_name",
+    "cluster_name",
+    "node_name",
+];
+
+pub(super) fn mask_replication_field(field: &ReplicationField, policy: SqlDisclosure) -> ReplicationField {
     if policy.allows_original() {
         return field.clone();
     }
@@ -20,26 +37,9 @@ pub(super) fn mask_replication_field(
         && !is_timestamp(raw)
     {
         let key = masked.key.to_ascii_lowercase();
-        let kind = if key.contains("file") || key.contains("path") {
-            Some(SensitiveKind::FilePath)
-        } else if key.contains("host") || key.contains("endpoint") || key.contains("address") || key.contains("server")
-        {
-            Some(SensitiveKind::HostEndpoint)
-        } else if key.contains("database") || key == "db" {
-            Some(SensitiveKind::DatabaseName)
-        } else if key.contains("user") || key.contains("login") {
-            Some(SensitiveKind::LoginName)
-        } else if key.contains("slot") {
-            Some(SensitiveKind::ReplicationSlot)
-        } else if key.contains("channel") || key.contains("member") || key.contains("replica") {
-            Some(SensitiveKind::Replica)
-        } else if key.contains("group_name") || key.contains("cluster_name") || key.contains("node_name") {
-            Some(SensitiveKind::NativeIdentity)
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
-            *raw = masker.mask(kind, raw);
+        let names = key == "db" || NAMING_KEYS.iter().any(|word| key.contains(word));
+        if names {
+            hide_secrets([raw]);
         } else if key.contains("error") && !key.ends_with("_at") && !key.contains("_at_") {
             *raw = policy.opaque(raw).to_owned();
         }
@@ -48,12 +48,12 @@ pub(super) fn mask_replication_field(
 }
 
 pub fn value(report: MemberReportView<'_>, policy: SqlDisclosure) -> Value {
-    value_with(report, policy, &IdentityMasker::unstamped())
+    value_with(report, policy)
 }
 
-pub fn value_with(report: MemberReportView<'_>, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub fn value_with(report: MemberReportView<'_>, policy: SqlDisclosure) -> Value {
     const ENTRY_LIMIT: usize = 5;
-    let sources: Vec<_> = report.sources.iter().map(|s| mask_source_outcome(s, policy, masker)).collect();
+    let sources: Vec<_> = report.sources.iter().map(|s| mask_source_outcome(s, policy)).collect();
     let entries = report
         .entries
         .iter()
@@ -64,14 +64,12 @@ pub fn value_with(report: MemberReportView<'_>, policy: SqlDisclosure, masker: &
                 .iter()
                 .map(|group| {
                     let fields: Vec<_> =
-                        report.group_fields(group).map(|f| mask_replication_field(f, policy, masker)).collect();
+                        report.group_fields(group).map(|f| mask_replication_field(f, policy)).collect();
                     json!({"title": group.title, "fields": fields})
                 })
                 .collect::<Vec<_>>();
-            let fields: Vec<_> = report
-                .fields(entry, MemberReportSurface::Compact)
-                .map(|f| mask_replication_field(f, policy, masker))
-                .collect();
+            let fields: Vec<_> =
+                report.fields(entry, MemberReportSurface::Compact).map(|f| mask_replication_field(f, policy)).collect();
             json!({
                 "title": entry.title,
                 "explanation": entry.explanation,

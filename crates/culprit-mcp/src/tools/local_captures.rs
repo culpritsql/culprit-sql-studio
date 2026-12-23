@@ -94,10 +94,9 @@ impl CulpritMcp {
         // An installed reader may override analyze_authorized. The host owns the final route check.
         analysis.admit_in(self.roster(), Some(&source.read.engine()))?;
         check_operation(&operation)?;
-        let masker = source.read.identity_masker()?;
         let value = source.disclose(|policy| {
             culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-            let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
+            let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy)?;
             super::response::bounded(value)
         })?;
         check_operation(&operation)?;

@@ -36,7 +36,6 @@ fn check_original_and_retained(fixture: &str, cases: &[(&str, bool)]) {
         query.text = (*sql).into();
     }
 
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = crate::redact::redact_snapshot_in(&admitted).unwrap();

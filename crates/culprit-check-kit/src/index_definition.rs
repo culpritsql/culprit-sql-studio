@@ -3,7 +3,7 @@
 use culprit_model::EngineOwners;
 use culprit_model::catalog::IndexStat;
 use culprit_model::dialect::{DoubleQuote, GrammarProfile, IdentifierQuote};
-use culprit_model::sql::same_predicate;
+use culprit_model::sql::{redact_expression_for_grammar, same_predicate};
 
 /// Which leading keys must all be bound by equality before an ordered suffix can be used.
 /// A layout the source did not establish cannot prove equivalence or a seek.
@@ -103,7 +103,17 @@ pub fn compare_index_definition(
     if !matching_catalog {
         return IndexDefinitionMatch::Different;
     }
-    sharding
+    // Two shared copies show `?` for the value in a filter, so equal texts can stand for different values.
+    let hides_value =
+        |index: &IndexDefinition<'_>| index.has_filter_facts && index.filter.is_some_and(shows_hidden_value);
+    match sharding {
+        IndexDefinitionMatch::Same if hides_value(a) || hides_value(b) => IndexDefinitionMatch::Unknown,
+        sharding => sharding,
+    }
+}
+
+fn shows_hidden_value(filter: &str) -> bool {
+    filter.contains(['?', '…'])
 }
 
 fn same_ordered_parts(a: &[String], b: &[String]) -> bool {
@@ -124,11 +134,12 @@ fn same_filter(
 ) -> bool {
     let (a_text, b_text) = (a.filter, b.filter);
     if a.has_filter_facts || b.has_filter_facts {
-        // Only a shared copy has filter facts, because its literals are hidden. Each view compares the text it shows.
-        let (a, b) = (a_text.unwrap_or_default(), b_text.unwrap_or_default());
+        // Only a shared copy has filter facts, because its values are hidden. The other side hides its values here too,
+        // so that a value that only one side shows doesn't count as a change.
+        let [a, b] = [a_text, b_text].map(|text| redact_expression_for_grammar(text.unwrap_or_default(), grammar));
         return match redacted {
-            RedactedFilterComparison::Drift => drift_filter_spelling(grammar, a) == drift_filter_spelling(grammar, b),
-            RedactedFilterComparison::History => a.eq_ignore_ascii_case(b),
+            RedactedFilterComparison::Drift => drift_filter_spelling(grammar, &a) == drift_filter_spelling(grammar, &b),
+            RedactedFilterComparison::History => a.eq_ignore_ascii_case(&b),
         };
     }
     match (a_text, b_text) {

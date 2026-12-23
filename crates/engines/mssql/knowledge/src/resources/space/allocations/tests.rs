@@ -26,9 +26,8 @@ fn native() -> OperationalSpace {
 fn chart() -> SpaceUsage {
     SpaceUsage {
         origin: Some(StoragePointRef { source: "log-space".into(), key: "log".into() }),
-        parts: vec![SpacePart { name: "user objects".into(), name_token: None, bytes: 512.0 }],
+        parts: vec![SpacePart { name: "user objects".into(), bytes: 512.0 }],
         name: "transaction log".into(),
-        name_token: None,
         kind: FileKind::Log,
         scope: FileScope::Database,
         total_bytes: 4096.0,

@@ -92,7 +92,7 @@ impl Outbox {
         .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
 
-    /// Owner-free scoped capture-ID list for token matching on redacted grants (IDs only; no load, verify, or analysis).
+    /// The IDs of a route's captures. It loads, verifies and analyzes none of them.
     pub async fn list_scoped_observation_ids(
         directory: &Path,
         route: CaptureRoute<'_>,
@@ -187,7 +187,7 @@ impl OutboxDelivery {
         Outbox::preflight_scoped_capture(&self.root, lookup, budget, operation, focused).await
     }
 
-    /// Owner-free scoped capture-ID list for token matching on redacted grants (IDs only).
+    /// The IDs of a route's captures.
     pub async fn list_scoped_observation_ids(
         &self,
         route: CaptureRoute<'_>,

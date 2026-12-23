@@ -4,7 +4,7 @@
 use culprit_model::GrammarProfile;
 use culprit_model::catalog::IndexFilterFacts;
 use culprit_model::dialect::{identifier_parts, quoted_end, skip_quoted_bytes};
-use culprit_model::redact::{public, redact_partition_parent};
+use culprit_model::redact::{HiddenValues, public, redact_partition_parent};
 use culprit_model::sql::{redact_key_for_grammar, split_top_level_and, strip_outer_parens};
 
 mod statement;
@@ -224,7 +224,7 @@ pub fn redact_index_stat<'a>(
     index: &mut culprit_model::catalog::IndexStat,
     queries: impl Fn() -> Vec<(&'a str, &'a str)>,
     grammar: &GrammarProfile,
-    lookup: &culprit_model::StampLookup<'_>,
+    hidden: &mut HiddenValues,
 ) {
     let culprit_model::catalog::IndexStat {
         schema,
@@ -264,16 +264,15 @@ pub fn redact_index_stat<'a>(
     redact_partition_parent(partition_of, grammar);
     let redact_expr = |text: &str| culprit_model::sql::redact_expression_for_grammar(text, grammar);
     let redact_stmt = |text: &str| culprit_model::sql::redact_sql_for_grammar(text, grammar);
-    let mask = |fingerprint: &str| lookup.mask(culprit_model::SensitiveKind::FilterFingerprint, fingerprint);
     if let Some(IndexFilterFacts { fingerprint, matching_queries, equalities }) = filter_facts {
         public(matching_queries);
-        *fingerprint = mask(fingerprint);
+        *fingerprint = hidden.label("filter", fingerprint);
         for (_, value) in equalities.iter_mut().flatten() {
             *value = redact_expr(value);
         }
     } else if let Some(filter) = filter.as_deref() {
         *filter_facts = Some(IndexFilterFacts {
-            fingerprint: mask(filter),
+            fingerprint: hidden.label("filter", filter),
             matching_queries: queries()
                 .into_iter()
                 .filter(|(_, text)| matches(grammar, table, filter, text))

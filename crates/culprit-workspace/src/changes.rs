@@ -667,9 +667,8 @@ not a time: not a time | not a time
             let mut whole = compare_in("shop", owner, measured, &CompareOptions::default());
             correlate_in(&mut whole, vec![dropped(title)], owner).unwrap();
             let mut shared = whole.clone();
-            let masker = crate::presentation::mask::IdentityMasker::unstamped();
             let policy = SqlDisclosure::redacted(owner);
-            crate::presentation::disclosure::changes(&mut shared, policy, &masker, &roster).unwrap();
+            crate::presentation::disclosure::changes(&mut shared, policy, &roster).unwrap();
             (whole, shared)
         };
 

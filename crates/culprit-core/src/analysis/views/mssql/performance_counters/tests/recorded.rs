@@ -181,8 +181,7 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
 
 #[test]
 fn a_shared_scan_keeps_the_selected_databases_counters() {
-    let mut scan = snapshot(captured(original()));
-    crate::redact::stamp_snapshot_for_test(&mut scan);
+    let scan = snapshot(captured(original()));
     let shared = crate::test_support::shared(&scan);
     let counters = crate::facts::mssql::database_performance_counters;
     assert!(counters(&scan).is_some());

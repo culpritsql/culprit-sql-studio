@@ -281,7 +281,6 @@ fn a_shared_scan_still_compares_its_index_counters() {
     let mut current = after();
     current.mssql_mut().unwrap().contention_before = current.index_baselines_from(&previous).contention;
     current.mssql_mut().unwrap().escalations_before = current.index_baselines_from(&previous).escalations;
-    crate::redact::stamp_snapshot_for_test(&mut current);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
     assert_eq!(
         shared

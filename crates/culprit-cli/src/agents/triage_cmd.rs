@@ -306,7 +306,6 @@ fn load_or_empty_snapshot(
         sizes_before: None,
         sources: Vec::new(),
         identity: None,
-        redaction_stamps: None,
     })
 }
 

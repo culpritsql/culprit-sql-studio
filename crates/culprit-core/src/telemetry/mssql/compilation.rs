@@ -209,59 +209,51 @@ mod tests {
 
         const NATIVE: &str = "native_compilation_source";
         let roster = culprit_portable_roster::builtin_roster();
-        for keyed in [false, true] {
-            let mut original: crate::SnapshotDraft = serde_json::from_str(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../fixtures/mssql-demo.json"
-            )))
-            .unwrap();
-            let mut read = captured();
-            read.source = NATIVE.to_owned();
-            let key = read.observations[0].key.clone();
-            read.observations[0].source = NATIVE.into();
-            let coverage = culprit_model::coverage::SourceOutcome {
-                source: culprit_model::SourceId::parse(NATIVE).unwrap(),
-                state: culprit_model::coverage::SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::engine(NATIVE)),
-            };
-            original.sources.push(coverage.clone());
-            read.observations[0].coverage = Some(coverage);
-            assert!(read.is_valid());
-            // Query compilation permits provider labels. Compiler admission has one registered source.
-            let gateway = super::super::compiler_admission::tests::gateway("2", 7);
-            let admission = crate::telemetry::CompilerAdmissionSnapshot {
-                source: gateway.source.to_string(),
-                context: None,
-                observations: vec![gateway],
-            };
-            assert!(admission.is_valid());
-            set_query_compilation(&mut original, Some(read)).unwrap();
-            set_compiler_admission(&mut original, Some(admission)).unwrap();
-            if keyed {
-                crate::redact::stamp_snapshot_for_test(&mut original);
-            }
+        let mut original: crate::SnapshotDraft =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let mut read = captured();
+        read.source = NATIVE.to_owned();
+        let key = read.observations[0].key.clone();
+        read.observations[0].source = NATIVE.into();
+        let coverage = culprit_model::coverage::SourceOutcome {
+            source: culprit_model::SourceId::parse(NATIVE).unwrap(),
+            state: culprit_model::coverage::SourceState::Partial,
+            reason: Some(culprit_model::LocalizedText::engine(NATIVE)),
+        };
+        original.sources.push(coverage.clone());
+        read.observations[0].coverage = Some(coverage);
+        assert!(read.is_valid());
+        // Query compilation permits provider labels. Compiler admission has one registered source.
+        let gateway = super::super::compiler_admission::tests::gateway("2", 7);
+        let admission = crate::telemetry::CompilerAdmissionSnapshot {
+            source: gateway.source.to_string(),
+            context: None,
+            observations: vec![gateway],
+        };
+        assert!(admission.is_valid());
+        set_query_compilation(&mut original, Some(read)).unwrap();
+        set_compiler_admission(&mut original, Some(admission)).unwrap();
 
-            let share =
-                |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
-            let public = share(&original);
-            let read = query_compilation(&public).unwrap();
-            assert!(read.is_valid());
-            let row = &read.observations[0];
-            assert_eq!(row.key, key);
-            assert_eq!(row.source.as_str(), read.source);
-            assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
-            let projected_coverage = public.source_outcome(&read.source).unwrap();
-            assert_eq!(projected_coverage.source.as_str(), read.source);
-            let admission = compiler_admission(&public).unwrap();
-            assert!(admission.is_valid());
-            assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
-            assert_eq!(admission.observations[0].source.as_str(), admission.source);
-            assert_eq!(read.source, NATIVE);
-            let projected = share(&public);
-            assert_eq!(query_compilation(&projected), Some(read));
-            assert_eq!(compiler_admission(&projected), compiler_admission(&public));
-            assert_eq!(query_compilation(&original).unwrap().source, NATIVE);
-        }
+        let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+        let public = share(&original);
+        let read = query_compilation(&public).unwrap();
+        assert!(read.is_valid());
+        let row = &read.observations[0];
+        assert_eq!(row.key, key);
+        assert_eq!(row.source.as_str(), read.source);
+        assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
+        let projected_coverage = public.source_outcome(&read.source).unwrap();
+        assert_eq!(projected_coverage.source.as_str(), read.source);
+        let admission = compiler_admission(&public).unwrap();
+        assert!(admission.is_valid());
+        assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
+        assert_eq!(admission.observations[0].source.as_str(), admission.source);
+        assert_eq!(read.source, NATIVE);
+        let projected = share(&public);
+        assert_eq!(query_compilation(&projected), Some(read));
+        assert_eq!(compiler_admission(&projected), compiler_admission(&public));
+        assert_eq!(query_compilation(&original).unwrap().source, NATIVE);
     }
 
     #[test]

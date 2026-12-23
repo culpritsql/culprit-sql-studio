@@ -252,7 +252,6 @@ fn snapshot(
         histograms: None,
         evictions_before: None,
         sizes_before: None,
-        redaction_stamps: None,
         observations: Vec::new(),
         sources,
         identity: Some(database),

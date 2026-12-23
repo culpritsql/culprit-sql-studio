@@ -6,7 +6,7 @@ use crate::facts::singleton::snapshot_field;
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
-use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
@@ -63,7 +63,7 @@ impl RequiredAnswers for MysqlFact {
         Ok(())
     }
 
-    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         self.snapshot_disposition()
     }
 
@@ -72,8 +72,7 @@ impl RequiredAnswers for MysqlFact {
         grammar: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
-        labels: &mut SourceLabels<'_, '_>,
-        lookup: &StampLookup<'_>,
+        _: &mut SourceLabels,
     ) -> FactShareDisposition {
         match self {
             Self::GroupReplication(read) => {
@@ -82,13 +81,9 @@ impl RequiredAnswers for MysqlFact {
             Self::Galera(read) => {
                 read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), grammar);
             }
-            _ => return self.redact_for_sharing(lookup, |raw| labels.name(raw)),
+            _ => return self.redact_for_sharing(),
         }
         FactShareDisposition::Keep
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        self.visit_sensitive(visit);
     }
 }
 

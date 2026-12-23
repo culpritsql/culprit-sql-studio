@@ -1,12 +1,8 @@
 //! One dashboard projection for CLI and agent readers.
-use super::mask::{
-    IdentityMasker, is_timestamp, is_timestamp_scan_id, mask_finding_id_for_redaction, mask_finding_id_str,
-};
-use culprit_core::Report;
-use culprit_model::reports::dashboard::{Dashboard, ItemKind, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::{GrammarProfile, SensitiveKind, disclosure::SqlDisclosure};
+use super::mask::{is_timestamp, is_timestamp_scan_id};
+use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey, TileMetric, TileStatus};
+use culprit_model::{GrammarProfile, disclosure::SqlDisclosure, hide_secrets};
 use culprit_model::{error::Result, t};
-use std::collections::BTreeMap;
 
 /// Write the tile again from its recipes, and say whether the takeaway is still its sentence. Without a recipe, the
 /// measurements stand for it, or the status when there are none.
@@ -35,100 +31,17 @@ fn measured_takeaway(tile: &Tile) -> String {
     }
 }
 
-/// Signal rows can be keyed by a measurement, a file reference, a replica, or a row number.
-/// Only product-defined keys and structural row references are safe to publish as-is.
-fn project_signal(key: TileKey, id: &mut String, masker: &IdentityMasker<'_>) {
-    let kind = match key {
-        TileKey::Replication => SensitiveKind::Replica,
-        TileKey::Health | TileKey::Connections if culprit_model::resources::signal_id::is_declared(id) => return,
-        TileKey::Storage
-            if culprit_model::valid_digest(id)
-                || id.strip_prefix("file-row-").is_some_and(|ordinal| ordinal.parse::<usize>().is_ok()) =>
-        {
-            return;
-        }
-        TileKey::Failures if id.parse::<usize>().is_ok() => return,
-        _ => SensitiveKind::MetricName,
-    };
-    *id = masker.mask(kind, id);
-}
-
-/// Only verified report provenance or a successful live refresh can bind
-/// displayed identities to the saved connection.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RouteKeyScope {
-    Detached,
-    LiveTile,
-    ReportAndLive,
-}
-
-/// Keep the report's own issued links through a live refresh. A file without
-/// saved-owner provenance must retain its detached aliases even in a saved directory.
-pub struct DashboardIdentities {
-    finding_ids: BTreeMap<String, String>,
-    route: RouteKeyScope,
-    /// The report also holds a plan of another engine, which no grant for this one covers.
-    pub(crate) holds_another_engine: bool,
-}
-
-impl DashboardIdentities {
-    pub fn from_report(report: &Report) -> Self {
-        let masker = IdentityMasker::for_report(report);
-        let finding_ids = report
-            .findings
-            .iter()
-            .map(|finding| (finding.id.to_string(), mask_finding_id_for_redaction(finding, &masker)))
-            .collect();
-        let route = if report.snapshot.redaction_stamps.is_some() {
-            RouteKeyScope::ReportAndLive
-        } else {
-            RouteKeyScope::Detached
-        };
-        Self { finding_ids, route, holds_another_engine: super::disclosure::holds_another_engine(report) }
-    }
-
-    pub(crate) fn include_live_tile(&mut self) {
-        if self.route == RouteKeyScope::Detached {
-            self.route = RouteKeyScope::LiveTile;
-        }
-    }
-
-    pub(crate) fn publication_masker(
-        &self,
-        acquire: impl FnOnce() -> Result<IdentityMasker<'static>>,
-    ) -> Result<IdentityMasker<'static>> {
-        match self.route {
-            RouteKeyScope::Detached => Ok(IdentityMasker::unstamped()),
-            RouteKeyScope::LiveTile | RouteKeyScope::ReportAndLive => {
-                let masker = acquire()?;
-                if !masker.is_keyed() {
-                    return Err(crate::redaction_ingress::RedactionKeyUnavailable.into());
-                }
-                Ok(masker)
-            }
-        }
-    }
-}
-
-pub fn project(
-    dashboard: &mut Dashboard,
-    policy: SqlDisclosure,
-    route_masker: &IdentityMasker<'_>,
-    identities: &DashboardIdentities,
-) -> Result<()> {
+pub fn project(dashboard: &mut Dashboard, policy: SqlDisclosure) -> Result<()> {
     if policy.allows_original() {
         return Ok(());
     }
-    let detached = IdentityMasker::unstamped();
-    let report_masker = if identities.route == RouteKeyScope::ReportAndLive { route_masker } else { &detached };
-    let known_ref = Some(&identities.finding_ids);
     dashboard.product = culprit_model::without_secrets(&dashboard.product).into_owned();
-    dashboard.database = report_masker.mask_if(policy, SensitiveKind::DatabaseName, &dashboard.database);
+    hide_secrets([&mut dashboard.database]);
     if !is_timestamp(&dashboard.taken_at) {
         dashboard.taken_at = policy.opaque(&dashboard.taken_at).to_owned();
     }
     if !is_timestamp_scan_id(&dashboard.report_id) {
-        dashboard.report_id = report_masker.mask(SensitiveKind::ScanId, &dashboard.report_id);
+        hide_secrets([&mut dashboard.report_id]);
     }
     if let Some(coverage) = &mut dashboard.coverage {
         *coverage = policy.report_text(coverage);
@@ -136,11 +49,6 @@ pub fn project(
     let grammar = policy.grammar();
     let mut measured = Vec::new();
     for tile in &mut dashboard.tiles {
-        let masker = if tile.key == TileKey::Now && identities.route == RouteKeyScope::LiveTile {
-            route_masker
-        } else {
-            report_masker
-        };
         if !share_tile(tile, grammar) {
             measured.push(tile.key);
         }
@@ -155,22 +63,7 @@ pub fn project(
             item.label = label.unwrap_or_else(|| policy.opaque(&item.label).into());
             item.value = value;
             item.at = item.at.take().filter(|at| is_timestamp(at));
-            if let Some(finding_id) = &mut item.finding_id {
-                *finding_id = mask_finding_id_str(finding_id, policy, masker, known_ref);
-            }
-            match item.kind {
-                ItemKind::Finding => {
-                    item.id = mask_finding_id_str(&item.id, policy, masker, known_ref);
-                }
-                ItemKind::Session => {
-                    item.id = masker.mask(SensitiveKind::SessionId, &item.id);
-                }
-                ItemKind::IndexAdd | ItemKind::IndexCleanup | ItemKind::Deadlock => {
-                    item.id = masker.mask(SensitiveKind::NativeIdentity, &item.id);
-                }
-                ItemKind::Signal => project_signal(tile.key, &mut item.id, masker),
-                ItemKind::Query | ItemKind::Wait | ItemKind::Rule | ItemKind::PlanChange | ItemKind::Capability => {}
-            }
+            hide_secrets(std::iter::once(&mut item.id).chain(&mut item.finding_id));
         }
     }
     culprit_checks::views::dashboard::summarize(dashboard);
@@ -183,7 +76,7 @@ pub fn project(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::reports::dashboard::TileItem;
+    use culprit_model::reports::dashboard::{ItemKind, TileItem};
     use culprit_model::{i18n::ReportText, t};
 
     use super::*;
@@ -191,13 +84,10 @@ mod tests {
 
     #[test]
     fn a_live_tile_names_its_session_and_links_to_its_finding() {
-        let mut report =
+        let report =
             analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
-        report.snapshot.redaction_stamps = None;
         let mut dashboard = crate::dashboard_report_in(&admit_report(&report));
         let owner = fixture_engine(&dashboard.engine);
-        let mut identities = DashboardIdentities::from_report(&report);
-        identities.include_live_tile();
         let original = report.findings[0].id.to_string();
         let mut session = TileItem::new(ItemKind::Session, "private-session", "");
         session.finding_id = Some(original.clone());
@@ -207,11 +97,7 @@ mod tests {
         dashboard.tiles.retain(|tile| tile.key != TileKey::Now);
         dashboard.tiles.push(live);
 
-        let ingress =
-            crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_model::Secret::from("75".repeat(32)))
-                .unwrap();
-        let key = identities.publication_masker(|| Ok(IdentityMasker::keyed(ingress))).unwrap();
-        project(&mut dashboard, SqlDisclosure::redacted(owner), &key, &identities).unwrap();
+        project(&mut dashboard, SqlDisclosure::redacted(owner)).unwrap();
         let item = &dashboard.tile(TileKey::Now).unwrap().items[0];
         assert_eq!(item.id, "private-session");
         assert_eq!(item.finding_id.as_ref(), Some(&original));
@@ -240,8 +126,7 @@ mod tests {
         let whole = dashboard.tile(TileKey::Now).unwrap().clone();
         assert!(whole.items.iter().take(2).all(|item| item.label.contains("4217")), "{:?}", whole.items);
 
-        let identities = DashboardIdentities::from_report(&report);
-        project(&mut dashboard, SqlDisclosure::redacted(owner), &IdentityMasker::unstamped(), &identities).unwrap();
+        project(&mut dashboard, SqlDisclosure::redacted(owner)).unwrap();
         let shared = dashboard.tile(TileKey::Now).unwrap();
         assert!(!serde_json::to_string(shared).unwrap().contains("4217"), "{shared:?}");
         assert_eq!(shared.takeaway, whole.takeaway);
@@ -260,7 +145,6 @@ mod tests {
         let mut dashboard = crate::dashboard_report_in(&admit_report(&report));
         let owner = fixture_engine(&dashboard.engine);
         let policy = SqlDisclosure::redacted(owner);
-        let masker = IdentityMasker::unstamped();
         let captured = dashboard.taken_at.clone();
         let cases = [
             (TileKey::Deadlocks, ItemKind::Deadlock, "private_event_time", "2026-10-11 12:13:46.123"),
@@ -278,7 +162,7 @@ mod tests {
                 .collect();
         }
 
-        project(&mut dashboard, policy, &masker, &DashboardIdentities::from_report(&report)).unwrap();
+        project(&mut dashboard, policy).unwrap();
         assert_eq!(dashboard.taken_at, captured);
         for (key, _, _, valid) in cases {
             let events = &dashboard.tile(key).unwrap().items;
@@ -322,7 +206,6 @@ mod tests {
         tile.metrics.push(decoded);
         tile.metrics.push(TileMetric::new("high", marker, Some(99.0), marker));
 
-        let masker = IdentityMasker::unstamped();
         let mut granted = dashboard.clone();
         struct Grant;
         impl culprit_model::disclosure::QueryAccess for Grant {
@@ -330,11 +213,10 @@ mod tests {
                 owner == &culprit_portable_roster::engine_ids::POSTGRES
             }
         }
-        let identities = DashboardIdentities::from_report(&report);
-        project(&mut granted, SqlDisclosure::at_publication(owner, &Grant), &masker, &identities).unwrap();
+        project(&mut granted, SqlDisclosure::at_publication(owner, &Grant)).unwrap();
         assert_eq!(granted, dashboard);
 
-        project(&mut dashboard, SqlDisclosure::redacted(owner), &masker, &identities).unwrap();
+        project(&mut dashboard, SqlDisclosure::redacted(owner)).unwrap();
         let tile = dashboard.tile(TileKey::Findings).unwrap();
         assert_eq!(tile.title, TileKey::Findings.label());
         assert_eq!(tile.metrics.iter().filter(|m| m.key == "high").count(), 1);

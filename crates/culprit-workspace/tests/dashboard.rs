@@ -156,22 +156,17 @@ fn fixture_in(
 }
 
 #[tokio::test]
-async fn detached_replay_needs_no_route_key_until_a_live_read_contributes() {
+async fn a_dashboard_names_its_database_without_the_workspaces_key() {
     use culprit_model::disclosure::SqlDisclosure;
 
     let fixture = fixture("detached-live", Ok(recorded()));
     let source = fixture.ws.require_local_saved_report("replayed").unwrap();
-    let offline = source.dashboard(None, false).await.unwrap();
-    let policy = SqlDisclosure::redacted(offline.engine());
-    let board = offline.present(policy, || panic!("detached report attempted to use the route key")).unwrap();
-    assert_eq!(board.database, "demo");
-    assert_eq!(fixture.reads.load(Ordering::SeqCst), 0);
-
-    let refreshed = source.dashboard(None, true).await.unwrap();
-    assert_eq!(fixture.reads.load(Ordering::SeqCst), 1);
-    let error = refreshed.present(policy, || source.identity_masker()).unwrap_err();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(error.message, culprit_model::t!("engine.secrets.redaction_key_unavailable"));
+    for live in [false, true] {
+        let prepared = source.dashboard(None, live).await.unwrap();
+        let policy = SqlDisclosure::redacted(prepared.engine());
+        assert_eq!(prepared.present(policy).unwrap().database, "demo");
+        assert_eq!(fixture.reads.load(Ordering::SeqCst), usize::from(live));
+    }
 }
 
 fn actor(id: &str) -> culprit_model::ActivityKey {

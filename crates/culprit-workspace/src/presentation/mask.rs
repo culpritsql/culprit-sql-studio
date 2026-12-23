@@ -1,106 +1,14 @@
-//! Shared identity tokenization and catalog-aware disclosure helpers across report, finding, section, and MCP projections.
+//! What a reader may see of a text, a section and a finding, for the shared report, the CLI and MCP.
 
 use culprit_model::redact::public;
-use std::collections::BTreeMap;
 
-use culprit_core::{Finding, SnapshotDraft};
+use culprit_core::Finding;
 use culprit_model::{
-    ActivityKey, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
-    SectionCell, coverage::SourceOutcome, identity::NativeIdentity, plan::ActivityClient,
+    ActivityKey, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
+    REDACTED_PLACEHOLDER, SectionBody, SectionCell, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
+    SectionReason, SectionTable, SectionValue, coverage::SourceOutcome, disclosure::SqlDisclosure, hide_secrets,
+    plan::ActivityClient, redact::shown_argument, without_secrets,
 };
-use culprit_model::{
-    REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
-    SectionReason, SectionTable, SectionValue, SensitiveKind, disclosure::SqlDisclosure, redact::shown_argument,
-    redaction_token::StampLookup,
-};
-
-use crate::redaction_ingress::RedactionIngress;
-
-/// Shows a name, and replaces a label that holds customer data: with a connection-scoped token when one was provisioned
-/// or stamped, else with [`REDACTED_PLACEHOLDER`].
-pub struct IdentityMasker<'a> {
-    inner: IdentityMaskerInner<'a>,
-}
-
-enum IdentityMaskerInner<'a> {
-    Unstamped,
-    Stamps(StampLookup<'a>),
-    Keyed(RedactionIngress),
-}
-
-impl IdentityMasker<'static> {
-    pub fn unstamped() -> Self {
-        Self::new(IdentityMaskerInner::Unstamped)
-    }
-
-    pub(crate) fn keyed(ingress: RedactionIngress) -> Self {
-        Self::new(IdentityMaskerInner::Keyed(ingress))
-    }
-}
-
-impl<'a> IdentityMasker<'a> {
-    fn new(inner: IdentityMaskerInner<'a>) -> Self {
-        Self { inner }
-    }
-
-    pub fn for_report(report: &'a culprit_core::Report) -> Self {
-        Self::from_snapshot(&report.snapshot)
-    }
-
-    pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
-        match snapshot.redaction_stamps.as_ref() {
-            Some(stamps) => Self::new(IdentityMaskerInner::Stamps(stamps.lookup())),
-            None => Self::new(IdentityMaskerInner::Unstamped),
-        }
-    }
-
-    pub fn is_keyed(&self) -> bool {
-        matches!(self.inner, IdentityMaskerInner::Keyed(_))
-    }
-
-    pub fn stamp(&self, kind: SensitiveKind, raw: &str) -> Option<RedactionToken> {
-        match &self.inner {
-            IdentityMaskerInner::Keyed(ingress) => Some(ingress.stamp_kind(kind, raw)),
-            IdentityMaskerInner::Stamps(..) | IdentityMaskerInner::Unstamped => None,
-        }
-    }
-
-    pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
-        if raw.is_empty() || !kind.hides() {
-            return culprit_model::without_secrets(raw).into_owned();
-        }
-        match &self.inner {
-            IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
-            IdentityMaskerInner::Stamps(lookup) => lookup.mask(kind, raw),
-            IdentityMaskerInner::Unstamped => REDACTED_PLACEHOLDER.to_owned(),
-        }
-    }
-
-    pub(crate) fn mask_scan_id(&self, id: &mut String) {
-        if !is_timestamp_scan_id(id) {
-            *id = self.mask(SensitiveKind::ScanId, id);
-        }
-    }
-
-    pub fn mask_if(&self, policy: SqlDisclosure, kind: SensitiveKind, raw: &str) -> String {
-        if policy.allows_original() { raw.to_owned() } else { self.mask(kind, raw) }
-    }
-
-    pub fn mask_opt(&self, policy: SqlDisclosure, kind: SensitiveKind, raw: Option<&str>) -> Option<String> {
-        raw.map(|value| self.mask_if(policy, kind, value))
-    }
-}
-
-impl crate::Workspace {
-    /// Only admitted saved routes can select a key. Losing it invalidates identity publication.
-    pub(crate) fn identity_masker_for_route(
-        &self,
-        route: &crate::connection::SavedRoute,
-    ) -> culprit_model::Result<IdentityMasker<'static>> {
-        let ingress = RedactionIngress::for_connection(&self.paths.config, self.secrets.as_ref(), &route.stored)?;
-        Ok(IdentityMasker::keyed(ingress))
-    }
-}
 
 /// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
 ///
@@ -145,26 +53,6 @@ pub fn is_timestamp_scan_id(value: &str) -> bool {
     is_timestamp(value) || crate::reports::id_time(value).is_some()
 }
 
-/// A finding's ID is its check and the name of its subject, and a shared report shows both.
-pub fn mask_finding_id(finding: &Finding, _: SqlDisclosure, _: &IdentityMasker<'_>) -> FindingId {
-    finding.id.clone()
-}
-
-/// As [`mask_finding_id`], as text.
-pub fn mask_finding_id_for_redaction(finding: &Finding, _: &IdentityMasker<'_>) -> String {
-    finding.id.to_string()
-}
-
-/// As [`mask_finding_id`], for a link to a finding.
-pub fn mask_finding_id_str(
-    raw: &str,
-    _: SqlDisclosure,
-    _: &IdentityMasker<'_>,
-    _: Option<&BTreeMap<String, String>>,
-) -> String {
-    raw.to_owned()
-}
-
 /// The finding that a published ID names. Verification can see the same ID in both scans.
 pub(crate) fn unique_finding_match<'f>(
     findings: impl IntoIterator<Item = &'f Finding>,
@@ -189,13 +77,12 @@ pub(crate) fn shown_wait(
 pub(crate) fn project_report_text(
     text: &culprit_model::i18n::ReportText,
     policy: SqlDisclosure,
-    _: &IdentityMasker<'_>,
 ) -> culprit_model::i18n::ReportText {
     policy.report_text(text)
 }
 
 /// Write the text again from its recipe. One that has none is hidden.
-pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, _: &IdentityMasker<'_>) {
+pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure) {
     if policy.allows_original() {
         return;
     }
@@ -210,13 +97,13 @@ pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, _: &
     });
 }
 
-pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure) {
     if policy.allows_original() {
         return;
     }
     match cell {
         SectionCell::Missing => {}
-        SectionCell::Text { text } => mask_localized_text(text, policy, masker),
+        SectionCell::Text { text } => mask_localized_text(text, policy),
         SectionCell::Number { value, unit } => public((value, unit)),
         SectionCell::Counter { value: number } | SectionCell::Code { code: number } => public(number),
         SectionCell::Time { at } => public(at),
@@ -225,22 +112,26 @@ pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure, masker: 
                 *at = policy.opaque(at).to_owned();
             }
         }
-        SectionCell::Private { identity, value } => *value = masker.mask(*identity, value),
+        SectionCell::Private { identity, value } => {
+            if identity.hides() {
+                REDACTED_PLACEHOLDER.clone_into(value)
+            } else {
+                hide_secrets([value])
+            }
+        }
     }
 }
 
-fn project_section_source(
-    source: &mut culprit_model::SourceId,
-    owner: &culprit_model::EngineId,
-    masker: &IdentityMasker<'_>,
-) {
-    if !culprit_core::redact::public_source_name(owner, source.as_str()) {
-        *source = culprit_model::SourceId::try_from(masker.mask(SensitiveKind::SourceName, source.as_str()))
-            .expect("source tokens are bounded, nonempty identifiers");
+/// A source that isn't ours to name is shown without a password in it.
+fn project_section_source(source: &mut culprit_model::SourceId, owner: &culprit_model::EngineId) {
+    if !culprit_core::redact::public_source_name(owner, source.as_str())
+        && let Ok(shown) = culprit_model::SourceId::try_from(without_secrets(source.as_str()).into_owned())
+    {
+        *source = shown;
     }
 }
 
-pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure) {
     let SectionHeader { id, title, provenance, status, sources, observed_rows, unavailable_reasons, limitations } =
         header;
     public((id, status, observed_rows));
@@ -249,100 +140,89 @@ pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisc
     if policy.allows_original() {
         return;
     }
-    if let Some(id) = scan_id {
-        masker.mask_scan_id(id);
-    }
-    mask_localized_text(title, policy, masker);
+    hide_secrets(scan_id);
+    mask_localized_text(title, policy);
     for culprit_model::SectionSource { source, state } in sources {
         public(state);
-        project_section_source(source, engine, masker);
+        project_section_source(source, engine);
     }
     for SectionReason { source, message } in unavailable_reasons {
-        project_section_source(source, engine, masker);
-        mask_localized_text(message, policy, masker);
+        project_section_source(source, engine);
+        mask_localized_text(message, policy);
     }
     for limitation in limitations {
-        mask_localized_text(limitation, policy, masker);
+        mask_localized_text(limitation, policy);
     }
 }
 
-fn project_section_value(value: &mut SectionValue, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+fn project_section_value(value: &mut SectionValue, policy: SqlDisclosure) {
     let SectionValue { key, label, cell } = value;
     public(key);
-    mask_localized_text(label, policy, masker);
-    mask_section_cell(cell, policy, masker);
+    mask_localized_text(label, policy);
+    mask_section_cell(cell, policy);
 }
 
-fn project_section_entry(entry: &mut SectionEntry, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+fn project_section_entry(entry: &mut SectionEntry, policy: SqlDisclosure) {
     let SectionEntry { title, explanation, values, investigation, verification } = entry;
-    mask_localized_text(title, policy, masker);
-    mask_localized_text(explanation, policy, masker);
+    mask_localized_text(title, policy);
+    mask_localized_text(explanation, policy);
     for value in values {
-        project_section_value(value, policy, masker);
+        project_section_value(value, policy);
     }
     for step in investigation {
-        mask_localized_text(step, policy, masker);
+        mask_localized_text(step, policy);
     }
     for step in verification {
-        mask_localized_text(step, policy, masker);
+        mask_localized_text(step, policy);
     }
 }
 
-/// Exhaustively project a [`GenericSection`] according to `policy` and `masker`.
-pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+/// Exhaustively project a [`GenericSection`] according to `policy`.
+pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosure) {
     let GenericSection { header, body } = section;
-    project_section_header(header, policy, masker);
+    project_section_header(header, policy);
     if policy.allows_original() {
         return;
     }
-    if !culprit_core::redact::public_source_name(&header.provenance.engine, &header.id) {
-        header.id = masker.mask(SensitiveKind::SourceName, &header.id);
-    }
+    hide_secrets([&mut header.id]);
     let SectionBody { summary, values, entries, tables, prose } = body;
     if let Some(summary) = summary {
-        mask_localized_text(summary, policy, masker);
+        mask_localized_text(summary, policy);
     }
     for value in values {
-        project_section_value(value, policy, masker);
+        project_section_value(value, policy);
     }
     for entry in entries {
-        project_section_entry(entry, policy, masker);
+        project_section_entry(entry, policy);
     }
     for SectionTable { columns, rows } in tables {
         for SectionColumn { key, label } in columns {
             public(key);
-            mask_localized_text(label, policy, masker);
+            mask_localized_text(label, policy);
         }
         for row in rows {
             for cell in row.values_mut() {
-                mask_section_cell(cell, policy, masker);
+                mask_section_cell(cell, policy);
             }
         }
     }
     for line in prose {
-        mask_localized_text(line, policy, masker);
+        mask_localized_text(line, policy);
     }
 }
 
-/// Exhaustively project a [`JobsSection<JobEntryRow>`] according to `policy` and `masker`.
-pub fn project_jobs_section(
-    section: &mut JobsSection<JobEntryRow>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
+/// Exhaustively project a [`JobsSection<JobEntryRow>`] according to `policy`.
+pub fn project_jobs_section(section: &mut JobsSection<JobEntryRow>, policy: SqlDisclosure) {
     let JobsSection { header, rows } = section;
-    project_section_header(header, policy, masker);
+    project_section_header(header, policy);
     if policy.allows_original() {
         return;
     }
     for JobEntryRow { source, job_id, observation_key, state, occurred_at, entry, metrics } in rows {
         public((state, occurred_at));
-        project_section_source(source, &header.provenance.engine, masker);
-        if let Some(id) = job_id {
-            *id = masker.mask(SensitiveKind::NativeIdentity, id);
-        }
-        *observation_key = masker.mask(SensitiveKind::ObservationId, observation_key);
-        project_section_entry(entry, policy, masker);
+        project_section_source(source, &header.provenance.engine);
+        hide_secrets(job_id.iter_mut().chain([observation_key]));
+        project_section_entry(entry, policy);
         for Metric { label, value, unit, text, key } in metrics {
             public((label, value, unit, key));
             if let Some(raw) = text
@@ -355,32 +235,18 @@ pub fn project_jobs_section(
     }
 }
 
-pub fn mask_activity_identity(
-    identity: &NativeActivityIdentity,
-    id_kind: SensitiveKind,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> NativeActivityIdentity {
-    if policy.allows_original() {
-        return identity.clone();
-    }
-    NativeActivityIdentity {
-        id: masker.mask(id_kind, &identity.id),
-        generation: masker.mask(SensitiveKind::SessionGeneration, &identity.generation),
-    }
+pub fn mask_activity_identity(identity: &NativeActivityIdentity) -> NativeActivityIdentity {
+    let mut shown = identity.clone();
+    hide_secrets([&mut shown.id, &mut shown.generation]);
+    shown
 }
 
-pub fn mask_activity_key(key: &ActivityKey, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> ActivityKey {
-    if policy.allows_original() {
-        return key.clone();
-    }
+/// The session, request and transaction as their engine names them. A caller of ClickHouse can choose a request's ID.
+pub fn mask_activity_key(key: &ActivityKey) -> ActivityKey {
     ActivityKey {
-        session: mask_activity_identity(&key.session, SensitiveKind::SessionId, policy, masker),
-        request: key
-            .request
-            .as_ref()
-            .map(|req| mask_activity_identity(req, SensitiveKind::NativeIdentity, policy, masker)),
-        transaction: key.transaction.as_deref().map(|tx| masker.mask(SensitiveKind::NativeIdentity, tx)),
+        session: mask_activity_identity(&key.session),
+        request: key.request.as_ref().map(mask_activity_identity),
+        transaction: key.transaction.as_deref().map(|id| without_secrets(id).into_owned()),
     }
 }
 
@@ -390,37 +256,14 @@ pub(crate) fn shown_client(client: Option<&ActivityClient>) -> Option<ActivityCl
     client.map(ActivityClient::shown)
 }
 
-pub fn mask_native_identity(
-    identity: &NativeIdentity,
-    kind: SensitiveKind,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> NativeIdentity {
-    if policy.allows_original() {
-        return identity.clone();
-    }
-    NativeIdentity {
-        id: masker.mask(kind, &identity.id),
-        qualifiers: identity
-            .qualifiers
-            .iter()
-            .map(|(k, v)| (k.clone(), masker.mask(SensitiveKind::NativeQualifierValue, v)))
-            .collect(),
-    }
-}
-
-pub fn mask_source_outcome(
-    outcome: &SourceOutcome,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> SourceOutcome {
+pub fn mask_source_outcome(outcome: &SourceOutcome, policy: SqlDisclosure) -> SourceOutcome {
     if policy.allows_original() {
         return outcome.clone();
     }
     let mut masked = outcome.clone();
     masked.reason = masked.reason.and_then(|mut text| {
         if text.source().is_some() {
-            mask_localized_text(&mut text, policy, masker);
+            mask_localized_text(&mut text, policy);
             Some(text)
         } else {
             None
@@ -444,7 +287,6 @@ mod tests {
         .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let policy = SqlDisclosure::redacted(roster.require(&wire.snapshot.server.engine).unwrap());
-        let masker = IdentityMasker::unstamped();
         let mut jobs = wire.sections.jobs().unwrap().clone();
         let registered = jobs.header.sources[0].source.clone();
         let other = culprit_model::SourceId::from_static("section-source-735");
@@ -456,7 +298,7 @@ mod tests {
             .unavailable_reasons
             .push(SectionReason { source: other.clone(), message: LocalizedText::engine("private-section-error-217") });
         jobs.rows[0].source = other.clone();
-        project_jobs_section(&mut jobs, policy, &masker);
+        project_jobs_section(&mut jobs, policy);
         assert_eq!(jobs.header.sources[0].source, registered);
         for source in [&jobs.header.sources[1].source, &jobs.header.unavailable_reasons[0].source, &jobs.rows[0].source]
         {
@@ -466,7 +308,7 @@ mod tests {
 
         let mut generic = wire.sections.generic().next().unwrap().clone();
         generic.header.id = other.as_str().to_owned();
-        project_generic_section(&mut generic, policy, &masker);
+        project_generic_section(&mut generic, policy);
         assert_eq!(generic.header.id, other.as_str());
     }
 
@@ -481,7 +323,6 @@ mod tests {
         use culprit_model::i18n::ReportText;
 
         let policy = redacted_pg();
-        let masker = IdentityMasker::unstamped();
         let secret = "PRIVATE-NATIVE-DESCRIPTION-307";
         let count = "9007199254740993";
         let source = culprit_model::message!(
@@ -490,7 +331,7 @@ mod tests {
             revision = MessageValue::Digits(count.into())
         );
         let report = ReportText::from(source);
-        let shown = project_report_text(&report, policy, &masker);
+        let shown = project_report_text(&report, policy);
         assert!(report.contains(secret));
         assert!(!shown.contains(secret));
         assert!(shown.contains(count));
@@ -502,7 +343,7 @@ mod tests {
             revision = MessageValue::Digits(secret.into())
         );
         for text in [ReportText::display_only(report.as_str()), malformed.into()] {
-            let opaque = project_report_text(&text, policy, &masker);
+            let opaque = project_report_text(&text, policy);
             assert_eq!(opaque.as_str(), "…");
             assert!(opaque.source().is_none());
         }
@@ -536,7 +377,7 @@ mod tests {
         ] {
             let original = culprit_model::i18n::ReportText::from(message);
             assert!(original.contains(id));
-            let public = project_report_text(&original, policy, &IdentityMasker::unstamped());
+            let public = project_report_text(&original, policy);
             assert_eq!(public, original);
             assert_eq!(public.source(), original.source());
         }
@@ -544,7 +385,7 @@ mod tests {
 
     #[test]
     fn a_shared_section_keeps_a_cell_by_its_type_whatever_its_key_says() {
-        use culprit_model::{Counter, Unit, UtcInstant, message};
+        use culprit_model::{Counter, SensitiveKind, Unit, UtcInstant, message};
         let name = "731204";
         let policy = redacted_pg();
         let kept = [
@@ -574,7 +415,7 @@ mod tests {
             for key in ["session_id", "rows"] {
                 let mut value =
                     SectionValue { key: key.into(), label: LocalizedText::engine("…"), cell: cell.clone() };
-                project_section_value(&mut value, policy, &IdentityMasker::unstamped());
+                project_section_value(&mut value, policy);
                 assert_eq!(value.cell, shared, "{key}");
             }
         }
@@ -595,7 +436,7 @@ mod tests {
             ),
             holders = 2
         ));
-        let share = |text: &ReportText| project_report_text(text, redacted_pg(), &IdentityMasker::unstamped());
+        let share = |text: &ReportText| project_report_text(text, redacted_pg());
         // A session, the mode of a lock and the object that it is on are names.
         assert_eq!(share(&source), source.as_str());
 
@@ -613,11 +454,10 @@ mod tests {
     #[test]
     fn mask_message_rejects_unregistered_keys_arbitrary_separators_and_invalid_digits_or_dates() {
         let policy = redacted_pg();
-        let masker = IdentityMasker::unstamped();
 
         // 1. Unregistered catalog key must never render verbatim.
         let mut unregistered = LocalizedText::new(Message::catalog("SELECT 'secret-catalog-key'", &[]));
-        mask_localized_text(&mut unregistered, policy, &masker);
+        mask_localized_text(&mut unregistered, policy);
         assert!(
             !unregistered.text().contains("secret-catalog-key"),
             "unregistered catalog key leaked: {}",
@@ -633,7 +473,7 @@ mod tests {
             ],
             " SECRET_SEPARATOR_CANARY ",
         ));
-        mask_localized_text(&mut bad_sep, policy, &masker);
+        mask_localized_text(&mut bad_sep, policy);
         assert!(!bad_sep.text().contains("SECRET_SEPARATOR_CANARY"), "arbitrary separator leaked: {}", bad_sep.text());
 
         // 3. Invalid Digits argument must never pass arbitrary text through.
@@ -641,7 +481,7 @@ mod tests {
             "view.tuning.summary.rows",
             count = MessageValue::Digits("SELECT 'secret-digits-canary'".into())
         ));
-        mask_localized_text(&mut bad_digits, policy, &masker);
+        mask_localized_text(&mut bad_digits, policy);
         assert!(
             !bad_digits.text().contains("secret-digits-canary"),
             "invalid Digits argument leaked: {}",
@@ -655,7 +495,7 @@ mod tests {
             when =
                 MessageValue::DateSpan { from: "secret-date-from-canary".into(), to: "secret-date-to-canary".into() }
         ));
-        mask_localized_text(&mut bad_dates, policy, &masker);
+        mask_localized_text(&mut bad_dates, policy);
         assert!(!bad_dates.text().contains("secret-date-from-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
         assert!(!bad_dates.text().contains("secret-date-to-canary"), "invalid DateSpan leaked: {}", bad_dates.text());
 
@@ -675,14 +515,13 @@ mod tests {
             " · ",
         ));
         let original = good.text().to_owned();
-        mask_localized_text(&mut good, policy, &masker);
+        mask_localized_text(&mut good, policy);
         assert_eq!(good.text(), original);
     }
 
     #[test]
     fn finding_projection_and_message_masking_preserve_select_branches_and_closed_codes() {
         let policy = redacted_pg();
-        let masker = IdentityMasker::unstamped();
 
         // 1. Historical failing_query recorded message must keep past tense ("failed") and "every", while masking engine error.
         let report_fixture: culprit_core::Report = serde_json::from_str(include_str!(concat!(
@@ -713,7 +552,7 @@ mod tests {
             report.findings.iter().find(|f| f.check == "failing-query").expect("historical failing-query finding");
         assert!(failing.title.contains("failed"), "fixture must produce past-tense title: {}", failing.title);
         let admitted = crate::resolve_report(&report, &roster).unwrap();
-        let failing = crate::presentation::findings::shown(&admitted, failing, mysql_policy, &masker).unwrap();
+        let failing = crate::presentation::findings::shown(&admitted, failing, mysql_policy).unwrap();
         assert!(!failing.title.contains("alice@secret.invalid"), "leaked error: {}", failing.title);
         assert!(
             failing.title.contains("failed"),
@@ -731,7 +570,7 @@ mod tests {
             count = MessageValue::Count(5.0),
             reason = known_val
         ));
-        mask_localized_text(&mut forced_known, policy, &masker);
+        mask_localized_text(&mut forced_known, policy);
         assert!(
             forced_known.text().contains("NO_INDEX"),
             "documented NO_INDEX code was erased on redaction: {}",
@@ -747,7 +586,7 @@ mod tests {
             count = MessageValue::Count(5.0),
             reason = unknown_val
         ));
-        mask_localized_text(&mut forced_unknown, policy, &masker);
+        mask_localized_text(&mut forced_unknown, policy);
         assert!(!forced_unknown.text().contains("alice@corp.invalid"));
         assert!(forced_unknown.text().contains(REDACTED_PLACEHOLDER));
     }
@@ -757,8 +596,6 @@ mod tests {
         use std::collections::BTreeMap;
         const CANARY: &str = "CANARY_MASK_MSG_ARG_9876543";
         let policy = redacted_pg();
-        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
-        let masker = IdentityMasker::keyed(ingress);
         let english = culprit_model::i18n::english();
 
         for key in english.keys() {
@@ -773,7 +610,7 @@ mod tests {
                 arg_kinds.keys().map(|role| (role.clone(), MessageValue::Text(argument(role).into()))).collect();
             let named = arg_kinds.keys().any(|role| shows_argument(role));
             let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
-            mask_localized_text(&mut text, policy, &masker);
+            mask_localized_text(&mut text, policy);
             let wire = serde_json::to_string(&text).unwrap();
             assert!(!wire.contains(CANARY), "mask_localized_text leaked canary in wire for {key}: {wire}");
             assert_eq!(wire.contains("shop_archive"), named, "mask_localized_text hid a name in {key}: {wire}");
@@ -851,7 +688,7 @@ mod tests {
                     arg_kinds.keys().map(|name| (name.clone(), val.clone())).collect();
                 arguments.insert("extra_undeclared".to_owned(), val.clone());
                 let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
-                mask_localized_text(&mut text, policy, &masker);
+                mask_localized_text(&mut text, policy);
                 let wire = serde_json::to_string(&text).unwrap();
                 assert!(!wire.contains(CANARY), "mask_localized_text leaked depth-{depth} in wire for {key}: {wire}");
                 assert!(
@@ -869,7 +706,7 @@ mod tests {
             }),
             LocalizedText::engine(CANARY),
         ] {
-            mask_localized_text(&mut raw, policy, &masker);
+            mask_localized_text(&mut raw, policy);
             assert!(!raw.text().contains(CANARY));
             assert!(!serde_json::to_string(&raw).unwrap().contains(CANARY));
         }

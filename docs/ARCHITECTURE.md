@@ -224,8 +224,8 @@ Each handle borrows those dependencies. A new handle sees the current configurat
   candidate settings or an SSH change.
 - `workspace.reports()` returns `Reports`. `ReportTarget::Latest` selects by `ReportOptions`, including the requested
   window and workload population. `ReportTarget::Exact` pins a report ID. Offline replay, history, digest and
-  advisor reads use the admitted saved files and checks. Reports has no provider factory. A redacted export can
-  use the configured secret store to bind its redaction key.
+  advisor reads use the admitted saved files and checks. Reports has no provider factory, and a redacted export
+  needs no key.
 - `workspace.execution()` returns `Execution` for read-only queries, plans, live reads, dashboards and session
   actions. It checks the saved route, read-only status, server parser, production policy and required approval.
   `PreparedPlan` keeps a plan with its presentation policy. `PreparedLive` retains the engine that supplied the
@@ -1362,25 +1362,15 @@ sentence. Fixed words and measurements stay. An argument stays when its role nam
 recipe, or with one that says something else, is withheld whole. So write a finding's text with catalog messages, pass
 a measurement as a number, and add the role of a new kind of name to the list.
 
-[Workspace redaction](../crates/culprit-workspace/src/redaction_ingress.rs) loads a key at an explicit
-intake boundary. Opening an existing workspace cannot create or replace its key. A scan, a saved digest
-or an admitted agent SQL command that needs the key must stop if it is unavailable.
+Some hidden values are what other rows point to: a partition's ID, the name of a part, the text of an index filter. In
+one shared report the same value always has the same numbered label, such as `[partition]#1`. The numbers follow the
+order of appearance. They start again in the next report, so a label never says that two reports mean the same value.
+A comparison of two scans treats such a label as unknown, never as the same or as changed.
 
-- The verified saved connection selects the scope for its labels. Renames preserve that scope.
-  Reassigning an alias to another connection changes it. Providers and imported files cannot supply
-  trusted stamps. The workspace stamps the admitted snapshot and retained baselines with one HMAC
-  per distinct label and kind. Each detached baseline keeps only its own entries.
-- Analysis can introduce new finding and job identifiers. The workspace stamps those before releasing
-  the key. A caller's selector cannot introduce another identifier. A dashboard uses the links from its
-  selected report even if another scan finishes while the live panel loads. Verification uses each
-  report's own links and withholds unknown selectors.
-- A [digest](../crates/culprit-workspace/src/reporting/digest_publication.rs) compares private finding
-  identifiers, groups related findings and translates links at publication. Both input reports must
-  belong to the saved connection to use its scope. Explicit files use a separate scope for the source
-  directory. An earlier digest can identify an existing finding by a matching scoped token. Ordinal
-  placeholders distinguish rows within one result and establish no continuity between scans.
-
-Replaying a shared value keeps its projected labels without retaining the original labels or the key.
+No shared output needs a key. [The workspace's key](../crates/culprit-workspace/src/redaction_ingress.rs) only makes the
+fingerprint of an agent's statement in the audit log. Opening an existing workspace cannot create or replace it, and
+such a statement is refused while the key is unavailable. A connection keeps its fingerprints when it is renamed. An
+alias that points to another endpoint gets new ones.
 
 Use `StorageIdentities` with the admitted snapshot to compare original file measurements. A portable
 `FileReference` can establish a key by itself only after its path, database, replica and reset epoch have all

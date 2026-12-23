@@ -6,7 +6,7 @@ use crate::{NativeTableFacts, ObservationBody};
 use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::redact::{
-    public, redact_catalog_settings, redact_deadlock_report, redact_identity_with, redact_measurement_with,
+    public, redact_catalog_settings, redact_deadlock_report, redact_identity, redact_measurement,
     redact_native_identity, redact_partition_parent, redact_reference, redact_resource_identity, redact_space_usage,
     redact_table_storage_partitions, sanitize_partition_expiry,
 };
@@ -14,14 +14,14 @@ use culprit_model::resources::{CountBaseline, OperationalCounter, SizeBaseline};
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::sql::redact_expression_for_grammar;
 use culprit_model::workload::{LoggedFailure, QueryFamily};
-use culprit_model::{MissingCapability, SensitiveKind, ServerInfo, SharedResourceIdentity};
+use culprit_model::{MissingCapability, ServerInfo, SharedResourceIdentity, hide_secrets};
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
 /// Fields an earlier pass masked, because withdrawing one read also records a gap in the coverage fields.
 fn masked<T>(_: T) {}
 
-impl SnapshotShare<'_, '_> {
-    pub(super) fn fields(&self, shared: &mut Snapshot) {
+impl SnapshotShare<'_> {
+    pub(super) fn fields(&mut self, shared: &mut Snapshot) {
         let (profile, grammar) = (self.profile, self.profile.grammar());
         let expiring = crate::analysis::partition_tail::for_sharing(self.partition, self.original);
         let Snapshot {
@@ -56,10 +56,9 @@ impl SnapshotShare<'_, '_> {
             sizes_before,
             sources,
             identity,
-            redaction_stamps,
         } = shared;
         public((format, id, connection, environment, taken_at, duration_ms));
-        masked((runtime_populations, workload, resources, notes, pressure, sources, redaction_stamps));
+        masked((runtime_populations, workload, resources, notes, pressure, sources));
 
         for observation in observations {
             self.observation_body(&mut observation.body);
@@ -67,7 +66,7 @@ impl SnapshotShare<'_, '_> {
         self.server(server);
         self.options(options);
         if let Some(identity) = identity {
-            redact_identity_with(identity, self.lookup);
+            redact_identity(identity);
         }
 
         for table in &mut *tables {
@@ -125,7 +124,7 @@ impl SnapshotShare<'_, '_> {
         redact_catalog_settings(settings);
 
         public(waits);
-        self.redaction.snapshot_facts(native, grammar, self.lookup);
+        self.redaction.snapshot_facts(native, grammar);
         for QueryFamily { key, sample, variants, executions, total_time_ms, cached_bytes, query_ids } in query_families
         {
             public((key, variants, executions, total_time_ms, cached_bytes, query_ids));
@@ -138,13 +137,13 @@ impl SnapshotShare<'_, '_> {
         if let Some(CountBaseline { reference, measurement, count, restarted }) = evictions_before {
             public((count, restarted));
             self.reference(Some(reference));
-            redact_measurement_with(measurement, self.lookup);
+            redact_measurement(measurement);
         }
     }
 
     fn observation_body(&self, body: &mut ObservationBody) {
         match body {
-            ObservationBody::Space(space) => redact_space_usage(space, self.lookup),
+            ObservationBody::Space(space) => redact_space_usage(space),
             ObservationBody::Counter(counter) => {
                 let OperationalCounter { kind, subject, scope, count, since, last_event_at, before } = counter;
                 public((kind, subject, scope, count, since, last_event_at));
@@ -176,13 +175,13 @@ impl SnapshotShare<'_, '_> {
 
     fn reference(&self, reference: Option<&mut ScanReference>) {
         if let Some(reference) = reference {
-            redact_reference(reference, self.lookup);
+            redact_reference(reference);
         }
     }
 
     fn resource_owner(&self, owner: Option<&mut SharedResourceIdentity>) {
         if let Some(owner) = owner {
-            redact_resource_identity(owner, self.lookup);
+            redact_resource_identity(owner);
         }
     }
 
@@ -214,7 +213,7 @@ impl SnapshotShare<'_, '_> {
             read_only_session,
             capabilities,
         ));
-        *database = self.lookup.mask(SensitiveKind::DatabaseName, database);
+        hide_secrets([database]);
         let grammar = self.profile.grammar();
         for MissingCapability { capability, reason, fix, action } in missing {
             public(capability);
@@ -250,7 +249,7 @@ impl SnapshotShare<'_, '_> {
         public((collect_memory_failures, collect_native_failures, collect_session_memory));
         public((collect_page_wait_targets, collect_task_space));
         if let Some(population) = workload_population {
-            redact_native_identity(population, self.lookup);
+            redact_native_identity(population);
         }
     }
 
@@ -306,7 +305,7 @@ impl SnapshotShare<'_, '_> {
         }
     }
 
-    fn index(&self, index: &mut IndexStat) {
+    fn index(&mut self, index: &mut IndexStat) {
         let IndexStat { mssql, base, contention, docdb } = index;
         public((mssql, docdb));
         if let Some(contention) = contention {
@@ -334,7 +333,7 @@ impl SnapshotShare<'_, '_> {
             base,
             || self.original.queries().iter().map(|q| (q.id.as_str(), q.text.as_str())).collect(),
             self.profile.grammar(),
-            self.lookup,
+            &mut self.hidden,
         );
     }
 }

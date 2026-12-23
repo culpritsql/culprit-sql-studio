@@ -32,7 +32,6 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
     let mut r = report("mssql-demo");
     let mut file = r.snapshot.pressure.as_ref().unwrap().files[0].clone();
     file.name = "data, archive".into();
-    file.name_token = Some(super::fixture_file_token(&file.name));
     file.kind = FileKind::Data;
     file.database = Some("shop".into());
     file.scope = Some(FileScope::Database);
@@ -44,12 +43,7 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
     shared.scope = Some(FileScope::Server);
     let mut other_name = file.clone();
     other_name.name = "archive".into();
-    other_name.name_token = Some(super::fixture_file_token(&other_name.name));
     r.snapshot.pressure.as_mut().unwrap().files = vec![file.clone(), other_database, shared, other_name];
-    r.snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &r.snapshot.server.database,
-        &r.snapshot.pressure.as_ref().unwrap().files,
-    ));
     let mut finding = r.findings[0].clone();
     r.findings.clear();
     finding.check = culprit_model::CheckId::parse("slow-storage").unwrap();
@@ -596,7 +590,6 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         FileIo {
             context: culprit_model::resources::FileIoContext::STORAGE,
             name: "relation".into(),
-            name_token: None,
             kind: FileKind::Data,
             database: None,
             reads: 50_000.0,
@@ -617,7 +610,6 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         FileIo {
             context: culprit_model::resources::FileIoContext::STORAGE,
             name: "wal".into(),
-            name_token: None,
             kind: FileKind::Log,
             database: None,
             reads: 0.0,
@@ -895,7 +887,6 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
     let f = |name: &str, kind, reset: &str| FileIo {
         context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
-        name_token: None,
         kind,
         database: None,
         reads: 2000.0,

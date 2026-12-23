@@ -4,6 +4,9 @@
 //! The markers are ASCII so every six-byte window is also a six-character window, even after the engine folds an
 //! identifier.
 
+use serde_json::Value;
+use std::collections::BTreeSet;
+
 /// Values from a table or a statement, which no shared output may hold.
 pub const VALUE: &str = "ZzqVal9mX4qR";
 pub const HEX: &str = "F00DCAFEBABE1234";
@@ -104,4 +107,75 @@ pub fn violation(output: &str) -> Option<String> {
 #[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub fn hidden_names(output: &str, names: &[&'static str]) -> Vec<&'static str> {
     names.iter().copied().filter(|name| !output.contains(name)).collect()
+}
+
+/// Puts a password into every text of `record` that takes one, and into its empty fields. The fields come from the
+/// record itself, so a new one is planted without being named here. A statement holds the password as a comment. The
+/// record refuses it where only fixed words, times or IDs fit. Every list is cut to two rows.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn plant_passwords(record: &mut Value, takes: impl Fn(&Value) -> bool) {
+    let fields: Vec<_> = fields_with("", record).into_iter().collect();
+    plant_into(&fields, record, &takes);
+}
+
+/// Plants all `fields` at once and, where the record refuses that, each half of them.
+fn plant_into(fields: &[String], record: &mut Value, takes: &dyn Fn(&Value) -> bool) {
+    let before = record.clone();
+    each_text("", record, &mut |at, text| {
+        if fields.iter().any(|field| field == at) {
+            *text = format!("{} -- Pwd={PASSWORD}", text.as_str().unwrap_or_default()).into();
+        }
+    });
+    renew_digests(record);
+    if !takes(record) {
+        *record = before;
+        if fields.len() > 1 {
+            let (first, second) = fields.split_at(fields.len() / 2);
+            plant_into(first, record, takes);
+            plant_into(second, record, takes);
+        }
+    }
+}
+
+/// The fields of `record` whose text holds `part`. The rows of a list count as one field.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn fields_with(part: &str, record: &Value) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    each_text("", &mut record.clone(), &mut |field, text| {
+        if field.contains(part) || text.as_str().is_some_and(|text| text.contains(part)) {
+            found.insert(field.to_owned());
+        }
+    });
+    found
+}
+
+/// Calls `visit` with each text and each empty field of `record`, except the times.
+fn each_text(path: &str, record: &mut Value, visit: &mut dyn FnMut(&str, &mut Value)) {
+    match record {
+        Value::Object(fields) => {
+            fields.iter_mut().for_each(|(name, field)| each_text(&format!("{path}.{name}"), field, visit));
+        }
+        Value::Array(rows) => {
+            rows.truncate(2);
+            rows.iter_mut().for_each(|row| each_text(&format!("{path}[]"), row, visit));
+        }
+        Value::String(text) if culprit_model::UtcInstant::parse(text).is_ok() => {}
+        Value::String(_) | Value::Null => visit(path, record),
+        Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// A stored statement or plan has a digest of its text.
+fn renew_digests(record: &mut Value) {
+    match record {
+        Value::Object(fields) => {
+            if let (Some(text), true) = (fields.get("text").and_then(Value::as_str), fields.contains_key("sha256")) {
+                let digest = culprit_model::Digest::sha256(text.as_bytes());
+                fields.insert("sha256".into(), serde_json::to_value(digest).unwrap());
+            }
+            fields.values_mut().for_each(renew_digests);
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(renew_digests),
+        _ => {}
+    }
 }

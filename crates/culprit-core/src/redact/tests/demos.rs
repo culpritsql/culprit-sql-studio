@@ -8,7 +8,7 @@ use culprit_model::redact::redact_message_with;
 use culprit_model::workload::QueryFamily;
 use culprit_portable_roster::builtin_roster;
 
-use super::{redact_finding_in, stamp_snapshot_for_test};
+use super::redact_finding_in;
 use crate::analysis::analyze_admitted;
 use crate::{Finding, Report, ResolvedSnapshot, SnapshotDraft};
 
@@ -21,8 +21,7 @@ fn demos() -> Vec<(String, Report)> {
         .map(|path| {
             let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             let snapshot = saved.get_mut("snapshot").map(serde_json::Value::take).unwrap_or(saved);
-            let mut snapshot: SnapshotDraft = serde_json::from_value(snapshot).unwrap();
-            stamp_snapshot_for_test(&mut snapshot);
+            let snapshot: SnapshotDraft = serde_json::from_value(snapshot).unwrap();
             let owner = builtin_roster().require(&snapshot.server.engine).unwrap();
             let report = analyze_admitted(snapshot, &[], &builtin_roster(), owner).unwrap();
             (path.file_stem().unwrap().to_str().unwrap().to_owned(), report)
@@ -110,7 +109,6 @@ fn a_shared_family_shows_what_its_copies_declare_and_no_other_text() {
         cached_bytes: None,
         query_ids: queries.iter().map(|query| query.id.clone()).collect(),
     }];
-    stamp_snapshot_for_test(&mut snapshot);
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     let summary = |findings: &[Finding]| {

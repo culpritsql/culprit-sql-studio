@@ -3,8 +3,7 @@
 use crate::presentation::{
     disclosure,
     mask::{
-        IdentityMasker, is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_native_identity,
-        mask_source_outcome, project_report_text,
+        is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_source_outcome, project_report_text,
     },
     reference,
     sections::ReportSections,
@@ -15,7 +14,8 @@ use culprit_core::Report;
 use culprit_core::{ResolvedReport, SnapshotDraft, WaitSample};
 use culprit_model::i18n::ReportText;
 use culprit_model::waits::{WaitSampleCategory, WaitsReport};
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{disclosure::SqlDisclosure, redact::redact_native_identity};
+use culprit_model::{hide_secrets, without_secrets};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -52,7 +52,6 @@ mod replication_tests;
 
 /// Bounded projections of the same prepared sections used in terminal and Markdown reports.
 pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, policy: SqlDisclosure) {
-    let masker = &IdentityMasker::unstamped();
     use crate::presentation::native::{PreparedSection, prepared_sections};
     let mut changes = json!({});
     for section in prepared_sections(report) {
@@ -61,9 +60,8 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
                 response["managed_instance_resources"] = managed_instance_resources::value(view, policy)
             }
             PreparedSection::Numa(views) => {
-                response["numa_nodes"] = json!(
-                    views.iter().map(|view| instance_resources::value_with(view, policy, masker)).collect::<Vec<_>>()
-                )
+                response["numa_nodes"] =
+                    json!(views.iter().map(|view| instance_resources::value_with(view, policy)).collect::<Vec<_>>())
             }
             PreparedSection::Cdc(views) => {
                 changes["cdc"] =
@@ -75,32 +73,25 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
             }
             PreparedSection::GroupReplication(views) => {
                 response["group_replication"] = json!(
-                    views
-                        .into_iter()
-                        .map(|report| member_replication::value_with(report, policy, masker))
-                        .collect::<Vec<_>>()
+                    views.into_iter().map(|report| member_replication::value_with(report, policy)).collect::<Vec<_>>()
                 )
             }
             PreparedSection::Galera(views) => {
                 response["galera"] = json!(
-                    views
-                        .into_iter()
-                        .map(|report| member_replication::value_with(report, policy, masker))
-                        .collect::<Vec<_>>()
+                    views.into_iter().map(|report| member_replication::value_with(report, policy)).collect::<Vec<_>>()
                 )
             }
             PreparedSection::TableMemory(views) => {
                 response["table_memory"] =
-                    json!(views.iter().map(|view| table_memory::value_with(view, policy, masker)).collect::<Vec<_>>())
+                    json!(views.iter().map(|view| table_memory::value_with(view, policy)).collect::<Vec<_>>())
             }
             PreparedSection::IndexedViews(views) => {
                 response["indexed_views"] =
-                    json!(views.iter().map(|view| indexed_views::value_with(view, policy, masker)).collect::<Vec<_>>())
+                    json!(views.iter().map(|view| indexed_views::value_with(view, policy)).collect::<Vec<_>>())
             }
             PreparedSection::IndexConfiguration(views) => {
-                response["index_configuration"] = json!(
-                    views.iter().map(|view| index_configuration::value_with(view, policy, masker)).collect::<Vec<_>>()
-                )
+                response["index_configuration"] =
+                    json!(views.iter().map(|view| index_configuration::value_with(view, policy)).collect::<Vec<_>>())
             }
             // Saved paths qualify these against the retained original or its coverage.
             PreparedSection::HistoricalAcquisition(_)
@@ -323,22 +314,21 @@ impl RetainedWaits<'_> {
     fn write_json(&self, response: &mut Value) -> culprit_model::error::Result<()> {
         let report = self.shown.wire();
         let policy = disclosure::as_is(self.shown.snapshot().engine());
-        let masker = &IdentityMasker::unstamped();
         let snapshot = &report.snapshot;
         statement_work::attach(response, report)?;
-        completed_spills::attach(response, report, policy, masker);
+        completed_spills::attach(response, report, policy);
         page_server_reads::attach(response, report, policy)?;
         connection_outcomes::attach(response, report)?;
         counter_ratios::attach(response, report);
         wait_counters::attach(response, report);
         performance_counters::attach(response, report);
         write_prepared(response, &report.sections, policy);
-        source_acquisitions::attach(response, report, policy, masker);
-        instance_resources::attach(response, report, policy, masker);
+        source_acquisitions::attach(response, report, policy);
+        instance_resources::attach(response, report, policy);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
             match culprit_core::analysis::replication::explain_bounded(native, true, REPLICATION_ENTRIES) {
                 Ok(evidence) => {
-                    response["replication_evidence"] = replication_value_with(&evidence, policy, masker);
+                    response["replication_evidence"] = replication_value_with(&evidence, policy);
                 }
                 Err(_) => {
                     response["replication_evidence_unavailable"] =
@@ -349,15 +339,13 @@ impl RetainedWaits<'_> {
         for detail in waits::details(self.shown) {
             let key = detail.key();
             match detail {
-                WaitDetail::Compilation(compilation) => {
-                    response[key] = compilation_value_with(compilation, policy, masker)?
-                }
+                WaitDetail::Compilation(compilation) => response[key] = compilation_value_with(compilation, policy)?,
                 WaitDetail::CompilerAdmission(admission) => {
-                    response[key] = compiler_admission_value_with(admission, policy, masker)
+                    response[key] = compiler_admission_value_with(admission, policy)
                 }
-                WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy, masker),
-                WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy, masker),
-                WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy, masker),
+                WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy),
+                WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy),
+                WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy),
             }
         }
         self.overview.write_cluster_json(response);
@@ -368,7 +356,6 @@ impl RetainedWaits<'_> {
 fn mask_query_identity(
     identity: &culprit_model::identity::NativeQueryIdentity,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> culprit_model::identity::NativeQueryIdentity {
     if policy.allows_original() {
         return identity.clone();
@@ -377,13 +364,9 @@ fn mask_query_identity(
         query_id: if is_exact_measurement(&identity.query_id) {
             identity.query_id.clone()
         } else {
-            masker.mask(SensitiveKind::NativeIdentity, &identity.query_id)
+            without_secrets(&identity.query_id).into_owned()
         },
-        qualifiers: identity
-            .qualifiers
-            .iter()
-            .map(|(k, v)| (k.clone(), masker.mask(SensitiveKind::NativeQualifierValue, v)))
-            .collect(),
+        qualifiers: identity.qualifiers.iter().map(|(k, v)| (k.clone(), without_secrets(v).into_owned())).collect(),
     }
 }
 
@@ -391,13 +374,12 @@ pub fn compilation_value(
     compilation: &crate::reports::mssql::CompilationReport,
     policy: SqlDisclosure,
 ) -> culprit_model::error::Result<Value> {
-    compilation_value_with(compilation, policy, &IdentityMasker::unstamped())
+    compilation_value_with(compilation, policy)
 }
 
 pub fn compilation_value_with(
     compilation: &crate::reports::mssql::CompilationReport,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {
     let mut value = json!({
         "title": compilation.title,
@@ -406,7 +388,7 @@ pub fn compilation_value_with(
         "source_reason": shown_reason(compilation.source_reason.as_ref(), policy),
         "entries_retained": compilation.entries.len(),
         "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
-            .map(|entry| compilation_entry(entry, policy, masker))
+            .map(|entry| compilation_entry(entry, policy))
             .collect::<culprit_model::error::Result<Vec<_>>>()?,
         "limitations": compilation.limitations,
         "comparison": compilation.comparison.as_ref().map(|comparison| json!({
@@ -417,7 +399,7 @@ pub fn compilation_value_with(
                     if policy.allows_original() || is_timestamp_scan_id(id) {
                         id.to_owned()
                     } else {
-                        masker.mask(SensitiveKind::ScanId, id)
+                        without_secrets(id).into_owned()
                     }
                 }),
                 "taken_at": reference.taken_at,
@@ -427,10 +409,10 @@ pub fn compilation_value_with(
             "entries":comparison.entries.iter().take(COMPILATION_ENTRIES).map(|change| {
                 let mut change = change.clone();
                 if !policy.allows_original() {
-                    change.observation_key = masker.mask(SensitiveKind::ObservationId, &change.observation_key);
+                    hide_secrets([&mut change.observation_key]);
                     change.baseline_observation_key =
-                        masker.mask(SensitiveKind::ObservationId, &change.baseline_observation_key);
-                    change.identity = mask_query_identity(&change.identity, policy, masker);
+                        without_secrets(&change.baseline_observation_key).into_owned();
+                    change.identity = mask_query_identity(&change.identity, policy);
                 }
                 change
             }).collect::<Vec<_>>(),
@@ -447,13 +429,12 @@ pub fn compiler_admission_value(
     admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
     policy: SqlDisclosure,
 ) -> Value {
-    compiler_admission_value_with(admission, policy, &IdentityMasker::unstamped())
+    compiler_admission_value_with(admission, policy)
 }
 
 pub fn compiler_admission_value_with(
     admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Value {
     json!({
         "title": admission.title, "summary": admission.summary,
@@ -461,12 +442,12 @@ pub fn compiler_admission_value_with(
         "source_reason": shown_reason(admission.source_reason.as_ref(), policy),
         "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
         "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
+            "observation_key": without_secrets(&entry.observation_key).into_owned(),
             "title": entry.title, "explanation": entry.explanation,
             "investigation": entry.investigation, "verify": entry.verify,
         })).collect::<Vec<_>>(),
         "gateways": admission.gateways.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
+            "observation_key": without_secrets(&entry.observation_key).into_owned(),
             "title": entry.title, "explanation": entry.explanation,
         })).collect::<Vec<_>>(),
         "limitations": admission.limitations,
@@ -474,22 +455,18 @@ pub fn compiler_admission_value_with(
 }
 
 pub fn page_waits_value(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {
-    page_waits_value_with(pages, policy, &IdentityMasker::unstamped())
+    page_waits_value_with(pages, policy)
 }
 
-pub fn page_waits_value_with(
-    pages: &crate::reports::mssql::PageWaitReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Value {
+pub fn page_waits_value_with(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {
     json!({
         "title": pages.title,
         "summary": pages.summary,
         "source_state": pages.source_state,
         "source_reason": shown_reason(pages.source_reason.as_ref(), policy),
-        "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, policy, masker)),
+        "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, policy)),
         "entries_retained": pages.entries.len(),
-        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, policy, masker)).collect::<Vec<_>>(),
+        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, policy)).collect::<Vec<_>>(),
         "limitations": pages.limitations,
     })
 }
@@ -498,13 +475,12 @@ pub fn task_space_value(
     tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
     policy: SqlDisclosure,
 ) -> Value {
-    task_space_value_with(tasks, policy, &IdentityMasker::unstamped())
+    task_space_value_with(tasks, policy)
 }
 
 pub fn task_space_value_with(
     tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Value {
     json!({
         "title": tasks.title,
@@ -512,7 +488,7 @@ pub fn task_space_value_with(
         "source_state": tasks.source_state,
         "source_reason": shown_reason(tasks.source_reason.as_ref(), policy),
         "entries_retained": tasks.entries.len(),
-        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, policy, masker)).collect::<Vec<_>>(),
+        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, policy)).collect::<Vec<_>>(),
         "limitations": tasks.limitations,
     })
 }
@@ -520,31 +496,24 @@ pub fn task_space_value_with(
 fn mask_cleanup_reference(
     reference: &culprit_model::cleanup_report::CleanupReference,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> culprit_model::cleanup_report::CleanupReference {
     if policy.allows_original() {
         return reference.clone();
     }
-    culprit_model::cleanup_report::CleanupReference {
-        source: reference.source.clone(),
-        observation_key: masker.mask(SensitiveKind::ObservationId, &reference.observation_key),
-        identity: reference
-            .identity
-            .as_ref()
-            .map(|id| mask_native_identity(id, SensitiveKind::NativeIdentity, policy, masker)),
+    let mut shown = reference.clone();
+    hide_secrets([&mut shown.observation_key]);
+    if let Some(identity) = &mut shown.identity {
+        redact_native_identity(identity);
     }
+    shown
 }
 
 pub fn cleanup_value(cleanup: &culprit_model::cleanup_report::CleanupReport, policy: SqlDisclosure) -> Value {
-    cleanup_value_with(cleanup, policy, &IdentityMasker::unstamped())
+    cleanup_value_with(cleanup, policy)
 }
 
-pub fn cleanup_value_with(
-    cleanup: &culprit_model::cleanup_report::CleanupReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Value {
-    let sources: Vec<_> = cleanup.sources.iter().map(|s| mask_source_outcome(s, policy, masker)).collect();
+pub fn cleanup_value_with(cleanup: &culprit_model::cleanup_report::CleanupReport, policy: SqlDisclosure) -> Value {
+    let sources: Vec<_> = cleanup.sources.iter().map(|s| mask_source_outcome(s, policy)).collect();
     let entries: Vec<_> = cleanup
         .entries
         .iter()
@@ -554,11 +523,11 @@ pub fn cleanup_value_with(
                 return entry.clone();
             }
             let mut masked = entry.clone();
-            masked.reference = mask_cleanup_reference(&entry.reference, policy, masker);
-            masked.title = project_report_text(&entry.title, policy, masker);
-            masked.explanation = project_report_text(&entry.explanation, policy, masker);
-            masked.investigation = project_report_text(&entry.investigation, policy, masker);
-            masked.verify = project_report_text(&entry.verify, policy, masker);
+            masked.reference = mask_cleanup_reference(&entry.reference, policy);
+            masked.title = project_report_text(&entry.title, policy);
+            masked.explanation = project_report_text(&entry.explanation, policy);
+            masked.investigation = project_report_text(&entry.investigation, policy);
+            masked.verify = project_report_text(&entry.verify, policy);
             masked
         })
         .collect();
@@ -572,9 +541,9 @@ pub fn cleanup_value_with(
             "horizon": boundary.horizon,
             "complete": boundary.complete,
             "oldest_observed_retained": boundary.oldest_observed.len(),
-            "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).map(|r| mask_cleanup_reference(r, policy, masker)).collect::<Vec<_>>(),
+            "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).map(|r| mask_cleanup_reference(r, policy)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "limitations": cleanup.limitations.iter().map(|line| project_report_text(line, policy, masker)).collect::<Vec<_>>(),
+        "limitations": cleanup.limitations.iter().map(|line| project_report_text(line, policy)).collect::<Vec<_>>(),
     })
 }
 
@@ -582,16 +551,15 @@ pub fn replication_value(
     evidence: &culprit_protocol::reports::replication_report::ReplicationReport,
     policy: SqlDisclosure,
 ) -> Value {
-    replication_value_with(evidence, policy, &IdentityMasker::unstamped())
+    replication_value_with(evidence, policy)
 }
 
 pub fn replication_value_with(
     evidence: &culprit_protocol::reports::replication_report::ReplicationReport,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Value {
     let (from, until) = evidence.context.bounds();
-    let sources: Vec<_> = evidence.sources.iter().map(|s| mask_source_outcome(s, policy, masker)).collect();
+    let sources: Vec<_> = evidence.sources.iter().map(|s| mask_source_outcome(s, policy)).collect();
     let entries: Vec<_> = evidence
         .entries
         .iter()
@@ -601,28 +569,22 @@ pub fn replication_value_with(
                 return entry.clone();
             }
             let mut masked = entry.clone();
-            masked.reference.observation_key =
-                masker.mask(SensitiveKind::ObservationId, &entry.reference.observation_key);
+            masked.reference.observation_key = without_secrets(&entry.reference.observation_key).into_owned();
             masked.title = policy.report_text(&entry.title);
-            masked.explanation = project_report_text(&entry.explanation, policy, masker);
+            masked.explanation = project_report_text(&entry.explanation, policy);
             masked.fields =
-                entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy, masker)).collect();
+                entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect();
             masked.groups = entry
                 .groups
                 .iter()
                 .map(|g| culprit_model::replication::ReplicationFieldGroup {
                     title: g.title.clone(),
-                    fields: g
-                        .fields
-                        .iter()
-                        .map(|f| member_replication::mask_replication_field(f, policy, masker))
-                        .collect(),
+                    fields: g.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect(),
                 })
                 .collect();
-            masked.session =
-                entry.session.as_ref().map(|s| mask_activity_identity(s, SensitiveKind::SessionId, policy, masker));
+            masked.session = entry.session.as_ref().map(mask_activity_identity);
             masked.unresolved_session_id =
-                entry.unresolved_session_id.as_deref().map(|s| masker.mask(SensitiveKind::SessionId, s));
+                entry.unresolved_session_id.as_deref().map(|s| without_secrets(s).into_owned());
             masked
         })
         .collect();
@@ -646,11 +608,10 @@ pub fn replication_value_with(
 fn compilation_entry(
     entry: &crate::reports::mssql::CompilationExplanation,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {
     let mut value = json!({
-        "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
-        "identity": mask_query_identity(&entry.identity, policy, masker),
+        "observation_key": without_secrets(&entry.observation_key).into_owned(),
+        "identity": mask_query_identity(&entry.identity, policy),
         "title": entry.title,
         "explanation": entry.explanation,
         "metrics": entry.metrics,
@@ -723,9 +684,8 @@ impl<'a> LiveSample<'a> {
         for note in &mut sample.notes {
             *note = policy.opaque(note).to_owned();
         }
-        let lookup = culprit_model::StampLookup::unstamped();
         for signal in &mut sample.signals {
-            culprit_core::redact::redact_pressure_signal(signal, owner.spec(), &lookup);
+            culprit_core::redact::redact_pressure_signal(signal, owner.spec());
         }
         sample
     }

@@ -161,7 +161,6 @@ fn a_shared_page_wait_names_the_instance_it_was_read_from() {
     let mut pages = snapshot();
     pages.observations = vec![shared_observation()];
     super::attach_page_waits(&mut original, &mut pages);
-    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());
@@ -249,7 +248,6 @@ fn a_shared_primary_file_witness_keeps_its_facts() {
         .map(primary_file_observation)
         .collect();
     super::attach_page_waits(&mut original, &mut pages);
-    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());

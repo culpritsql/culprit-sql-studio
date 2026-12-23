@@ -1,16 +1,11 @@
 //! Compact views for the `blocking` and `deadlocks` tools. Database text (statements, names) is returned as data.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 use culprit_core::LiveState;
-use culprit_model::{Engine, deadlock::DeadlockReport, i18n::Message};
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
-use culprit_workspace::presentation::{
-    disclosure::sanitize_relation_identifier,
-    mask::{IdentityMasker, mask_finding_id_str},
-    records,
-};
+use culprit_model::{Engine, deadlock::DeadlockReport, i18n::Message, without_secrets};
+use culprit_model::{disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
+use culprit_workspace::presentation::{disclosure::sanitize_relation_identifier, records};
 use serde_json::{Value, json};
 
 const SQL_CLIP: usize = 300;
@@ -45,8 +40,6 @@ pub fn deadlocks(
     report: &DeadlockReport,
     engine: Engine,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-    known_findings: Option<&BTreeMap<String, String>>,
 ) -> culprit_model::error::Result<Value> {
     if policy.owner() != &engine.id() {
         return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
@@ -68,17 +61,17 @@ pub fn deadlocks(
         .map(|d| -> culprit_model::error::Result<Value> {
             let fixes = d.present_fixes(policy.advice_presentation())?;
             Ok(json!({
-                "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
+                "id": without_secrets(&d.id).into_owned(),
                 "at": d.at.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at)),
                 "pattern": d.pattern,
                 "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
                 "headline": sentence(&d.headline, d.messages.headline.as_ref(), policy),
                 "explanation": sentence(&d.explanation, d.messages.explanation.as_ref(), policy),
                 "processes": d.processes.iter().map(|p| json!({
-                    "session": masker.mask_opt(policy, SensitiveKind::SessionId, p.session.as_deref()),
+                    "session": p.session.as_deref().map(|name| without_secrets(name).into_owned()),
                     "victim": p.victim,
-                    "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
-                    "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
+                    "application": p.application.as_deref().map(|name| without_secrets(name).into_owned()),
+                    "login": p.login.as_deref().map(|name| without_secrets(name).into_owned()),
                     "isolation": p.isolation.as_deref().map(|iso| graph_field(iso, policy, graph::isolation)),
                     "statement": p.statement.as_deref().map(|sql| clip(sql, policy)),
                 })).collect::<Vec<_>>(),
@@ -87,11 +80,11 @@ pub fn deadlocks(
                     "object": r.object.as_deref().map(sanitize_object),
                     "index": r.index.as_deref().map(sanitize_index),
                     "holders": r.holders.iter().map(|h| json!({
-                        "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
+                        "process": without_secrets(&h.process).into_owned(),
                         "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
                     })).collect::<Vec<_>>(),
                     "waiters": r.waiters.iter().map(|h| json!({
-                        "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
+                        "process": without_secrets(&h.process).into_owned(),
                         "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
                     })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
@@ -99,7 +92,7 @@ pub fn deadlocks(
                     "title": sentence(&fix.title, fix.messages.title.as_ref(), policy),
                     "detail": sentence(&fix.detail, fix.messages.detail.as_ref(), policy),
                     "sql": sql,
-                    "finding": fix.finding.as_deref().map(|id| mask_finding_id_str(id, policy, masker, known_findings)),
+                    "finding": fix.finding.as_deref().map(|id| id.to_owned()),
                     "kind": fix.kind,
                 })).collect::<Vec<_>>(),
             }))
@@ -167,7 +160,6 @@ mod tests {
         let engine = test_engine();
         let other =
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let masker = IdentityMasker::unstamped();
         let graph = |owner: Option<Engine>, name: &str| {
             let mut d = Deadlock::new("pasted", None, vec![], vec![]);
             if let Some(owner) = owner {
@@ -187,7 +179,7 @@ mod tests {
         };
         for policy in [granted_policy(), test_policy()] {
             let mut report = DeadlockReport { deadlocks: vec![graph(Some(engine), "orders")], ..Default::default() };
-            let presented = deadlocks(&report, engine, policy, &masker, None).unwrap();
+            let presented = deadlocks(&report, engine, policy).unwrap();
             assert!(
                 presented["deadlocks"][0]["fixes"]
                     .as_array()
@@ -195,10 +187,10 @@ mod tests {
                     .iter()
                     .any(|fix| { fix["sql"].as_str().is_some_and(|sql| sql.contains("orders")) })
             );
-            assert!(deadlocks(&report, other, policy, &masker, None).is_err());
+            assert!(deadlocks(&report, other, policy).is_err());
             for refused in [graph(Some(engine), ""), graph(Some(other), "orders"), graph(None, "orders")] {
                 report.deadlocks.push(refused);
-                assert!(deadlocks(&report, engine, policy, &masker, None).is_err());
+                assert!(deadlocks(&report, engine, policy).is_err());
                 assert!(culprit_model::present_json_value(&report, policy.advice_presentation()).is_err());
                 report.deadlocks.pop();
             }
@@ -217,7 +209,7 @@ mod tests {
         let engine =
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let policy = SqlDisclosure::redacted(engine);
-        let answer = deadlocks(&report, engine, policy, &IdentityMasker::unstamped(), None).unwrap();
+        let answer = deadlocks(&report, engine, policy).unwrap();
         let record = culprit_model::present_json_value(&report, policy.advice_presentation()).unwrap();
         let own = ["count", "history", "graph_count", "database_scope_note"];
         crate::record_names::assert_from_record(&answer, &record, &own);
@@ -228,7 +220,6 @@ mod tests {
         use culprit_model::{MeasurementScope, deadlock::Deadlock};
 
         let engine = test_engine();
-        let masker = IdentityMasker::unstamped();
         for scope in [
             None,
             Some(MeasurementScope::Server),
@@ -251,7 +242,7 @@ mod tests {
                 };
                 for (policy, expected_note) in [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
                 {
-                    let response = deadlocks(&report, engine, policy, &masker, None).unwrap();
+                    let response = deadlocks(&report, engine, policy).unwrap();
                     assert_eq!(response["scope"], json!(scope));
                     for field in ["count", "counted", "counted_since"] {
                         assert!(response[field].is_null(), "unqualified database {field}");
@@ -276,7 +267,7 @@ mod tests {
             source: "system_health event files".into(),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None).unwrap();
+        let response = deadlocks(&report, test_engine(), test_policy()).unwrap();
         assert_eq!(response["note"], format!("{}\n{REDACTED_PLACEHOLDER}", sentence.render()));
         assert!(!response.to_string().contains("marker-plan"));
     }
@@ -289,7 +280,7 @@ mod tests {
             counted_since: Some("2026-11-01T00:00:00Z".into()),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None).unwrap();
+        let response = deadlocks(&report, test_engine(), test_policy()).unwrap();
         assert_eq!(response["scope"], "database");
         assert_eq!(response["count"], 0);
         assert_eq!(response["counted"], 72.0);
@@ -426,7 +417,6 @@ mod tests {
         };
 
         let roster = culprit_portable_roster::builtin_roster();
-        let masker = IdentityMasker::unstamped();
         struct Granted;
         impl culprit_model::disclosure::QueryAccess for Granted {
             fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
@@ -463,7 +453,7 @@ mod tests {
                 deadlocks: vec![d],
                 ..Default::default()
             };
-            let redacted = deadlocks(&report, engine, policy, &masker, None).unwrap();
+            let redacted = deadlocks(&report, engine, policy).unwrap();
             assert_eq!(redacted["deadlocks"][0]["resources"][0]["index"], raw_index, "{engine_id}");
         }
 
@@ -495,13 +485,13 @@ mod tests {
             )],
             ..Default::default()
         };
-        let on_granted = deadlocks(&hostile, engine, granted, &masker, None).unwrap();
+        let on_granted = deadlocks(&hostile, engine, granted).unwrap();
         assert_eq!(on_granted["source"], "the event file");
         assert_eq!(on_granted["deadlocks"][0]["processes"][0]["isolation"], "CANARY_ISO");
         assert_eq!(on_granted["deadlocks"][0]["resources"][0]["kind"], "CANARY_KIND");
         assert_eq!(on_granted["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "CANARY_MODE");
 
-        let on_stats = deadlocks(&hostile, engine, redacted_policy, &masker, None).unwrap();
+        let on_stats = deadlocks(&hostile, engine, redacted_policy).unwrap();
         let serialized = on_stats.to_string();
         for canary in ["CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
             assert!(!serialized.contains(canary), "deadlocks on Stats leaked `{canary}`: {serialized}");
@@ -548,7 +538,7 @@ mod tests {
             )],
             ..Default::default()
         };
-        let known_stats = deadlocks(&known, engine, redacted_policy, &masker, None).unwrap();
+        let known_stats = deadlocks(&known, engine, redacted_policy).unwrap();
         assert_eq!(known_stats["source"], "system_health");
         assert_eq!(known_stats["deadlocks"][0]["processes"][0]["isolation"], "read committed");
         assert_eq!(known_stats["deadlocks"][0]["resources"][0]["kind"], "keylock");
@@ -568,7 +558,6 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let redacted = SqlDisclosure::redacted(engine);
-        let masker = IdentityMasker::unstamped();
 
         let padded = DeadlockReport {
             scope: Some(MeasurementScope::Database),
@@ -608,7 +597,7 @@ mod tests {
             ..Default::default()
         };
 
-        let out = deadlocks(&padded, engine, redacted, &masker, None).unwrap();
+        let out = deadlocks(&padded, engine, redacted).unwrap();
         assert_eq!(out["deadlocks"][0]["processes"][0]["isolation"], "read committed");
         assert_eq!(out["deadlocks"][0]["resources"][0]["kind"], "keylock");
         assert_eq!(out["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "X (row)");

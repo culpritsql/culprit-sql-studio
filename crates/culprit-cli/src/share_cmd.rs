@@ -183,8 +183,7 @@ fn verification_fixture() -> Verification {
 #[test]
 fn verify_json_names_its_scans_and_withholds_untrusted_words_unless_no_redact() {
     let mut disclosed = verification_fixture();
-    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
-    culprit_workspace::presentation::disclosure::redact_verification(&mut disclosed, None, &masker);
+    culprit_workspace::presentation::disclosure::redact_verification(&mut disclosed, None);
     assert_eq!(disclosed.before_report_id.as_deref(), Some("canary-before-report-id"));
     assert_eq!(disclosed.after_report_id.as_deref(), Some("canary-after-report-id"));
     assert_eq!(disclosed.findings[0].id, "[unknown]");

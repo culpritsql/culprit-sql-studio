@@ -2995,6 +2995,8 @@ def verify_front_door_window_boundary(root, rust):
 MASKING_FILES = ("crates/culprit-core/src/redact/**/*.rs", "crates/culprit-workspace/src/presentation/disclosure/*.rs",
                  *(f"crates/culprit-workspace/src/presentation/{name}.rs" for name in ("disclosure", "findings", "mask")))
 UNDECIDED_FIELD = re.compile(r"[{,]\s*\.\.\s*\}|[{,]\s*\w+\s*:\s*_\w*\s*(?=[,}])")
+MASKING_FUNCTION = re.compile(r"\bfn (?:\w*redact|withdraw|hide|record_definitions)\w*[^;{}]*\{")
+UNDECIDED_FACT = re.compile(r"\b_\s*=>\s*(?:\{\s*\}|\(\)|(?:\w+::)*Keep\b)")
 
 
 def verify_report_disclosure_exit(root, rust):
@@ -3019,6 +3021,13 @@ def verify_report_disclosure_exit(root, rust):
         if skipped := UNDECIDED_FIELD.search(mask_tokens(code, literals=True)):
             raise RuntimeError(location(path.relative_to(root), code, skipped.start(),
                                         "masking code must name every field: mask it, or pass it to `public`"))
+    for path in (path for path in root.glob("crates/**/*.rs") if "test" not in str(path.relative_to(root))):
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True) if MASKING_FUNCTION.search(code) else ""
+        for masking in MASKING_FUNCTION.finditer(syntax):
+            if passed := UNDECIDED_FACT.search(syntax, masking.end(), after_balanced(syntax, masking.end(), BRACES, "{")):
+                raise RuntimeError(location(path.relative_to(root), code, passed.start(),
+                                            "masking code must name every fact that it lets pass"))
 
     cli_disclosure = root / "crates/culprit-cli/src/output/disclosure.rs"
     if cli_disclosure.is_file():
@@ -3502,56 +3511,20 @@ def core_namespace_ceilings(root):
     yield "parent glob import", "culprit-core", CORE_PARENT_GLOB_CEILING, parent_globs
 
 
-def _redaction_stamp_constructors(syntax):
-    """Include renamed imports of the model receipt, including nested use groups."""
-    names = {"RedactionStamps"}
-    for decl in USE.finditer(syntax):
-        end = syntax.find(";", decl.end())
-        if end >= 0:
-            names.update(alias for parts, alias in import_paths(syntax[decl.end():end])
-                         if parts[-1] == "RedactionStamps")
-    for call in re.finditer(r"\b(\w+)\s*::\s*from_entries\b", syntax):
-        if call[1] in names:
-            yield call.start()
-    for call in re.finditer(r"(?:\.|::)\s*extend_derived\b", syntax):
-        yield call.start()
-
-
-def redaction_producer_sites(root, rust):
-    """Only Workspace ingress issues stamps. Projectors consume the issued labels."""
-    workspace = Path("crates/culprit-workspace/src")
+def masking_hash_sites(root, rust):
+    """Masking code leaves no digest of what it hides, since a guess can confirm one."""
     for path in workspace_production_rust_paths(root, rust):
         rel = path.relative_to(root)
-        if rel == workspace / "redaction_ingress.rs":
+        masking = ("redact" in rel.parts or rel.stem in {"redact", "file_identity"}
+                   or rel == Path("crates/culprit-workspace/src/presentation/mask.rs"))
+        # Knowledge and Protocol check a receipt's digest with Model's function and own no other one.
+        if not masking and "knowledge" not in rel.parts and "culprit-protocol" not in rel.parts:
             continue
         code = rust.read(path).code
-        projection = ("redact" in rel.parts or rel.stem in {"redact", "redaction_token", "file_identity"}
-                      or rel == workspace / "presentation/mask.rs")
-        # Native evidence admission uses the shared model digest to validate
-        # custody receipts. Neither Knowledge nor Protocol owns a hash primitive.
-        native = ("knowledge" in rel.parts or "culprit-protocol" in rel.parts)
-        if not projection and not any(word in code for word in (
-            "redact", "RedactionIngress", "from_entries", "extend_derived", "stamp_kind", "concat", r"\x", r"\u{",
-        )) and not (native and any(word in code for word in ("Sha256", "sha2", "Hmac", "hmac", "DefaultHasher"))):
-            continue
-        code = without_doc_attributes(code)
-        syntax = mask_tokens(code, literals=True)
-        for offset, literal in rust_string_literals(code):
-            if literal == "redacted-" and rel == Path("crates/culprit-model/src/redaction_token.rs"):
-                continue  # The model validates the public wire prefix.
-            if literal.startswith(("culprit:redaction:", "workspace-redaction:", "redacted-")):
-                yield location(rel, code, offset, "redaction token domain belongs to Workspace ingress")
-        for offset in _redaction_stamp_constructors(syntax):
-            yield location(rel, code, offset, "only Workspace ingress can issue redaction stamps")
-        if not rel.is_relative_to(workspace):
-            for match in re.finditer(r"\b(?:RedactionIngress|redaction_ingress|stamp_kind)\b", syntax):
-                yield location(rel, code, match.start(), "the redaction key stays in Workspace")
-        if projection or native:
-            for match in re.finditer(r"\b(?:Sha256|sha2|Hmac|hmac|DefaultHasher)\b|\bsha256\s*\(", syntax):
-                yield location(rel, code, match.start(), "redaction must consume stamps without hashing labels")
-        if projection:
-            for match in re.finditer(r"\bdigest\s*(?:\(|as\b)", syntax):
-                yield location(rel, code, match.start(), "redaction must consume stamps without hashing labels")
+        syntax = mask_tokens(without_doc_attributes(code), literals=True)
+        words = r"\b(?:Sha256|sha2|Hmac|hmac|DefaultHasher)\b|\bsha256\s*\("
+        for match in re.finditer(words + (r"|\bdigest\s*(?:\(|as\b)" if masking else ""), syntax):
+            yield location(rel, code, match.start(), "a hidden value must leave no digest")
 
 
 def architecture_ceilings(root, rust=None):
@@ -3581,7 +3554,7 @@ def architecture_ceilings(root, rust=None):
     yield from core_namespace_ceilings(root)
     yield from adapter_glob_ceilings(root)
     yield from collector_host_ceilings(root, rust)
-    yield "redaction outside ingress", "workspace", 0, list(redaction_producer_sites(root, rust))
+    yield "hash in masking code", "workspace", 0, list(masking_hash_sites(root, rust))
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)

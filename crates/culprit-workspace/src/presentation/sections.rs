@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{IdentityMasker, project_generic_section};
+use crate::presentation::mask::project_generic_section;
 
 /// How many entries of a section a terminal or an agent gets from one saved read.
 pub(crate) const BRIEF_ENTRY_LIMIT: usize = 5;
@@ -31,14 +31,10 @@ fn brief(section: &GenericSection) -> (GenericSection, usize) {
 }
 
 /// The section as its reader may see it. Without a policy it's the operator who saved the read.
-pub fn projected(
-    section: &GenericSection,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> GenericSection {
+pub fn projected(section: &GenericSection, policy: Option<SqlDisclosure>) -> GenericSection {
     let mut section = section.clone();
     if let Some(policy) = policy {
-        project_generic_section(&mut section, policy, masker);
+        project_generic_section(&mut section, policy);
     }
     section
 }

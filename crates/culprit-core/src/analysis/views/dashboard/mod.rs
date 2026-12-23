@@ -95,7 +95,7 @@ fn dashboard_with_plans(
             connection: &s.connection,
             environment: s.environment,
             taken_at: &s.taken_at,
-            storage: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
+            storage: culprit_model::resources::StorageIdentities::new(&s.server.database),
             deadlocks: s.deadlocks.as_ref(),
             waits: source.snapshot().waits(),
             locked: report

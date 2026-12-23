@@ -3,7 +3,7 @@
 use super::{EngineFact, NativeSlot, required::RequiredAnswers};
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
-use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, Result, SensitiveKind, StampLookup};
+use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_seventh_knowledge::facts::SeventhFact;
 use std::mem::discriminant;
@@ -27,7 +27,7 @@ impl RequiredAnswers for SeventhFact {
         Ok(())
     }
 
-    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         FactShareDisposition::Keep
     }
 
@@ -36,13 +36,10 @@ impl RequiredAnswers for SeventhFact {
         _: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
-        _: &mut SourceLabels<'_, '_>,
-        _: &StampLookup<'_>,
+        _: &mut SourceLabels,
     ) -> FactShareDisposition {
         let Self::CacheFile { sampled_value, .. } = self;
         sampled_value.clear();
         FactShareDisposition::Keep
     }
-
-    fn visit_sensitive(&self, _: &mut dyn FnMut(SensitiveKind, &str)) {}
 }

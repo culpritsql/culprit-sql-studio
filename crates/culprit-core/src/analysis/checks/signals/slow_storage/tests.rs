@@ -9,7 +9,6 @@ use culprit_model::{
 fn file(name: &str) -> FileIo {
     FileIo {
         name: name.into(),
-        name_token: Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "b".repeat(64))).unwrap()),
         kind: FileKind::Data,
         context: FileIoContext::STORAGE,
         database: Some("culprit_demo".into()),
@@ -36,10 +35,6 @@ fn snapshot(mut files: Vec<FileIo>) -> Snapshot {
     }
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     snapshot.pressure.get_or_insert_default().files = files;
-    snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &snapshot.server.database,
-        &snapshot.pressure.as_ref().unwrap().files,
-    ));
     snapshot
         .sources
         .retain(|source| !culprit_model::coverage::same_source(&source.source, crate::source_id::FILE_LATENCY));

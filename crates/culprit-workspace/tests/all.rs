@@ -45,7 +45,6 @@ mod history_words;
 mod insight_words;
 mod insights;
 mod invariants;
-mod keyed_redaction;
 mod live_providers;
 mod measurement;
 mod plan_samples;
@@ -65,6 +64,7 @@ mod share;
 mod sqlite_memory_failures;
 mod table_growth;
 mod timescale;
+mod workspace_key;
 
 mod plan_boundary;
 

@@ -4,7 +4,7 @@
 use super::super::{EngineFact, MysqlFact, PostgresFact};
 use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
-use culprit_model::{FileKind, SensitiveKind, identity::BlockingRequestState};
+use culprit_model::{FileKind, identity::BlockingRequestState};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::source_observation::ReadScope;
 use serde_json::{Value, json};
@@ -68,23 +68,6 @@ fn the_health_an_engine_records_reaches_the_counters_summary() {
 }
 
 #[test]
-fn sharing_sees_the_names_a_fact_repeats() {
-    let sensitive = |fact: &EngineFact| {
-        let mut seen = Vec::new();
-        fact.visit_sensitive(&mut |kind, value| seen.push((kind, value.to_owned())));
-        seen
-    };
-    assert_eq!(sensitive(&file_health()), [(SensitiveKind::ScanId, "private-scan".to_owned())]);
-    let wire: Value = serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let mut nodes = 0;
-    for row in wire["observations"].as_array().unwrap() {
-        let Ok(fact) = serde_json::from_value::<EngineFact>(row["body"]["data"].clone()) else { continue };
-        nodes += sensitive(&fact).iter().filter(|(kind, _)| *kind == SensitiveKind::Node).count();
-    }
-    assert!(nodes >= 3, "each node of the cluster is named, saw {nodes}");
-}
-
-#[test]
 fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_language() {
     let mut recorded: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
@@ -140,9 +123,8 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
         "another-node",
         SnapshotDataset::Operational
     )));
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|_| {});
     assert!(
-        matches!(ended.withdraw_for_sharing(&stamps.lookup()), FactShareDisposition::OutsideSnapshot),
+        matches!(ended.withdraw_for_sharing(&mut Default::default()), FactShareDisposition::OutsideSnapshot),
         "a saved row of the collector never enters a shared report"
     );
 }

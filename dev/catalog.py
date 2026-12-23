@@ -51,7 +51,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
     "crates/culprit-model/src/i18n/recorded.rs": (
         "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
-        "Self::Catalog", "Self::Catalog", "Self::Catalog", "Self::Catalog",
+        "Self::Catalog", "Self::Catalog", "Self::Catalog",
     ),
     # The recorder replays the key `t!` was given.
     "crates/culprit-model/src/i18n/recording.rs": ("Message::catalog(key)",),

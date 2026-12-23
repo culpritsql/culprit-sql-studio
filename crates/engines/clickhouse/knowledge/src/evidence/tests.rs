@@ -55,7 +55,7 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
-        point.redact_for_sharing(&culprit_model::StampLookup::unstamped()).unwrap();
+        point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point.incident(), expected, "{error}");
         let ClickHouseObservation::Failure(row) = point else { unreachable!() };
         let visible = if expected == Some(RejectedQuery) { culprit_model::REDACTED_PLACEHOLDER } else { error };
@@ -204,7 +204,8 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
 
 #[test]
 fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exception() {
-    use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
+    use culprit_model::{REDACTED_PLACEHOLDER, redact::HiddenValues};
+    let mut hidden = HiddenValues::default();
     let mut failure = failed_insert();
     failure.database = "private.events_db".into();
     failure.exception_name = "PRIVATE_ENGINE_DETAIL".into();
@@ -242,22 +243,22 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
     let mut failure = ClickHouseObservation::Failure(failure);
     assert!(view.is_valid());
     assert!(examples.examples[0].is_valid());
-    for lookup in [StampLookup::unstamped(), StampLookup::shared()] {
-        examples.redact_examples(&lookup);
+    for _ in 0..2 {
+        examples.redact_examples();
         let example = &examples.examples[0];
         assert!(example.is_valid());
         assert_eq!(example.focus.database, "private.events_db");
         assert_eq!(example.tables, ["private.events_db.events", "unrelated_db.checkout"]);
         assert_eq!(example.read_rows, 13);
         assert_eq!(example.endpoint.as_deref(), Some("private_endpoint"));
-        view.redact_for_sharing(&lookup).unwrap();
+        view.redact_for_sharing(&mut hidden).unwrap();
         assert!(view.is_valid());
         let ClickHouseObservation::ViewEvent(row) = &view else { unreachable!() };
         assert_eq!(row.database, "private.events_db");
         assert_eq!(row.view_name, "private.events_db.sales");
         assert_eq!(row.view_target, "unrelated_db.totals");
         assert_eq!(row.written_rows, 8);
-        failure.redact_for_sharing(&lookup).unwrap();
+        failure.redact_for_sharing(&mut hidden).unwrap();
         let ClickHouseObservation::Failure(row) = &failure else { unreachable!() };
         assert_eq!(row.exception_name, REDACTED_PLACEHOLDER);
     }
@@ -280,25 +281,24 @@ fn async_insert(status: &str, table: &str) -> ClickHouseObservation {
 
 #[test]
 fn shared_async_outcomes_keep_the_state_that_the_server_reports() {
-    use culprit_model::StampLookup;
     for (status, failed) in [("Ok", false), ("ParsingError", true), ("FlushError", true), ("NewStatus", false)] {
         let mut point = async_insert(status, "orders");
         let incident = failed.then_some(ClickHouseIncident::AsyncInsertFailure);
         assert_eq!(point.incident(), incident);
-        point.redact_for_sharing(&StampLookup::unstamped()).unwrap();
+        point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point.incident(), incident);
         let ClickHouseObservation::AsyncInsert(row) = &point else { unreachable!() };
         assert_eq!(row.status, status);
         assert_eq!(row.bytes, 42);
         let shared = point.clone();
-        point.redact_for_sharing(&StampLookup::shared()).unwrap();
+        point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point, shared);
     }
 }
 
 #[test]
 fn a_shared_part_keeps_its_state_and_hides_the_values_in_its_name() {
-    use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
+    use culprit_model::redact::HiddenValues;
     let retention = ClickHouseObservation::PartRetention(ClickHousePartRetention {
         node: "node".into(),
         database: "shop".into(),
@@ -323,20 +323,31 @@ fn a_shared_part_keeps_its_state_and_hides_the_values_in_its_name() {
         size_in_bytes: 83,
         error: 0,
     });
-    for mut point in [retention, event] {
-        point.redact_for_sharing(&StampLookup::unstamped()).unwrap();
-        let wire = serde_json::to_string(&point).unwrap();
-        assert!(wire.contains("NewState") && wire.contains(REDACTED_PLACEHOLDER), "{wire}");
-        assert!(!wire.contains("804512"), "{wire}");
-        let shared = point.clone();
-        point.redact_for_sharing(&StampLookup::shared()).unwrap();
-        assert_eq!(point, shared);
+    let share = |hidden: &mut HiddenValues| {
+        [&retention, &event].map(|point| {
+            let mut point = (*point).clone();
+            point.redact_for_sharing(hidden).unwrap();
+            point
+        })
+    };
+    let shared = share(&mut HiddenValues::default());
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("804512"), "{wire}");
+    assert_eq!(wire.matches("NewState").count(), 2, "{wire}");
+    // The same part has the same label in both rows, so a reader still sees that they belong together.
+    assert_eq!(wire.matches("[part]#1").count(), 2, "{wire}");
+    assert_eq!(wire.matches("[partition]#2").count(), 1, "{wire}");
+    // A report that is shared again stays as it is.
+    let mut again = shared.clone();
+    let mut hidden = HiddenValues::default();
+    for point in &mut again {
+        point.redact_for_sharing(&mut hidden).unwrap();
     }
+    assert_eq!(again, shared);
 }
 
 #[test]
 fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_projection() {
-    use culprit_model::StampLookup;
     let request = failed_insert().request();
     let mut target = DatabaseIdentity::server(
         culprit_clickhouse_portable::ID,
@@ -356,13 +367,12 @@ fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_
     };
     let table = "year.2026 events";
     let mut point = async_insert("FlushError", table);
-    let lookup = StampLookup::unstamped();
-    point.redact_for_sharing(&lookup).unwrap();
+    point.redact_for_sharing(&mut Default::default()).unwrap();
     assert_eq!(point.identity().qualifiers["table"], table);
     let label = culprit_clickhouse_portable::PROFILE.grammar.quote_strict(table).unwrap();
     assert!(point.summary().contains(&label));
     let mut approved = scope(table);
-    approved.redact_snapshot_observation(&lookup).unwrap();
+    approved.redact_snapshot_observation(&mut Default::default()).unwrap();
     let ClickhouseFact::ClickHouseInvestigationScope { focus } = approved else { unreachable!() };
     assert_eq!(focus.table.as_deref(), Some(table));
     assert_eq!(focus.target.database, focus.request.database);
@@ -375,7 +385,7 @@ fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_
     ] {
         let mut point = async_insert("FlushError", name);
         assert_eq!(point.incident(), None);
-        assert!(point.redact_for_sharing(&lookup).is_err());
-        assert!(scope(name).redact_snapshot_observation(&lookup).is_err());
+        assert!(point.redact_for_sharing(&mut Default::default()).is_err());
+        assert!(scope(name).redact_snapshot_observation(&mut Default::default()).is_err());
     }
 }

@@ -358,8 +358,11 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
-        ask!(every, self, |fact| RequiredAnswers::withdraw_for_sharing(fact, lookup))
+    pub(crate) fn withdraw_for_sharing(
+        &mut self,
+        hidden: &mut culprit_model::redact::HiddenValues,
+    ) -> FactShareDisposition {
+        ask!(every, self, |fact| RequiredAnswers::withdraw_for_sharing(fact, hidden))
     }
 
     pub(crate) fn redact_for_sharing(
@@ -367,22 +370,16 @@ impl EngineFact {
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
         database: &culprit_model::DatabaseIdentity,
         obs_source: &mut culprit_protocol::ObservedSourceId,
-        sources: &mut crate::redact::SourceLabels<'_, '_>,
-        lookup: &culprit_model::StampLookup<'_>,
+        sources: &mut crate::redact::SourceLabels,
     ) -> FactShareDisposition {
-        ask!(every, self, |fact| RequiredAnswers::redact_for_sharing(
-            fact, grammar, database, obs_source, sources, lookup
-        ))
+        ask!(every, self, |fact| RequiredAnswers::redact_for_sharing(fact, grammar, database, obs_source, sources))
     }
 
-    pub(crate) fn redact_replication_for_sharing(
-        &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> culprit_model::error::Result<()> {
+    pub(crate) fn redact_replication_for_sharing(&mut self) -> culprit_model::error::Result<()> {
         ask!(
             replication,
             self,
-            |fact| fact.redact_replication_for_sharing(lookup),
+            |fact| fact.redact_replication_for_sharing(),
             Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
         )
     }
@@ -441,39 +438,21 @@ impl EngineFact {
         ask!(maintenance, self, |fact| fact.redact_maintenance_statement(redact_fn), ())
     }
 
-    pub(crate) fn maintenance_statement(&self) -> Option<&culprit_model::identity::NativeIdentity> {
-        ask!(maintenance, self, |fact| fact.maintenance_statement(), None)
-    }
-
-    pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        ask!(every, self, |fact| RequiredAnswers::visit_sensitive(fact, visit));
-        if let Some(read) = self.maintenance_progress() {
-            read.visit_sensitive(
-                crate::redact::visit::visit_activity_context,
-                crate::redact::visit::visit_observation,
-                |row| row.body.engine_fact().and_then(Self::maintenance_statement),
-                visit,
-            );
-        }
-    }
-
     pub(crate) fn redact_maintenance_progress_for_sharing(
         &mut self,
         source: &str,
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
-        lookup: &culprit_model::StampLookup<'_>,
-        labels: &mut crate::redact::SourceLabels<'_, '_>,
+        labels: &mut crate::redact::SourceLabels,
     ) -> culprit_model::error::Result<()> {
         let Some(read) = self.maintenance_progress_mut() else {
             return Ok(());
         };
         read.redact_for_sharing(
             source,
-            lookup,
             labels,
             |request, statement_identity| {
                 request.redact_for_grammar(grammar);
-                crate::redact::redact_activity_context_for_sharing(request, lookup);
+                crate::redact::redact_activity_context_for_sharing(request);
                 request.statement_identity = statement_identity.cloned();
             },
             |row, redact_id| {
@@ -482,10 +461,6 @@ impl EngineFact {
                 }
             },
         )
-    }
-
-    pub(crate) fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        ask!(replication, self, |fact| fact.visit_replication_sensitive(visit), ())
     }
 
     pub(crate) fn redact_tuning(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {

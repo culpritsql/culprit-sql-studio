@@ -64,14 +64,9 @@ impl MysqlSessionContext {
         ]);
     }
 
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        culprit_model::redact::visit_database_name(self.default_database.as_deref(), visit);
-        culprit_model::redact::visit_database_name(self.request_schema.as_deref(), visit);
-    }
-
-    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
-        culprit_model::redact::redact_database_name(&mut self.default_database, lookup);
-        culprit_model::redact::redact_database_name(&mut self.request_schema, lookup);
+    pub fn redact_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.default_database);
+        culprit_model::hide_secrets(&mut self.request_schema);
     }
 
     fn validate_admission_context(

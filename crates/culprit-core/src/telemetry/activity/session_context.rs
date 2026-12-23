@@ -70,19 +70,11 @@ impl SessionNativeContext {
         actor.session_context.as_deref()?.native.as_deref()?.as_backend()?.client_database_oid()
     }
 
-    pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+    pub(crate) fn redact_for_sharing(&mut self) {
         match self {
-            Self::Mssql(native) => native.visit_sensitive(visit),
-            Self::Postgres(native) => native.visit_sensitive(visit),
-            Self::Mysql(native) => native.visit_sensitive(visit),
-        }
-    }
-
-    pub(crate) fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
-        match self {
-            Self::Mssql(native) => native.redact_for_sharing(lookup),
-            Self::Postgres(native) => native.redact_for_sharing(lookup),
-            Self::Mysql(native) => native.redact_for_sharing(lookup),
+            Self::Mssql(native) => native.redact_for_sharing(),
+            Self::Postgres(native) => native.redact_for_sharing(),
+            Self::Mysql(native) => native.redact_for_sharing(),
         }
     }
 }

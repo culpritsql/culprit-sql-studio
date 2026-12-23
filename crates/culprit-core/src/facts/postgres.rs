@@ -8,7 +8,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
@@ -104,7 +104,7 @@ impl RequiredAnswers for PostgresFact {
         crate::telemetry::publication::prepare_postgres_publication(self, row)
     }
 
-    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         self.snapshot_disposition()
     }
 
@@ -113,14 +113,9 @@ impl RequiredAnswers for PostgresFact {
         _: &GrammarProfile,
         _: &DatabaseIdentity,
         source: &mut ObservedSourceId,
-        labels: &mut SourceLabels<'_, '_>,
-        lookup: &StampLookup<'_>,
+        _: &mut SourceLabels,
     ) -> FactShareDisposition {
-        self.redact_for_sharing(source, lookup, |raw| labels.name(raw))
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        self.visit_sensitive(visit);
+        self.redact_for_sharing(source)
     }
 }
 

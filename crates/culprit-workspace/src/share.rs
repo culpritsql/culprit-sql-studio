@@ -359,12 +359,7 @@ impl Workspace {
     pub async fn verify_redacted(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
         let route = self.verification_route(name, options.report_id)?;
         let (mut verified, route) = self.verify_for_owner(&route, options).await?;
-        let masker = self.identity_masker_for_route(&route)?;
-        crate::presentation::disclosure::redact_verification(
-            &mut verified.verification,
-            Some(&verified.identities),
-            &masker,
-        );
+        crate::presentation::disclosure::redact_verification(&mut verified.verification, Some(&verified.identities));
         self.connections().require_current_route(&route)?;
         Ok(verified.verification)
     }
@@ -408,8 +403,6 @@ impl Workspace {
             .await?
             .ok_or_else(|| verify_unscanned(name))?;
         let owner = self.roster().require(&before.snapshot.server.engine)?;
-        // A detached baseline needs no key, but taking the fresh scan does.
-        self.identity_masker_for_route(route)?;
         let mut options = before.snapshot.options.clone().unwrap_or_else(SnapshotOptions::default);
         if let Some(population) = before.snapshot.workload.as_ref().and_then(|workload| workload.population.clone()) {
             options.workload_population = Some(population);

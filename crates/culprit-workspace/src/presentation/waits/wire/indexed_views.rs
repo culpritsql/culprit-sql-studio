@@ -1,33 +1,34 @@
 //! Original/current views share one bounded canonical projection; no selected table is inferred from names.
 use crate::reports::mssql::IndexedViewsReport;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::without_secrets;
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{IdentityMasker, mask_source_outcome};
+use crate::presentation::mask::mask_source_outcome;
 
 const ENTRY_LIMIT: usize = 3;
 const COLUMN_LIMIT: usize = 8;
 
 pub fn value(report: &IndexedViewsReport, policy: SqlDisclosure) -> Value {
-    value_with(report, policy, &IdentityMasker::unstamped())
+    value_with(report, policy)
 }
 
-pub fn value_with(report: &IndexedViewsReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    let source = mask_source_outcome(&report.source, policy, masker);
+pub fn value_with(report: &IndexedViewsReport, policy: SqlDisclosure) -> Value {
+    let source = mask_source_outcome(&report.source, policy);
     let entries = report
         .entries
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            let parent_schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, &entry.parent_schema);
-            let parent_name = masker.mask_if(policy, SensitiveKind::NativeIdentity, &entry.parent_name);
-            let index_name = masker.mask_if(policy, SensitiveKind::NativeIdentity, &entry.index_name);
+            let parent_schema = without_secrets(&entry.parent_schema).into_owned();
+            let parent_name = without_secrets(&entry.parent_name).into_owned();
+            let index_name = without_secrets(&entry.index_name).into_owned();
             let columns = entry
                 .columns
                 .iter()
                 .take(COLUMN_LIMIT)
                 .map(|column| {
-                    let name = masker.mask_if(policy, SensitiveKind::NativeIdentity, &column.name);
+                    let name = without_secrets(&column.name).into_owned();
                     json!({
                         "column_id": column.column_id,
                         "index_column_id": column.index_column_id,
@@ -55,7 +56,7 @@ pub fn value_with(report: &IndexedViewsReport, policy: SqlDisclosure, masker: &I
                 "columns_limited": entry.columns_limited || entry.columns.len() > COLUMN_LIMIT,
                 "columns": columns,
                 "usage": entry.usage,
-                "configuration": entry.configuration.as_deref().map(|config| super::index_configuration::entry_value_with(config, policy, masker)),
+                "configuration": entry.configuration.as_deref().map(super::index_configuration::shared_entry_value),
             })
         })
         .collect::<Vec<_>>();

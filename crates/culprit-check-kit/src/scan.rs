@@ -131,7 +131,6 @@ pub struct Scan<'s> {
     base: &'s SnapshotBase,
     engine: Engine,
     contributions: &'s Contributions,
-    file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
     policy: Option<&'static EngineAnalysisPolicy>,
     pub(crate) opt_in_checks: &'static [SharedCheck],
@@ -153,7 +152,6 @@ impl<'s> Scan<'s> {
             base,
             engine,
             contributions,
-            file_stamps: None,
             application_positions: OnceLock::new(),
             policy: policies.get(engine),
             opt_in_checks: policies.opt_in_checks(engine),
@@ -183,14 +181,8 @@ impl<'s> Scan<'s> {
         self.policy.map_or(&PlanAnalysisPolicy::DEFAULT, |policy| policy.plan)
     }
 
-    /// Bind the admitted snapshot's projection without exposing the underlying label map to checks.
-    pub fn with_file_stamps(mut self, stamps: Option<&'s culprit_model::RedactionStamps>) -> Self {
-        self.file_stamps = stamps;
-        self
-    }
-
     pub fn storage_identities(&self) -> culprit_model::resources::StorageIdentities<'_> {
-        culprit_model::resources::StorageIdentities::new(&self.server().database, self.file_stamps)
+        culprit_model::resources::StorageIdentities::new(&self.server().database)
     }
 
     /// Bind source identities and clocks before a composition resolves the scan's owner.

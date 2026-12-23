@@ -60,13 +60,11 @@ impl ToolRead<'_> {
         let successor = self.successor(successor);
         let mut verified = successor.authorized(result)?;
         let policy = successor.policy()?;
-        let masker = successor.read.identity_masker()?;
         Ok(Disclosed::under(policy, |policy| {
             culprit_workspace::presentation::disclosure::verification(
                 &mut verified.verification,
                 Some(&verified.identities),
                 policy,
-                &masker,
             );
             response::value(&verified.verification)
         })?)
@@ -78,7 +76,7 @@ impl ToolRead<'_> {
         let engine = selected.engine();
         let policy = selected.policy_for(self.policy()?);
         Ok(Disclosed::under(policy, |policy| {
-            let mut dashboard = selected.present(policy, || self.read.identity_masker())?;
+            let mut dashboard = selected.present(policy)?;
             for tile in &mut dashboard.tiles {
                 tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
             }

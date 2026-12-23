@@ -5,7 +5,7 @@ use culprit_check_kit::{
     test_support::{ScanFixture, findings},
 };
 use culprit_model::{
-    FileKind, RedactionToken, Severity, Unit,
+    FileKind, Severity, Unit,
     check_evidence::CheckEvidence,
     coverage::{SourceState, sources},
     engine_access::EngineAccess,
@@ -18,8 +18,6 @@ use culprit_model::{
 fn file(name: &str) -> FileIo {
     FileIo {
         name: name.into(),
-        // Without a token the check can't tell which file it is, so it says nothing.
-        name_token: RedactionToken::parse(&format!("redacted-{}", "b".repeat(64))).ok(),
         kind: FileKind::Data,
         context: FileIoContext::STORAGE,
         database: Some("orders".into()),

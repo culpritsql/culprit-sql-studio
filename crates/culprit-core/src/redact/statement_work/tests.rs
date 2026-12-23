@@ -98,13 +98,8 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
         }
         assert!(!original.is_valid_read(false), "{change}");
         let engine = original.context.as_ref().unwrap().target.engine();
-        let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
-            crate::redact::visit::visit_statement_work(&original, record);
-        });
         assert_eq!(
-            redact(original.clone(), &stamps.lookup(), &mut SourceLabels::for_test(&engine, &stamps.lookup()))
-                .unwrap_err()
-                .detail,
+            redact(original.clone(), &mut SourceLabels::for_test(&engine)).unwrap_err().detail,
             Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{change}"
         );
@@ -143,15 +138,7 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     let mut original = read();
     original.coverage.records = 2;
     assert!(original.is_valid_read(false) && !original.is_valid());
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
-        crate::redact::visit::visit_statement_work(&original, record);
-    });
-    let shared = redact(
-        original,
-        &stamps.lookup(),
-        &mut SourceLabels::for_test(&culprit_portable_roster::engine_ids::MYSQL, &stamps.lookup()),
-    )
-    .unwrap();
+    let shared = redact(original, &mut SourceLabels::for_test(&culprit_portable_roster::engine_ids::MYSQL)).unwrap();
     assert_eq!(shared.coverage.records, 2);
     assert_eq!(shared.source, "private-source-canary");
     assert_eq!(shared.coverage.source, shared.source);

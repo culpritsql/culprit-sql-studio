@@ -430,13 +430,11 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         let owner = roster.require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         let admitted = crate::fixture_admission::admit_report(&report);
-        let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&report);
         for finding in &report.findings {
             use culprit_plans::export::{markdown::text, svg::escape};
-            use culprit_workspace::presentation::mask::mask_finding_id_for_redaction;
 
             let public = culprit_core::redact::redact_finding_in(finding, admitted.snapshot()).unwrap();
-            let public_id = mask_finding_id_for_redaction(finding, &masker);
+            let public_id = finding.id.to_string();
             let options = ExportOptions::default();
             let markdown = export::finding_markdown_in(&admitted, finding, &options).unwrap();
             let html = export::finding_html_in(&admitted, finding, &options).unwrap();
@@ -832,7 +830,6 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
             r.snapshot.pressure = None;
             r.snapshot.options = None;
             r.snapshot.native = None;
-            r.snapshot.redaction_stamps = None;
             r.assessments.clear();
             let mut query = base_query.clone();
             query.id = "q-hostile".into();
@@ -973,7 +970,6 @@ fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
         r.snapshot.pressure = None;
         r.snapshot.options = None;
         r.snapshot.native = None;
-        r.snapshot.redaction_stamps = None;
         r.assessments.clear();
         let mut query = base_query.clone();
         query.id = "q-step".into();

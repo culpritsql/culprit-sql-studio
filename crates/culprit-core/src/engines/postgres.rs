@@ -365,10 +365,6 @@ impl super::NativeSourceVocabulary for Postgres {
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
         culprit_postgres_knowledge::redact::replica_statuses(role)
     }
-
-    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
-    }
 }
 
 impl super::NativeReplication for Postgres {

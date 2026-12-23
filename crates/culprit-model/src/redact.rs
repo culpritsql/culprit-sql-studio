@@ -1,21 +1,18 @@
-//! Portable keyless redaction and sensitive-identity traversal for model values.
-//!
-//! Workspace ingress uses these visitors to stamp domain-separated HMAC tokens once at entry;
-//! model redaction applies pre-stamped lookups without hashing sensitive labels.
+//! What a shared copy of a model value says. A name is shown without a password in it, by [`without_secrets`]. A value
+//! from a query or a table is left out, or has a label from [`HiddenValues`].
 
 use std::collections::BTreeMap;
 
 use crate::Result;
 use crate::error_detail::CollectionStop;
-use crate::i18n::{LocalizedText, Message, MessageValue};
 use crate::identity::{
     BaselineReference, DatabaseIdentity, DatabaseLocation, NativeIdentity, ScanReference, SharedResourceIdentity,
 };
 use crate::native_counters::NativeCounterSet;
-use crate::redaction_token::{RedactionStamps, SensitiveKind, StampLookup};
 use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
+use crate::{REDACTED_PLACEHOLDER, hide_secrets, without_secrets};
 
 /// Names what goes with the value that holds it, which masking code drops as a whole.
 pub fn withheld<T>(_: T) {}
@@ -35,547 +32,148 @@ pub fn keep_declared(value: &mut Option<String>, names: &[&str]) {
     }
 }
 
-/// Canonical endpoint string shared by ingress stamping and sharing redaction.
-pub fn canonical_server_endpoint(host: &str, port: u16) -> String {
-    let canonical = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    format!("{canonical}:{port}")
-}
-
-/// Keep stamped database equality without retaining names, endpoints or file paths.
 pub fn redact_identity(identity: &mut DatabaseIdentity) {
-    redact_identity_with(identity, &StampLookup::unstamped());
-}
-
-pub fn redact_identity_with(identity: &mut DatabaseIdentity, lookup: &StampLookup<'_>) {
-    identity.database = lookup.mask(SensitiveKind::DatabaseName, &identity.database);
-    match &mut identity.location {
+    let DatabaseIdentity { engine, database, location, incarnation } = identity;
+    public(engine);
+    hide_secrets([database]);
+    hide_secrets(incarnation);
+    match location {
         DatabaseLocation::Server { host, port, instance } => {
             public((host, port));
-            *instance = instance.as_deref().map(|value| lookup.mask(SensitiveKind::Node, value));
+            hide_secrets(instance);
         }
         DatabaseLocation::Socket { directory, port } => public((directory, port)),
-        DatabaseLocation::File { path } if !path.is_empty() => *path = lookup.mask(SensitiveKind::FilePath, path),
-        _ => {}
-    }
-    identity.incarnation = identity.incarnation.as_deref().map(|value| lookup.mask(SensitiveKind::Incarnation, value));
-}
-
-/// Session and request database names share the same domain as the database identity.
-pub fn visit_database_name(name: Option<&str>, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(name) = name {
-        visit(SensitiveKind::DatabaseName, name);
+        DatabaseLocation::File { path } => hide_secrets([path]),
+        DatabaseLocation::Unknown => {}
     }
 }
 
-pub fn redact_database_name(name: &mut Option<String>, lookup: &StampLookup<'_>) {
-    pseudonymize_option(name, SensitiveKind::DatabaseName, lookup);
-}
-
-pub fn visit_identity(identity: &DatabaseIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::DatabaseName, &identity.database);
-    match &identity.location {
-        DatabaseLocation::Server { host, port, instance } => {
-            if !host.trim().is_empty() {
-                visit(SensitiveKind::HostEndpoint, &canonical_server_endpoint(host, *port));
-            }
-            if let Some(instance) = instance {
-                visit(SensitiveKind::Node, instance);
-            }
-        }
-        DatabaseLocation::Socket { directory, port } => {
-            if !directory.is_empty() {
-                visit(SensitiveKind::SocketEndpoint, &format!("{directory}:{port}"));
-            }
-        }
-        DatabaseLocation::File { path } if !path.is_empty() => visit(SensitiveKind::FilePath, path),
-        _ => {}
-    }
-    if let Some(incarnation) = &identity.incarnation {
-        visit(SensitiveKind::Incarnation, incarnation);
-    }
-}
-
-/// Keep a shared resource's kind and equality relationships without publishing its physical native identity.
-pub fn redact_resource_identity(identity: &mut SharedResourceIdentity, lookup: &StampLookup<'_>) {
+pub fn redact_resource_identity(identity: &mut SharedResourceIdentity) {
     for native in [&mut identity.namespace, &mut identity.native] {
-        redact_native_identity(native, lookup);
+        redact_native_identity(native);
     }
 }
 
-pub fn visit_resource_identity(identity: &SharedResourceIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_native_identity(&identity.namespace, visit);
-    visit_native_identity(&identity.native, visit);
+pub fn redact_native_identity(identity: &mut NativeIdentity) {
+    let NativeIdentity { id, qualifiers } = identity;
+    hide_secrets([id]);
+    hide_secrets(qualifiers.values_mut());
 }
 
-/// Keep equality and repeat-sharing stability without publishing a physical source's native identity.
-pub fn redact_native_identity(identity: &mut NativeIdentity, lookup: &StampLookup<'_>) {
-    identity.id = lookup.mask(SensitiveKind::NativeIdentity, &identity.id);
-    redact_native_qualifiers(identity, lookup);
-}
-
-pub fn visit_native_identity(identity: &NativeIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::NativeIdentity, &identity.id);
-    visit_native_qualifiers(identity, visit);
-}
-
-pub fn redact_native_qualifiers(identity: &mut NativeIdentity, lookup: &StampLookup<'_>) {
-    for value in identity.qualifiers.values_mut() {
-        *value = lookup.mask(SensitiveKind::NativeQualifierValue, value);
-    }
-}
-
-pub fn visit_native_qualifiers(identity: &NativeIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    for value in identity.qualifiers.values() {
-        visit(SensitiveKind::NativeQualifierValue, value);
-    }
-}
-
-pub fn redact_measurement_with(measurement: &mut MeasurementContext, lookup: &StampLookup<'_>) {
-    redact_identity_with(&mut measurement.database, lookup);
+pub fn redact_measurement(measurement: &mut MeasurementContext) {
+    redact_identity(&mut measurement.database);
     if let Some(population) = &mut measurement.population {
-        redact_native_identity(population, lookup);
+        redact_native_identity(population);
     }
     if let MeasurementSource::Named(source) = &mut measurement.source {
-        *source = redact_scope(source, lookup);
-    }
-}
-
-pub fn visit_measurement(measurement: &MeasurementContext, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_identity(&measurement.database, visit);
-    if let Some(population) = &measurement.population {
-        visit_native_identity(population, visit);
-    }
-    if let MeasurementSource::Named(source) = &measurement.source {
-        visit_scope(source, visit);
-    }
-}
-
-/// Native scope labels retain node/role visibility without publishing physical UUIDs or catalog role ids.
-pub fn redact_scope(text: &str, lookup: &StampLookup<'_>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((at, label)) = ["node ", "role "]
-        .into_iter()
-        .filter_map(|label| rest.find(label).map(|at| (at, label)))
-        .min_by_key(|(at, _)| *at)
-    {
-        out.push_str(&rest[..at + label.len()]);
-        let boundary = rest[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        rest = &rest[at + label.len()..];
-        let end = rest
-            .bytes()
-            .take_while(|b| if label == "node " { b.is_ascii_hexdigit() || *b == b'-' } else { b.is_ascii_digit() })
-            .count();
-        let value = &rest[..end];
-        let valid = boundary && if label == "node " { value.replace('-', "").len() == 32 } else { !value.is_empty() };
-        if valid {
-            out.push_str(&if label == "node " { lookup.mask(SensitiveKind::Node, value) } else { value.into() });
-        } else {
-            out.push_str(value);
-        }
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-pub fn visit_scope(text: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    let mut rest = text;
-    while let Some((at, label)) = ["node ", "role "]
-        .into_iter()
-        .filter_map(|label| rest.find(label).map(|at| (at, label)))
-        .min_by_key(|(at, _)| *at)
-    {
-        let boundary = rest[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        rest = &rest[at + label.len()..];
-        let end = rest
-            .bytes()
-            .take_while(|b| if label == "node " { b.is_ascii_hexdigit() || *b == b'-' } else { b.is_ascii_digit() })
-            .count();
-        let value = &rest[..end];
-        if boundary && label == "node " && value.replace('-', "").len() == 32 {
-            visit(SensitiveKind::Node, value);
-        }
-        rest = &rest[end..];
+        hide_secrets([source]);
     }
 }
 
 mod labels;
 mod pressure;
-pub use labels::DetachedLabels;
-pub use pressure::PressureLabels;
+pub use labels::HiddenValues;
 
 mod recorded;
 pub use recorded::*;
 
-pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    use crate::i18n::MessageLeaf;
-    message.visit_leaves(&mut |leaf| match leaf {
-        MessageLeaf::Text(text) => visit_scope(text, visit),
-        MessageLeaf::Argument(name, value) => match value {
-            MessageValue::Text(text) if name == "node" && !text.is_empty() => {
-                visit(SensitiveKind::Node, text);
-            }
-            MessageValue::Text(_)
-            | MessageValue::EngineError(_)
-            | MessageValue::Keyword(_)
-            | MessageValue::Word(_)
-            | MessageValue::Number(_)
-            | MessageValue::Count(_)
-            | MessageValue::Duration(_)
-            | MessageValue::Bytes(_)
-            | MessageValue::Percent(_)
-            | MessageValue::Digits(_)
-            | MessageValue::Timestamp(_)
-            | MessageValue::DateSpan { .. }
-            | MessageValue::Message(_) => {}
-        },
-    });
-}
-
-pub fn visit_localized_text(text: &LocalizedText, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_scoped_message(&text.message(), visit);
-}
-
-pub fn visit_if_path(value: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if value.contains(['/', '\\']) {
-        visit(SensitiveKind::FilePath, value);
+pub fn redact_reference(reference: &mut ScanReference) {
+    let ScanReference { id, taken_at, database } = reference;
+    public(taken_at);
+    hide_secrets(id);
+    if let Some(database) = database {
+        redact_identity(database);
     }
 }
 
-pub fn redact_reference(reference: &mut ScanReference, lookup: &StampLookup<'_>) {
-    reference.id = reference.id.as_deref().map(|value| lookup.mask(SensitiveKind::ScanId, value));
-    if let Some(database) = &mut reference.database {
-        redact_identity_with(database, lookup);
+pub fn redact_baseline(reference: &mut BaselineReference) {
+    let BaselineReference { purpose, scan, measurement } = reference;
+    public(purpose);
+    redact_reference(scan);
+    if let Some(measurement) = measurement {
+        redact_measurement(measurement);
     }
 }
 
-pub fn visit_reference(reference: &ScanReference, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(id) = &reference.id {
-        visit(SensitiveKind::ScanId, id);
-    }
-    if let Some(database) = &reference.database {
-        visit_identity(database, visit);
-    }
+pub fn redact_resource_measurement_fields(replica_id: &mut Option<String>, metrics: &mut [ResourceMetricSample]) {
+    hide_secrets(replica_id);
+    hide_secrets(metrics.iter_mut().map(|metric| &mut metric.key));
 }
 
-pub fn redact_baseline_with(reference: &mut BaselineReference, lookup: &StampLookup<'_>) {
-    let own = reference.redaction_stamps.take();
-    if let Some(stamps) = &own {
-        let own_lookup = stamps.lookup();
-        redact_reference(&mut reference.scan, &own_lookup);
-        if let Some(measurement) = &mut reference.measurement {
-            redact_measurement_with(measurement, &own_lookup);
-        }
-    } else {
-        redact_reference(&mut reference.scan, lookup);
-        if let Some(measurement) = &mut reference.measurement {
-            redact_measurement_with(measurement, lookup);
-        }
-    }
-    reference.redaction_stamps = Some(RedactionStamps::shared());
-}
-
-/// Visit every sensitive identity carried by a baseline reference.
-pub fn visit_baseline_sensitive(reference: &BaselineReference, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_reference(&reference.scan, visit);
-    if let Some(measurement) = &reference.measurement {
-        visit_measurement(measurement, visit);
-    }
-}
-
-/// Canonical machine keys that describe public database-resource dimensions.
-/// CPU and memory each also have a separately scoped server value; a public schema name grants neither scope nor
-/// ownership.
-pub fn is_public_resource_metric_key(key: &str) -> bool {
-    matches!(
-        key,
-        "cpu" | "data-io" | "log-write" | "memory" | "workers" | "sessions" | "xtp-storage" | "dtu-limit" | "cpu-limit"
-    )
-}
-
-pub fn redact_resource_measurement_fields(
-    replica_id: &mut Option<String>,
-    metrics: &mut [ResourceMetricSample],
-    lookup: &StampLookup<'_>,
-) {
-    *replica_id = replica_id.as_deref().map(|value| lookup.mask(SensitiveKind::Replica, value));
-    for metric in metrics {
-        if !is_public_resource_metric_key(&metric.key) {
-            metric.key = lookup.mask(SensitiveKind::MetricName, &metric.key);
-        }
-    }
-}
-
-pub fn visit_resource_measurement_fields(
-    replica_id: Option<&str>,
-    metrics: &[ResourceMetricSample],
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    if let Some(replica_id) = replica_id {
-        visit(SensitiveKind::Replica, replica_id);
-    }
-    for metric in metrics {
-        visit(SensitiveKind::MetricName, &metric.key);
-    }
-}
-
-/// Retain counter relationships through sharing without exposing native object/instance or arbitrary properties.
-/// The engine tells which properties its readers write. The value of any other stays hidden.
+/// Shows the names of a counter set. Only a property that the engine's readers write shows its value.
 pub fn redact_resource_counters(
     mut samples: Vec<NativeCounterSet>,
     known_property: impl Fn(&str) -> bool,
-    lookup: &StampLookup<'_>,
 ) -> Result<Vec<NativeCounterSet>> {
     if samples.iter().any(|sample| !sample.is_valid()) {
         return Err(CollectionStop::InvalidPage.error());
     }
     for sample in &mut samples {
-        redact_native_identity(&mut sample.identity, lookup);
-        sample.identity.qualifiers = sample
-            .identity
-            .qualifiers
-            .iter()
-            .map(|(key, value)| (lookup.mask(SensitiveKind::NativeQualifierKey, key), value.clone()))
-            .collect();
-        project_counter_labels(
-            sample,
-            SensitiveKind::CounterObject,
-            |_, _| false,
-            |kind, value| lookup.mask(kind, value),
-        )?;
-        let mut properties = BTreeMap::new();
-        for (key, value) in std::mem::take(&mut sample.properties) {
-            let kind =
-                if known_property(&key) { SensitiveKind::NativeQualifierValue } else { SensitiveKind::PropertyValue };
-            if properties.insert(lookup.mask(SensitiveKind::PropertyKey, &key), lookup.mask(kind, &value)).is_some() {
-                return Err(CollectionStop::InvalidPage.error());
+        redact_counter_set(sample)?;
+        for (name, value) in &mut sample.properties {
+            if known_property(name) {
+                hide_secrets([value]);
+            } else {
+                *value = REDACTED_PLACEHOLDER.into();
             }
         }
-        sample.properties = properties;
     }
     samples.iter().all(NativeCounterSet::is_valid).then_some(samples).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-/// A ratio refers to inputs by their original keys, including rejected native values.
-/// Resolve each input once so a declared key stays public and every other reference
-/// follows the exact same projection as its input. Callers validate both sets.
-pub fn project_counter_labels(
-    sample: &mut NativeCounterSet,
-    object_kind: SensitiveKind,
-    declared: impl Fn(&str, &str) -> bool,
-    mut project: impl FnMut(SensitiveKind, &str) -> String,
-) -> Result<()> {
-    // A masked object, instance or reset generation must never turn unrelated inputs into a usable pair.
-    let issues: Vec<_> = sample.ratios.iter().map(|ratio| ratio.issues(sample)).collect();
-    let mut renamed = BTreeMap::new();
-    let mut apply = |key: &mut String, object: &mut String, name: &mut String, instance: &mut Option<String>| {
-        if !declared(key, name) {
-            let public = project(SensitiveKind::CounterKey, key);
-            let original = std::mem::replace(key, public);
-            if !issues.is_empty() {
-                renamed.insert(original, key.clone());
-            }
-            *name = project(SensitiveKind::CounterName, name);
-        }
-        *object = project(object_kind, object);
-        if let Some(value) = instance {
-            *value = project(SensitiveKind::CounterInstance, value);
-        }
-    };
-    for counter in &mut sample.counters {
-        apply(&mut counter.key, &mut counter.native_object, &mut counter.native_name, &mut counter.native_instance);
-    }
-    for gap in &mut sample.ratio_gaps {
-        apply(&mut gap.key, &mut gap.native_object, &mut gap.native_name, &mut gap.native_instance);
-    }
-    for counter in &mut sample.counters {
-        if let Some(value) = &mut counter.native_type
-            && value.parse::<i32>().ok().is_none_or(|code| code.to_string() != *value)
-        {
-            *value = project(SensitiveKind::CounterType, value);
-        }
-        if let ResetMarker::Generation(value) = &mut counter.reset {
-            *value = project(SensitiveKind::ResetGeneration, value);
+/// Takes the passwords out of every name of a counter set. The caller decides about the values of its properties.
+pub fn redact_counter_set(sample: &mut NativeCounterSet) -> Result<()> {
+    let NativeCounterSet { identity, scope, counters, ratios, ratio_gaps, properties } = sample;
+    public(scope);
+    redact_native_identity(identity);
+    for names in [&mut identity.qualifiers, properties] {
+        let named = names.len();
+        *names =
+            std::mem::take(names).into_iter().map(|(name, value)| (without_secrets(&name).into(), value)).collect();
+        // Two names became one, and nobody can tell which value belongs to it.
+        if names.len() != named {
+            return Err(CollectionStop::InvalidPage.error());
         }
     }
-    for ratio in &mut sample.ratios {
-        for key in [&mut ratio.numerator, &mut ratio.base].into_iter().flatten() {
-            if let Some(public) = renamed.get(key) {
-                key.clone_from(public);
-            }
+    for counter in counters {
+        hide_secrets([&mut counter.key, &mut counter.native_object, &mut counter.native_name]);
+        hide_secrets(counter.native_instance.iter_mut().chain(&mut counter.native_type));
+        if let ResetMarker::Generation(generation) = &mut counter.reset {
+            hide_secrets([generation]);
         }
     }
-    if sample.ratios.iter().zip(issues).any(|(ratio, before)| ratio.issues(sample) != before) {
-        return Err(CollectionStop::InvalidPage.error());
+    for gap in ratio_gaps {
+        hide_secrets([&mut gap.key, &mut gap.native_object, &mut gap.native_name]);
+        hide_secrets(&mut gap.native_instance);
+    }
+    for ratio in ratios {
+        hide_secrets(ratio.numerator.iter_mut().chain(&mut ratio.base));
     }
     Ok(())
 }
 
-pub fn visit_resource_counter_set(sample: &NativeCounterSet, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_native_identity(&sample.identity, visit);
-    for key in sample.identity.qualifiers.keys() {
-        visit(SensitiveKind::NativeQualifierKey, key);
-    }
-    visit_counter_labels(sample, SensitiveKind::CounterObject, visit);
-    for (key, value) in &sample.properties {
-        visit(SensitiveKind::PropertyKey, key);
-        visit(SensitiveKind::PropertyValue, value);
-    }
-}
-
-fn visit_counter_labels(
-    sample: &NativeCounterSet,
-    object_kind: SensitiveKind,
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    for ratio in &sample.ratios {
-        if let Some(numerator) = &ratio.numerator {
-            visit(SensitiveKind::CounterKey, numerator);
-        }
-        if let Some(base) = &ratio.base {
-            visit(SensitiveKind::CounterKey, base);
-        }
-    }
-    for counter in &sample.counters {
-        visit(SensitiveKind::CounterKey, &counter.key);
-        visit(object_kind, &counter.native_object);
-        visit(SensitiveKind::CounterName, &counter.native_name);
-        if let Some(instance) = &counter.native_instance {
-            visit(SensitiveKind::CounterInstance, instance);
-        }
-        if let Some(native_type) = &counter.native_type {
-            visit(SensitiveKind::CounterType, native_type);
-        }
-        if let ResetMarker::Generation(generation) = &counter.reset {
-            visit(SensitiveKind::ResetGeneration, generation);
-        }
-    }
-    for gap in &sample.ratio_gaps {
-        visit(SensitiveKind::CounterKey, &gap.key);
-        visit(object_kind, &gap.native_object);
-        visit(SensitiveKind::CounterName, &gap.native_name);
-        if let Some(instance) = &gap.native_instance {
-            visit(SensitiveKind::CounterInstance, instance);
-        }
-    }
-}
-
-fn known_replication_qualifier(row_kind: Option<&str>, key: &str) -> Option<SensitiveKind> {
-    match key {
-        "native_id" => Some(match row_kind {
-            Some("sender") => SensitiveKind::SessionId,
-            Some("slot") => SensitiveKind::ReplicationSlot,
-            _ => SensitiveKind::NativeQualifierValue,
-        }),
-        "backend_start" => Some(SensitiveKind::SessionGeneration),
-        _ => None,
-    }
-}
-
-/// Sensitive domain classification for native replication sample property values.
-pub fn replication_property_value_kind(row_kind: Option<&str>, name: &str) -> SensitiveKind {
-    match name {
-        "slot_name" => SensitiveKind::ReplicationSlot,
-        "name" if row_kind == Some("slot") => SensitiveKind::ReplicationSlot,
-        "active_pid" => SensitiveKind::SessionId,
-        _ => SensitiveKind::PropertyValue,
-    }
-}
-
-pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample, lookup: &StampLookup<'_>) -> Result<()> {
-    redact_native_replication_with_labels(sample, lookup, |kind, label| lookup.mask(kind, label), |_, _| false)
-}
-
-/// Replication producers repeat their source on each native counter. Source policy comes from
-/// the enclosing reader, which can retain declared names and preserve local coverage joins.
-pub fn redact_native_replication_with_labels(
-    sample: &mut NativeReplicationSample,
-    lookup: &StampLookup<'_>,
-    mut project: impl FnMut(SensitiveKind, &str) -> String,
-    declares_counter: impl Fn(&str, &str) -> bool,
-) -> Result<()> {
+pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample) -> Result<()> {
     if !sample.is_valid() {
         return Err(CollectionStop::InvalidPage.error());
     }
-    let row_kind = sample.measurements.properties.get("kind").cloned();
-    sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
-    let qualifiers = &mut sample.measurements.identity.qualifiers;
-    for (key, value) in std::mem::take(qualifiers) {
-        let kind = known_replication_qualifier(row_kind.as_deref(), &key);
-        let key = if kind.is_some() { key } else { project(SensitiveKind::NativeQualifierKey, &key) };
-        let value = lookup.mask(kind.unwrap_or(SensitiveKind::NativeQualifierValue), &value);
-        if qualifiers.insert(key, value).is_some() {
-            return Err(CollectionStop::InvalidPage.error());
+    redact_counter_set(&mut sample.measurements)?;
+    for (name, value) in &mut sample.measurements.properties {
+        let public = value.is_empty() || public_replication_property(name, value) == Some(true);
+        if public || named_replication_property(name) {
+            hide_secrets([value]);
+        } else {
+            *value = REDACTED_PLACEHOLDER.into();
         }
     }
-    redact_replication_properties(&mut sample.measurements.properties, row_kind.as_deref(), lookup);
-    project_counter_labels(&mut sample.measurements, SensitiveKind::SourceName, declares_counter, project)?;
     if let Some(session) = &mut sample.session {
-        session.id = lookup.mask(SensitiveKind::SessionId, &session.id);
-        session.generation = lookup.mask(SensitiveKind::SessionGeneration, &session.generation);
+        hide_secrets([&mut session.id, &mut session.generation]);
     }
-    pseudonymize_option(&mut sample.unresolved_session_id, SensitiveKind::SessionId, lookup);
-    pseudonymize_option(&mut sample.slot_name, SensitiveKind::ReplicationSlot, lookup);
+    hide_secrets(sample.unresolved_session_id.iter_mut().chain(&mut sample.slot_name));
     sample.key = sample.measurements.key()?;
     if !sample.is_valid() {
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(())
-}
-
-pub fn visit_native_replication_sample(sample: &NativeReplicationSample, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    let row_kind = sample.measurements.properties.get("kind").map(String::as_str);
-    visit(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
-    for (key, value) in &sample.measurements.identity.qualifiers {
-        let kind = known_replication_qualifier(row_kind, key);
-        if kind.is_none() {
-            visit(SensitiveKind::NativeQualifierKey, key);
-        }
-        visit(kind.unwrap_or(SensitiveKind::NativeQualifierValue), value);
-    }
-    for (key, value) in &sample.measurements.properties {
-        visit(SensitiveKind::PropertyKey, key);
-        if !value.is_empty() {
-            visit(replication_property_value_kind(row_kind, key), value);
-        }
-    }
-    visit_counter_labels(&sample.measurements, SensitiveKind::SourceName, visit);
-    if let Some(session) = &sample.session {
-        visit(SensitiveKind::SessionId, &session.id);
-        visit(SensitiveKind::SessionGeneration, &session.generation);
-    }
-    if let Some(id) = &sample.unresolved_session_id {
-        visit(SensitiveKind::SessionId, id);
-    }
-    if let Some(slot) = &sample.slot_name {
-        visit(SensitiveKind::ReplicationSlot, slot);
-    }
-}
-
-fn pseudonymize_option(value: &mut Option<String>, kind: SensitiveKind, lookup: &StampLookup<'_>) {
-    if let Some(value) = value {
-        *value = lookup.mask(kind, value);
-    }
-}
-
-fn redact_replication_properties(
-    values: &mut BTreeMap<String, String>,
-    row_kind: Option<&str>,
-    lookup: &StampLookup<'_>,
-) {
-    *values = std::mem::take(values)
-        .into_iter()
-        .map(|(name, value)| {
-            let public = public_replication_property(&name, &value);
-            let redacted = if value.is_empty() || public == Some(true) || named_replication_property(&name) {
-                crate::without_secrets(&value).into_owned()
-            } else {
-                lookup.mask(replication_property_value_kind(row_kind, &name), &value)
-            };
-            (name, redacted)
-        })
-        .collect();
 }
 
 /// Names, addresses, files and states of the replicas themselves, which the engine reports as text.
@@ -739,14 +337,13 @@ pub type MeasuredResourceSample<Role> =
 
 pub fn redact_resource_samples<Role>(
     mut samples: Vec<MeasuredResourceSample<Role>>,
-    lookup: &StampLookup<'_>,
 ) -> Result<Vec<MeasuredResourceSample<Role>>> {
     if samples.iter().any(|sample| !sample.has_consistent_measurement()) {
         return Err(CollectionStop::InvalidPage.error());
     }
     for sample in &mut samples {
         if let Some(measurement) = &mut sample.measurement {
-            redact_resource_measurement_fields(&mut measurement.replica_id, &mut measurement.metrics, lookup);
+            redact_resource_measurement_fields(&mut measurement.replica_id, &mut measurement.metrics);
         }
     }
     samples
@@ -756,25 +353,13 @@ pub fn redact_resource_samples<Role>(
         .ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-pub fn redact_space_usage(space: &mut crate::resources::SpaceUsage, lookup: &StampLookup<'_>) {
+pub fn redact_space_usage(space: &mut crate::resources::SpaceUsage) {
     space.origin = None;
-    space.name = lookup.mask_if_path(&space.name);
-    space.name_token = None;
-    for part in &mut space.parts {
-        part.name = lookup.mask_if_path(&part.name);
-        part.name_token = None;
-    }
-}
-
-pub fn visit_space_usage(space: &crate::resources::SpaceUsage, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_if_path(&space.name, visit);
-    for part in &space.parts {
-        visit_if_path(&part.name, visit);
-    }
+    hide_secrets(std::iter::once(&mut space.name).chain(space.parts.iter_mut().map(|part| &mut part.name)));
 }
 
 pub fn redact_deadlock_report(report: &mut crate::deadlock::DeadlockReport, profile: &crate::Profile) {
-    report.source = crate::without_secrets(&report.source).into_owned();
+    hide_secrets([&mut report.source]);
     report.counted_since = report.counted_since.take().filter(|at| is_valid_timestamp(at));
     for deadlock in &mut report.deadlocks {
         crate::deadlock::redact_in(deadlock, profile);
@@ -785,17 +370,8 @@ pub fn redact_deadlock_report(report: &mut crate::deadlock::DeadlockReport, prof
 }
 
 #[cfg(feature = "native-profile")]
-pub fn redact_pressure_signal_with(
-    signal: &mut crate::resources::Signal,
-    profile: &crate::Profile,
-    lookup: &StampLookup<'_>,
-) {
-    signal.redact_label(lookup, profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));
-    redact_signal_health(signal, profile);
-}
-
-#[cfg(feature = "native-profile")]
-fn redact_signal_health(signal: &mut crate::resources::Signal, profile: &crate::Profile) {
+pub fn redact_pressure_signal(signal: &mut crate::resources::Signal, profile: &crate::Profile) {
+    signal.redact_label(profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));
     if let Some(healthy) = &mut signal.healthy {
         healthy.share(profile.grammar());
     }
@@ -814,37 +390,31 @@ pub fn redact_replica_status(
     }
 }
 
+/// The caller shares each engine's own readings with their evidence.
 #[cfg(feature = "native-profile")]
-#[allow(clippy::too_many_arguments)]
-pub fn redact_pressure_base<'a, 's>(
-    p: &mut crate::resources::Pressure,
-    selected: &'a str,
+pub fn redact_pressure(
+    pressure: &mut crate::resources::Pressure,
+    selected: &str,
     profile: &crate::Profile,
-    lookup: &'a StampLookup<'s>,
-    transaction_states: &[&str],
     replica_statuses: impl Fn(crate::resources::ReplicaRole) -> ReplicaStatuses,
     known_error: impl Fn(&str) -> Option<String>,
-) -> PressureLabels<'a, 's> {
-    let labels =
-        p.redact_labels(selected, lookup, profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));
-    if let Some(transaction) = &mut p.oldest_transaction {
-        keep_declared(&mut transaction.state, transaction_states);
+) {
+    pressure.redact_names(selected);
+    if let Some(transaction) = &mut pressure.oldest_transaction {
+        keep_declared(&mut transaction.state, profile.session_states());
     }
-    for signal in &mut p.signals {
-        redact_signal_health(signal, profile);
+    for signal in &mut pressure.signals {
+        redact_pressure_signal(signal, profile);
     }
-    for replica in &mut p.replicas {
+    for replica in &mut pressure.replicas {
         redact_replica_status(replica, replica_statuses(replica.role), &known_error);
     }
-    labels
 }
 
 /// Every setting is shown. Only a password inside a value is cut.
 pub fn redact_catalog_settings(settings: &mut [crate::catalog::Setting]) {
     for setting in settings {
-        for value in std::iter::once(&mut setting.value).chain(&mut setting.default_value) {
-            *value = crate::without_secrets(value).into_owned();
-        }
+        hide_secrets(std::iter::once(&mut setting.value).chain(&mut setting.default_value));
     }
 }
 
@@ -886,23 +456,11 @@ pub fn redact_table_storage_partitions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::MessageValue;
     use crate::identity::{BaselinePurpose, NativeActivityIdentity};
     use crate::measurement::CounterUnit;
     use crate::native_counters::{CounterNature, MeasurementValue, NativeCounterSample};
-    use crate::redaction_token::{REDACTED_PLACEHOLDER, RedactionToken};
     use crate::{EngineId, MeasurementScope};
-
-    fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
-        let mut entries = BTreeMap::new();
-        let mut next = 0u64;
-        visit_fn(&mut |kind, raw| {
-            entries.entry((kind, raw.to_owned())).or_insert_with(|| {
-                next += 1;
-                RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
-            });
-        });
-        RedactionStamps::from_entries(entries)
-    }
 
     #[test]
     fn a_shared_baseline_names_its_scan_and_its_server() {
@@ -928,14 +486,10 @@ mod tests {
                 period: crate::MeasurementPeriod::Unknown,
                 reset: ResetMarker::Unknown,
             }),
-            redaction_stamps: None,
         };
-        let stamps = stamps_for(|visit| visit_baseline_sensitive(&baseline, visit));
-        baseline.redaction_stamps = Some(stamps);
         let original = baseline.clone();
-        redact_baseline_with(&mut baseline, &StampLookup::unstamped());
-        assert!(baseline.redaction_stamps.take().is_some_and(|stamps| stamps.is_already_shared()));
-        assert_eq!(baseline, BaselineReference { redaction_stamps: None, ..original });
+        redact_baseline(&mut baseline);
+        assert_eq!(baseline, original);
     }
 
     #[test]
@@ -962,8 +516,7 @@ mod tests {
                 ("source".into(), "Server=db1;Password=Sup3rS3cret".into()),
             ]),
         };
-        let stamps = stamps_for(|visit| visit_resource_counter_set(&sample, visit));
-        let redacted = redact_resource_counters(vec![sample], |name| name == "source", &stamps.lookup()).unwrap();
+        let redacted = redact_resource_counters(vec![sample], |name| name == "source").unwrap();
         let wire = serde_json::to_string(&redacted).unwrap();
         for name in ["private-obj", "secret_q", "secret_v", "PrivateObject", "inst-1", "boot-1", "db1"] {
             assert!(wire.contains(name), "hid {name}");
@@ -1003,8 +556,7 @@ mod tests {
         repl.session = Some(NativeActivityIdentity { id: "9001".into(), generation: "2026-01-01T00:00:00Z".into() });
         repl.slot_name = Some("private_slot".into());
 
-        let stamps = stamps_for(|visit| visit_native_replication_sample(&repl, visit));
-        redact_native_replication_sample(&mut repl, &stamps.lookup()).unwrap();
+        redact_native_replication_sample(&mut repl).unwrap();
         assert_eq!(repl.measurements.properties.get("state").map(String::as_str), Some("streaming"));
         assert_eq!(repl.measurements.properties.get("sent_lsn").map(String::as_str), Some("0/16B3748"));
         assert_eq!(repl.measurements.properties.get("active_pid").map(String::as_str), Some("9001"));

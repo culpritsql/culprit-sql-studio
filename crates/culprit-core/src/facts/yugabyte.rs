@@ -7,7 +7,7 @@ use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
 use std::mem::discriminant;
@@ -58,7 +58,7 @@ impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
         Ok(())
     }
 
-    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         self.snapshot_disposition()
     }
 
@@ -67,15 +67,10 @@ impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
         grammar: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
-        _: &mut SourceLabels<'_, '_>,
-        lookup: &StampLookup<'_>,
+        _: &mut SourceLabels,
     ) -> FactShareDisposition {
-        self.redact_presentation(grammar, lookup);
+        self.redact_presentation(grammar);
         FactShareDisposition::Keep
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        self.visit_sensitive(visit);
     }
 }
 
@@ -83,7 +78,6 @@ impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
 pub(super) trait YugabyteEnvelope {
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
-    fn maintenance_statement(&self) -> Option<&NativeIdentity>;
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
@@ -101,13 +95,6 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
             && let Some(statement) = &mut point.statement
         {
             redact_fn(statement);
-        }
-    }
-
-    fn maintenance_statement(&self) -> Option<&NativeIdentity> {
-        match self {
-            Self::MaintenanceProgress(point) => point.statement.as_ref(),
-            _ => None,
         }
     }
 }

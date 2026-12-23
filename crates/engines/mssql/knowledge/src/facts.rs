@@ -769,23 +769,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    pub fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+    pub fn redact_replication_for_sharing(&mut self) -> culprit_model::Result<()> {
         match self {
-            Self::AvailabilityGroup(sample) => crate::redact::visit_availability_replica(sample, visit),
-            Self::GeoLink(sample) => crate::redact::visit_geo_link(sample, visit),
-            Self::HyperscaleReplica(replica) => crate::redact::visit_hyperscale_replica(replica, visit),
-            _ => {}
-        }
-    }
-
-    pub fn redact_replication_for_sharing(
-        &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> culprit_model::Result<()> {
-        match self {
-            Self::AvailabilityGroup(sample) => crate::redact::redact_availability_replica(sample, lookup),
-            Self::GeoLink(sample) => crate::redact::redact_geo_link(sample, lookup),
-            Self::HyperscaleReplica(replica) => crate::redact::redact_hyperscale_replica(replica, lookup),
+            Self::AvailabilityGroup(sample) => crate::redact::redact_availability_replica(sample),
+            Self::GeoLink(sample) => crate::redact::redact_geo_link(sample),
+            Self::HyperscaleReplica(replica) => crate::redact::redact_hyperscale_replica(replica),
             // Its IDs, clocks and counts hold nothing to hide.
             Self::AzureReplicaState(_) => {}
             _ => return Err(culprit_protocol::CollectionStop::InvalidPage.error()),

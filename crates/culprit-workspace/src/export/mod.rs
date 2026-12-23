@@ -1,7 +1,6 @@
 //! Native sharing for findings/reports. Pure plan/diff formatting is owned by culprit-plans.
 mod html;
 mod markdown;
-use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 use culprit_core::{Finding, Report, ResolvedSnapshot};
 pub use culprit_model::plan::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_model::{Severity, error::Result, finding::Confidence, t};
@@ -16,7 +15,6 @@ use std::borrow::Cow;
 
 struct ReportExport<'a> {
     report: &'a Report,
-    identities: Option<IdentityMasker<'a>>,
     snapshot: ResolvedSnapshot<'a>,
     options: &'a ExportOptions,
 }
@@ -26,15 +24,7 @@ impl<'a> ReportExport<'a> {
         if options.redacts() {
             crate::analysis::validate_export_input(report, snapshot.roster())?;
         }
-        let identities = options.redacts().then(|| IdentityMasker::for_report(report));
-        Ok(Self { report, identities, snapshot, options })
-    }
-
-    fn finding_id(&self, finding: &Finding) -> String {
-        match &self.identities {
-            Some(masker) => mask_finding_id_for_redaction(finding, masker),
-            None => finding.id.to_string(),
-        }
+        Ok(Self { report, snapshot, options })
     }
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
@@ -193,13 +183,12 @@ fn server_line(export: &ReportExport<'_>) -> String {
     t!("engine.export.server_line", product = &product, environment = snapshot.environment.as_str())
 }
 
-/// Render a finding as Markdown at an explicit publication boundary (`policy` and `masker`), avoiding full
+/// Render a finding as Markdown at an explicit publication boundary (`policy`), avoiding full
 /// shared-report reanalysis when `!policy.allows_original()` (`D7`).
 pub fn finding_markdown_at_publication(
     report: &culprit_core::ResolvedReport<'_>,
     original: &Finding,
     policy: culprit_model::disclosure::SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Result<String> {
     use culprit_plans::export::markdown::{code, fence, footer, text};
     use std::fmt::Write as _;
@@ -210,7 +199,7 @@ pub fn finding_markdown_at_publication(
         return finding_markdown_in(report, original, &options);
     }
 
-    let finding = crate::presentation::findings::shown(report, original, policy, masker)?;
+    let finding = crate::presentation::findings::shown(report, original, policy)?;
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", text(&finding.title));
     let severity = match finding.severity {

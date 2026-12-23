@@ -347,7 +347,6 @@ fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true))).unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let (read, shared_complete) = crate::facts::postgres::timescale_jobs(&shared).unwrap();
     assert!(read.is_valid_read(shared_complete));

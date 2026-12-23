@@ -105,12 +105,6 @@ pub enum MessageValue {
     Message(Box<Message>),
 }
 
-#[cfg(any(test, not(culprit_browser_catalog)))]
-pub(crate) enum MessageLeaf<'a> {
-    Text(&'a str),
-    Argument(&'a str, &'a MessageValue),
-}
-
 pub(crate) enum MessageLeafMut<'a> {
     Text(&'a mut String),
     Argument(&'a str, &'a mut MessageValue),
@@ -279,38 +273,6 @@ impl Message {
         match self {
             Self::Catalog { key, arguments } => Some((super::catalog_key_text(borrow_catalog_key(key)), arguments)),
             Self::Text { .. } | Self::Sequence { .. } => None,
-        }
-    }
-
-    /// Walk every leaf `Message::Text` and every non-message catalog argument recursively.
-    #[cfg(any(test, not(culprit_browser_catalog)))]
-    pub(crate) fn visit_leaves(&self, visit: &mut dyn FnMut(MessageLeaf<'_>)) {
-        match self {
-            Self::Text { text } => visit(MessageLeaf::Text(text)),
-            Self::Sequence { messages, .. } => {
-                for message in messages {
-                    message.visit_leaves(visit);
-                }
-            }
-            Self::Catalog { arguments, .. } => {
-                for (name, value) in arguments {
-                    match value {
-                        MessageValue::Message(nested) => nested.visit_leaves(visit),
-                        MessageValue::Text(_)
-                        | MessageValue::EngineError(_)
-                        | MessageValue::Keyword(_)
-                        | MessageValue::Word(_)
-                        | MessageValue::Timestamp(_)
-                        | MessageValue::Number(_)
-                        | MessageValue::Count(_)
-                        | MessageValue::Duration(_)
-                        | MessageValue::Bytes(_)
-                        | MessageValue::Percent(_)
-                        | MessageValue::Digits(_)
-                        | MessageValue::DateSpan { .. } => visit(MessageLeaf::Argument(name, value)),
-                    }
-                }
-            }
         }
     }
 
@@ -629,7 +591,7 @@ mod tests {
 
     #[cfg(not(culprit_browser_catalog))]
     #[test]
-    fn visit_leaves_and_visit_leaves_mut_walk_nested_messages_and_arguments() {
+    fn visit_leaves_mut_walks_nested_messages_and_arguments() {
         let nested = Message::catalog(
             "no.such.inner",
             &[("node", MessageValue::Text("node-1".into())), ("error", MessageValue::EngineError("secret err".into()))],
@@ -644,9 +606,9 @@ mod tests {
 
         let mut texts = Vec::new();
         let mut args = Vec::new();
-        root.visit_leaves(&mut |leaf| match leaf {
-            MessageLeaf::Text(text) => texts.push(text.to_owned()),
-            MessageLeaf::Argument(name, value) => args.push((name.to_owned(), value.clone())),
+        root.visit_leaves_mut(&mut |leaf| match leaf {
+            MessageLeafMut::Text(text) => texts.push(text.clone()),
+            MessageLeafMut::Argument(name, value) => args.push((name.to_owned(), value.clone())),
         });
         assert_eq!(texts, vec!["plain"]);
         assert_eq!(
@@ -666,9 +628,9 @@ mod tests {
         });
         let mut after_texts = Vec::new();
         let mut after_args = Vec::new();
-        root.visit_leaves(&mut |leaf| match leaf {
-            MessageLeaf::Text(text) => after_texts.push(text.to_owned()),
-            MessageLeaf::Argument(name, value) => after_args.push((name.to_owned(), value.clone())),
+        root.visit_leaves_mut(&mut |leaf| match leaf {
+            MessageLeafMut::Text(text) => after_texts.push(text.clone()),
+            MessageLeafMut::Argument(name, value) => after_args.push((name.to_owned(), value.clone())),
         });
         assert_eq!(after_texts, vec!["masked:plain"]);
         assert_eq!(

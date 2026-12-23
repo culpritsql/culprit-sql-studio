@@ -725,8 +725,7 @@ mod tests {
         let lock = LockWait { session: "10".into(), object: Some("shop.orders".into()), ..Default::default() };
         let prepared = ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared };
         live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &[lock], &[prepared]);
-        let masker = crate::presentation::mask::IdentityMasker::unstamped();
-        crate::presentation::disclosure::live(&mut live, SqlDisclosure::redacted(engine), &masker);
+        crate::presentation::disclosure::live(&mut live, SqlDisclosure::redacted(engine));
 
         let tree = &super::blocking_listed(&live).unwrap()["chains"][0]["tree"];
         assert_eq!(tree["transaction"], "Prepared transaction");

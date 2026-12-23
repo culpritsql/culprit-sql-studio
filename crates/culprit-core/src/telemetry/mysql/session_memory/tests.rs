@@ -258,7 +258,6 @@ fn a_shared_session_allocation_names_the_same_server_in_its_resource_and_its_row
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();
     crate::facts::mysql::set_session_memory(&mut original, Some(evidence.clone())).unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let shared_evidence = crate::facts::mysql::session_memory(&shared).unwrap();
     assert!(shared_evidence.is_valid());
@@ -286,24 +285,18 @@ fn a_shared_session_allocation_names_the_same_server_in_its_resource_and_its_row
 #[test]
 fn sharing_cannot_make_a_foreign_session_allocation_match_its_instance() {
     let roster = culprit_portable_roster::builtin_roster();
-    for keyed in [false, true] {
-        let mut original: crate::SnapshotDraft =
-            serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
-        let mut evidence = snapshot();
-        let foreign = "c161d78b-0000-4000-8000-000000000002";
-        evidence.observations[0].identity.qualifiers.insert("server_uuid".into(), foreign.into());
-        assert!(!evidence.is_valid());
-        crate::facts::mysql::set_session_memory(&mut original, Some(evidence)).unwrap();
-        original.redaction_stamps = None;
-        if keyed {
-            crate::redact::stamp_snapshot_for_test(&mut original);
-        }
-        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert!(crate::facts::mysql::session_memory(&shared).is_none());
-        assert_eq!(shared.source_outcome(SOURCE).unwrap().state, culprit_model::SourceState::Unavailable);
-        let wire = serde_json::to_string(&shared).unwrap();
-        assert!(!wire.contains(foreign) && !wire.contains(INSTANCE_UUID));
-    }
+    let mut original: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
+    let mut evidence = snapshot();
+    let foreign = "c161d78b-0000-4000-8000-000000000002";
+    evidence.observations[0].identity.qualifiers.insert("server_uuid".into(), foreign.into());
+    assert!(!evidence.is_valid());
+    crate::facts::mysql::set_session_memory(&mut original, Some(evidence)).unwrap();
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    assert!(crate::facts::mysql::session_memory(&shared).is_none());
+    assert_eq!(shared.source_outcome(SOURCE).unwrap().state, culprit_model::SourceState::Unavailable);
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains(foreign) && !wire.contains(INSTANCE_UUID));
 }
 
 #[test]
@@ -328,7 +321,6 @@ fn shared_session_memory_names_its_source_and_database_and_drops_open_properties
     row.native_properties.insert("thread_instrumentation".into(), "private-session-state".into());
     assert!(read.is_valid());
     crate::facts::mysql::set_session_memory(&mut original, Some(read.clone())).unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let retained = crate::facts::mysql::session_memory(&shared).unwrap();
     assert!(retained.is_valid());

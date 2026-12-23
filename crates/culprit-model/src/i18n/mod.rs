@@ -32,8 +32,6 @@ pub use localized_text::LocalizedText;
 pub(crate) use message::parse;
 pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_number, select_only_branches};
 pub use plural::PluralRule;
-#[cfg(not(culprit_browser_catalog))]
-pub(crate) use recorded::MessageLeaf;
 pub(crate) use recorded::MessageLeafMut;
 pub use recorded::{Message, MessageKeyword, MessageValue, MessageWord};
 pub(crate) use recording::token;

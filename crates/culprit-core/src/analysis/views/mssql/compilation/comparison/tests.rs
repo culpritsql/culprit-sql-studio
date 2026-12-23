@@ -384,7 +384,6 @@ fn a_shared_comparison_keeps_its_counts_and_its_servers_and_hides_the_statement(
     });
     snapshot.sources.push(source(SourceState::Collected));
     snapshot.mssql_mut().unwrap().compilations_before = Some(previous);
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

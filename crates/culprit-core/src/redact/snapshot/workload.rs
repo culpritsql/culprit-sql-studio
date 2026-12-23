@@ -1,14 +1,14 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
 use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
-use culprit_model::redact::{is_valid_timestamp, public, redact_baseline_with, redact_native_identity, redact_scope};
+use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
 use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{
-    SensitiveKind,
+    hide_secrets, without_secrets,
     workload::{CounterSet, RuntimePopulationCatalog},
 };
 
-impl SnapshotShare<'_, '_> {
+impl SnapshotShare<'_> {
     pub(super) fn workload<E: From<culprit_model::Error>>(
         &self,
         shared: &mut Snapshot,
@@ -64,20 +64,20 @@ impl SnapshotShare<'_, '_> {
         public((total_executions, query_count, timeline, untracked_time_ms, hourly_time_ms, min_logged_ms));
         public(eviction_rounds);
         if let Some(population) = population {
-            redact_native_identity(population, self.lookup);
+            redact_native_identity(population);
         }
         retain_public_population(population_catalog);
-        *source = redact_scope(source, self.lookup);
+        hide_secrets([source]);
         *source_label = source_label.take().and_then(|mut label| label.share(self.profile.grammar()).then_some(label));
         if let Some(CounterSet { scope, members, complete }) = counter_set {
             public((scope, complete));
             *members = std::mem::take(members)
                 .into_iter()
-                .map(|(node, epoch)| (self.lookup.mask(SensitiveKind::Node, &node), epoch))
+                .map(|(node, epoch)| (without_secrets(&node).into_owned(), epoch))
                 .collect();
         }
         for reference in history_inputs {
-            redact_baseline_with(reference, self.lookup);
+            redact_baseline(reference);
         }
     }
 
@@ -222,12 +222,12 @@ impl SnapshotShare<'_, '_> {
         public((compile_history, docdb, preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
         public((plan_ms, plans, jit_ms, jit_functions, log_bytes, log_share, log_full_pages, row_bytes));
         if let Some(resources) = clickhouse {
-            resources.redact_examples(self.lookup);
+            resources.redact_examples();
         }
         if let Some(error) = top_error
             && !error.is_empty()
         {
-            *error = self.labels.statement_error(self.profile, error);
+            *error = self.labels.statement_error(error);
         }
     }
 }

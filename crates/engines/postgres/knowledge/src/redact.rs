@@ -1,9 +1,9 @@
-//! PostgreSQL and TimescaleDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
+//! What a shared copy of PostgreSQL's and TimescaleDB's own facts says.
 
-use culprit_model::redact::{ReplicaStatuses, redact_resource_identity, visit_if_path, visit_resource_identity};
+use culprit_model::redact::{ReplicaStatuses, redact_resource_identity};
 use culprit_model::resources::ReplicaRole;
-use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup, error_detail::CollectionStop, message};
-use culprit_protocol::redact::{FactShareDisposition, redact_read_context, visit_read_context};
+use culprit_model::{NativeIdentity, Result, error_detail::CollectionStop, hide_secrets, message};
+use culprit_protocol::redact::{FactShareDisposition, redact_read_context};
 
 use crate::facts::PostgresFact;
 use crate::native_failures::log::PostgresLogFailuresSnapshot;
@@ -64,30 +64,14 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str))
-    where
-        Row: SchedulerRow,
-    {
-        match self {
-            Self::TimescaleJobs { snapshot, .. } => visit_scheduler_snapshot(snapshot, visit),
-            Self::LogFailures(evidence) => visit_log_failures(evidence, visit),
-            _ => {}
-        }
-    }
-
-    pub fn redact_for_sharing(
-        &mut self,
-        source: &mut culprit_protocol::ObservedSourceId,
-        lookup: &StampLookup<'_>,
-        source_label: impl FnOnce(&str) -> String,
-    ) -> FactShareDisposition
+    pub fn redact_for_sharing(&mut self, source: &mut culprit_protocol::ObservedSourceId) -> FactShareDisposition
     where
         Row: SharedSchedulerRow,
     {
         match self {
             Self::SettingsRead(read) => read.redact_for_sharing(),
             Self::TimescaleJobs { snapshot, read_complete } => {
-                if redact_scheduler_snapshot(snapshot, *read_complete, lookup).is_err() {
+                if redact_scheduler_snapshot(snapshot, *read_complete).is_err() {
                     return FactShareDisposition::DropAndRecordUnavailable {
                         order: 3,
                         source: TIMESCALE_JOBS_SOURCE,
@@ -97,8 +81,8 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
                 *source = TIMESCALE_JOBS_SOURCE.into();
             }
             Self::LogFailures(evidence) => {
-                evidence.source = source_label(&evidence.source);
-                redact_log_failures(evidence, lookup);
+                hide_secrets([&mut evidence.source]);
+                redact_log_failures(evidence);
             }
             // Ages of a database or a table, and progress that the host redacts with its own request types.
             Self::MultixactFreezeAge(_) | Self::MaintenanceProgressRead(_) => {}
@@ -158,13 +142,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    pub fn maintenance_statement(&self) -> Option<&NativeIdentity> {
-        match self {
-            Self::MaintenanceProgress(point) => point.statement.as_ref(),
-            _ => None,
-        }
-    }
-
     pub fn as_scheduler_point(&self) -> Option<TimescaleJobPoint<'_>> {
         match self {
             Self::TimescaleJobState(point) => Some(TimescaleJobPoint::State(point)),
@@ -175,11 +152,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     }
 
     /// The wrapper must replace the key with the key of this exact projected point.
-    pub fn redact_scheduler_point(&mut self, lookup: &StampLookup<'_>) -> Result<String> {
+    pub fn redact_scheduler_point(&mut self) -> Result<String> {
         match self {
-            Self::TimescaleJobState(point) => redact_timescale_job_state(point, lookup),
-            Self::TimescaleJobRun(point) => redact_timescale_job_run(point, lookup),
-            Self::TimescaleContinuousAggregate(point) => redact_timescale_continuous_aggregate(point, lookup),
+            Self::TimescaleJobState(point) => redact_timescale_job_state(point),
+            Self::TimescaleJobRun(point) => redact_timescale_job_run(point),
+            Self::TimescaleContinuousAggregate(point) => redact_timescale_continuous_aggregate(point),
             _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
@@ -187,158 +164,76 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
 
 /// A host wrapper binds the native point and its key to a single observation.
 pub trait SharedSchedulerRow: SchedulerRow {
-    fn redact_scheduler_row(&mut self, lookup: &StampLookup<'_>) -> Result<()>;
-}
-
-pub fn visit_scheduler_snapshot<Row: SchedulerRow>(
-    snapshot: &TimescaleJobsSnapshot<Row>,
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    visit_read_context(&snapshot.context, visit);
-    for row in &snapshot.observations {
-        match row.scheduler_point() {
-            Some((_, _, TimescaleJobPoint::State(point))) => visit_timescale_job_state(point, visit),
-            Some((_, _, TimescaleJobPoint::Run(point))) => visit_timescale_job_run(point, visit),
-            Some((_, _, TimescaleJobPoint::Aggregate(point))) => visit_timescale_continuous_aggregate(point, visit),
-            None => {}
-        }
-    }
+    fn redact_scheduler_row(&mut self) -> Result<()>;
 }
 
 /// A rewritten key must never repair an invalid input or leave a stale key behind.
 pub fn redact_scheduler_snapshot<Row: SharedSchedulerRow>(
     snapshot: &mut TimescaleJobsSnapshot<Row>,
     read_complete: bool,
-    lookup: &StampLookup<'_>,
 ) -> Result<()> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    redact_read_context(&mut snapshot.context, lookup);
+    redact_read_context(&mut snapshot.context);
     for row in &mut snapshot.observations {
-        row.redact_scheduler_row(lookup)?;
+        row.redact_scheduler_row()?;
     }
     snapshot.is_valid_read(read_complete).then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-pub fn visit_timescale_job_state(point: &TimescaleJobState, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::LoginName, &point.owner);
-    visit_if_path(&point.procedure.schema, visit);
-    visit_if_path(&point.procedure.name, visit);
-    if let Some(check) = &point.configuration_check {
-        visit_if_path(&check.schema, visit);
-        visit_if_path(&check.name, visit);
-    }
-    if let Some(object) = &point.hypertable {
-        visit_if_path(&object.schema, visit);
-        visit_if_path(&object.name, visit);
-    }
-    if let Some(statistics) = &point.statistics {
-        if let Some(TimescaleReportedJobState::Unknown { native }) = &statistics.reported_job_state {
-            visit(SensitiveKind::NativeState, native);
-        }
-        if let Some(TimescaleJobLastRun::Unknown { native }) = &statistics.last_run_status {
-            visit(SensitiveKind::NativeState, native);
-        }
-    }
-}
-
-pub fn redact_timescale_job_state(point: &mut TimescaleJobState, lookup: &StampLookup<'_>) -> Result<String> {
-    point.owner = lookup.mask(SensitiveKind::LoginName, &point.owner);
-    redact_procedure(&mut point.procedure, lookup);
+pub fn redact_timescale_job_state(point: &mut TimescaleJobState) -> Result<String> {
+    hide_secrets([&mut point.owner]);
+    redact_procedure(&mut point.procedure);
     if let Some(check) = &mut point.configuration_check {
-        redact_procedure(check, lookup);
+        redact_procedure(check);
     }
     if let Some(object) = &mut point.hypertable {
-        redact_procedure(object, lookup);
+        redact_procedure(object);
     }
     if let Some(statistics) = &mut point.statistics {
         if let Some(TimescaleReportedJobState::Unknown { native }) = &mut statistics.reported_job_state {
-            *native = lookup.mask(SensitiveKind::NativeState, native);
+            hide_secrets([native]);
         }
         if let Some(TimescaleJobLastRun::Unknown { native }) = &mut statistics.last_run_status {
-            *native = lookup.mask(SensitiveKind::NativeState, native);
+            hide_secrets([native]);
         }
     }
     point.key()
 }
 
-pub fn visit_timescale_job_run(point: &TimescaleJobRun, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(reported) = &point.procedure {
-        visit_if_path(&reported.label.schema, visit);
-        visit_if_path(&reported.label.name, visit);
-    }
-}
-
-pub fn redact_timescale_job_run(point: &mut TimescaleJobRun, lookup: &StampLookup<'_>) -> Result<String> {
+pub fn redact_timescale_job_run(point: &mut TimescaleJobRun) -> Result<String> {
     if let Some(reported) = &mut point.procedure {
-        redact_procedure(&mut reported.label, lookup);
+        redact_procedure(&mut reported.label);
     }
     point.key()
 }
 
-pub fn visit_timescale_continuous_aggregate(
-    point: &TimescaleContinuousAggregate,
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    visit(SensitiveKind::LoginName, &point.owner);
-    for relation in [&point.view, &point.source_hypertable, &point.materialization_hypertable] {
-        visit_if_path(&relation.schema, visit);
-        visit_if_path(&relation.name, visit);
-    }
-}
-
-pub fn redact_timescale_continuous_aggregate(
-    point: &mut TimescaleContinuousAggregate,
-    lookup: &StampLookup<'_>,
-) -> Result<String> {
-    point.owner = lookup.mask(SensitiveKind::LoginName, &point.owner);
+pub fn redact_timescale_continuous_aggregate(point: &mut TimescaleContinuousAggregate) -> Result<String> {
+    hide_secrets([&mut point.owner]);
     for relation in [&mut point.view, &mut point.source_hypertable, &mut point.materialization_hypertable] {
-        relation.schema = lookup.mask_if_path(&relation.schema);
-        relation.name = lookup.mask_if_path(&relation.name);
+        hide_secrets([&mut relation.schema, &mut relation.name]);
     }
     point.key()
 }
 
-pub fn redact_log_failures(evidence: &mut PostgresLogFailuresSnapshot, lookup: &StampLookup<'_>) {
+pub fn redact_log_failures(evidence: &mut PostgresLogFailuresSnapshot) {
     evidence.redact_for_sharing();
     if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource, lookup);
+        redact_resource_identity(resource);
     }
 }
 
-pub fn visit_log_failures(evidence: &PostgresLogFailuresSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::SourceName, &evidence.source);
-    if let Some(resource) = &evidence.resource {
-        visit_resource_identity(resource, visit);
-    }
-}
-
-fn redact_procedure(value: &mut TimescaleJobProcedure, lookup: &StampLookup<'_>) {
-    value.schema = lookup.mask_if_path(&value.schema);
-    value.name = lookup.mask_if_path(&value.name);
+fn redact_procedure(value: &mut TimescaleJobProcedure) {
+    hide_secrets([&mut value.schema, &mut value.name]);
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
-    use culprit_model::{NativeIdentity, RedactionStamps, RedactionToken, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     use super::*;
     use crate::timescale::jobs::evidence::{TimescaleJobStatistics, TimescaleRelationLabel};
-
-    fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
-        let mut entries = BTreeMap::new();
-        let mut next = 0u64;
-        visit_fn(&mut |kind, raw| {
-            entries.entry((kind, raw.to_owned())).or_insert_with(|| {
-                next += 1;
-                RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
-            });
-        });
-        RedactionStamps::from_entries(entries)
-    }
 
     #[test]
     fn a_shared_timescale_job_and_aggregate_keep_their_names_and_states() {
@@ -385,13 +280,9 @@ mod tests {
             granular_refresh_enabled: None,
             materialization: None,
         };
-        let stamps = stamps_for(|visit| {
-            visit_timescale_job_state(&state, visit);
-            visit_timescale_continuous_aggregate(&cagg, visit);
-        });
         let (job, aggregate) = (state.clone(), cagg.clone());
-        let state_key = redact_timescale_job_state(&mut state, &stamps.lookup()).unwrap();
-        let cagg_key = redact_timescale_continuous_aggregate(&mut cagg, &stamps.lookup()).unwrap();
+        let state_key = redact_timescale_job_state(&mut state).unwrap();
+        let cagg_key = redact_timescale_continuous_aggregate(&mut cagg).unwrap();
         assert_eq!((state_key, &state), (job.key().unwrap(), &job));
         assert_eq!((cagg_key, &cagg), (aggregate.key().unwrap(), &aggregate));
     }
@@ -411,10 +302,9 @@ mod tests {
             Vec::new(),
         )
         .unwrap();
-        let stamps = stamps_for(|visit| visit_log_failures(&failures, visit));
         let named = failures.resource.clone();
         assert!(named.is_some());
-        redact_log_failures(&mut failures, &stamps.lookup());
+        redact_log_failures(&mut failures);
         assert_eq!(failures.resource, named);
     }
 }

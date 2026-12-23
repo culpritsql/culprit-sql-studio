@@ -316,16 +316,16 @@ impl CurrentRequestWork {
         statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 
-    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+    pub fn redact_for_sharing(&mut self) -> Result<()> {
         let request = self.actor.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         let actor = clickhouse_running_actor(
-            &lookup.mask(culprit_model::SensitiveKind::SessionId, &self.actor.session.id),
-            &lookup.mask(culprit_model::SensitiveKind::QueryId, &request.id),
+            &culprit_model::without_secrets(&self.actor.session.id),
+            &culprit_model::without_secrets(&request.id),
             &request.generation,
         )?;
         let statement_identity =
             clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        self.database = lookup.mask(culprit_model::SensitiveKind::DatabaseName, &self.database);
+        culprit_model::hide_secrets([&mut self.database]);
         self.actor = actor;
         self.statement_identity = statement_identity;
         self.redact_statement();

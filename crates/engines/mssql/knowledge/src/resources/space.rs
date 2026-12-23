@@ -206,14 +206,10 @@ impl OperationalSpace {
         let total_bytes = chart_bytes(self.total_bytes)?;
         let used_bytes = chart_bytes(self.used_bytes)?;
         let limit_bytes = chart_bytes(self.limit_bytes);
-        let parts = self
-            .measured_parts()
-            .map(|(kind, bytes)| SpacePart { name: kind.label(), name_token: None, bytes })
-            .collect();
+        let parts = self.measured_parts().map(|(kind, bytes)| SpacePart { name: kind.label(), bytes }).collect();
         Some(SpaceUsage {
             origin: Some(StoragePointRef { source: source.into(), key: key.into() }),
             name,
-            name_token: None,
             kind: self.kind,
             scope: self.scope,
             total_bytes,

@@ -7,7 +7,7 @@ use culprit_check_kit::{
     worker_queue::WorkerQueue,
 };
 use culprit_model::{
-    FileKind, Fix, MeasurementScope, RedactionToken, Severity,
+    FileKind, Fix, MeasurementScope, Severity,
     catalog::{ConstraintIssue, ConstraintKind},
     finding::{Confidence, Finding},
     format,
@@ -108,8 +108,6 @@ fn reads(count: f64, average_ms: f64) -> Vec<Finding> {
 fn reads_of(count: f64, average_ms: f64, change: impl FnOnce(&mut FileIo)) -> Vec<Finding> {
     let mut file = FileIo {
         name: "data".into(),
-        // Without a token the check can't tell which file it is, so it says nothing.
-        name_token: RedactionToken::parse(&format!("redacted-{:064x}", 7)).ok(),
         kind: FileKind::Data,
         context: FileIoContext::STORAGE,
         database: Some("orders".into()),

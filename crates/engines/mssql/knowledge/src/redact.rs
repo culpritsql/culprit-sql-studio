@@ -1,4 +1,4 @@
-//! SQL Server keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
+//! What a shared copy of SQL Server's own facts says.
 
 pub mod snapshot;
 
@@ -7,22 +7,18 @@ use crate::catalog::index_operations::contention::{
     history::{ContentionBaseline, EscalationBaseline},
 };
 use crate::query_store::compilation::baseline::CompilationBaseline;
-use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
-use culprit_model::redact::{
-    ReplicaStatuses, redact_native_identity, redact_native_qualifiers, redact_resource_identity,
-};
-use culprit_model::redact::{visit_native_identity, visit_native_qualifiers, visit_resource_identity};
+use culprit_model::redact::{ReplicaStatuses, redact_native_identity, redact_resource_identity};
 use culprit_model::resources::ReplicaRole;
 use culprit_model::sql::ProseSource;
-use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup};
-use culprit_protocol::redact::{redact_read_context, visit_read_context};
+use culprit_model::{Result, hide_secrets};
+use culprit_protocol::redact::redact_read_context;
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
-use crate::request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope};
+use crate::request_work::page_waits::{MappedPageIdentity, MappedPageTarget, PageScopeAdmission, PageTargetScope};
 use crate::resources::instance::InstanceResourceRead;
 use crate::resources::log_rates::ConfiguredLogRateRead;
 use crate::resources::performance::{
@@ -80,114 +76,53 @@ pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
     }
 }
 
-pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample, lookup: &StampLookup<'_>) {
+pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample) {
     // Native GUIDs are already opaque identifiers with a validated representation. Keep their equality/key.
-    pseudonymize(&mut sample.database_name, SensitiveKind::DatabaseName, lookup);
-    pseudonymize(&mut sample.native_name, SensitiveKind::Replica, lookup);
+    hide_secrets(&mut sample.database_name);
+    hide_secrets(&mut sample.native_name);
     if let Some(group) = &mut sample.group {
-        pseudonymize(&mut group.name, SensitiveKind::AvailabilityGroup, lookup);
-        pseudonymize(&mut group.primary_replica, SensitiveKind::Replica, lookup);
+        hide_secrets(&mut group.name);
+        hide_secrets(&mut group.primary_replica);
     }
     if let Some(replica) = &mut sample.replica {
         for url in [&mut replica.endpoint_url, &mut replica.read_only_routing_url, &mut replica.read_write_routing_url]
         {
-            pseudonymize(url, SensitiveKind::EndpointUrl, lookup);
+            hide_secrets(url);
         }
     }
 }
 
-pub fn visit_availability_replica(sample: &AvailabilityReplicaSample, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(name) = &sample.database_name {
-        visit(SensitiveKind::DatabaseName, name);
-    }
-    if let Some(name) = &sample.native_name {
-        visit(SensitiveKind::Replica, name);
-    }
-    if let Some(group) = &sample.group {
-        if let Some(name) = &group.name {
-            visit(SensitiveKind::AvailabilityGroup, name);
-        }
-        if let Some(primary) = &group.primary_replica {
-            visit(SensitiveKind::Replica, primary);
-        }
-    }
-    if let Some(replica) = &sample.replica {
-        for url in [&replica.endpoint_url, &replica.read_only_routing_url, &replica.read_write_routing_url]
-            .into_iter()
-            .flatten()
-        {
-            visit(SensitiveKind::EndpointUrl, url);
-        }
-    }
+pub fn redact_geo_link(sample: &mut GeoReplicationSample) {
+    hide_secrets(&mut sample.partner_server);
+    hide_secrets(&mut sample.partner_database);
 }
 
-pub fn redact_geo_link(sample: &mut GeoReplicationSample, lookup: &StampLookup<'_>) {
-    pseudonymize(&mut sample.partner_server, SensitiveKind::HostEndpoint, lookup);
-    pseudonymize(&mut sample.partner_database, SensitiveKind::DatabaseName, lookup);
+pub fn redact_hyperscale_replica(replica: &mut MssqlHyperscaleReplica) {
+    hide_secrets(&mut replica.replica_server_name);
+    hide_secrets(&mut replica.replica_database_name);
 }
 
-pub fn visit_geo_link(sample: &GeoReplicationSample, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(server) = &sample.partner_server {
-        visit(SensitiveKind::HostEndpoint, server);
-    }
-    if let Some(database) = &sample.partner_database {
-        visit(SensitiveKind::DatabaseName, database);
-    }
-}
-
-pub fn redact_hyperscale_replica(replica: &mut MssqlHyperscaleReplica, lookup: &StampLookup<'_>) {
-    pseudonymize(&mut replica.replica_server_name, SensitiveKind::HostEndpoint, lookup);
-    pseudonymize(&mut replica.replica_database_name, SensitiveKind::DatabaseName, lookup);
-}
-
-pub fn visit_hyperscale_replica(replica: &MssqlHyperscaleReplica, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(server) = &replica.replica_server_name {
-        visit(SensitiveKind::HostEndpoint, server);
-    }
-    if let Some(database) = &replica.replica_database_name {
-        visit(SensitiveKind::DatabaseName, database);
-    }
-}
-
-pub fn redact_instance_resources(
-    mut read: Box<InstanceResourceRead>,
-    lookup: &StampLookup<'_>,
-) -> Result<Box<InstanceResourceRead>> {
+pub fn redact_instance_resources(mut read: Box<InstanceResourceRead>) -> Result<Box<InstanceResourceRead>> {
     if !read.is_valid() {
         return Err(CollectionStop::InvalidPage.error());
     }
     if let ObservationReadContext::Native { context } = &mut read.context {
-        redact_read_context(context, lookup);
+        redact_read_context(context);
     }
     read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-pub fn visit_instance_resources(read: &InstanceResourceRead, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let ObservationReadContext::Native { context } = &read.context {
-        visit_read_context(context, visit);
-    }
-}
-
-pub fn redact_page_target(target: &mut MappedPageTarget, lookup: &StampLookup<'_>) -> bool {
+pub fn redact_page_target(target: &mut MappedPageTarget) -> bool {
     if !target.is_valid() {
         return false;
     }
-    // Fixed system coordinates, native kinds and the creation clock are structural facts. Preserve them only
-    // after validating this narrow basis; physical identifiers and the native process epoch remain opaque.
-    let primary = target.identity_basis == PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
     if let PageTargetScope::SharedResource { context } = &mut target.scope {
-        redact_read_context(context, lookup);
+        redact_read_context(context);
     }
-    if primary {
-        redact_qualifiers_except(&mut target.database, &["kind", "database_created_without_offset"], lookup);
-        redact_qualifiers_except(&mut target.file, &["kind", "file_type", "file_state"], lookup);
-    } else {
-        target.database.id = lookup.mask(SensitiveKind::NativeIdentity, &target.database.id);
-        redact_qualifiers_except(&mut target.database, &[], lookup);
-        redact_native_identity(&mut target.file, lookup);
-    }
+    redact_native_identity(&mut target.database);
+    redact_native_identity(&mut target.file);
     if let Some(object) = &mut target.object {
-        redact_native_qualifiers(&mut object.native, lookup);
+        redact_native_identity(&mut object.native);
     }
     let Ok((database, file)) = target.scope.bind_identities(target.database.clone(), target.file.clone()) else {
         return false;
@@ -195,21 +130,6 @@ pub fn redact_page_target(target: &mut MappedPageTarget, lookup: &StampLookup<'_
     target.database = database;
     target.file = file;
     target.is_valid()
-}
-
-pub fn visit_page_target(target: &MappedPageTarget, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let PageTargetScope::SharedResource { context } = &target.scope {
-        visit_read_context(context, visit);
-    }
-    visit(SensitiveKind::NativeIdentity, &target.database.id);
-    for (key, value) in &target.database.qualifiers {
-        let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-        visit(kind, value);
-    }
-    visit_native_identity(&target.file, visit);
-    if let Some(object) = &target.object {
-        visit_native_qualifiers(&object.native, visit);
-    }
 }
 
 pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> Result<()> {
@@ -226,7 +146,6 @@ pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> R
 pub fn redact_snapshot_facts(
     facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
-    lookup: &StampLookup<'_>,
 ) {
     let crate::snapshot_facts::MssqlSnapshotFacts {
         plan_cache,
@@ -246,33 +165,33 @@ pub fn redact_snapshot_facts(
             tables.values_mut().flat_map(|indexes| indexes.values_mut())
         {
             culprit_model::redact::public((reset, count));
-            redact_resource_identity(source_owner, lookup);
+            redact_resource_identity(source_owner);
         }
-        redact_scan(reference, lookup);
+        redact_scan(reference);
     }
     if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
         // The snapshot masks the source's name by its own list of sources.
         culprit_model::redact::public((source, source_state, points));
         if let Some(context) = context {
-            culprit_protocol::redact::redact_read_context(context, lookup);
+            culprit_protocol::redact::redact_read_context(context);
         }
-        redact_scan(reference, lookup);
+        redact_scan(reference);
     }
     if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
         culprit_model::redact::public(taken_at);
         for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {
             culprit_model::redact::public((reset, waits, wait_ms));
             if let Some(owner) = source_owner {
-                redact_resource_identity(owner, lookup);
+                redact_resource_identity(owner);
             }
         }
-        redact_scan(reference, lookup);
+        redact_scan(reference);
     }
 }
 
-fn redact_scan(reference: &mut Option<culprit_model::identity::ScanReference>, lookup: &StampLookup<'_>) {
+fn redact_scan(reference: &mut Option<culprit_model::identity::ScanReference>) {
     if let Some(reference) = reference {
-        culprit_model::redact::redact_reference(reference, lookup);
+        culprit_model::redact::redact_reference(reference);
     }
 }
 
@@ -307,87 +226,37 @@ fn redact_tuning_advice(
     }
 }
 
-pub fn redact_configured_log_rates(read: &mut ConfiguredLogRateRead, lookup: &StampLookup<'_>) -> Result<()> {
-    read.redact_for_sharing(|ctx| redact_read_context(ctx, lookup), |inc| lookup.mask(SensitiveKind::Incarnation, inc))
+pub fn redact_configured_log_rates(read: &mut ConfiguredLogRateRead) -> Result<()> {
+    read.redact_for_sharing(redact_read_context)
 }
 
-pub fn visit_configured_log_rates(read: &ConfiguredLogRateRead, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_read_context(&read.context, visit);
-    if let Some(point) = &read.observation {
-        visit(SensitiveKind::Incarnation, &point.database_incarnation);
-    }
-}
-
-pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot, lookup: &StampLookup<'_>) {
+pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot) {
     for row in &mut evidence.observations {
         row.redact_for_sharing();
     }
     if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource, lookup);
+        redact_resource_identity(resource);
     }
 }
 
-pub fn visit_memory_failures(evidence: &MemoryFailureSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::SourceName, &evidence.source);
-    if let Some(resource) = &evidence.resource {
-        visit_resource_identity(resource, visit);
-    }
-}
-
-pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot, lookup: &StampLookup<'_>) {
+pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot) {
     evidence.redact_for_sharing();
     if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource, lookup);
-    }
-}
-
-pub fn visit_extended_events(evidence: &MssqlExtendedEventsSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::SourceName, &evidence.source);
-    if let Some(resource) = &evidence.resource {
-        visit_resource_identity(resource, visit);
-    }
-}
-
-fn redact_qualifiers_except(identity: &mut NativeIdentity, structural: &[&str], lookup: &StampLookup<'_>) {
-    for (key, value) in &mut identity.qualifiers {
-        if !structural.contains(&key.as_str()) {
-            let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-            *value = lookup.mask(kind, value);
-        }
-    }
-}
-
-fn pseudonymize(value: &mut Option<String>, kind: SensitiveKind, lookup: &StampLookup<'_>) {
-    if let Some(value) = value {
-        *value = lookup.mask(kind, value);
+        redact_resource_identity(resource);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use culprit_model::Counter;
-    use std::collections::BTreeMap;
-
     use culprit_model::time::canonical_time;
-    use culprit_model::{DatabaseIdentity, RedactionStamps, RedactionToken, StateSourceCoverage};
+    use culprit_model::{DatabaseIdentity, NativeIdentity, StateSourceCoverage};
     use culprit_protocol::{NativeReadContext, SourcePartition};
 
     use super::*;
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
     use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits};
     use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
-
-    fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
-        let mut entries = BTreeMap::new();
-        let mut next = 0u64;
-        visit_fn(&mut |kind, raw| {
-            entries.entry((kind, raw.to_owned())).or_insert_with(|| {
-                next += 1;
-                RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
-            });
-        });
-        RedactionStamps::from_entries(entries)
-    }
 
     fn configured_log_rate_read() -> Box<ConfiguredLogRateRead> {
         let incarnation = "2019-07-04T08:15:30.123";
@@ -418,25 +287,20 @@ mod tests {
     fn a_shared_log_rate_keeps_its_database_its_values_and_its_clocks() {
         let original = configured_log_rate_read();
         assert!(original.is_valid_read(true));
-        let stamps = stamps_for(|record| visit_configured_log_rates(&original, record));
         let mut shared = original.clone();
-        for lookup in [stamps.lookup(), StampLookup::shared()] {
-            redact_configured_log_rates(&mut shared, &lookup).unwrap();
-            assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&original).unwrap());
-        }
+        redact_configured_log_rates(&mut shared).unwrap();
+        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&original).unwrap());
     }
 
     #[test]
     fn sharing_does_not_repair_a_foreign_original_namespace_or_invalid_rate() {
         let mut foreign = configured_log_rate_read();
         foreign.observation.as_mut().unwrap().database_incarnation = "another-original-database".into();
-        let foreign_stamps = stamps_for(|record| visit_configured_log_rates(&foreign, record));
-        assert!(redact_configured_log_rates(&mut foreign, &foreign_stamps.lookup()).is_err());
+        assert!(redact_configured_log_rates(&mut foreign).is_err());
 
         let mut invalid = configured_log_rate_read();
         invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some(Counter::new(u64::MAX));
-        let invalid_stamps = stamps_for(|record| visit_configured_log_rates(&invalid, record));
-        assert!(redact_configured_log_rates(&mut invalid, &invalid_stamps.lookup()).is_err());
+        assert!(redact_configured_log_rates(&mut invalid).is_err());
     }
 
     #[test]
@@ -512,15 +376,11 @@ mod tests {
             partner_database: Some("private-db".into()),
             ..Default::default()
         };
-        let stamps = stamps_for(|visit| {
-            visit_availability_replica(&ag, visit);
-            visit_geo_link(&geo, visit);
-        });
         let wire =
             |ag: &AvailabilityReplicaSample, geo: &GeoReplicationSample| serde_json::to_string(&(ag, geo)).unwrap();
         let expected = wire(&ag, &geo).replace("pa55", "…");
-        redact_availability_replica(&mut ag, &stamps.lookup());
-        redact_geo_link(&mut geo, &stamps.lookup());
+        redact_availability_replica(&mut ag);
+        redact_geo_link(&mut geo);
         assert_eq!(wire(&ag, &geo), expected);
     }
 

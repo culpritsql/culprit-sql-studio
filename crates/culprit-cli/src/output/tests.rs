@@ -6,7 +6,6 @@ use culprit_model::{
     i18n::ReportText,
     t,
 };
-use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 use crate::test_support::{disclosure_probe, disclosure_scan, disclosure_snapshot};
@@ -116,7 +115,7 @@ fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
 
 fn progress_lines(progress: &culprit_core::QueryProgress) -> Vec<String> {
     let roster = culprit_portable_roster::builtin_roster();
-    lines(|out| out.query_progress(progress, false, &roster, || Ok(IdentityMasker::unstamped())).unwrap())
+    lines(|out| out.query_progress(progress, false, &roster).unwrap())
 }
 
 fn lines(print: impl FnOnce(&Out)) -> Vec<String> {
@@ -235,7 +234,6 @@ fn cli_report_publication_refuses_excluded_builtins_and_nested_progress_plans() 
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/changes.sample.json")).unwrap();
     let changes: culprit_core::Changes = serde_json::from_value(source["mssql-demo"].clone()).unwrap();
-    let masker = IdentityMasker::for_report(&report);
     let mut progress = culprit_core::QueryProgress::unobserved("1", POSTGRES, report.snapshot.taken_at.clone());
     progress.plan = Some(
         report
@@ -249,17 +247,17 @@ fn cli_report_publication_refuses_excluded_builtins_and_nested_progress_plans() 
             .expect("demo report has a plan"),
     );
     let full = culprit_portable_roster::builtin_roster();
-    assert!(views::query_progress_json(&progress, false, &masker, &full).unwrap()["plan"].is_object());
-    assert!(views::query_progress_json(&progress, true, &masker, &postgres).is_err());
+    assert!(views::query_progress_json(&progress, false, &full).unwrap()["plan"].is_object());
+    assert!(views::query_progress_json(&progress, true, &postgres).is_err());
     for format in [Format::Json, Format::Text] {
         let out = Out::plain(format, None);
-        assert!(out.drift(&drift, &masker, &masker, &postgres).is_err());
-        assert!(out.changes(&changes, &masker, &postgres).is_err());
-        assert!(out.query_progress(&progress, false, &postgres, || Ok(IdentityMasker::unstamped())).is_err());
+        assert!(out.drift(&drift, &postgres).is_err());
+        assert!(out.changes(&changes, &postgres).is_err());
+        assert!(out.query_progress(&progress, false, &postgres).is_err());
     }
     let mut excluded_side = drift;
     excluded_side.b.engine = POSTGRES;
-    assert!(disclosure::drift(&excluded_side, &masker, &masker, &mssql).is_err());
+    assert!(disclosure::drift(&excluded_side, &mssql).is_err());
 }
 
 #[test]
@@ -276,9 +274,7 @@ fn cli_drift_names_both_databases_and_advice_links_to_the_findings_of_its_report
     };
     let (left, right) = (save("primary"), save("staging"));
     let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster()).unwrap();
-    let published =
-        disclosure::drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right), ws.roster())
-            .unwrap();
+    let published = disclosure::drift(&drift, ws.roster()).unwrap();
     assert_eq!(published.a.database, left.snapshot.server.database);
     assert_eq!(published.b.database, right.snapshot.server.database);
 
@@ -1069,7 +1065,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 )),
             },
             measurement: None,
-            redaction_stamps: None,
         }],
     };
     assert_rejected_detail_title(&r, "table_memory", "Table memory canary_tablemem_schema.canary_tablemem_table");
@@ -1143,17 +1138,14 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
 }
 
 #[test]
-fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_scan_id() {
+fn a_shared_report_names_the_scans_that_it_was_compared_with() {
     use culprit_model::{
         ComponentVersion, MeasurementScope,
         analysis_provenance::{AnalysisOrigin, AnalysisProvenance, PipelineProvenance},
         identity::{BaselinePurpose, BaselineReference, DatabaseIdentity, NativeIdentity, ScanReference},
         time::{MeasurementContext, MeasurementPeriod, MeasurementSource, ResetMarker},
     };
-    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
     use culprit_portable_roster::engine_ids;
-    use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};
-    use std::collections::BTreeMap;
 
     let mut r = report();
     let mut server_db = DatabaseIdentity::server(
@@ -1176,12 +1168,6 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
 
     let meas_file_db =
         DatabaseIdentity::file(engine_ids::MSSQL, "canary-meas-file-db", "/canary/private/baseline-path.mdf".into());
-
-    let token = RedactionToken::parse(&format!("redacted-{}", "c".repeat(64))).unwrap();
-    let stamps = RedactionStamps::from_entries(BTreeMap::from([
-        ((SensitiveKind::HostEndpoint, "canary-stamp-cleartext-host.invalid".into()), token.clone()),
-        ((SensitiveKind::FilePath, "/canary/stamp-cleartext-file.mdf".into()), token),
-    ]));
 
     r.provenance = AnalysisProvenance {
         analyzer: ComponentVersion { component: "culprit".into(), version: Some("0.6.5".into()), revision: None },
@@ -1208,7 +1194,6 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
                     period: MeasurementPeriod::Unknown,
                     reset: ResetMarker::Generation("canary-meas-reset-gen".into()),
                 }),
-                redaction_stamps: Some(stamps),
             },
             BaselineReference {
                 purpose: BaselinePurpose::Operations,
@@ -1225,7 +1210,6 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
                     period: MeasurementPeriod::Unknown,
                     reset: ResetMarker::Unknown,
                 }),
-                redaction_stamps: None,
             },
         ],
     };
@@ -1234,36 +1218,11 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
     let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
     let published = disclosure::report(&admitted).unwrap();
 
-    let published_baselines = &published.provenance.baselines;
-    assert_eq!(published_baselines.len(), 2);
-    for baseline in published_baselines {
-        assert!(baseline.redaction_stamps.is_none(), "baseline redaction_stamps must be stripped");
-    }
+    assert_eq!(published.provenance.baselines, r.provenance.baselines);
 
     let raw_report_json = serde_json::to_string(&published).unwrap();
-    let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
-    let cli_md = markdown_report(&published);
-    let cli_text = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
-    let export_opts = ExportOptions::default();
-    let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
-    let export_html = report_html_in(&admitted, &export_opts).unwrap();
-
     for name in ["canary-baseline-scan-id-1", "canary-base-srv-db", "canary-base-srv-host.invalid"] {
         assert!(raw_report_json.contains(name), "a shared report hides `{name}`");
-    }
-    // The stamps are bookkeeping of the saved report, which no reader needs.
-    let canaries = ["canary-stamp-cleartext-host.invalid", "/canary/stamp-cleartext-file.mdf", "redaction_stamps"];
-    for (surface, body) in [
-        ("report_json", &raw_report_json),
-        ("cli_json", &cli_json),
-        ("cli_md", &cli_md),
-        ("cli_text", &cli_text),
-        ("export_md", &export_md),
-        ("export_html", &export_html),
-    ] {
-        for canary in canaries {
-            assert!(!body.contains(canary), "{surface} output holds `{canary}`");
-        }
     }
 }
 
@@ -1305,7 +1264,6 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
     table_finding.facts.index_keys = vec!["canary_idx_key".into()];
     table_finding.facts.storage_files = vec![FileReference {
         name: "/canary/private/storage/orders.mdf".into(),
-        name_token: None,
         kind: FileKind::Data,
         context: file_context,
         database: Some("canary_storage_db".into()),
@@ -1485,8 +1443,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     use culprit_model::i18n::Message;
     use culprit_model::workload::StatementActivity;
     use culprit_model::{
-        ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps,
-        RedactionToken, SensitiveKind, Severity, plan::DefinitionPayload,
+        ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Severity,
+        plan::DefinitionPayload,
     };
     use culprit_model::{
         FindingId, Metric,
@@ -1521,12 +1479,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
 
     let mut r = report();
 
-    // Snapshot canaries: redaction_stamps, query parameters, plan compiled text, column default, index filter.
-    let token = RedactionToken::parse(&format!("redacted-{}", "f".repeat(64))).unwrap();
-    r.snapshot.redaction_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([(
-        (SensitiveKind::HostEndpoint, "canary-snap-stamp.invalid".into()),
-        token,
-    )])));
+    // Snapshot canaries: query parameters, plan compiled text, column default, index filter.
     let first = r.snapshot.workload.as_mut().and_then(|workload| workload.queries.first_mut()).expect("fixture query");
     first.parameters = Some("@p nvarchar(40) = N'CANARY_QUERY_PARAM_SECRET'".into());
     first.plans.first_mut().expect("fixture plan").compiled = Some("CANARY_COMPILED_PLAN_PARAM".into());
@@ -1980,7 +1933,6 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "CANARY_PSR_PREVIEW_SQL",
         "CANARY_PSR_UNAVAIL_EXPL",
         "CANARY_PSR_STMT_EXPL",
-        "canary-snap-stamp.invalid",
     ];
     for (surface, body) in [
         ("report_json", &raw_json),
@@ -2107,8 +2059,7 @@ fn a_shared_drift_names_its_databases_and_versions_and_says_its_own_sentences() 
     };
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let projected =
-        disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped(), &roster).unwrap();
+    let projected = disclosure::drift(&drift, &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_secret_db_a", "canary_secret_db_b"]);
     for canary in ["raw title", "POISONED_DRIFT_SUMMARY_CANARY", "secret_non_ident_canary"] {
@@ -2174,8 +2125,7 @@ fn a_shared_drift_shows_the_types_of_columns_and_the_values_of_settings() {
     };
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let projected =
-        disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped(), &roster).unwrap();
+    let projected = disclosure::drift(&drift, &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_col_db_a", "canary_col_db_b"]);
     for canary in ["raw column", "canary_setting_title", "POISONED_SUMMARY"] {
@@ -2261,7 +2211,7 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
     };
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let projected = diff::changes_json(&changes, &IdentityMasker::unstamped(), &roster).unwrap();
+    let projected = diff::changes_json(&changes, &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     let names = ["canary-pop-id", "canary_pop_db", "canary_secret_subject", "canary_admin_login", "ix_orders_secret"];
     assert_eq!(names.into_iter().filter(|name| !serialized.contains(name)).collect::<Vec<_>>(), [""; 0]);
@@ -2288,17 +2238,13 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
 
     let root = tempfile::tempdir().unwrap();
     let ws = saved_workspace(root.path());
-    let source = ws.require_local_saved_report("primary").unwrap();
-    let shared = diff::changes_json(&changes, &source.identity_masker().unwrap(), ws.roster()).unwrap();
+    let shared = diff::changes_json(&changes, ws.roster()).unwrap();
     assert_eq!(shared["events"][0]["id"], changes.events[0].id);
     assert_eq!(shared["queries"][0]["context"][0]["event"], changes.events[0].id);
 
     let mut foreign = changes;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
-    assert!(
-        diff::changes_json(&foreign, &IdentityMasker::unstamped(), &roster).is_err(),
-        "unadmitted engine must fail closed"
-    );
+    assert!(diff::changes_json(&foreign, &roster).is_err(), "unadmitted engine must fail closed");
 }
 
 #[test]
@@ -2369,13 +2315,12 @@ fn cli_query_progress_json_names_the_session_hides_the_statement_and_withholds_c
 
     let root = tempfile::tempdir().unwrap();
     let ws = saved_workspace(root.path());
-    let source = ws.require_local_saved_report("primary").unwrap();
-    let next = views::query_progress_json(&progress, true, &source.identity_masker().unwrap(), ws.roster()).unwrap();
+    let next = views::query_progress_json(&progress, true, ws.roster()).unwrap();
     assert_eq!(next["session"], progress.session);
     assert_eq!(next["request_key"], *progress.request_key.as_ref().unwrap());
     assert!(next["plan"].is_null());
 
-    let projected = views::query_progress_json(&progress, false, &IdentityMasker::unstamped(), ws.roster()).unwrap();
+    let projected = views::query_progress_json(&progress, false, ws.roster()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "CANARY_PROGRESS_SQL_SECRET",
@@ -2405,10 +2350,7 @@ fn cli_query_progress_json_names_the_session_hides_the_statement_and_withholds_c
 
     let mut foreign = progress;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
-    assert!(
-        views::query_progress_json(&foreign, false, &IdentityMasker::unstamped(), ws.roster()).is_err(),
-        "unadmitted engine must fail closed"
-    );
+    assert!(views::query_progress_json(&foreign, false, ws.roster()).is_err(), "unadmitted engine must fail closed");
 }
 
 #[test]

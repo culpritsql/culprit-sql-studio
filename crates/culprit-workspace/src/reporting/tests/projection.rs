@@ -94,7 +94,7 @@ fn digest_and_exports_preserve_literal_dependent_plugin_decisions_and_query_link
     let html = export::finding_html_in(&admitted, original, &options).unwrap();
     assert_eq!(check.invocations.load(Ordering::SeqCst), 1);
 
-    let mut service = report_reader(&paths, &store, &roster, None);
+    let mut service = report_reader(&paths, &store, &roster);
     service.checks = &checks;
     let digest = service
         .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 200, top_queries: 200 })

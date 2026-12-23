@@ -19,7 +19,6 @@ fn space(kind: FileKind, name: &str, used_bytes: f64, reuse_wait: Option<&str>) 
         origin: None,
         parts: Vec::new(),
         name: name.into(),
-        name_token: None,
         kind,
         scope: FileScope::Database,
         total_bytes: 1_000_000_000.0,

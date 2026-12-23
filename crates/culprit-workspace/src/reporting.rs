@@ -1,7 +1,7 @@
-//! Saved analysis and derived report views. Replay binds the selected report to saved metadata
-//! and optional redaction keys. It never opens a provider.
+//! Saved analysis and derived report views. Replay binds the selected report to saved metadata.
+//! It never opens a provider.
 
-use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
+use crate::{ReportSummary, analysis, export, reports, store::Paths};
 use culprit_core::analysis::DigestView;
 use culprit_core::{Check, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 mod digest_baseline;
 mod digest_publication;
-use crate::presentation::mask::IdentityMasker;
 use digest_baseline::{PriorInput, read_digest};
 
 /// A trusted owner's selection of a saved row, regardless of its agent access.
@@ -26,15 +25,6 @@ pub struct LocalSavedReport<'a> {
 }
 
 impl LocalSavedReport<'_> {
-    /// Derive only from this admitted route. A later alias lookup must never
-    /// choose the key used to publish an earlier read.
-    pub fn identity_masker(&self) -> Result<IdentityMasker<'static>> {
-        self.require_current()?;
-        let masker = self.workspace.identity_masker_for_route(&self.route)?;
-        self.require_current()?;
-        Ok(masker)
-    }
-
     pub fn engine(&self) -> Result<Engine> {
         self.workspace.roster().require(&self.route.stored.engine)
     }
@@ -287,7 +277,6 @@ pub struct Reports<'a> {
     pub(crate) store: &'a crate::store::Store,
     pub(crate) roster: &'a Arc<culprit_model::Roster>,
     pub(crate) checks: &'a [Arc<dyn Check>],
-    pub(crate) secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
 }
 
 /// Only an interactive cache lookup can pass over a previous endpoint's latest pointer.
@@ -349,33 +338,14 @@ impl Reports<'_> {
         Ok(self.paths.reports_dir(name))
     }
 
-    /// Reissue stamps only for a verified owner. A missing key on an owned report
-    /// is an error, never a request to reinterpret the report as a detached file.
-    fn bind_saved_input(
-        &self,
-        input: &mut analysis::Input,
-        owner: Option<&crate::store::StoredConnection>,
-    ) -> Result<()> {
-        let ingress = match owner {
-            Some(row) => {
-                let store = self.secrets.ok_or(crate::redaction_ingress::RedactionKeyUnavailable)?;
-                Some(RedactionIngress::for_connection(&self.paths.config, store.as_ref(), row)?)
-            }
-            None => None,
-        };
-        input.bind_redaction(ingress.map(Arc::new));
-        Ok(())
-    }
-
     fn analyze_saved_file(
         &self,
         path: &std::path::Path,
         name: &str,
         row: Option<&crate::store::StoredConnection>,
     ) -> Result<Report> {
-        let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
+        let input = reports::load_saved_input_in(path, row, Some(self.roster))?;
         input.validate_retained_binding()?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
         Ok(known_today(self.replay_route_input(path, input)?, name, row))
     }
 
@@ -386,19 +356,11 @@ impl Reports<'_> {
         let paths = Paths { config: self.paths.config.clone(), data: self.paths.data.clone() };
         let checks = self.checks.to_vec();
         let roster = self.roster.clone();
-        let secrets = self.secrets.cloned();
         let blocking = self.blocking.clone();
         self.blocking
             .run(move || {
                 let store = crate::store::Store::new(&paths);
-                read(Reports {
-                    blocking,
-                    paths: &paths,
-                    store: &store,
-                    roster: &roster,
-                    checks: &checks,
-                    secrets: secrets.as_ref(),
-                })
+                read(Reports { blocking, paths: &paths, store: &store, roster: &roster, checks: &checks })
             })
             .await
     }
@@ -473,8 +435,7 @@ impl Reports<'_> {
             }
         };
         let path = report_path_at(&directory, &route.name, selected, Some(route))?;
-        let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
-        self.bind_saved_input(&mut input, owned.then_some(&route.stored))?;
+        let (input, collected) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
         if !matches!(selection, RouteSelection::Exact(_))
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -518,8 +479,7 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let mut input = reports::load_selection_input(path, self.roster)?;
-        input.detach_redaction_tokens();
+        let input = reports::load_selection_input(path, self.roster)?;
         self.select_from_input(path, input, select)
     }
 
@@ -530,8 +490,7 @@ impl Reports<'_> {
         row: Option<&crate::store::StoredConnection>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
+        let input = reports::load_saved_selection_input(path, row, self.roster)?;
         let (report, selected) = self.select_from_input(path, input, select)?;
         Ok((known_today(report, name, row), selected))
     }
@@ -665,11 +624,6 @@ impl Reports<'_> {
     ) -> Result<(culprit_model::reports::digest::Digest, culprit_model::Engine)> {
         let DigestOptions { name, report, since, top, top_queries } = options;
         let analyze = |(input, engine)| analysis::digest_source(input, self.checks, self.roster, engine);
-        // Offline replay is limited to explicit files. It detaches all incoming
-        // tokens and never acquires the identity of a saved connection.
-        if self.secrets.is_none() && report.is_none() && name.is_some() {
-            return Err(crate::redaction_ingress::RedactionKeyUnavailable.into());
-        }
         let target = name.filter(|_| report.is_none()).map(|name| self.try_reports_target(name)).transpose()?;
         let directory = target.as_ref().map(|(dir, _)| dir.as_path());
         let row = target.as_ref().and_then(|(_, row)| row.as_ref());
@@ -716,14 +670,13 @@ impl Reports<'_> {
         let admit = |path: &std::path::Path, value, owner| {
             reports::decode_saved_document(path, value, owner, Some(self.roster), reports::ReplayPurpose::Analyze)
         };
-        let (current, current_owned) = admit(&current_path, current_document, row)?;
-        let (previous_input, previous_owned) = previous_scan
+        let current = admit(&current_path, current_document, row)?;
+        let previous_input = previous_scan
             .map(|(path, value)| {
-                let (input, owned) = admit(&path, value, row.filter(|_| since.is_none()))?;
-                Ok::<_, Error>(((path, input), owned))
+                let input = admit(&path, value, row.filter(|_| since.is_none()))?;
+                Ok::<_, Error>((path, input))
             })
-            .transpose()?
-            .map_or((None, true), |(input, owned)| (Some(input), owned));
+            .transpose()?;
         current.validate_retained_baselines()?;
         ResolvedSnapshot::check_structure(&current.snapshot).map_err(admission_error)?;
         if let Some((_, previous)) = &previous_input {
@@ -740,30 +693,8 @@ impl Reports<'_> {
                 error
             })?;
         }
-        let mut previous_rebased =
+        let previous_rebased =
             previous_input.map(|(path, input)| rebase_digest_input(&path, input, self.roster)).transpose()?;
-        // Compare both sides under one key. An imported baseline never gets to mint a saved
-        // connection's tokens, even if its own provenance claims that connection.
-        let verified_owner = row.filter(|_| current_owned && previous_owned);
-        let ingress = self
-            .secrets
-            .map(|store| store.as_ref())
-            .map(|store| match verified_owner {
-                Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
-                None => {
-                    // Consecutive scheduled scans use different file names in the same source directory.
-                    // Never let a document's connection alias choose this detached key.
-                    let source = directory.or_else(|| current_path.parent()).unwrap_or(&current_path);
-                    RedactionIngress::for_detached_digest(&self.paths.config, store, source)
-                }
-            })
-            .transpose()?
-            .map(Arc::new);
-
-        if let Some((input, _)) = &mut previous_rebased {
-            input.bind_redaction(ingress.clone());
-        }
-        current.bind_redaction(ingress);
         let previous = previous_rebased.map(analyze).transpose()?;
         if previous_digest.is_some() {
             // An imported digest has no native proof for a per-index baseline.
@@ -883,9 +814,8 @@ pub(crate) mod comparison_read_test {
 }
 
 pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
-    let mut input = reports::load_analysis_input_in(path, Some(roster))?;
+    let input = reports::load_analysis_input_in(path, Some(roster))?;
     input.validate_retained_binding()?;
-    input.detach_redaction_tokens();
     let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
 }

@@ -2,7 +2,6 @@
 use super::MssqlFact;
 use crate::facts::NativeSlot;
 use crate::facts::{EngineFact, required::RequiredAnswers};
-use crate::redact::visit::{visit_activity_context, visit_observation};
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
 use crate::telemetry::{
     ActivityObservation, CachedRuntimeRead, CollectionDescription, RecordedOperationalRead, SourceObservation,
@@ -11,9 +10,7 @@ use crate::telemetry::{
 use crate::{Observation, ObservationBody};
 use culprit_model::MeasurementScope;
 use culprit_model::redact::public;
-use culprit_model::{
-    GrammarProfile, Result, SensitiveKind, StampLookup, catalog::CatalogExpression, i18n::Message, message,
-};
+use culprit_model::{GrammarProfile, Result, catalog::CatalogExpression, i18n::Message, message, redact::HiddenValues};
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::catalog::indexes::MssqlIndexedViewCatalog;
 use culprit_mssql::operations::storage::FILE_CAPACITY;
@@ -45,27 +42,8 @@ impl RequiredAnswers for MssqlFact {
         crate::telemetry::publication::prepare_mssql_publication(self, row)
     }
 
-    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         self.snapshot_disposition()
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        match self {
-            MssqlFact::CachedRuntime(read) => {
-                let description = &read.description;
-                let sources = description.observation.snapshot().map_or(&[][..], |header| header.sources.as_slice());
-                snapshot::visit_cache(
-                    &description.target,
-                    &description.partition,
-                    &description.source,
-                    sources,
-                    &read.observations,
-                    visit_observation,
-                    visit,
-                );
-            }
-            _ => self.visit_native_sensitive(visit, visit_activity_context, visit_observation),
-        }
     }
 
     fn redact_for_sharing(
@@ -73,12 +51,11 @@ impl RequiredAnswers for MssqlFact {
         grammar: &GrammarProfile,
         database: &culprit_model::DatabaseIdentity,
         source: &mut culprit_protocol::ObservedSourceId,
-        labels: &mut SourceLabels<'_, '_>,
-        lookup: &StampLookup<'_>,
+        labels: &mut SourceLabels,
     ) -> FactShareDisposition {
         let request = |request: &mut ActivityObservation| {
             request.redact_for_grammar(grammar);
-            redact_activity_context_for_sharing(request, lookup);
+            redact_activity_context_for_sharing(request);
         };
         let compiler_row = |row: &mut Observation| {
             if let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body {
@@ -87,7 +64,7 @@ impl RequiredAnswers for MssqlFact {
         };
         match self {
             MssqlFact::CachedRuntime(read) => {
-                let result = labels.try_read(|labels| project_cache(read, labels, lookup));
+                let result = project_cache(read, labels);
                 snapshot::cached_runtime_disposition(source, result)
             }
             MssqlFact::IndexedViewOriginal(read) => {
@@ -144,7 +121,7 @@ impl RequiredAnswers for MssqlFact {
                 (5, DATABASE_PROPERTIES_SOURCE),
                 message!("view.database_properties.invalid"),
             ),
-            _ => self.redact_native_for_sharing(database, labels, lookup, request, compiler_row),
+            _ => self.redact_native_for_sharing(database, labels, request, compiler_row),
         }
     }
 }
@@ -192,14 +169,9 @@ fn hide_filter_versions(
     FactShareDisposition::Keep
 }
 
-fn project_cache(
-    read: &mut CachedRuntimeRead,
-    labels: &mut SourceLabels<'_, '_>,
-    lookup: &StampLookup<'_>,
-) -> Result<()> {
+fn project_cache(read: &mut CachedRuntimeRead, labels: &mut SourceLabels) -> Result<()> {
     read.redact_uncaptured(
         labels,
-        lookup,
         |description| match &mut description.observation {
             SourceObservation::Snapshot { snapshot: header, header: None, scope: None } => Some((
                 &mut description.target,

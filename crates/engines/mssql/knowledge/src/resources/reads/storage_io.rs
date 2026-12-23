@@ -154,7 +154,6 @@ pub fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
         .map(|row| FileIo {
             context: row.context.clone(),
             name: row.native_name.clone().unwrap_or_else(|| row.file_id.clone()),
-            name_token: None,
             kind: row.kind,
             database: row.database.clone(),
             reads: number(row.reads),

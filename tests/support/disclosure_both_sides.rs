@@ -92,8 +92,9 @@ fn missing_words<'a>(original: &'a str, shared: &str) -> Option<Vec<Vec<&'a str>
         text.split(|letter: char| !letter.is_alphanumeric() && letter != '_').filter(|word| !word.is_empty())
     }
     let shared = shared.replace(culprit_model::REDACTED_PLACEHOLDER, "");
-    // A hidden ID is a token, so that the rows that share the ID can still be matched.
-    let mut said = words(if shared.starts_with("redacted-") { "" } else { &shared }).peekable();
+    // A hidden ID has a label such as `[partition]#1`, so that the rows that share the ID can still be matched.
+    let label = shared.starts_with('[') && shared.contains("]#");
+    let mut said = words(if label { "" } else { &shared }).peekable();
     let mut missing = vec![Vec::new()];
     for word in words(original) {
         if said.next_if_eq(&word).is_some() {

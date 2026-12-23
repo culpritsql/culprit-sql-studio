@@ -1,6 +1,6 @@
 //! Only the local owner adds a stable authenticated entry reference to the same curated report projection.
+use crate::LocalSnapshotAnalysis;
 use crate::reports::mssql::TableMemoryReport;
-use crate::{LocalSnapshotAnalysis, presentation::mask::IdentityMasker};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
 use serde_json::{Value, json};
@@ -8,10 +8,9 @@ pub(super) fn value_with(
     analysis: &LocalSnapshotAnalysis,
     report: &TableMemoryReport,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let mut value = match policy {
-        Some(policy) => crate::presentation::waits::wire::table_memory::value_with(report, policy, masker),
+        Some(policy) => crate::presentation::waits::wire::table_memory::value_with(report, policy),
         None => crate::presentation::waits::wire::table_memory::local_operator_value(report),
     };
     if let Some(original) = &report.original

@@ -195,12 +195,7 @@ impl Counters {
     }
 
     fn baseline_reference(&self, purpose: culprit_model::BaselinePurpose) -> culprit_model::BaselineReference {
-        culprit_model::BaselineReference {
-            purpose,
-            scan: self.scan_reference(),
-            measurement: self.measurement.clone(),
-            redaction_stamps: None,
-        }
+        culprit_model::BaselineReference { purpose, scan: self.scan_reference(), measurement: self.measurement.clone() }
     }
 
     /// `None` for windowed sources (Query Store keeps its own history).
@@ -668,7 +663,6 @@ fn infer_window<P, C, V, W>(
             purpose: culprit_model::BaselinePurpose::WindowInference,
             scan: scan.clone(),
             measurement: Some(measurement.clone()),
-            redaction_stamps: None,
         });
     }
 }

@@ -375,15 +375,10 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
 
 #[test]
 fn a_shared_session_names_the_databases_it_works_in() {
-    use culprit_model::StampLookup;
-
     for session in [SessionNativeContext::Postgres(postgres()), SessionNativeContext::Mysql(mysql())] {
         let (key, mut context) = fixture_context(session, false);
         assert!(context.is_valid_for(&key, false));
-        let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
-            context.native.as_deref().unwrap().visit_sensitive(visit);
-        });
-        context.native.as_deref_mut().unwrap().redact_for_sharing(&stamps.lookup());
+        context.native.as_deref_mut().unwrap().redact_for_sharing();
         assert!(context.is_valid_for(&key, false));
         match context.native.as_deref().unwrap() {
             SessionNativeContext::Postgres(postgres) => {
@@ -400,7 +395,7 @@ fn a_shared_session_names_the_databases_it_works_in() {
         }
         let mut reopened: ActivitySessionContext =
             serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
-        reopened.native.as_deref_mut().unwrap().redact_for_sharing(&StampLookup::shared());
+        reopened.native.as_deref_mut().unwrap().redact_for_sharing();
         assert_eq!(reopened, context);
     }
 }

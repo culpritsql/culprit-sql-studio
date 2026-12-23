@@ -8,7 +8,7 @@ use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use culprit_protocol::CollectionSubject;
@@ -61,8 +61,8 @@ impl RequiredAnswers for ClickhouseFact {
         Ok(())
     }
 
-    fn withdraw_for_sharing(&mut self, lookup: &StampLookup<'_>) -> FactShareDisposition {
-        self.withdraw_for_sharing(lookup)
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        self.withdraw_for_sharing(hidden)
     }
 
     fn redact_for_sharing(
@@ -70,14 +70,9 @@ impl RequiredAnswers for ClickhouseFact {
         _: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
-        _: &mut SourceLabels<'_, '_>,
-        _: &StampLookup<'_>,
+        _: &mut SourceLabels,
     ) -> FactShareDisposition {
         FactShareDisposition::Keep
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        self.visit_sensitive(visit);
     }
 }
 

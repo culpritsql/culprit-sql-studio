@@ -1,5 +1,5 @@
 //! Compact database-reported context. Callers supply the existing typed relationship; names never establish owners.
-use crate::presentation::{local_capture::participant_for_with, mask::IdentityMasker};
+use crate::presentation::local_capture::participant_for_with;
 use culprit_core::telemetry::ActivityFrameEvidence;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{ActivityKey, error::Result, error_detail::DeliveryProblem};
@@ -13,14 +13,13 @@ pub(super) fn referenced_participant(
     frame: &ActivityFrameEvidence<'_>,
     reference: &DiagnosticEvidenceRef,
 ) -> Result<Value> {
-    referenced_participant_with(frame, reference, None, &IdentityMasker::unstamped())
+    referenced_participant_with(frame, reference, None)
 }
 
 pub(super) fn referenced_participant_with(
     frame: &ActivityFrameEvidence<'_>,
     reference: &DiagnosticEvidenceRef,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { return Err(invalid()) };
     let row = frame.row(key).ok_or_else(invalid)?;
@@ -34,7 +33,6 @@ pub(super) fn referenced_participant_with(
             .then_some(&row.observation.statement),
         &frame.source().target.engine(),
         policy,
-        masker,
     );
     value["session_generation_disqualified"] = json!(frame.session_generation_is_disqualified(&key.session));
     Ok(value)
@@ -47,7 +45,7 @@ pub(super) fn graph_participant(
     key: &ActivityKey,
     statement_context: Option<SessionStatementContext>,
 ) -> Result<Value> {
-    graph_participant_with(frame, key, statement_context, None, &IdentityMasker::unstamped())
+    graph_participant_with(frame, key, statement_context, None)
 }
 
 pub(super) fn graph_participant_with(
@@ -55,7 +53,6 @@ pub(super) fn graph_participant_with(
     key: &ActivityKey,
     statement_context: Option<SessionStatementContext>,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let row = frame.row(key).ok_or_else(invalid)?;
     if !frame.context().has_qualified_local_owner()
@@ -69,7 +66,6 @@ pub(super) fn graph_participant_with(
         (statement_context == Some(SessionStatementContext::CurrentRequest)).then_some(&row.observation.statement),
         &frame.source().target.engine(),
         policy,
-        masker,
     ))
 }
 

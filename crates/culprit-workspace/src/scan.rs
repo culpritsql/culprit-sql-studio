@@ -248,21 +248,14 @@ impl CollectedPopulationScan {
         self,
         routes: crate::connection::RouteStore,
         route: crate::connection::SavedRoute,
-        config: PathBuf,
-        secrets: Arc<dyn crate::secrets::SecretStore>,
     ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
         self.blocking
             .run(move || {
-                let ingress = crate::redaction_ingress::RedactionIngress::for_connection(
-                    &config,
-                    secrets.as_ref(),
-                    &route.stored,
-                )?;
-                let requested = self.requested.prepare(&ingress)?;
+                let requested = self.requested.prepare()?;
                 let mut populations = Vec::with_capacity(self.populations.len());
                 for population in self.populations {
-                    let prepared = population.prepare(&ingress);
+                    let prepared = population.prepare();
                     let failed = prepared.is_err();
                     populations.push(prepared);
                     if failed {
@@ -375,11 +368,9 @@ pub(crate) struct CollectedScan {
     collection: culprit_model::analysis_provenance::CollectionProvenance,
 }
 impl CollectedScan {
-    fn prepare(self, ingress: &crate::redaction_ingress::RedactionIngress) -> Result<PreparedScan> {
-        let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
+    fn prepare(self) -> Result<PreparedScan> {
+        let Self { dir, checks, roster, engine, snapshot, recorded, previous, collection } = self;
         culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
-        // An admitted provider supplies observations. Only Workspace may supply identity stamps.
-        crate::redaction_ingress::detach_snapshot(&mut snapshot);
         let collected = snapshot.clone();
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
@@ -387,12 +378,9 @@ impl CollectedScan {
         let history = reports::SavedHistory::new(&dir, &roster);
         let previous = previous.filter(|p| p.id != snapshot.id).and_then(|p| history.snapshot(&p.id));
         let mode = Preparation::Scan { previous: previous.as_ref(), recorded };
-        let PreparedHistory { changes, mut age_inputs } = history.prepare(mode, &mut snapshot, engine)?;
-        // History contributions are complete. One scoped issuance covers the entire analysis input.
-        crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
+        let PreparedHistory { changes, age_inputs } = history.prepare(mode, &mut snapshot, engine)?;
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
-        let mut report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
-        crate::redaction_ingress::stamp_report_ids(&mut report, ingress);
+        let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
         Ok(PreparedScan { dir, report, previous, changes })
     }
 }
@@ -524,16 +512,7 @@ mod tests {
             catalog: None,
         };
 
-        assert!(
-            scan.finish(
-                workspace.connections().durable_routes(),
-                route,
-                workspace.paths.config.clone(),
-                workspace.secrets.clone(),
-            )
-            .await
-            .is_err()
-        );
+        assert!(scan.finish(workspace.connections().durable_routes(), route,).await.is_err());
         assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
     }
 

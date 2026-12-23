@@ -2,7 +2,6 @@ use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, single_
 use crate::{
     LocalSnapshotAnalysis,
     presentation::{
-        mask::IdentityMasker,
         sections::{brief_json, projected},
         waits::wire,
     },
@@ -58,7 +57,6 @@ pub(super) fn snapshot_with(
     analysis: &LocalSnapshotAnalysis,
     report: &MssqlSnapshotReport,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     Ok(match report {
         MssqlSnapshotReport::PerformanceCounters(report) => {
@@ -75,7 +73,7 @@ pub(super) fn snapshot_with(
             super::requires_query_grant(policy)?;
             change_capture::value(analysis, report.as_ref().into())
         }
-        MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy, masker)?,
+        MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy)?,
         MssqlSnapshotReport::ColumnstoreRowgroups(report) => {
             super::requires_query_grant(policy)?;
             columnstore_rowgroups::value(analysis, report)
@@ -93,7 +91,7 @@ pub(super) fn snapshot_with(
             brief_json(report)
         }
         MssqlSnapshotReport::InstanceResources(report) => match policy {
-            Some(policy) => wire::instance_resources::value_with(report, policy, masker),
+            Some(policy) => wire::instance_resources::value_with(report, policy),
             None => wire::instance_resources::local_operator_value(report),
         },
         MssqlSnapshotReport::DatabaseProperties(report) => {
@@ -101,18 +99,18 @@ pub(super) fn snapshot_with(
             database_properties(report)
         }
         MssqlSnapshotReport::SuspectPages(report) => {
-            json!(projected(&culprit_model::presentation::section::public_generic(report), policy, masker))
+            json!(projected(&culprit_model::presentation::section::public_generic(report), policy))
         }
         MssqlSnapshotReport::TableFullText(report) => {
             super::requires_query_grant(policy)?;
             table_full_text::value(report)
         }
         MssqlSnapshotReport::IndexedViews(report) => match policy {
-            Some(policy) => wire::indexed_views::value_with(report, policy, masker),
+            Some(policy) => wire::indexed_views::value_with(report, policy),
             None => wire::indexed_views::local_operator_value(report),
         },
         MssqlSnapshotReport::IndexConfiguration(report) => match policy {
-            Some(policy) => wire::index_configuration::value_with(report, policy, masker),
+            Some(policy) => wire::index_configuration::value_with(report, policy),
             None => wire::index_configuration::local_operator_value(report),
         },
         MssqlSnapshotReport::TableTemporal(report) => {
@@ -350,11 +348,7 @@ fn qualified_grant_request<'a>(
     }
 }
 
-pub(super) fn captured_with(
-    analysis: crate::MssqlCapturedAnalysis,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+pub(super) fn captured_with(analysis: crate::MssqlCapturedAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     use crate::MssqlCapturedAnalysis;
     Ok(match analysis {
         MssqlCapturedAnalysis::ManagedInstanceResources(analysis) => {
@@ -374,7 +368,7 @@ pub(super) fn captured_with(
             let native = read.description.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
             json!({
                 "analysis": "pool_settings",
-                "pool_settings": brief_json(&projected(analysis.report(), policy, masker)),
+                "pool_settings": brief_json(&projected(analysis.report(), policy)),
                 "historical_context": true,
                 "native_rows": native.records,
                 "observed_rows": read.observations.len(),

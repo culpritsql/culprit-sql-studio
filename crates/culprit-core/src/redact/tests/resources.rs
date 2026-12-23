@@ -1,5 +1,4 @@
 use crate::SnapshotDraft;
-use crate::redact::stamp_snapshot_for_test;
 use crate::{ResourceSample, source_id, telemetry::*};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -38,8 +37,7 @@ fn snapshot() -> SnapshotDraft {
 #[test]
 fn a_shared_resource_sample_names_its_replica() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original = snapshot();
-    stamp_snapshot_for_test(&mut original);
+    let original = snapshot();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let detail = shared.resources[0].measurement.as_ref().unwrap();
     assert_eq!(**detail, measurement());
@@ -127,7 +125,6 @@ fn a_shared_resource_sample_keeps_every_metric() {
     let mut original = snapshot();
     original.resources = vec![ResourceSample::from_measurement(native.clone())];
     assert!(original.resources[0].has_consistent_measurement());
-    stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let point = &shared.resources[0];
     let measurement = point.measurement.as_ref().unwrap();

@@ -335,7 +335,6 @@ fn an_unknown_window_takes_the_previous_scans_while_the_counters_keep_counting()
         purpose: culprit_model::identity::BaselinePurpose::WindowInference,
         scan: culprit_model::identity::ScanReference::dated("2026-08-31T00:00:00Z"),
         measurement: None,
-        redaction_stamps: None,
     });
     let w = infer(&unknown, &before);
     assert_eq!(w.window_start.as_deref(), Some("2026-09-01T00:00:00Z"));
@@ -632,12 +631,8 @@ fn a_replay_replaces_only_a_timeline_of_scans() {
 #[test]
 fn a_dated_statement_replaces_only_its_own_references() {
     use culprit_model::identity::{BaselinePurpose, BaselineReference};
-    let old = |purpose| BaselineReference {
-        purpose,
-        scan: ScanReference::dated("2026-10-09T00:00:00Z"),
-        measurement: None,
-        redaction_stamps: None,
-    };
+    let old =
+        |purpose| BaselineReference { purpose, scan: ScanReference::dated("2026-10-09T00:00:00Z"), measurement: None };
     let mut current = workload(RESET, vec![query("a", 20.0, 2.0)]);
     current.history_inputs = vec![old(BaselinePurpose::QueryActivity), old(BaselinePurpose::WindowInference)];
     last_seen(&mut current, "2026-10-10T18:00:00Z", &[counters(MIDNIGHT, RESET, &[("a", 10.0, 1.0)])]);

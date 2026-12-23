@@ -426,10 +426,6 @@ fn with_pressure(engine: culprit_model::EngineId, f: impl FnOnce(&mut Pressure))
 #[test]
 fn slow_tempdb_and_log() {
     let file = |name: &str, db: &str, kind, reads: f64, read_ms: f64, writes: f64, write_ms: f64| FileIo {
-        name_token: Some(
-            culprit_model::RedactionToken::parse(&format!("redacted-{}", culprit_model::plan::digest(name.as_bytes())))
-                .unwrap(),
-        ),
         context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
         kind,
@@ -448,17 +444,13 @@ fn slow_tempdb_and_log() {
         maximum_size: None,
         write_operation: None,
     };
-    let mut s = with_pressure(culprit_portable_roster::engine_ids::MSSQL, |p| {
+    let s = with_pressure(culprit_portable_roster::engine_ids::MSSQL, |p| {
         p.files = vec![
             file("tempdev", "tempdb", FileKind::Temp, 10_000.0, 450_000.0, 100.0, 100.0),
             file("shop", "shop", FileKind::Data, 10_000.0, 30_000.0, 0.0, 0.0),
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
-    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &s.server.database,
-        &s.pressure.as_ref().unwrap().files,
-    ));
     let titles: Vec<String> =
         crate::analysis::checks::test_kit_run(&SlowStorageCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(

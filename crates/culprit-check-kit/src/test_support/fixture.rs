@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Capability, Coverage, Engine, Environment, Error, ErrorCode, Profile, RedactionStamps, Roster, SectionProvenance,
-    ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState, UtcInstant,
+    Capability, Coverage, Engine, Environment, Error, ErrorCode, Profile, Roster, SectionProvenance, ServerInfo,
+    SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     catalog_key,
     coverage::sources,
     engine_access::CheckPlans,
-    resources::{Pressure, Signal, SignalUnit, StorageIdentities},
+    resources::{Pressure, Signal, SignalUnit},
     workload::{QueryStat, Workload},
 };
 
@@ -217,9 +217,7 @@ impl ScanFixture {
                 state => coverage.recorded(&source(name), state, Some(format!("{name}: {state:?}").into())),
             }
         }
-        let files = self.fields.pressure.as_ref().map_or(&[][..], |pressure| &pressure.files);
         FixtureScan {
-            file_stamps: StorageIdentities::fixture_stamps(&self.fields.server.database, files),
             base: SnapshotBase::assemble(self.fields, coverage).unwrap(),
             engine: self.engine,
             roster: Roster::new([self.engine.spec()], &[]).unwrap(),
@@ -236,7 +234,6 @@ pub struct FixtureScan {
     roster: Roster,
     policies: AnalysisPolicies,
     contributions: Contributions,
-    file_stamps: RedactionStamps,
 }
 
 impl FixtureScan {
@@ -253,7 +250,6 @@ impl FixtureScan {
             roster: Roster::new([self.engine.spec()], &[]).unwrap(),
             policies: self.policies.clone(),
             contributions: self.contributions.clone(),
-            file_stamps: self.file_stamps.clone(),
         }
     }
 
@@ -277,11 +273,6 @@ impl FixtureScan {
         &self.contributions
     }
 
-    /// What tells one file from another without its path.
-    pub fn file_stamps(&self) -> &RedactionStamps {
-        &self.file_stamps
-    }
-
     pub fn plans(&self) -> CheckPlans<'_> {
         CheckPlans::new(&self.roster)
     }
@@ -296,7 +287,7 @@ impl FixtureScan {
         self.roster.admit_value(&self.base).unwrap();
         let mut scan = Scan::open(&self.base, self.engine, &self.contributions, &self.policies).unwrap();
         scan.opt_in_checks = checks;
-        scan.with_file_stamps(Some(&self.file_stamps))
+        scan
     }
 
     pub fn origin(&self) -> SectionProvenance {

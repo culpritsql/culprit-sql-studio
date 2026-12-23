@@ -454,7 +454,6 @@ async fn a_verification_names_the_scan_and_the_finding_of_a_baseline_saved_witho
     let path = workspace.reports().directory("shop").unwrap();
     culprit_workspace::reports::save(&path, selected).unwrap();
     let detached = workspace.reports().at("shop", &selected.snapshot.id).unwrap();
-    assert!(detached.snapshot.redaction_stamps.is_none());
     let published =
         disclosure::report(&culprit_workspace::resolve_report(&detached, workspace.roster()).unwrap()).unwrap();
     let finding = published.findings[0].id.to_string();

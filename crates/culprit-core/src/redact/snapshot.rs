@@ -3,10 +3,11 @@
 use std::collections::HashSet;
 
 use super::{Snapshot, SourceLabels};
-use crate::{NativeSnapshotRedaction, NativeSourceVocabulary};
+use crate::NativeSnapshotRedaction;
 use culprit_check_kit::partition_tail::PartitionPolicy;
+use culprit_model::Engine;
+use culprit_model::redact::HiddenValues;
 use culprit_model::sql::redact_scanned_sql;
-use culprit_model::{Engine, RedactionStamps, StampLookup};
 use culprit_portable_roster::BuiltinPlan;
 
 mod fields;
@@ -20,24 +21,20 @@ pub(super) fn redact_snapshot_with<E: From<culprit_model::Error>>(
     redact_nested_plan: impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
 ) -> Result<Snapshot, E> {
     let mut shared = snapshot.clone();
-    let stamps = shared.redaction_stamps.take().unwrap_or_default();
-    let lookup = stamps.lookup();
-    SnapshotShare::new(snapshot, owner, &lookup).project(&mut shared, redact_nested_plan)?;
-    shared.redaction_stamps = Some(RedactionStamps::shared());
+    SnapshotShare::new(snapshot, owner).project(&mut shared, redact_nested_plan)?;
     Ok(shared)
 }
 
-struct SnapshotShare<'a, 's> {
+struct SnapshotShare<'a> {
     original: &'a Snapshot,
     profile: &'static culprit_model::Profile,
     redaction: &'a dyn NativeSnapshotRedaction,
-    vocabulary: &'static dyn NativeSourceVocabulary,
     wait_rules: &'static culprit_protocol::wait_semantics::WaitRules,
     partition: Option<PartitionPolicy>,
     /// The database, schemas, tables, columns and indexes of the scan.
     names: HashSet<&'a str>,
-    lookup: &'a StampLookup<'s>,
-    labels: SourceLabels<'a, 's>,
+    labels: SourceLabels,
+    hidden: HiddenValues,
 }
 
 fn names(scan: &Snapshot) -> HashSet<&str> {
@@ -47,21 +44,19 @@ fn names(scan: &Snapshot) -> HashSet<&str> {
     tables.chain(columns).chain(indexes).chain([&scan.server.database]).map(String::as_str).collect()
 }
 
-impl<'a, 's> SnapshotShare<'a, 's> {
-    fn new(original: &'a Snapshot, owner: Engine, lookup: &'a StampLookup<'s>) -> Self {
+impl<'a> SnapshotShare<'a> {
+    fn new(original: &'a Snapshot, owner: Engine) -> Self {
         let profile = owner.spec();
         let native = crate::native_spec(owner);
-        let vocabulary = native.source_vocabulary();
         Self {
             original,
             profile,
             redaction: native.snapshot_redaction(),
-            vocabulary,
             wait_rules: native.wait_rules(),
             partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
             names: names(original),
-            lookup,
-            labels: SourceLabels::new(profile, vocabulary, native.samples(), native.record_profile(), lookup),
+            labels: SourceLabels::new(profile, native.source_vocabulary(), native.samples()),
+            hidden: HiddenValues::default(),
         }
     }
 
@@ -89,7 +84,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
         redact_scanned_sql(text, self.profile.grammar(), &|word| self.names.contains(word))
     }
 
-    fn coverage(&mut self, shared: &mut Snapshot) {
+    fn coverage(&self, shared: &mut Snapshot) {
         for note in &mut shared.notes {
             self.labels.note(note);
         }
@@ -103,7 +98,6 @@ impl<'a, 's> SnapshotShare<'a, 's> {
 mod tests {
     use super::SnapshotShare;
     use crate::{NativeSnapshotRedaction, SharingGap};
-    use culprit_model::StampLookup;
     use culprit_model::lookup_observer::observe_policy;
     use culprit_model::native_counters::NativeCounterSet;
     use culprit_portable_roster::{builtin_roster, engine_ids};
@@ -128,7 +122,6 @@ mod tests {
         fn resource_counters(
             &self,
             _counters: Vec<NativeCounterSet>,
-            _lookup: &StampLookup<'_>,
         ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
             Err(vec![SharingGap {
                 source: crate::source_id::RESOURCES,
@@ -144,10 +137,7 @@ mod tests {
         let mut original = crate::analysis::waits::snapshot_with(owner.id());
         original.pressure.get_or_insert_default().native.resource_counters = Some(Vec::new());
         let mut shared = original.clone();
-        let stamps = shared.redaction_stamps.take().unwrap_or_default();
-        let lookup = stamps.lookup();
-        let mut projection =
-            SnapshotShare { redaction: &RejectCounters, ..SnapshotShare::new(&original, owner, &lookup) };
+        let mut projection = SnapshotShare { redaction: &RejectCounters, ..SnapshotShare::new(&original, owner) };
         projection.project(&mut shared, |plan| crate::redact::redact_plan_in_roster(plan, &roster)).unwrap();
         assert!(original.pressure.unwrap().native.resource_counters.is_some());
         assert!(shared.pressure.unwrap().native.resource_counters.is_none());

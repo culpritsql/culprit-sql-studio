@@ -12,9 +12,4 @@ pub trait NativeSourceVocabulary: Send + Sync {
     fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }
-
-    /// Only the registered counter schema establishes which key and native name may be shown together.
-    fn declares_replication_counter(&self, _key: &str, _native_name: &str) -> bool {
-        false
-    }
 }

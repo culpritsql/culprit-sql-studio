@@ -1,5 +1,5 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
-use crate::presentation::{mask::IdentityMasker, statement::statement_json};
+use crate::presentation::statement::statement_json;
 use crate::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
@@ -10,11 +10,7 @@ use crate::presentation::local_capture::{
     ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot_with, single_source_fact, summary,
 };
 
-pub(super) fn captured_with(
-    analysis: &LocalSnapshotAnalysis,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+pub(super) fn captured_with(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     let original = analysis.original();
     let read = original.read();
     let native = read.description.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
@@ -38,21 +34,17 @@ pub(super) fn captured_with(
         DeliveryProblem::Integrity.error()
     })?;
     let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    value[name] = report_value(analysis, policy, masker)?;
+    value[name] = report_value(analysis, policy)?;
     Ok(value)
 }
 
-fn report_value(
-    analysis: &LocalSnapshotAnalysis,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+fn report_value(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     Ok(match analysis.report() {
         LocalSnapshotReport::ConnectionOutcomes(report) => {
             super::requires_query_grant(policy)?;
             connection_outcomes(analysis, report)
         }
-        LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section, policy, masker)?,
+        LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section, policy)?,
         LocalSnapshotReport::CurrentRequestWork(report) => {
             super::requires_query_grant(policy)?;
             current_request_work(analysis, report, policy)?
@@ -69,7 +61,7 @@ fn report_value(
             super::requires_query_grant(policy)?;
             storage(analysis, report)
         }
-        _ => return native_snapshot_with(analysis, policy, masker),
+        _ => return native_snapshot_with(analysis, policy),
     })
 }
 
@@ -106,14 +98,13 @@ fn jobs(
     report: &culprit_core::JobsReport,
     section: &culprit_model::JobsSection<culprit_model::JobEntryRow>,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     use culprit_model::presentation::section::public_jobs;
 
     let mut section = public_jobs(section);
     let raw_keys: Vec<_> = section.rows.iter().map(|row| (row.source.clone(), row.observation_key.clone())).collect();
     if let Some(policy) = policy {
-        crate::presentation::mask::project_jobs_section(&mut section, policy, masker);
+        crate::presentation::mask::project_jobs_section(&mut section, policy);
     }
     let entries = section
         .rows
@@ -134,7 +125,7 @@ fn jobs(
         })
         .collect::<Result<Vec<_>>>()?;
     let project = |value: &culprit_model::i18n::ReportText| match policy {
-        Some(policy) => crate::presentation::mask::project_report_text(value, policy, masker),
+        Some(policy) => crate::presentation::mask::project_report_text(value, policy),
         None => value.clone(),
     };
     let summary_text = project(&report.summary);

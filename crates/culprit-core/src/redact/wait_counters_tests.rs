@@ -1,11 +1,8 @@
-use super::redact_counters;
 use crate::SnapshotDraft as Snapshot;
-use crate::redact::SourceLabels;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, WaitCounterSnapshot,
 };
-use culprit_model::StampLookup;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::time::ResetMarker;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
@@ -51,19 +48,13 @@ fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     original.observations.push(row);
     original.read_complete = false;
     let before = original.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(original.clone());
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
-    let stamps = snapshot.redaction_stamps.unwrap();
     let spec = crate::engines::native_spec_for_id(&snapshot.server.engine);
-    let shared = redact_counters(
-        original,
-        &snapshot.server.engine,
-        spec.wait_rules(),
-        &stamps.lookup(),
-        &mut SourceLabels::for_test(&snapshot.server.engine, &stamps.lookup()),
-    )
-    .unwrap();
+    let share = |read| {
+        culprit_protocol::redact::redact_wait_counters(read, &snapshot.server.engine, spec.wait_rules()).unwrap()
+    };
+    let shared = share(original);
     assert!(crate::telemetry::checked_wait_counters(&shared, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
@@ -78,20 +69,7 @@ fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     }
     assert!(encoded.contains("9007199254740993"));
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
-    assert_eq!(
-        serde_json::to_string(
-            &redact_counters(
-                shared,
-                &snapshot.server.engine,
-                spec.wait_rules(),
-                &StampLookup::shared(),
-                &mut SourceLabels::for_test(&snapshot.server.engine, &StampLookup::shared())
-            )
-            .unwrap()
-        )
-        .unwrap(),
-        encoded
-    );
+    assert_eq!(serde_json::to_string(&share(shared)).unwrap(), encoded);
 }
 
 #[test]
@@ -99,7 +77,7 @@ fn an_invalid_wait_read_is_withheld_with_a_stable_explicit_gap() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
     read.observations[0].wait_type.clear();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
     // An unrelated surviving source must get the same label after this rejected read disappears.
     snapshot.sources.push(SourceOutcome {
@@ -107,7 +85,6 @@ fn an_invalid_wait_read_is_withheld_with_a_stable_explicit_gap() {
         state: SourceState::Empty,
         reason: None,
     });
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.wait_counters.is_none());
     let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
@@ -131,7 +108,7 @@ fn an_invalid_wait_read_is_withheld_with_a_stable_explicit_gap() {
 #[test]
 fn shared_waits_name_their_source_and_the_server_they_were_read_from() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = read();
     let source = CollectionDescription {
         target: culprit_model::identity::DatabaseIdentity::server(
@@ -160,7 +137,6 @@ fn shared_waits_name_their_source_and_the_server_they_were_read_from() {
         reason: None,
     });
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
     assert!(crate::telemetry::checked_wait_counters(read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
@@ -174,7 +150,7 @@ fn shared_waits_name_their_source_and_the_server_they_were_read_from() {
 #[test]
 fn a_shared_scan_keeps_a_wait_that_culprit_does_not_know() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.waits = vec![crate::WaitStat {
         mechanism: None,
         category: "A new category".into(),

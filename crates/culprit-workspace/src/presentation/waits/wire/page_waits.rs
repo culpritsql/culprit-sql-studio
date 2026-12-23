@@ -4,35 +4,26 @@ use culprit_model::{
     ActivityKey,
     plan::{ActivityClient, DefinitionPayload},
 };
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{disclosure::SqlDisclosure, redact::redact_native_identity};
+use culprit_model::{hide_secrets, without_secrets};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{IdentityMasker, mask_activity_key, mask_native_identity, shown_client};
+use crate::presentation::mask::{mask_activity_key, shown_client};
 use crate::presentation::statement::public_json_with as statement_json;
 
-pub(super) fn recorded_incident(
-    incident: &PageWaitRecordedIncident,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Value {
-    let mut context = recorded_context(
-        &incident.observed_at,
-        &incident.request,
-        &incident.sql,
-        incident.client.as_ref(),
-        policy,
-        masker,
-    );
+pub(super) fn recorded_incident(incident: &PageWaitRecordedIncident, policy: SqlDisclosure) -> Value {
+    let mut context =
+        recorded_context(&incident.observed_at, &incident.request, &incident.sql, incident.client.as_ref(), policy);
     context["qualification"] = json!(culprit_model::t!("view.page_waits.recorded.qualification"));
     let mut resource = incident.resource.clone();
-    resource.native = mask_native_identity(&resource.native, SensitiveKind::NativeIdentity, policy, masker);
+    redact_native_identity(&mut resource.native);
     context["resource"] = json!(resource);
     context
 }
 
-pub(super) fn entry(entry: &PageWaitExplanation, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub(super) fn entry(entry: &PageWaitExplanation, policy: SqlDisclosure) -> Value {
     let mut resource = entry.resource.clone();
-    resource.native = mask_native_identity(&resource.native, SensitiveKind::NativeIdentity, policy, masker);
+    redact_native_identity(&mut resource.native);
     let mut blocking = entry.blocking.clone();
     if !policy.allows_original() {
         blocking.basis = None;
@@ -41,29 +32,29 @@ pub(super) fn entry(entry: &PageWaitExplanation, policy: SqlDisclosure, masker: 
         }
     }
     let mut value = json!({
-        "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
-        "request_key": mask_activity_key(&entry.request_key, policy, masker),
+        "observation_key": without_secrets(&entry.observation_key).into_owned(),
+        "request_key": mask_activity_key(&entry.request_key),
         "resource": resource,
         "blocking": blocking,
         "title": entry.title,
         "explanation": entry.explanation,
         "investigation": entry.investigation,
         "verify": entry.verify,
-        "recorded_request": entry.recorded_request.as_ref().map(|request| recorded_request(request, policy, masker)),
+        "recorded_request": entry.recorded_request.as_ref().map(|request| recorded_request(request, policy)),
     });
     if let Some(task) = &entry.task {
         let mut task = task.clone();
         if !policy.allows_original() {
-            task.task_address = masker.mask(SensitiveKind::NativeIdentity, &task.task_address);
+            hide_secrets([&mut task.task_address]);
         }
         value["task"] = json!(task);
     }
     value
 }
 
-fn recorded_request(request: &PageWaitRecordedRequest, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+fn recorded_request(request: &PageWaitRecordedRequest, policy: SqlDisclosure) -> Value {
     let mut context =
-        recorded_context(&request.observed_at, &request.request, &request.sql, request.client.as_ref(), policy, masker);
+        recorded_context(&request.observed_at, &request.request, &request.sql, request.client.as_ref(), policy);
     context["qualification"] = json!(culprit_model::t!("view.page_waits.recorded_request.qualification"));
     context
 }
@@ -74,10 +65,9 @@ fn recorded_context(
     sql: &DefinitionPayload,
     client: Option<&ActivityClient>,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Value {
     json!({
-        "historical_context":true, "observed_at":at, "request":mask_activity_key(request, policy, masker),
+        "historical_context":true, "observed_at":at, "request":mask_activity_key(request),
         "statement":statement_json(sql, policy), "client":shown_client(client),
     })
 }

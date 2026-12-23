@@ -1,6 +1,7 @@
 //! Compact, agent-shaped JSON for reports, plans, sessions and result sets. Long database text is clipped so a single
 //! tool result never floods the agent's context.
 
+use culprit_model::without_secrets;
 use std::collections::BTreeMap;
 
 use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, ResolvedReport, Workload};
@@ -20,7 +21,6 @@ use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
     catalog::NativeCatalog,
     findings,
-    mask::IdentityMasker,
     records::{self, FindingDetail, QueryDetail},
     text::compact_label as clip,
 };
@@ -66,18 +66,13 @@ pub fn findings(
     }))
 }
 
-pub fn lint_sql(
-    admitted: &ResolvedReport<'_>,
-    findings: &[Finding],
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+pub fn lint_sql(admitted: &ResolvedReport<'_>, findings: &[Finding], policy: SqlDisclosure) -> Result<Value> {
     let report = admitted.wire();
     let shown: Vec<Value> = findings
         .iter()
         .enumerate()
         .map(|(index, finding)| {
-            let f = findings::shown(admitted, finding, policy, masker)?;
+            let f = findings::shown(admitted, finding, policy)?;
             // Never sign caller-supplied SQL identifiers with the workspace masking key.
             let id =
                 if policy.allows_original() { f.id.to_string() } else { format!("lint:{}:{}", f.check, index + 1) };
@@ -99,7 +94,7 @@ pub fn lint_sql(
     Ok(json!({
         "connection": report.snapshot.connection,
         "engine": report.snapshot.server.engine,
-        "database": masker.mask_if(policy, culprit_model::SensitiveKind::DatabaseName, &report.snapshot.server.database),
+        "database": without_secrets(&report.snapshot.server.database).into_owned(),
         "total": findings.len(),
         "findings": shown,
     }))
@@ -293,11 +288,10 @@ pub fn progress_at_publication(
     progress: &culprit_core::QueryProgress,
     plan: Option<PlanView<'_>>,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
     roster: &culprit_model::Roster,
 ) -> Result<Value> {
     let mut disclosed = progress.clone();
-    culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, masker, roster)?;
+    culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, roster)?;
     let mut answer = records::progress(&disclosed)?;
     records::shorten(&mut answer, policy, STATEMENT);
     // The plan is sent as text, which has no step numbers, so each step says which operator it is.
@@ -402,7 +396,6 @@ pub fn table_at_publication(
     wanted: &str,
     owner: culprit_model::Engine,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let report = source.wire();
     let s = &report.snapshot;
@@ -441,9 +434,7 @@ pub fn table_at_publication(
         .map(|(i, printed)| -> Result<Value> {
             let configuration =
                 culprit_core::analysis::index_configuration::explain_index(s, i)?.as_ref().map(|config| {
-                    culprit_workspace::presentation::waits::wire::index_configuration::value_with(
-                        config, policy, masker,
-                    )
+                    culprit_workspace::presentation::waits::wire::index_configuration::value_with(config, policy)
                 });
             let used_by = usage.get(i.name.as_str()).map(Vec::as_slice).unwrap_or_default();
             let mut row = records::index(printed)?;
@@ -490,11 +481,8 @@ pub fn table_at_publication(
         out["change_data_capture"] = enrollment;
     }
     if let Some(configuration) = culprit_core::analysis::index_configuration::explain_heap(s, t)? {
-        out["heap_configuration"] = culprit_workspace::presentation::waits::wire::index_configuration::value_with(
-            &configuration,
-            policy,
-            masker,
-        );
+        out["heap_configuration"] =
+            culprit_workspace::presentation::waits::wire::index_configuration::value_with(&configuration, policy);
     }
     if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t, policy)? {
         out["temporal_configuration"] = temporal;
@@ -567,14 +555,9 @@ pub fn result_set(rs: &ResultSet) -> Value {
 }
 
 /// What changed between two periods, compact: statuses, runs and time per run on both sides, plan switches.
-pub fn changes(
-    c: &Changes,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-    roster: &culprit_model::Roster,
-) -> Result<Value> {
+pub fn changes(c: &Changes, policy: SqlDisclosure, roster: &culprit_model::Roster) -> Result<Value> {
     let mut disclosed = c.clone();
-    culprit_workspace::presentation::disclosure::changes(&mut disclosed, policy, masker, roster)?;
+    culprit_workspace::presentation::disclosure::changes(&mut disclosed, policy, roster)?;
     let mut answer = records::changes(&disclosed)?;
     records::shorten(&mut answer, policy, 400);
     answer["events"] = disclosed.events.iter().map(event_value).collect();
@@ -616,18 +599,18 @@ fn event_value(e: &culprit_core::ChangeEvent) -> Value {
     v
 }
 
-fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure) -> Value {
     let mut disclosed = e.clone();
-    culprit_workspace::presentation::disclosure::change_event(&mut disclosed, policy, masker);
+    culprit_workspace::presentation::disclosure::change_event(&mut disclosed, policy);
     event_value(&disclosed)
 }
 
-pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Result<Value> {
+pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure) -> Result<Value> {
     Ok(json!({
         "connection": log.connection,
         "start": log.start,
         "end": log.end,
-        "events": log.events.iter().map(|e| event(e, policy, masker)).collect::<Vec<_>>(),
+        "events": log.events.iter().map(|e| event(e, policy)).collect::<Vec<_>>(),
         "notes": log.notes.iter().map(|note| policy.report_text(note)).collect::<Vec<_>>(),
     }))
 }
@@ -667,8 +650,7 @@ fn table_for(report: &Report, wanted: &str, access: AgentAccess) -> Result<Value
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&report.snapshot.server.engine)?;
     let source = culprit_workspace::resolve_report(report, &roster)?;
-    let masker = IdentityMasker::unstamped();
-    table_at_publication(&source, wanted, engine, test_policy(engine, access), &masker)
+    table_at_publication(&source, wanted, engine, test_policy(engine, access))
 }
 
 #[cfg(test)]
@@ -793,9 +775,7 @@ mod tests {
                 investigate: "Separate native observations".into(),
                 verify: "Unknown without request identity".into(),
             }));
-        let masker = IdentityMasker::unstamped();
-        let value =
-            progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();
+        let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &roster).unwrap();
         assert_eq!(value["page_server_reads"], "9007199254740993");
         // The sentences are made from the count again, so nothing that was planted beside it is left.
         let shown = &value["page_server_reads_report"];
@@ -804,8 +784,7 @@ mod tests {
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
-        let value =
-            progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();
+        let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &roster).unwrap();
         assert!(value["page_server_reads"].is_null() && value["page_server_reads_report"].is_null());
     }
 
@@ -819,11 +798,10 @@ mod tests {
         observed.page_server_reads = Some("12 pages".into());
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&observed.engine).unwrap();
-        let masker = IdentityMasker::unstamped();
         let policy = SqlDisclosure::redacted(owner);
-        let value = progress_at_publication(&observed, None, policy, &masker, &roster).unwrap();
+        let value = progress_at_publication(&observed, None, policy, &roster).unwrap();
         let mut disclosed = observed.clone();
-        culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, &masker, &roster).unwrap();
+        culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, &roster).unwrap();
         assert_eq!(
             value["page_server_reads"],
             json!(disclosed.page_server_reads),
@@ -875,11 +853,9 @@ mod tests {
             let view = PlanView::resolve(progress.plan.as_ref().unwrap(), &roster).unwrap();
             for access in [AgentAccess::Query, AgentAccess::Stats] {
                 let policy = test_policy(owner, access);
-                let masker = IdentityMasker::unstamped();
-                let mut answer = progress_at_publication(&progress, Some(view), policy, &masker, &roster).unwrap();
+                let mut answer = progress_at_publication(&progress, Some(view), policy, &roster).unwrap();
                 let mut shared = progress.clone();
-                culprit_workspace::presentation::disclosure::query_progress(&mut shared, policy, &masker, &roster)
-                    .unwrap();
+                culprit_workspace::presentation::disclosure::query_progress(&mut shared, policy, &roster).unwrap();
                 assert!(!answer.as_object_mut().unwrap().remove("tree").unwrap().as_str().unwrap().is_empty());
                 for (step, (_, op)) in answer["nodes"].as_array_mut().unwrap().iter_mut().zip(&steps) {
                     let operator = step.as_object_mut().unwrap().remove("operator").unwrap();
@@ -901,12 +877,9 @@ mod tests {
         progress.statement = Some("SELECT 'fixture-value'".into());
         progress.elapsed_ms = Some(42.0);
 
-        let masker = IdentityMasker::unstamped();
         let mut query =
-            progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Query), &masker, &roster)
-                .unwrap();
-        let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats), &masker, &roster)
-            .unwrap();
+            progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Query), &roster).unwrap();
+        let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats), &roster).unwrap();
         assert_eq!(query["session"], "42");
         assert_eq!(query["statement"], "SELECT 'fixture-value'");
         assert_eq!(stats["statement"], "SELECT '?'");
@@ -957,7 +930,7 @@ mod tests {
         });
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        let value = event(&recorded, test_policy(engine, AgentAccess::Query), &IdentityMasker::unstamped());
+        let value = event(&recorded, test_policy(engine, AgentAccess::Query));
         assert_eq!(value["id"], recorded.id);
         assert_eq!(value["at"], recorded.at);
         assert_eq!(value["source"], "database");

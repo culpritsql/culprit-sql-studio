@@ -366,7 +366,7 @@ fn plan_and_deadlock_imports_and_exports_do_not_publish_source_values() {
 }
 
 #[test]
-fn named_report_commands_cannot_publish_without_the_saved_workspace_key() {
+fn named_report_commands_need_no_key_to_hide_values() {
     let h = home("disclosure-exports");
     let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "saved-shop";
@@ -384,17 +384,9 @@ fn named_report_commands_cannot_publish_without_the_saved_workspace_key() {
     let owner = ws.roster().require(&engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], ws.roster(), owner).unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();
-    for args in [
-        &["export", name][..],
-        &["export", name, "--html"],
-        &["export", name, "--no-redact"],
-        &["export", name, "--finding", "unavailable"],
-        &["findings", name],
-        &["waits", name],
-        &["top", name],
-    ] {
-        let (receipt, refusal) = denied_json(&h, args);
-        assert!(receipt.is_none(), "{args:?} published a report without the workspace key");
-        assert_eq!(refusal["error"]["code"], "permission_denied", "{args:?}");
+    for args in
+        [&["export", name][..], &["export", name, "--html"], &["findings", name], &["waits", name], &["top", name]]
+    {
+        assert!(published(&h, args).contains(DATABASE), "{args:?}");
     }
 }

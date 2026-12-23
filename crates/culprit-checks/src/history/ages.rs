@@ -10,8 +10,7 @@ use culprit_model::{
 pub fn unique_index_age_references(inputs: Vec<ScanReference>) -> Vec<BaselineReference> {
     let mut references = Vec::new();
     for scan in inputs {
-        let reference =
-            BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None, redaction_stamps: None };
+        let reference = BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None };
         if !references.contains(&reference) {
             references.push(reference);
         }

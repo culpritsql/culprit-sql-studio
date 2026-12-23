@@ -44,7 +44,6 @@ fn snapshot(engine: culprit_model::EngineId, read: ReplicationSnapshot) -> Snaps
     };
     let mut snapshot: SnapshotDraft = serde_json::from_str(text).unwrap();
     snapshot.pressure.get_or_insert_default().native.replication = Some(Box::new(read));
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     snapshot
 }
 
@@ -372,7 +371,7 @@ fn a_shared_replication_read_names_its_sessions_slots_and_databases() {
     let property = "REPLICATION-PRIVATE-unrecognized-property";
     let mut expected = input.observations.clone();
     let hidden = &native_sample(&read.observations[1]).measurements.properties[property];
-    assert!(culprit_model::RedactionToken::parse(hidden).is_ok(), "nobody has vouched for this property");
+    assert_eq!(hidden, culprit_model::REDACTED_PLACEHOLDER, "nobody has vouched for this property");
     native_sample_mut(&mut expected[1]).measurements.properties.insert(property.into(), hidden.clone());
     assert_eq!(read.observations, expected);
 }
@@ -480,7 +479,7 @@ fn a_property_with_an_unknown_value_is_hidden() {
     assert!(read.is_valid());
     let sample = native_sample(&read.observations[0]);
     for (name, value) in &sample.measurements.properties {
-        assert_eq!(culprit_model::RedactionToken::parse(value).is_ok(), name != "kind", "{name}: {value}");
+        assert_eq!(value == culprit_model::REDACTED_PLACEHOLDER, name != "kind", "{name}: {value}");
     }
     let counter = &sample.measurements.counters[0];
     assert_eq!(counter.value, MeasurementValue::count(9_007_199_254_740_993));
@@ -658,44 +657,39 @@ fn a_shared_scan_keeps_the_progress_of_the_local_replica() {
 fn a_shared_replication_source_has_one_name_in_every_row() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = "REPLICATION-PRIVATE-channel";
-    for keyed in [false, true] {
-        let mut row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
-        let sample = native_sample_mut(&mut row);
-        for id in ["private", "other"] {
-            sample.measurements.identity.qualifiers.insert(format!("{PRIVATE}-{id}"), format!("{PRIVATE}-{id}-value"));
-        }
-        sample.key = sample.measurements.key().unwrap();
-        let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
-        let mut read = carrier(context, vec![row]);
-        read.sources.push(StateSourceCoverage::collected("REPLICATION-PRIVATE-no-rows".into(), 0));
-        assert!(read.is_valid());
-        let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
-        original.sources.push(culprit_model::coverage::SourceOutcome {
-            source: culprit_model::SourceId::parse(source).unwrap(),
-            state: culprit_model::coverage::SourceState::Partial,
-            reason: None,
-        });
-        if !keyed {
-            original.redaction_stamps = None;
-        }
-        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert_shared_once_and_twice(&original, &shared);
-        let read = shared_read(&shared);
-        assert!(read.is_valid());
-        assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Partial);
-        assert_eq!(read.sources[0].records, 1);
-        assert_eq!(read.sources[1].state, culprit_model::coverage::SourceState::Empty);
-        let label = &read.sources[0].source;
-        assert_eq!(label, source);
-        assert!(shared.sources.iter().any(|outcome| outcome.source.as_str() == label));
-        let sample = native_sample(&read.observations[0]);
-        assert_eq!(&read.observations[0].source, label);
-        assert_eq!(&sample.measurements.counters[0].native_object, label);
-        assert_eq!(sample.measurements.identity.qualifiers.len(), 4);
-        assert!(sample.measurements.identity.qualifiers.contains_key("native_id"));
-        assert!(sample.measurements.identity.qualifiers.contains_key("backend_start"));
-        assert_eq!(sample.measurements.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
+    let mut row = native_row(source, "sender", &[("kind", "sender"), ("state", "streaming")]);
+    let sample = native_sample_mut(&mut row);
+    for id in ["private", "other"] {
+        sample.measurements.identity.qualifiers.insert(format!("{PRIVATE}-{id}"), format!("{PRIVATE}-{id}-value"));
     }
+    sample.key = sample.measurements.key().unwrap();
+    let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
+    let mut read = carrier(context, vec![row]);
+    read.sources.push(StateSourceCoverage::collected("REPLICATION-PRIVATE-no-rows".into(), 0));
+    assert!(read.is_valid());
+    let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
+    original.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(source).unwrap(),
+        state: culprit_model::coverage::SourceState::Partial,
+        reason: None,
+    });
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    assert_shared_once_and_twice(&original, &shared);
+    let read = shared_read(&shared);
+    assert!(read.is_valid());
+    assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Partial);
+    assert_eq!(read.sources[0].records, 1);
+    assert_eq!(read.sources[1].state, culprit_model::coverage::SourceState::Empty);
+    let label = &read.sources[0].source;
+    assert_eq!(label, source);
+    assert!(shared.sources.iter().any(|outcome| outcome.source.as_str() == label));
+    let sample = native_sample(&read.observations[0]);
+    assert_eq!(&read.observations[0].source, label);
+    assert_eq!(&sample.measurements.counters[0].native_object, label);
+    assert_eq!(sample.measurements.identity.qualifiers.len(), 4);
+    assert!(sample.measurements.identity.qualifiers.contains_key("native_id"));
+    assert!(sample.measurements.identity.qualifiers.contains_key("backend_start"));
+    assert_eq!(sample.measurements.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
 }
 
 fn replication_with_rejected_ratio_input(declared_base: bool) -> ReplicationObservation {
@@ -747,8 +741,7 @@ fn a_dangling_replication_ratio_reference_is_refused_before_rekeying() {
     sample.measurements.ratios[0].base = Some(culprit_model::REDACTED_PLACEHOLDER.into());
     assert!(!sample.is_valid());
     let original = sample.clone();
-    let result =
-        culprit_model::redact::redact_native_replication_sample(sample, &culprit_model::StampLookup::unstamped());
+    let result = culprit_model::redact::redact_native_replication_sample(sample);
     assert_eq!(result.unwrap_err().detail, CollectionStop::InvalidPage.error().detail);
     assert_eq!(sample, &original);
 }
@@ -784,8 +777,7 @@ fn detached_replication_ratios_cannot_gain_compatible_instances_or_reset_clocks(
         assert_eq!(issues.is_empty(), compatible);
         assert_eq!(issues.contains(&CounterRatioIssue::IncompatibleInputs), !compatible);
         let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
-        let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
-        original.redaction_stamps = None;
+        let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert_shared_once_and_twice(&original, &shared);
         let set = &native_sample(&shared_read(&shared).observations[0]).measurements;

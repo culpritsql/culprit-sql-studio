@@ -358,7 +358,6 @@ pub fn decode_file_io_row(
     }
     let timed = |ms: Option<f64>| if kind == FileKind::Log { ms.filter(|m| *m > 0.0) } else { ms.filter(|_| timing) };
     Some(FileIo {
-        name_token: None,
         context: FileIoContext::STORAGE,
         name: name.into(),
         kind,
@@ -392,7 +391,6 @@ pub fn decode_legacy_file_io_row(
     Some(FileIo {
         context: FileIoContext::STORAGE,
         name: "Tables and indexes".into(),
-        name_token: None,
         kind: FileKind::Data,
         database: None,
         reads,
@@ -421,7 +419,6 @@ pub fn decode_wal_flush_row(r: &impl culprit_protocol::NativeRow) -> Option<culp
     Some(FileIo {
         context: FileIoContext::STORAGE,
         name: "WAL".into(),
-        name_token: None,
         kind: FileKind::Log,
         database: None,
         reads: 0.0,

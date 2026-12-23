@@ -114,7 +114,6 @@ pub fn decode_file_io(rows: &[impl ScanRow]) -> Vec<FileIo> {
             // A zero timer with operations means the instrument isn't timed, not that the disk is instant.
             let timed = |ps: Option<f64>, n: f64| ps.filter(|p| *p > 0.0 || n == 0.0).map(|p| p / PICOS_PER_MS);
             FileIo {
-                name_token: None,
                 context: FileIoContext::STORAGE,
                 name: short_path(&path),
                 kind: file_kind(&r.string("event_name"), &path),

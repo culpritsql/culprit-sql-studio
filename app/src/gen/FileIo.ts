@@ -6,7 +6,6 @@ import type { FileScope } from "./FileScope";
 import type { FileSize } from "./FileSize";
 import type { FileSizeLimit } from "./FileSizeLimit";
 import type { FileWriteOperation } from "./FileWriteOperation";
-import type { RedactionToken } from "./RedactionToken";
 
 /**
  * Reads and writes against one database file (or, on PostgreSQL, one kind of I/O), since the server started or
@@ -16,7 +15,7 @@ export type FileIo = {
 /**
  * The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
  */
-name: string, name_token?: RedactionToken, kind: FileKind, context: FileIoContext, 
+name: string, kind: FileKind, context: FileIoContext, 
 /**
  * The database the file belongs to, when the engine says (tempdb, the scanned database).
  */

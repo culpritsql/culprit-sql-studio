@@ -3,11 +3,15 @@ use crate::{
     indexes::catalog::{KeyLayout, SearchIndex},
     views::comparison::{Catalog, CatalogRows},
 };
-use culprit_check_kit::test_support::{FixtureScan, ScanFixture, profile::QUALIFIED_PROFILE};
+use culprit_check_kit::{
+    index_filter::redact_index_stat,
+    test_support::{FixtureScan, ScanFixture, profile::QUALIFIED_PROFILE},
+};
 use culprit_model::{
     AdviceDisclosure, SuggestedSql,
     catalog::{ConstraintIssue, ConstraintKind, TableStorage},
     coverage::{SourceState, sources},
+    redact::HiddenValues,
 };
 
 /// Two tables that reference each other's rows, four indexes and one setting.
@@ -102,6 +106,26 @@ fn finds_missing_renamed_and_changed_indexes_columns_and_settings() {
     assert!(d.summary.starts_with(&format!("{} differences", d.items.len() - 1)), "{}", d.summary);
     assert!(d.summary.ends_with("One index only differs by name."), "{}", d.summary);
     assert_eq!(d.items[0].kind, DriftKind::Index, "indexes lead");
+}
+
+/// Both copies show `'?'` and number their hidden values from one, so equal texts can stand for different filters.
+#[test]
+fn hidden_filters_of_two_shared_reports_are_neither_the_same_nor_changed() {
+    let grammar = ScanFixture::healthy().admit().engine().spec().grammar();
+    let shared = |connection: &str, name: &str, value: &str| {
+        shop(connection).with(|fields| {
+            let index = &mut fields.indexes[0];
+            (index.name, index.filter) = (name.into(), Some(format!("status = '{value}'")));
+            redact_index_stat(index, Vec::new, grammar, &mut HiddenValues::default());
+            assert!(index.filter.as_ref().is_some_and(|filter| !filter.contains(value)), "{:?}", index.filter);
+        })
+    };
+    let d = compare(shared("alpha", "ix_status", "open"), shared("prod", "ix_status", "closed"));
+    assert!(d.items.is_empty(), "nothing says that it changed: {:?}", d.items);
+    let d = compare(shared("alpha", "ix_status", "open"), shared("prod", "ix_other", "closed"));
+    let presences: Vec<_> = d.items.iter().map(|item| item.presence).collect();
+    assert!(presences.contains(&DriftPresence::OnlyA) && presences.contains(&DriftPresence::OnlyB), "{presences:?}");
+    assert!(!presences.contains(&DriftPresence::Renamed), "nothing says that they are the same");
 }
 
 #[test]

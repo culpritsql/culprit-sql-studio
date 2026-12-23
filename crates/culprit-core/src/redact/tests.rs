@@ -1,6 +1,6 @@
 use super::{
     Finding, add_finding_evidence_grammars, redact_finding_in, redact_plan_in_roster, redact_snapshot_in,
-    redact_snapshot_with, stamp_snapshot_for_test,
+    redact_snapshot_with,
 };
 use crate::SnapshotDraft;
 use culprit_model::i18n::{Message, MessageValue};
@@ -97,7 +97,6 @@ fn a_shared_scan_names_its_node_and_its_role() {
         5433,
         None,
     ));
-    stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert_eq!(crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node, node);
     let w = shared.workload.as_ref().unwrap();
@@ -215,8 +214,7 @@ fn each_snapshot_projects_identically_with_only_its_declared_owner() {
     let installed = culprit_portable_roster::builtin_roster();
     for engine in policy::all_engines() {
         let fixture = format!("{}/../../fixtures/{engine}-demo.json", env!("CARGO_MANIFEST_DIR"));
-        let mut snapshot: SnapshotDraft = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
-        stamp_snapshot_for_test(&mut snapshot);
+        let snapshot: SnapshotDraft = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
         let before = serde_json::to_vec(&snapshot).unwrap();
         let scoped = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let project = |roster| {
@@ -231,8 +229,7 @@ fn each_snapshot_projects_identically_with_only_its_declared_owner() {
 
 #[test]
 fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
-    let mut snapshot = snapshot_with_foreign_plans();
-    stamp_snapshot_for_test(&mut snapshot);
+    let snapshot = snapshot_with_foreign_plans();
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::test_support::snapshot(&roster, &snapshot);
     let shared = redact_snapshot_in(&checked).unwrap();
@@ -858,7 +855,6 @@ fn a_shared_scan_hides_the_literals_of_its_catalog_and_names_every_scan_it_refer
         purpose: BaselinePurpose::WorkloadTrend,
         scan: reference.clone(),
         measurement: measurement.clone(),
-        redaction_stamps: None,
     });
     snapshot.evictions_before = Some(CountBaseline {
         count: culprit_model::Counter::new(9_007_199_254_740_993),
@@ -1018,7 +1014,6 @@ fn a_shared_scan_names_the_population_it_selected() {
             label: culprit_model::i18n::Message::from("replica-7"),
         }],
     });
-    stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert_eq!(shared.options, snapshot.options);
     assert_eq!(shared.workload.as_ref().unwrap().population, snapshot.workload.as_ref().unwrap().population);
@@ -1374,7 +1369,6 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
 
     let mut mysql: SnapshotDraft = serde_json::from_str(mysql).unwrap();
     set_bound(&mut mysql);
-    stamp_snapshot_for_test(&mut mysql);
     let shared = redact(&mysql);
     assert_eq!(shared.tables[0].storage.as_ref().unwrap().options, [r#"partition_bound=FOR VALUES IN ("?", '?')"#]);
     assert!(!serde_json::to_string(&shared).unwrap().contains("partition-marker"));
@@ -1383,7 +1377,6 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
 
     let mut postgres: SnapshotDraft = serde_json::from_str(postgres).unwrap();
     set_bound(&mut postgres);
-    stamp_snapshot_for_test(&mut postgres);
     let pg_shared = redact(&postgres);
     assert_eq!(
         pg_shared.tables[0].storage.as_ref().unwrap().options,
@@ -2365,7 +2358,6 @@ fn a_text_argument_of_any_message_is_withheld_unless_it_names_something() {
 
     let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
-    stamp_snapshot_for_test(&mut snapshot);
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
     let wire = serde_json::to_string(&shared).unwrap();
@@ -2443,7 +2435,6 @@ fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
     let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
 
-    stamp_snapshot_for_test(&mut snapshot);
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
     let wire = serde_json::to_string(&shared).unwrap();

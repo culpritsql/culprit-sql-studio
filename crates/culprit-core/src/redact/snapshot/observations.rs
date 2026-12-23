@@ -2,8 +2,8 @@ use super::{Snapshot, SnapshotShare};
 use crate::ObservationBody;
 use crate::observation::PROVIDER_ACQUISITION;
 use crate::redact::statement_work;
-use culprit_model::i18n::Message;
-use culprit_protocol::redact::FactShareDisposition;
+use culprit_model::{hide_secrets, i18n::Message, without_secrets};
+use culprit_protocol::redact::{FactShareDisposition, ShareRows};
 
 /// Each pass preserves the owners' publication order, including ties.
 #[derive(Default)]
@@ -29,22 +29,17 @@ impl Withdrawals {
     }
 }
 
-impl SnapshotShare<'_, '_> {
+impl SnapshotShare<'_> {
     pub(super) fn withdraw_observations(&mut self, shared: &mut Snapshot) {
         let mut withheld = Withdrawals::default();
         let mut invalid_progress = Vec::new();
         shared.observations.retain_mut(|obs| match &mut obs.body {
             ObservationBody::Engine(fact) => {
-                if !withheld.retain(fact.withdraw_for_sharing(self.lookup)) {
+                if !withheld.retain(fact.withdraw_for_sharing(&mut self.hidden)) {
                     return false;
                 }
                 if fact
-                    .redact_maintenance_progress_for_sharing(
-                        &obs.source,
-                        self.profile.grammar(),
-                        self.lookup,
-                        &mut self.labels,
-                    )
+                    .redact_maintenance_progress_for_sharing(&obs.source, self.profile.grammar(), &mut self.labels)
                     .is_err()
                 {
                     invalid_progress.push(obs.source.clone());
@@ -106,9 +101,9 @@ impl SnapshotShare<'_, '_> {
             // Invalid original evidence must remain an explicit gap after masking, also when it names no source.
             let source = match read.source.as_str() {
                 "" => culprit_model::REDACTED_PLACEHOLDER.to_owned(),
-                source => self.labels.name(source),
+                source => without_secrets(source).into_owned(),
             };
-            self.labels.try_read(|labels| statement_work::redact(read, self.lookup, labels)).unwrap_or_else(|error| {
+            statement_work::redact(read, &mut self.labels).unwrap_or_else(|error| {
                 Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                     &source,
                     error.code,
@@ -118,7 +113,7 @@ impl SnapshotShare<'_, '_> {
         });
         shared.set_statement_work(redacted_statement_work);
         if let Some(baseline) = shared.mssql_mut().and_then(|facts| facts.compilations_before.as_mut()) {
-            baseline.source = self.labels.name(&baseline.source);
+            hide_secrets([&mut baseline.source]);
         }
         shared.render_observation_messages();
     }
@@ -132,7 +127,6 @@ impl SnapshotShare<'_, '_> {
                 &database,
                 &mut observation.source,
                 &mut self.labels,
-                self.lookup,
             )),
             _ => true,
         });

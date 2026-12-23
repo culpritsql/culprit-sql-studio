@@ -256,7 +256,7 @@ fn latency_words(file: &FileIo) -> Option<(f64, String)> {
 
 /// A file's row. `scoped`: the listed files reach differently, so each row says how far its counters reach; when
 /// they all reach as far, the coverage line says it once.
-fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, scoped: bool) -> Option<TileItem> {
+fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, scoped: bool) -> Option<TileItem> {
     let (_, value) = latency_words(file)?;
     let label = file_name(file, input.profile);
     let scope = match reach(input, file) {
@@ -266,11 +266,8 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, sco
     }
     .filter(|_| scoped);
     let reference = file.reference();
-    let identity = input.identities.key(&reference);
-    let status = identity.as_ref().and_then(|_| input.findings.file_severity(&reference)).map(severity_status);
-    // Detached observations still have timings. Their row ordinal is only a display key.
-    let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));
-    let mut item = TileItem::new(ItemKind::Signal, id, label).named("file");
+    let status = input.findings.file_severity(&reference).map(severity_status);
+    let mut item = TileItem::new(ItemKind::Signal, input.identities.key(&reference)?, label).named("file");
     item.value = Some(value);
     item.status = Some(status.unwrap_or(TileStatus::Info));
     item.scope = scope;
@@ -288,18 +285,13 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
     }
     let (read, log) = (coherent_latency(recorded, false), coherent_latency(recorded, true));
     // The rows shown are the four slowest files; how far their counters reach is said per row only when it differs.
-    // A detached file's row key is its place among the timed files, as before ranking.
-    let mut ranked: Vec<(f64, usize, &FileIo)> = files
-        .iter()
-        .enumerate()
-        .filter_map(|(ordinal, file)| waited_latency(file).map(|(average, _, _)| (average, ordinal, *file)))
-        .collect();
+    let mut ranked: Vec<(f64, &FileIo)> =
+        files.iter().filter_map(|file| waited_latency(file).map(|(average, _, _)| (average, *file))).collect();
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
     ranked.truncate(4);
-    let shown: Vec<&FileIo> = ranked.iter().map(|(_, _, file)| *file).collect();
+    let shown: Vec<&FileIo> = ranked.iter().map(|(_, file)| *file).collect();
     let reach = shared_reach(&input, &shown);
-    let rows: Vec<_> =
-        ranked.iter().filter_map(|(_, ordinal, file)| storage_item(&input, file, *ordinal, reach.is_none())).collect();
+    let rows: Vec<_> = shown.iter().filter_map(|file| storage_item(&input, file, reach.is_none())).collect();
     let native = files.iter().any(|file| accounting(file) != IoAccounting::StorageOperation);
     let mut tile = Tile::new(TileKey::Storage, input.reading.status, input.reading.text);
     if let Some((avg, _)) = read {

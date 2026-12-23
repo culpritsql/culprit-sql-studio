@@ -141,7 +141,7 @@ pub use auth_kind::AuthKind;
 pub use capability::*;
 #[cfg(not(culprit_browser_catalog))]
 pub use check_evidence::{CheckAssessment, CheckEvidence, CheckStatus, PLAN_VARIANT_MIN_RUNS};
-pub use client_name::{ClientName, without_secrets};
+pub use client_name::{ClientName, hide_secrets, without_secrets};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
@@ -185,10 +185,7 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
-pub use redaction_token::{
-    REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, SensitiveValue, StampLookup,
-    shared_sensitive_label,
-};
+pub use redaction_token::{REDACTED_PLACEHOLDER, SensitiveKind};
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};

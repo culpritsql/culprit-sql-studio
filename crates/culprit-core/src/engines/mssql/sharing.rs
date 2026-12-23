@@ -3,7 +3,7 @@
 use super::Mssql;
 use crate::engines::{NativeSnapshotRedaction, SharingGap};
 use crate::{NativeSnapshotFacts, telemetry::StatementGrantSnapshot};
-use culprit_model::{GrammarProfile, StampLookup, native_counters::NativeCounterSet};
+use culprit_model::{GrammarProfile, native_counters::NativeCounterSet};
 use culprit_mssql::redact;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
@@ -16,15 +16,11 @@ impl NativeSnapshotRedaction for Mssql {
         redact::known_counter_property(name)
     }
 
-    fn resource_counters(
-        &self,
-        counters: Vec<NativeCounterSet>,
-        lookup: &StampLookup<'_>,
-    ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+    fn resource_counters(&self, counters: Vec<NativeCounterSet>) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
         let clerks = counters.iter().any(culprit_mssql::resources::memory_clerks::memory_clerk_candidate);
         let known = |name: &str| self.known_counter_property(name);
         let cleaned = if redact::valid_performance_counters(&counters) {
-            culprit_model::redact::redact_resource_counters(counters, known, lookup)
+            culprit_model::redact::redact_resource_counters(counters, known)
         } else {
             Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
         };
@@ -43,24 +39,14 @@ impl NativeSnapshotRedaction for Mssql {
         })
     }
 
-    fn snapshot_facts(
-        &self,
-        facts: &mut Option<NativeSnapshotFacts>,
-        grammar: &GrammarProfile,
-        lookup: &StampLookup<'_>,
-    ) {
+    fn snapshot_facts(&self, facts: &mut Option<NativeSnapshotFacts>, grammar: &GrammarProfile) {
         match facts {
             None => {}
-            Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(facts, grammar, lookup),
+            Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(facts, grammar),
         }
     }
 
-    fn statement_grants(
-        &self,
-        grants: &mut Vec<StatementGrantSnapshot>,
-        grammar: &GrammarProfile,
-        lookup: &StampLookup<'_>,
-    ) {
+    fn statement_grants(&self, grants: &mut Vec<StatementGrantSnapshot>, grammar: &GrammarProfile) {
         for read in grants {
             redact::snapshot::redact_statement_grant_fields(
                 &mut read.description.target,
@@ -68,7 +54,6 @@ impl NativeSnapshotRedaction for Mssql {
                 &mut read.capture,
                 &mut read.observations,
                 grammar,
-                lookup,
             );
         }
     }

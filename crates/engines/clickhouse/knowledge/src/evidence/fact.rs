@@ -117,10 +117,10 @@ impl ClickhouseFact {
 
     pub fn withdraw_for_sharing(
         &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
+        hidden: &mut culprit_model::redact::HiddenValues,
     ) -> culprit_protocol::redact::FactShareDisposition {
         use culprit_protocol::redact::FactShareDisposition;
-        match self.redact_snapshot_observation(lookup) {
+        match self.redact_snapshot_observation(hidden) {
             Ok(()) => FactShareDisposition::Keep,
             Err(_) => FactShareDisposition::DropAndRecordUnavailable {
                 order: 0,
@@ -130,43 +130,22 @@ impl ClickhouseFact {
         }
     }
 
-    pub fn redact_snapshot_observation(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+    pub fn redact_snapshot_observation(&mut self, hidden: &mut culprit_model::redact::HiddenValues) -> Result<()> {
         match self {
-            Self::Observation(point) => point.redact_for_sharing(lookup)?,
-            Self::CurrentRequestWork(point) => point.redact_for_sharing(lookup)?,
+            Self::Observation(point) => point.redact_for_sharing(hidden)?,
+            Self::CurrentRequestWork(point) => point.redact_for_sharing()?,
             Self::ClickHouseInvestigationScope { focus } => {
                 if !focus.is_valid() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
-                culprit_model::redact::redact_identity_with(&mut focus.target, lookup);
-                focus.request.redact_for_sharing(lookup);
+                culprit_model::redact::redact_identity(&mut focus.target);
+                focus.request.redact_for_sharing();
                 if let Some(earlier) = &mut focus.earlier_request {
-                    earlier.redact_for_sharing(lookup);
+                    earlier.redact_for_sharing();
                 }
             }
         }
         Ok(())
-    }
-
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        use culprit_model::SensitiveKind;
-        match self {
-            Self::Observation(point) => point.visit_sensitive(visit),
-            Self::CurrentRequestWork(point) => {
-                visit(SensitiveKind::DatabaseName, &point.database);
-                visit(SensitiveKind::SessionId, &point.actor.session.id);
-                if let Some(request) = &point.actor.request {
-                    visit(SensitiveKind::QueryId, &request.id);
-                }
-            }
-            Self::ClickHouseInvestigationScope { focus } => {
-                culprit_model::redact::visit_identity(&focus.target, visit);
-                focus.request.visit_sensitive(visit);
-                if let Some(earlier) = &focus.earlier_request {
-                    earlier.visit_sensitive(visit);
-                }
-            }
-        }
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {

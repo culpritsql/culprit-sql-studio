@@ -37,10 +37,6 @@ pub const COUNTERS: &[(&str, CounterUnit, bool)] = &[
     ("delay_s", CounterUnit::Seconds, false),
 ];
 
-pub fn declares_counter(key: &str, native_name: &str) -> bool {
-    key == native_name && COUNTERS.iter().any(|(field, _, _)| *field == key)
-}
-
 pub struct ReplicationScanContext {
     pub version: u32,
     pub standby: bool,

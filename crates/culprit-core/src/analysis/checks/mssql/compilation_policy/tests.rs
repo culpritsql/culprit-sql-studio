@@ -211,30 +211,25 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
 #[test]
 fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
     let roster = culprit_portable_roster::builtin_roster();
-    let share = |mut snapshot: Snapshot, keyed: bool| {
-        if keyed {
-            crate::redact::stamp_snapshot_for_test(&mut snapshot);
-        }
+    let share = |snapshot: Snapshot| {
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap()
     };
-    for keyed in [false, true] {
-        let local = share(recorded(), keyed);
-        let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
-        assert!(admitted.is_valid());
-        assert_eq!(admitted.observations.len(), 1);
+    let local = share(recorded());
+    let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
+    assert!(admitted.is_valid());
+    assert_eq!(admitted.observations.len(), 1);
 
-        let mut foreign = recorded();
-        let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
-        let CollectionTarget::Database(database) = &mut context.target else { panic!() };
-        database.incarnation = Some("foreign-native-database".into());
-        let original = crate::facts::mssql::query_compilation(&foreign).unwrap();
-        assert!(original.is_valid());
-        assert!(!original.fits_database(&foreign.database_identity()));
-        let withheld = share(foreign, keyed);
-        assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
-        assert!(withheld.sources.iter().any(|outcome| {
-            outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
-        }));
-        assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
-    }
+    let mut foreign = recorded();
+    let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
+    let CollectionTarget::Database(database) = &mut context.target else { panic!() };
+    database.incarnation = Some("foreign-native-database".into());
+    let original = crate::facts::mssql::query_compilation(&foreign).unwrap();
+    assert!(original.is_valid());
+    assert!(!original.fits_database(&foreign.database_identity()));
+    let withheld = share(foreign);
+    assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
+    assert!(withheld.sources.iter().any(|outcome| {
+        outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
+    }));
+    assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
 }

@@ -507,7 +507,6 @@ impl CounterBaselineSnapshot {
             histograms: None,
             evictions_before: None,
             sizes_before: None,
-            redaction_stamps: None,
             observations: self.observations,
         })
     }
@@ -748,7 +747,7 @@ pub(crate) fn load_saved_input_in(
     path: &Path,
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
-) -> Result<(crate::analysis::Input, bool)> {
+) -> Result<crate::analysis::Input> {
     load_saved_input_for(path, row, roster, storage::ReplayPurpose::Analyze)
 }
 
@@ -756,7 +755,7 @@ pub(crate) fn load_saved_selection_input(
     path: &Path,
     row: Option<&crate::store::StoredConnection>,
     roster: &Roster,
-) -> Result<(crate::analysis::Input, bool)> {
+) -> Result<crate::analysis::Input> {
     load_saved_input_for(path, row, Some(roster), storage::ReplayPurpose::Select)
 }
 
@@ -765,7 +764,7 @@ fn load_saved_input_for(
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
-) -> Result<(crate::analysis::Input, bool)> {
+) -> Result<crate::analysis::Input> {
     decode_saved_document(path, read_saved_document(path)?, row, roster, purpose)
 }
 
@@ -782,11 +781,11 @@ pub(crate) fn decode_saved_document(
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
-) -> Result<(crate::analysis::Input, bool)> {
-    let owned = check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
+) -> Result<crate::analysis::Input> {
+    check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
     let input = decode_analysis_input(path, value, roster, purpose)?;
     require_saved_owner(&input.snapshot, row)?;
-    Ok((input, owned))
+    Ok(input)
 }
 
 pub(crate) fn require_saved_owner(
@@ -820,34 +819,32 @@ pub(crate) fn load_route_input(
     route: &crate::connection::SavedRoute,
     roster: &Roster,
     purpose: ReplayPurpose,
-) -> Result<(crate::analysis::Input, Option<DeferredCollection>, bool)> {
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
     let bytes = read_report_bytes(path)?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
-    let owned =
-        check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
+    check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
     let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     input.validate_retained_binding()?;
-    Ok((input, collected, owned))
+    Ok((input, collected))
 }
 
-/// Explicit provenance binds every saved reader before replay. A path-based report can be
-/// associated with a directory without acquiring that route's token authority.
+/// A saved report that names its connection is read for no other one. A report that names none can lie in any folder.
 fn check_report_owner(
     owner: Option<&serde_json::Value>,
     row: Option<&crate::store::StoredConnection>,
     denied: impl FnOnce() -> Error,
-) -> Result<bool> {
-    let (Some(owner), Some(row)) = (owner, row) else { return Ok(false) };
+) -> Result<()> {
+    let (Some(owner), Some(row)) = (owner, row) else { return Ok(()) };
     let owner =
         owner.as_str().filter(|value| culprit_model::valid_digest(value)).ok_or(EngineRefusal::InvalidSource)?;
     if owner != report_route(row)? {
         return Err(denied());
     }
-    Ok(true)
+    Ok(())
 }
 
 pub(crate) fn attach_selected_collection(
@@ -857,10 +854,7 @@ pub(crate) fn attach_selected_collection(
     roster: &Roster,
 ) -> Result<()> {
     let evidence = report.evidence.as_mut().ok_or(EngineRefusal::InvalidSource)?;
-    let mut original = collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?;
-    // Only the prepared analysis copy gets route stamps. Deferred evidence follows the same
-    // rule as an eagerly admitted original even when the file claimed it was already shared.
-    crate::redaction_ingress::detach_snapshot(&mut original);
+    let original = collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?;
     evidence.collected = Some(original);
     storage::share_native_text(report);
     Ok(())
@@ -1462,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn named_saved_readers_refuse_a_different_engine_even_without_redaction_stamps() {
+    fn named_saved_readers_refuse_a_different_engine() {
         let home = tempfile::tempdir().unwrap();
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1471,7 +1465,7 @@ mod tests {
             "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
         )
         .unwrap();
-        let service = crate::Reports { secrets: None, ..workspace.reports() };
+        let service = workspace.reports();
         let report = fixture_report("20261021T100000.000Z", 60);
         save(&service.directory("sample").unwrap(), &report).unwrap();
         assert!(service.latest("sample", crate::ReportOptions::default()).is_err());

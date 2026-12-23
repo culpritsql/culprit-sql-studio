@@ -3,13 +3,11 @@
 //! evidence, so only the decision supplies the public explanation.
 
 use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
-use crate::presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::redact::public;
 use culprit_model::reports::advice::{CandidateSource, CleanupKind, TableAdviceKind};
 use culprit_model::reports::advice::{IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice};
 use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result, t};
-use std::collections::BTreeMap;
 
 fn candidate_reason(source: CandidateSource) -> String {
     match source {
@@ -92,13 +90,7 @@ pub(crate) fn digest_advice(
     Ok(())
 }
 
-pub fn index_advice(
-    advice: &mut IndexAdvice,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-    findings: &[culprit_core::Finding],
-    roster: &culprit_model::Roster,
-) -> Result<()> {
+pub fn index_advice(advice: &mut IndexAdvice, policy: SqlDisclosure, roster: &culprit_model::Roster) -> Result<()> {
     let engine =
         advice.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
@@ -107,11 +99,6 @@ pub fn index_advice(
     if policy.allows_original() {
         return Ok(());
     }
-    let public_ids: BTreeMap<_, _> = findings
-        .iter()
-        .map(|finding| (finding.id.to_string(), mask_finding_id(finding, policy, masker).to_string()))
-        .collect();
-    let known_findings = Some(&public_ids);
     project_advice_messages(advice);
     let grammar = owner.grammar();
     // Rewrite candidates carry only statements, whose text `advice_query_previews` has projected above.
@@ -149,7 +136,17 @@ pub fn index_advice(
             verify,
             finding_id,
         } = candidate;
-        public((source, reason, queries, db_time_share, lookups, estimated_improvement, table_rows, writes_per_day));
+        public((
+            finding_id,
+            source,
+            reason,
+            queries,
+            db_time_share,
+            lookups,
+            estimated_improvement,
+            table_rows,
+            writes_per_day,
+        ));
         project_advice_relation(schema, table, policy);
         for key in keys {
             sanitize_ident(key);
@@ -179,9 +176,6 @@ pub fn index_advice(
         if !verify.is_empty() {
             *verify = vec![t!("view.advisor.plan_scan.verify_compare")];
         }
-        if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
-        }
     }
     for cleanup in cleanups {
         let IndexCleanup {
@@ -200,7 +194,7 @@ pub fn index_advice(
             caveats,
             finding_id,
         } = cleanup;
-        public((kind, size_bytes, reads, writes, reason));
+        public((finding_id, kind, size_bytes, reads, writes, reason));
         project_advice_relation(schema, table, policy);
         sanitize_ident(index);
         for key in keys {
@@ -213,9 +207,6 @@ pub fn index_advice(
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         if !caveats.is_empty() {
             *caveats = vec![t!("engine.reporting.index.check_dependencies")];
-        }
-        if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
     for table in tables {
@@ -235,6 +226,7 @@ pub fn index_advice(
             finding_id,
         } = table;
         public((
+            finding_id,
             kind,
             reason,
             rows,
@@ -247,9 +239,6 @@ pub fn index_advice(
         ));
         project_advice_relation(schema, table, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
-        if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
-        }
     }
     Ok(())
 }

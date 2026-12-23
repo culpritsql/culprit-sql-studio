@@ -1,5 +1,5 @@
 //! A standalone native sample can be carried directly by a snapshot without an aggregate wrapper.
-use super::{SnapshotDraft, redact_snapshot_in, stamp_snapshot_for_test};
+use super::{SnapshotDraft, redact_snapshot_in};
 use crate::{
     Observation, ObservationBody, ResolvedSnapshot,
     facts::{EngineFact, MysqlFact, mysql},
@@ -25,7 +25,6 @@ fn share(snapshot: &SnapshotDraft) -> SnapshotDraft {
 fn assert_private_sample_is_withdrawn(row: Observation) {
     let mut snapshot = mysql_snapshot();
     snapshot.observations.push(row);
-    stamp_snapshot_for_test(&mut snapshot);
     let shared = share(&snapshot);
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(serde_json::to_string(&snapshot).unwrap().contains(PRIVATE));
@@ -67,7 +66,6 @@ fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
     .unwrap();
     mysql::set_error_log(&mut snapshot, Some(read)).unwrap();
     snapshot.observations.push(error_sample());
-    stamp_snapshot_for_test(&mut snapshot);
 
     let shared = share(&snapshot);
     let read = mysql::error_log(&shared).expect("the owning read remains available");

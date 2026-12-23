@@ -184,7 +184,6 @@ fn a_shared_read_keeps_the_node_the_database_and_the_schema_of_its_counters() {
     data.server.database.clone_from(&target.database);
     data.identity = Some(target.clone());
     data.set_statement_work(Some(Box::new(input)));
-    crate::redact::stamp_snapshot_for_test(&mut data);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &data)).unwrap();
     let retained = shared.statement_work().unwrap();
     assert!(retained.is_valid());

@@ -1,14 +1,9 @@
-//! Project native snapshot rows through the host's shared, receipt-bound source labels.
+//! What a shared scan says about each native read of SQL Server.
 mod requests;
 
-use culprit_model::redact::{redact_native_qualifiers, visit_native_qualifiers};
-use culprit_model::{
-    ResetMarker, Result, SensitiveKind, StampLookup, StateSourceCoverage, ids::valid_evidence_key, message,
-};
-use culprit_protocol::redact::{
-    FactShareDisposition, redact_partition, redact_read_context, redact_target, visit_partition, visit_read_context,
-    visit_target,
-};
+use culprit_model::redact::redact_native_identity;
+use culprit_model::{ResetMarker, Result, StateSourceCoverage, hide_secrets, ids::valid_evidence_key, message};
+use culprit_protocol::redact::{FactShareDisposition, ShareRows, redact_partition, redact_read_context, redact_target};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 
 use crate::plan_cache::runtime::CachedStatementRuntime;
@@ -19,12 +14,10 @@ use crate::request_work::page_waits::{
 };
 use crate::request_work::task_space::TaskSpaceSnapshot;
 
-pub use culprit_protocol::redact::SourceLabelProjector as SourceLabels;
-
-fn project_source(name: &mut String, labels: &mut impl SourceLabels) {
+fn share_source(name: &mut String) {
     // An invalid label must not become a valid native observation after projection.
     if valid_evidence_key(name) {
-        *name = labels.name(name);
+        hide_secrets([name]);
     } else {
         name.clear();
     }
@@ -84,62 +77,20 @@ impl RequestRead {
     }
 }
 
-fn visit_compilation<Row>(
-    source: &str,
-    context: Option<&NativeReadContext>,
-    rows: &[Row],
-    visit_row: impl Fn(&Row, &mut dyn FnMut(SensitiveKind, &str)),
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    visit(SensitiveKind::SourceName, source);
-    if let Some(context) = context {
-        visit_read_context(context, visit);
-    }
-    for row in rows {
-        visit_row(row, visit);
-    }
-}
-
 fn redact_compilation<Row>(
     source: &mut String,
     context: Option<&mut NativeReadContext>,
-    rows: &mut [Row],
-    labels: &mut impl SourceLabels<Row = Row>,
-    lookup: &StampLookup<'_>,
+    observations: &mut [Row],
+    rows: &mut impl ShareRows<Row = Row>,
     mut redact_sample: impl FnMut(&mut Row),
 ) {
-    project_source(source, labels);
+    share_source(source);
     if let Some(context) = context {
-        redact_read_context(context, lookup);
+        redact_read_context(context);
     }
-    for row in rows {
-        labels.observation(row);
+    for row in observations {
+        rows.observation(row);
         redact_sample(row);
-    }
-}
-
-pub fn visit_cache<Row: crate::plan_cache::runtime::read::RuntimeSample>(
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    source: &str,
-    sources: &[StateSourceCoverage],
-    rows: &[Row],
-    visit_row: impl Fn(&Row, &mut dyn FnMut(SensitiveKind, &str)),
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    visit_target(target, visit);
-    visit_partition(partition, visit);
-    visit(SensitiveKind::SourceName, source);
-    for source in sources {
-        visit(SensitiveKind::SourceName, &source.source);
-    }
-    for row in rows {
-        visit_row(row, visit);
-        if let Some(runtime) = row.cached_runtime()
-            && let ResetMarker::Generation(generation) = &runtime.reset
-        {
-            visit(SensitiveKind::ResetGeneration, generation);
-        }
     }
 }
 
@@ -155,21 +106,20 @@ pub struct CacheRead<'a, Row> {
 impl<Row> CacheRead<'_, Row> {
     pub fn redact(
         self,
-        labels: &mut impl SourceLabels<Row = Row>,
-        lookup: &StampLookup<'_>,
+        rows: &mut impl ShareRows<Row = Row>,
         runtime: impl Fn(&mut Row) -> Option<&mut CachedStatementRuntime>,
     ) -> Result<()> {
-        redact_target(self.target, lookup);
-        redact_partition(self.partition, lookup);
-        project_source(self.source, labels);
+        redact_target(self.target);
+        redact_partition(self.partition);
+        share_source(self.source);
         for source in self.sources {
-            project_source(&mut source.source, labels);
+            share_source(&mut source.source);
         }
         for row in self.observations {
-            labels.observation(row);
+            rows.observation(row);
             let runtime = runtime(row).ok_or_else(|| CollectionStop::InvalidPage.error())?;
             if let ResetMarker::Generation(generation) = &mut runtime.reset {
-                *generation = lookup.mask(SensitiveKind::ResetGeneration, generation);
+                hide_secrets([generation]);
             }
             // Native handles and hashes have closed hexadecimal representations.
             // Retain their equality, clocks and numerical generations.
@@ -179,36 +129,13 @@ impl<Row> CacheRead<'_, Row> {
 }
 
 impl<Request> PageWaitSnapshot<Request> {
-    pub fn visit_sensitive(
-        &self,
-        visit: &mut dyn FnMut(SensitiveKind, &str),
-        visit_request: impl Fn(&Request, &mut dyn FnMut(SensitiveKind, &str)),
-    ) {
-        visit(SensitiveKind::SourceName, &self.source);
-        for row in &self.observations {
-            visit(SensitiveKind::SourceName, &row.source);
-            visit_request(&row.request, visit);
-            if let Some(target) = &row.target {
-                super::visit_page_target(target, visit);
-            }
-            if let Some(PageIndexOperations::Observed { object: Some(object), .. }) = &row.index_operations {
-                visit_native_qualifiers(object, visit);
-            }
-        }
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        labels: &mut impl SourceLabels,
-        lookup: &StampLookup<'_>,
-        mut redact_request: impl FnMut(&mut Request),
-    ) {
-        project_source(&mut self.source, labels);
+    fn redact_for_sharing(&mut self, mut redact_request: impl FnMut(&mut Request)) {
+        share_source(&mut self.source);
         for row in &mut self.observations {
-            project_source(&mut row.source, labels);
+            share_source(&mut row.source);
             redact_request(&mut row.request);
             if let Some(target) = &mut row.target
-                && !super::redact_page_target(target, lookup)
+                && !super::redact_page_target(target)
             {
                 row.target = None;
                 row.resolution = PageWaitResolution::UnverifiedSource;
@@ -219,31 +146,17 @@ impl<Request> PageWaitSnapshot<Request> {
                 }
             }
             if let Some(PageIndexOperations::Observed { object: Some(object), .. }) = &mut row.index_operations {
-                redact_native_qualifiers(object, lookup);
+                redact_native_identity(object);
             }
         }
     }
 }
 
 impl<Request> TaskSpaceSnapshot<Request> {
-    pub fn visit_sensitive(
-        &self,
-        visit: &mut dyn FnMut(SensitiveKind, &str),
-        visit_request: impl Fn(&Request, &mut dyn FnMut(SensitiveKind, &str)),
-    ) {
-        visit(SensitiveKind::SourceName, &self.source);
-        for row in &self.observations {
-            visit(SensitiveKind::SourceName, &row.source);
-            if let Some(request) = &row.request {
-                visit_request(request, visit);
-            }
-        }
-    }
-
-    fn redact_for_sharing(&mut self, labels: &mut impl SourceLabels, mut redact_request: impl FnMut(&mut Request)) {
-        project_source(&mut self.source, labels);
+    fn redact_for_sharing(&mut self, mut redact_request: impl FnMut(&mut Request)) {
+        share_source(&mut self.source);
         for row in &mut self.observations {
-            project_source(&mut row.source, labels);
+            share_source(&mut row.source);
             if let Some(request) = &mut row.request {
                 redact_request(request);
             }
@@ -257,26 +170,14 @@ pub fn redact_statement_grant_fields(
     capture: &mut culprit_model::CaptureIdentity,
     observations: &mut [crate::plan_cache::grants::StatementGrantStatistics],
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
-    lookup: &StampLookup<'_>,
 ) {
-    redact_target(target, lookup);
-    redact_partition(partition, lookup);
-    capture.observation_id = lookup.mask(SensitiveKind::ObservationId, &capture.observation_id);
+    redact_target(target);
+    redact_partition(partition);
+    hide_secrets([&mut capture.observation_id]);
     capture.revision = None;
     for row in observations {
         row.statement.redact_for_grammar(grammar);
     }
-}
-
-pub fn visit_statement_grant_fields(
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    capture: &culprit_model::CaptureIdentity,
-    visit: &mut dyn FnMut(SensitiveKind, &str),
-) {
-    visit_target(target, visit);
-    visit_partition(partition, visit);
-    visit(SensitiveKind::ObservationId, &capture.observation_id);
 }
 
 impl<Source, Row> crate::plan_cache::runtime::read::CachedRuntimeRead<Source, Row>
@@ -287,8 +188,7 @@ where
 {
     pub fn redact_uncaptured(
         &mut self,
-        labels: &mut impl SourceLabels<Row = Row>,
-        lookup: &StampLookup<'_>,
+        rows: &mut impl ShareRows<Row = Row>,
         open_plain_snapshot: impl FnOnce(
             &mut Source,
         ) -> Option<(
@@ -305,38 +205,17 @@ where
         let Some((target, partition, source, sources)) = open_plain_snapshot(&mut self.description) else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        CacheRead { target, partition, source, sources, observations: &mut self.observations }
-            .redact(labels, lookup, runtime)?;
+        CacheRead { target, partition, source, sources, observations: &mut self.observations }.redact(rows, runtime)?;
         self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }
 
 impl<Request> RequestMemorySnapshot<Request> {
-    pub fn visit_sensitive(
-        &self,
-        visit: &mut dyn FnMut(SensitiveKind, &str),
-        visit_request: impl Fn(&Request, &mut dyn FnMut(SensitiveKind, &str)),
-    ) {
-        visit(SensitiveKind::SourceName, &self.source);
-        visit_read_context(&self.context, visit);
-        for row in &self.observations {
-            visit(SensitiveKind::SourceName, &row.source);
-            if let Some(request) = &row.request {
-                visit_request(request, visit);
-            }
-        }
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        labels: &mut impl SourceLabels,
-        lookup: &StampLookup<'_>,
-        mut redact_request: impl FnMut(&mut Request),
-    ) {
-        project_source(&mut self.source, labels);
-        redact_read_context(&mut self.context, lookup);
+    fn redact_for_sharing(&mut self, mut redact_request: impl FnMut(&mut Request)) {
+        share_source(&mut self.source);
+        redact_read_context(&mut self.context);
         for row in &mut self.observations {
-            project_source(&mut row.source, labels);
+            share_source(&mut row.source);
             if let Some(request) = &mut row.request {
                 redact_request(request);
             }

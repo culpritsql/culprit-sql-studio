@@ -55,9 +55,6 @@ fn redact_finding_text<F>(finding: &mut Finding<F>, base_facts: impl Fn(&mut F) 
     facts.statement = None;
     facts.storage_point = None;
     facts.deadlock_group = None;
-    for file in &mut facts.storage_files {
-        file.name_token = None;
-    }
     let keys = facts.histogram_columns.iter_mut().chain(&mut facts.index_keys).chain(&mut facts.table);
     for key in keys.chain([&mut finding.subject.name]) {
         *key = shown_name(key, owner.grammar());

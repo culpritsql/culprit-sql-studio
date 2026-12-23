@@ -194,17 +194,13 @@ impl ConfiguredLogRateRead {
     }
 
     /// Share the recorded quantities only if the original and the masked namespace both agree with the point.
-    pub fn redact_for_sharing(
-        &mut self,
-        redact_context: impl FnOnce(&mut NativeReadContext),
-        redact_incarnation: impl FnOnce(&str) -> String,
-    ) -> Result<()> {
+    pub fn redact_for_sharing(&mut self, redact_context: impl FnOnce(&mut NativeReadContext)) -> Result<()> {
         if !self.is_valid_read(false) {
             return Err(invalid());
         }
         redact_context(&mut self.context);
         if let Some(point) = &mut self.observation {
-            point.database_incarnation = redact_incarnation(&point.database_incarnation);
+            culprit_model::hide_secrets([&mut point.database_incarnation]);
         }
         self.is_valid_read(false).then_some(()).ok_or_else(invalid)
     }

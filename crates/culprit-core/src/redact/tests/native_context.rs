@@ -220,7 +220,6 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         "the fixture must exercise the new leak surfaces"
     );
 
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_value(&shared).unwrap();
     assert!(!serialized.to_string().contains("NEW-PRIVATE-statement-value"));
@@ -270,7 +269,6 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.native.grants = vec![read.clone()];
     pressure.native.request_memory = Some(requests);
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let pressure = shared.pressure.as_ref().unwrap();
     assert!(matches!(
@@ -339,7 +337,7 @@ fn a_shared_session_names_its_database_and_its_client() {
     assert!(original.is_valid());
 
     let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared, &culprit_model::StampLookup::unstamped());
+    redact_activity_context_for_sharing(&mut shared);
     assert_eq!(shared, original);
 }
 

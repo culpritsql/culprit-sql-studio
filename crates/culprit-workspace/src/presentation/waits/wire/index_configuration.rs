@@ -1,25 +1,19 @@
 //! One bounded canonical projection serves the current report and authenticated local-original route.
 use culprit_core::IndexConfigurationReport;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::without_secrets;
 use serde_json::{Value, json};
-
-use crate::presentation::mask::IdentityMasker;
 
 const ENTRY_LIMIT: usize = 3;
 const PARTITION_LIMIT: usize = 8;
 
 pub fn value(report: &IndexConfigurationReport, policy: SqlDisclosure) -> Value {
-    value_with(report, policy, &IdentityMasker::unstamped())
+    value_with(report, policy)
 }
 
-pub fn value_with(report: &IndexConfigurationReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub fn value_with(report: &IndexConfigurationReport, policy: SqlDisclosure) -> Value {
     let source_reason = super::shown_reason(report.source_reason.as_ref(), policy);
-    let entries = report
-        .entries
-        .iter()
-        .take(ENTRY_LIMIT)
-        .map(|entry| entry_value_with(entry, policy, masker))
-        .collect::<Vec<_>>();
+    let entries = report.entries.iter().take(ENTRY_LIMIT).map(shared_entry_value).collect::<Vec<_>>();
     render(report, source_reason.as_deref(), entries)
 }
 
@@ -42,15 +36,10 @@ fn render(report: &IndexConfigurationReport, source_reason: Option<&str>, entrie
 #[cfg(test)]
 mod tests;
 
-pub fn entry_value_with(
-    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Value {
-    let parent_schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, &entry.parent_schema);
-    let parent_name = masker.mask_if(policy, SensitiveKind::NativeIdentity, &entry.parent_name);
-    let index_name =
-        entry.index_name.as_deref().map(|name| masker.mask_if(policy, SensitiveKind::NativeIdentity, name));
+pub fn shared_entry_value(entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry) -> Value {
+    let parent_schema = without_secrets(&entry.parent_schema).into_owned();
+    let parent_name = without_secrets(&entry.parent_name).into_owned();
+    let index_name = entry.index_name.as_deref().map(|name| without_secrets(name).into_owned());
     render_entry(entry, &parent_schema, &parent_name, index_name.as_deref())
 }
 

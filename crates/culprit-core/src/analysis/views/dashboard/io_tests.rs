@@ -13,17 +13,13 @@ fn storage(report: &Report) -> culprit_model::reports::dashboard::Tile {
     let readings = super::readings(&report.snapshot, source.snapshot().access());
     readings.storage(
         &super::finding_evidence(&report.findings),
-        culprit_model::resources::StorageIdentities::new(
-            &report.snapshot.server.database,
-            report.snapshot.redaction_stamps.as_ref(),
-        ),
+        culprit_model::resources::StorageIdentities::new(&report.snapshot.server.database),
     )
 }
 
 fn file(name: &str, kind: FileKind) -> FileIo {
     FileIo {
         name: name.into(),
-        name_token: None,
         kind,
         context: FileIoContext::STORAGE,
         database: Some("shop".into()),
@@ -68,10 +64,6 @@ fn storage_report(files: Vec<FileIo>, flagged: &[&FileIo]) -> Report {
     use culprit_model::finding::{Category, SubjectKind};
 
     let mut report = report(files);
-    report.snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &report.snapshot.server.database,
-        &report.snapshot.pressure.as_ref().unwrap().files,
-    ));
     let mut finding =
         finding("slow-storage", "fixture", Category::Configuration, subject(SubjectKind::Database, "shop"));
     finding.facts.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::SlowStorage);
@@ -79,12 +71,6 @@ fn storage_report(files: Vec<FileIo>, flagged: &[&FileIo]) -> Report {
     finding.facts.storage_files = flagged.iter().map(|file| file.reference()).collect();
     report.findings.push(finding);
     report
-}
-
-fn bound_file() -> FileIo {
-    let mut file = file("data", FileKind::Data);
-    file.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
-    file
 }
 
 #[test]
@@ -95,7 +81,7 @@ fn the_summary_carries_the_storage_tiles_sentence() {
         context: FileIoContext { read: IoAccounting::CachePage, ..FileIoContext::STORAGE },
         ..file("cache", FileKind::Data)
     };
-    let slow = bound_file();
+    let slow = file("data", FileKind::Data);
     let mut flagged = storage_report(vec![slow.clone()], &[&slow]);
     flagged.findings[0].title = "Reads take 900 ms".into();
     let reading = |report: &Report| {

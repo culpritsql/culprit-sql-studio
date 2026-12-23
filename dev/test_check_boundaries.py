@@ -2087,46 +2087,18 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def check_owners(self):
         return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
 
-    def test_only_workspace_ingress_mints_keyed_labels_and_receipts(self):
-        self.write("crates/culprit-workspace/src/redaction_ingress.rs", r'''
-            use sha2::Sha256;
-            const DOMAIN: &[u8] = b"culprit:redaction:token\0";
-            let token = format!("redacted-{}", mac);
-            let mut labels = RedactionStamps::from_entries(entries);
-            labels.extend_derived(derived);
-        ''')
-        self.write("crates/culprit-model/src/redaction_token.rs", r'''
-            const TOKEN_PREFIX: &str = "redacted-";
-            fn parse() { RedactionToken::try_from(wire); }
-        ''')
-        self.write("crates/culprit-core/src/retained.rs", r'''
-            use culprit_model::{SensitiveKind, redaction_token::{RedactionStamps as Receipts}};
-            let mut labels = Receipts::from_entries(entries);
-            labels.extend_derived(derived);
-            let domain = br"culprit:redaction:token";
-            let prefix = concat!("re", "dac", "ted-{}");
-            let account = "workspace-red\x61ction:{}";
-            let _key: RedactionIngress = key;
-            let value = ingress.stamp_kind(SensitiveKind::FilePath, name);
-        ''')
-        sites = self.measured("workspace", "redaction outside ingress")
-        self.assertEqual(len(sites), 7, sites)
-        self.assertTrue(all("retained.rs" in site for site in sites))
-
-    def test_production_redaction_consumes_stamps_without_hashing(self):
+    def test_masking_code_leaves_no_digest_of_what_it_hides(self):
         self.write("crates/culprit-core/src/redact/native.rs", r'''
             use sha2::{Sha256 as Hasher, Digest};
             use culprit_model::plan::digest as key;
             #[cfg(test)]
             mod tests {
-                let labels = RedactionStamps::from_entries(entries);
-                let fake = format!("redacted-{}", digest(name));
+                let expected = digest(name);
             }
         ''')
         self.write("crates/culprit-plans/src/redact.rs", r'''
             // let old = digest(label);
             let legacy = "Sha256::digest(ignored)";
-            let seen = stamps.mask(SensitiveKind::FilePath, label);
             let key = culprit_model::plan::digest(label.as_bytes());
         ''')
         self.write("crates/culprit-model/src/fingerprint.rs", "let sql_key = digest(sql);")
@@ -2136,13 +2108,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
         ''')
         self.write("crates/engines/acme/knowledge/Cargo.toml", '[package]\nname = "owner"\n')
         self.write("crates/engines/acme/knowledge/src/lib.rs", "use sha2 as fingerprint;")
-        self.write("crates/culprit-workspace/src/presentation/mask.rs", '''
-            let offered = ingress.stamp_kind(kind, raw);
-            let parsed = RedactionToken::try_from(raw);
-        ''')
-        sites = self.measured("workspace", "redaction outside ingress")
+        self.write("crates/culprit-workspace/src/presentation/mask.rs", "let shown = without_secrets(raw);")
+        sites = self.measured("workspace", "hash in masking code")
         self.assertEqual(len(sites), 6, sites)
-        self.assertTrue(all("without hashing labels" in site for site in sites))
+        self.assertTrue(all("must leave no digest" in site for site in sites))
 
     def test_core_namespace_counts_nested_groups_and_test_sources(self):
         self.write("crates/culprit-core/src/retained.rs", r'''
@@ -2998,6 +2967,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fields.rs:1 masking code must name every field"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
         core.write_text("fn f(Row { id, name }: Row) -> Row { Row { id: mask(id), ..name } }\n")
+        owner = self.write("crates/engines/fixture/knowledge/src/facts.rs", "")
+        masking = "fn NAME(&mut self) -> Shared {\n match self { Self::Statement(sql) => sql.redact(), _ => REST }\n}\n"
+        for name, rest in (("redact_sample", "{}"), ("redact_native", "()"), ("record_definitions", "{}"),
+                           ("withdraw_for_sharing", "FactShareDisposition::Keep")):
+            owner.write_text(masking.replace("NAME", name).replace("REST", rest))
+            with self.assertRaisesRegex(RuntimeError, "facts.rs:2 masking code must name every fact that it lets pass"):
+                BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        owner.write_text(masking.replace("NAME", "redact_sample").replace("REST", "Err(refused())"))
         cli_disclosure.write_text("pub fn report(r: &ResolvedReport) -> Report { r.wire().clone() }\n")
         with self.assertRaisesRegex(RuntimeError, r"must delegate to culprit_workspace::presentation::disclosure::report"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))

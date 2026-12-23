@@ -1,8 +1,5 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
-use crate::presentation::{
-    mask::IdentityMasker,
-    sections::{brief_json, brief_text, projected},
-};
+use crate::presentation::sections::{brief_json, brief_text, projected};
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn indexed_views(&mut self) -> Result<()> {
@@ -61,7 +58,7 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         let analysis = resources::pool_settings_in(self.capture, self.roster)?;
         self.redacted_section(
             &analysis.context,
-            |policy| brief_json(&projected(&analysis.report, Some(policy), &IdentityMasker::unstamped())),
+            |policy| brief_json(&projected(&analysis.report, Some(policy))),
             || brief_text(&analysis.report),
         )
     }

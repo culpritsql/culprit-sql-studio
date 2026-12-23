@@ -1,14 +1,10 @@
 //! Only an admitted native vocabulary can make a status word or explanation public.
-use culprit_model::redact::PressureLabels;
+use culprit_model::Profile;
+/// Live samples follow the same label and explanation rules as saved signals.
+pub use culprit_model::redact::redact_pressure_signal;
+use culprit_model::resources::Pressure;
 #[cfg(test)]
 use culprit_model::resources::Replica;
-use culprit_model::resources::{Pressure, Signal};
-use culprit_model::{Profile, StampLookup};
-
-/// Apply the same label and explanation rules to live samples as to saved signals.
-pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &StampLookup<'_>) {
-    culprit_model::redact::redact_pressure_signal_with(signal, profile, lookup);
-}
 
 #[cfg(test)]
 fn replica_status(replica: &mut Replica, profile: &Profile) {
@@ -19,38 +15,26 @@ fn replica_status(replica: &mut Replica, profile: &Profile) {
     });
 }
 
-pub(super) fn redact<'a, 's>(
-    p: &mut Pressure,
-    selected: &'a str,
-    profile: &Profile,
-    vocabulary: &dyn crate::NativeSourceVocabulary,
-    lookup: &'a StampLookup<'s>,
-) -> PressureLabels<'a, 's> {
-    culprit_model::redact::redact_pressure_base(
-        p,
+pub(super) fn redact(pressure: &mut Pressure, selected: &str, profile: &Profile) {
+    let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
+    culprit_model::redact::redact_pressure(
+        pressure,
         selected,
         profile,
-        lookup,
-        profile.session_states(),
         |role| vocabulary.replica_statuses(role),
         |error| vocabulary.public_statement_error(profile, error),
-    )
+    );
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::REDACTED_PLACEHOLDER;
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
     use culprit_model::{
         FileKind,
         resources::{FileIo, FileIoContext, FileScope, OpenTransaction, SignalUnit},
         waits::SignalScope,
     };
-    use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
-
-    fn redact(pressure: &mut Pressure, selected: &str, profile: &culprit_model::Profile, lookup: &StampLookup<'_>) {
-        let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
-        super::redact(pressure, selected, profile, vocabulary, lookup);
-    }
 
     #[test]
     fn a_shared_signal_keeps_our_explanation_and_hides_an_engines_words() {
@@ -61,7 +45,7 @@ mod tests {
                 let mut signal =
                     Signal::new(signal_id::NEW_CONNECTIONS, "Count", 4.0, SignalUnit::Count, SignalScope::Sampled)
                         .with_context(context);
-                super::redact_pressure_signal(&mut signal, owner.spec(), &StampLookup::unstamped());
+                super::redact_pressure_signal(&mut signal, owner.spec());
                 assert_eq!(signal.healthy.as_deref(), Some(shown.as_str()), "{}", owner.id());
             }
         }
@@ -82,12 +66,12 @@ mod tests {
             signal.measurement_scope = Some(culprit_model::MeasurementScope::Server);
             let explained = culprit_model::message!("health.explain.compiles_per_batch");
             signal.healthy = Some(explained.clone().into());
-            super::redact_pressure_signal(&mut signal, profile, &StampLookup::unstamped());
+            super::redact_pressure_signal(&mut signal, profile);
             assert_eq!(signal.label, culprit_model::t!("provider.mssql.signal.plans_compiled", whole = whole));
             assert_eq!(signal.healthy, Some(explained.into()));
             assert!(!serde_json::to_string(&signal).unwrap().contains(marker));
             let once = signal.clone();
-            super::redact_pressure_signal(&mut signal, profile, &StampLookup::shared());
+            super::redact_pressure_signal(&mut signal, profile);
             assert_eq!(signal, once);
         }
     }
@@ -146,7 +130,6 @@ mod tests {
         let marker = "private-pressure-marker";
         let file = FileIo {
             name: marker.into(),
-            name_token: None,
             kind: FileKind::Log,
             context: FileIoContext { replica_id: Some(marker.into()), ..FileIoContext::STORAGE },
             database: Some(marker.into()),
@@ -205,24 +188,8 @@ mod tests {
             signals: vec![signal, Signal::new(marker, marker, 23.0, SignalUnit::Count, SignalScope::Now)],
             ..Default::default()
         };
-        let mut visited = Vec::new();
-        p.visit_sensitive(&mut |kind, value| {
-            if value == marker {
-                visited.push(kind)
-            }
-        });
-        for kind in [
-            SensitiveKind::Replica,
-            SensitiveKind::DatabaseName,
-            SensitiveKind::FilePath,
-            SensitiveKind::MetricName,
-            SensitiveKind::SessionId,
-            SensitiveKind::Epoch,
-        ] {
-            assert!(visited.contains(&kind), "{kind:?}");
-        }
         let profile = &culprit_postgres_portable::PROFILE;
-        redact(&mut p, "selected", profile, &StampLookup::unstamped());
+        super::redact(&mut p, "selected", profile);
         assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some("idle in transaction"));
         assert!(p.replicas[0].is_logical());
         assert_eq!(p.replicas[0].wal_status.as_deref(), Some("lost"));
@@ -240,7 +207,7 @@ mod tests {
         assert_eq!(p.signals[0].label, culprit_model::t!("provider.postgres.signal.connections"));
         assert_eq!(p.signals[1].value, 23.0);
         let once = p.clone();
-        redact(&mut p, "selected", profile, &StampLookup::shared());
+        super::redact(&mut p, "selected", profile);
         assert_eq!(once, p);
     }
 
@@ -258,7 +225,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            redact(&mut p, "selected", profile, &StampLookup::unstamped());
+            super::redact(&mut p, "selected", profile);
             assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some(state), "{state}");
         }
 
@@ -270,7 +237,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        redact(&mut foreign, "selected", profile, &StampLookup::unstamped());
+        super::redact(&mut foreign, "selected", profile);
         assert_eq!(foreign.oldest_transaction.as_ref().unwrap().state, None);
     }
 

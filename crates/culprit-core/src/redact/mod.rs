@@ -6,9 +6,6 @@
 
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
-#[cfg(test)]
-use culprit_model::RedactionStamps;
-use culprit_model::StampLookup;
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::redact::redact_reference;
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
@@ -25,15 +22,14 @@ mod resources;
 mod snapshot;
 mod sources;
 mod statement_work;
-pub(crate) mod visit;
-mod wait_counters;
+#[cfg(test)]
+mod wait_counters_tests;
 
 pub use plan::redact_plan_in;
 pub use pressure::redact_pressure_signal;
 use snapshot::redact_snapshot_with;
 pub(crate) use sources::SourceLabels;
 pub use sources::public_source_name;
-pub use visit::visit_snapshot_sensitive;
 
 /// Validate a live `QueryProgress::wait` token against the owner's `wait_rules()` and closed public progress wait set.
 /// Prefix-wildcard wait classes in `wait_rules()` cannot admit open database, relation, or file identifiers unless the
@@ -76,33 +72,24 @@ pub fn redact_query_progress_fields(
 
 use culprit_protocol::redact::FactShareDisposition;
 
-#[cfg(test)]
-pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
-    visit::test_stamps::stamp_snapshot(snapshot);
-}
-
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
-pub(crate) fn redact_activity_context_for_sharing(
-    observation: &mut crate::telemetry::ActivityObservation,
-    lookup: &StampLookup<'_>,
-) {
-    culprit_model::redact::redact_database_name(&mut observation.database, lookup);
+pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
+    culprit_model::hide_secrets(&mut observation.database);
     if let Some(session) = observation.session_context.as_deref_mut() {
         if let Some(library) = &mut session.client_library {
             library.hide_secrets();
         }
         if let Some(native) = session.native.as_deref_mut() {
-            native.redact_for_sharing(lookup);
+            native.redact_for_sharing();
         }
     }
 }
 
 pub(crate) fn redact_counter_reference(
     reading: &mut Option<culprit_model::measurement::CounterReading>,
-    lookup: &StampLookup<'_>,
 ) -> FactShareDisposition {
     if let Some(reference) = reading.as_mut().and_then(|reading| reading.reference.as_mut()) {
-        redact_reference(reference, lookup);
+        redact_reference(reference);
     }
     FactShareDisposition::Keep
 }
@@ -136,7 +123,7 @@ pub fn redact_finding_in(
     // A file of the selected database names it as the shared scan does, so that the finding still opens its row.
     let selected = snapshot.wire().server.database.as_str();
     for file in &mut shared.facts.base.storage_files {
-        file.redact_labels(Some(selected), |_, name| culprit_model::without_secrets(name).into_owned());
+        file.share(selected);
     }
     // A quote or a bracket makes a name look like an expression. The scan's list of tables says that it's a name.
     let is_table = |name: &str| snapshot.wire().tables.iter().any(|t| t.name == name || t.qualified() == name);
@@ -199,16 +186,13 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
-    let mut snapshot: crate::SnapshotDraft =
+    let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
-    stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(wire.contains("127.0.0.1"));
-    assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
-    assert_eq!(shared.redaction_stamps.as_ref().unwrap().len(), 0);
     let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), wire);
 }
@@ -216,14 +200,12 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
 #[cfg(test)]
 #[test]
 fn admitted_postgres_snapshot_redaction_matches_saved_output() {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    stamp_snapshot_for_test(&mut snapshot);
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(wire.contains("127.0.0.1"));
-    assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
     let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), wire);
 }

@@ -212,10 +212,6 @@ mod telemetry_model {
                 // Endpoint identity captured with the scan, never borrowed from today's connection.
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 pub identity: Option<culprit_model::identity::DatabaseIdentity>,
-                // Pre-stamped workspace redaction tokens (cleared on sharing; omitted from TypeScript).
-                #[serde(default, skip_serializing_if = "culprit_model::RedactionStamps::omit_from_snapshot")]
-                #[ts(skip)]
-                pub redaction_stamps: Option<culprit_model::RedactionStamps>,
             }
         };
     }

@@ -661,13 +661,11 @@ fn a_shared_maintenance_command_keeps_the_id_of_its_statement() {
     let fact = YugabyteFact::MaintenanceProgressRead(Box::new(progress));
     yugabyte.observations.push(crate::Observation::database(source, crate::ObservationBody::Engine(fact.into())));
     let roster = culprit_portable_roster::builtin_roster();
-    for mut original in [with_progress(snapshot()), yugabyte] {
-        crate::redact::stamp_snapshot_for_test(&mut original);
+    for original in [with_progress(snapshot()), yugabyte] {
         let engine = original.server.engine.clone();
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         let row = &shared.maintenance_progress().unwrap().observations[0];
-        let statement = row.body.engine_fact().unwrap().maintenance_statement().unwrap();
-        assert_eq!(statement.id, "native-statement", "{engine}");
+        assert!(serde_json::to_string(row).unwrap().contains("\"native-statement\""), "{engine}");
     }
 }
 

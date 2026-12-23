@@ -1,6 +1,7 @@
 //! The tool table and what each tool does. Results are compact JSON; database-sourced text is returned as data.
 
 use culprit_model::reports::dashboard::Tile;
+use culprit_model::without_secrets;
 use std::time::Duration;
 
 use culprit_checks::query_ranking::QueryOrder;
@@ -14,7 +15,6 @@ use culprit_workspace::presentation::disclosed::Disclosed;
 use culprit_workspace::{
     AgentAccess, ApprovalOutcome,
     agent::{AgentConnections, AgentRead, AgentReadFailure, AgentRouteReadError},
-    presentation::mask::IdentityMasker,
 };
 use rmcp::handler::server::common::schema_for_type;
 use rmcp::model::{Tool, ToolAnnotations};
@@ -924,7 +924,7 @@ impl CulpritMcp {
                 let (connection, request) = input.checked(EventsArgs::cloud_metrics)?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 let metrics = route.read.cloud_metrics(&request).await;
-                route.timeline(metrics, |signals, policy, _| view::cloud(signals, policy))
+                route.timeline(metrics, view::cloud)
             }),
             Online::Live => tool_task(move || async move {
                 let args: ConnectionArgs = input.decode()?;
@@ -1069,10 +1069,9 @@ impl CulpritMcp {
                 let source = self.start_agent_read(connections, &a.connection)?;
                 let report = source.report(window, a.report_id.as_deref())?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
-                let masker = IdentityMasker::for_report(&report);
                 let owner = self.roster().require(&source.read.engine())?;
                 Ok(source.disclose_scan(&admitted, |policy| match a.table.as_deref() {
-                    Some(table) => view::table_at_publication(&admitted, table, owner, policy, &masker),
+                    Some(table) => view::table_at_publication(&admitted, table, owner, policy),
                     None => view::tables(&admitted, policy),
                 })?)
             }
@@ -1082,15 +1081,8 @@ impl CulpritMcp {
                 let report = source.report(None, None)?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let mut advice = culprit_workspace::index_advice_in(&admitted);
-                let masker = IdentityMasker::for_report(&report);
                 Ok(source.disclose_scan(&admitted, |policy| {
-                    culprit_workspace::presentation::disclosure::index_advice(
-                        &mut advice,
-                        policy,
-                        &masker,
-                        &report.findings,
-                        self.roster(),
-                    )?;
+                    culprit_workspace::presentation::disclosure::index_advice(&mut advice, policy, self.roster())?;
                     culprit_model::with_presentation(policy.advice_presentation(), || response::value(advice))
                 })?)
             }
@@ -1118,9 +1110,8 @@ impl CulpritMcp {
                     let granted = crate::disclosure::for_current_grant(engine, &current);
                     culprit_workspace::presentation::disclosure::policy_for(&report, granted)
                 };
-                let masker = IdentityMasker::for_report(report.wire());
                 let markdown = Disclosed::under(policy, |policy| {
-                    crate::disclosure::finding_markdown(&report, &report.wire().findings[index], policy, &masker)
+                    crate::disclosure::finding_markdown(&report, &report.wire().findings[index], policy)
                 })?;
                 if policy.allows_original() {
                     let current = source.current()?;
@@ -1152,17 +1143,8 @@ impl CulpritMcp {
                 let mut drift = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
                 let left_policy = left.policy_for(&culprit_workspace::resolve_report(&ra, self.roster())?)?;
                 let right_policy = right.policy_for(&culprit_workspace::resolve_report(&rb, self.roster())?)?;
-                let left_masker = IdentityMasker::for_report(&ra);
-                let right_masker = IdentityMasker::for_report(&rb);
                 Ok(Disclosed::under(left_policy, |left_policy| {
-                    crate::disclosure::drift(
-                        &mut drift,
-                        left_policy,
-                        right_policy,
-                        &left_masker,
-                        &right_masker,
-                        self.roster(),
-                    )?;
+                    crate::disclosure::drift(&mut drift, left_policy, right_policy, self.roster())?;
                     culprit_model::with_presentation(left_policy.advice_presentation(), || response::value(&drift))
                 })?)
             }
@@ -1196,13 +1178,12 @@ impl CulpritMcp {
             };
             let engine = self.roster().require(&c.engine)?;
             let policy = crate::disclosure::for_current_grant(engine, &c);
-            let masker = source.identity_masker()?;
             let row = Disclosed::under(policy, |policy| {
                 Ok(json!({
                     "name": c.name,
                     "engine": c.engine,
                     "environment": c.environment,
-                    "database": masker.mask_opt(policy, culprit_model::SensitiveKind::DatabaseName, c.database.as_deref()),
+                    "database": c.database.as_deref().map(|name| without_secrets(name).into_owned()),
                     "agent_access": c.agent_access,
                     "latest_scan": latest.map(|r| json!({
                         "taken_at": r.taken_at,
@@ -1268,8 +1249,7 @@ impl CulpritMcp {
             let engine = self.roster().require(&source.read.engine())?;
             let policy = crate::disclosure::for_current_grant(engine, current);
             let admitted = culprit_workspace::resolve_report(report, self.roster())?;
-            let masker = IdentityMasker::for_report(report);
-            let projected = Disclosed::under(policy, |policy| view::lint_sql(&admitted, &findings?, policy, &masker));
+            let projected = Disclosed::under(policy, |policy| view::lint_sql(&admitted, &findings?, policy));
             source.authorized(projected)
         };
         if let Some(current) = original

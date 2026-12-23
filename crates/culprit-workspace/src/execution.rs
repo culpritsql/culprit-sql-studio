@@ -49,7 +49,8 @@ pub struct Execution<'a> {
 pub struct PreparedDashboard {
     engine: culprit_model::Engine,
     dashboard: Dashboard,
-    identities: crate::presentation::dashboard::DashboardIdentities,
+    /// The report behind the tiles also holds a plan of another engine, which no grant for this one covers.
+    holds_another_engine: bool,
 }
 
 impl PreparedDashboard {
@@ -62,21 +63,16 @@ impl PreparedDashboard {
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
     ) -> culprit_model::disclosure::SqlDisclosure {
-        if self.identities.holds_another_engine {
+        if self.holds_another_engine {
             culprit_model::disclosure::SqlDisclosure::redacted(self.engine)
         } else {
             policy.for_owner(self.engine)
         }
     }
 
-    pub fn present(
-        mut self,
-        policy: culprit_model::disclosure::SqlDisclosure,
-        route_masker: impl FnOnce() -> Result<crate::presentation::mask::IdentityMasker<'static>>,
-    ) -> Result<Dashboard> {
+    pub fn present(mut self, policy: culprit_model::disclosure::SqlDisclosure) -> Result<Dashboard> {
         let policy = self.policy_for(policy);
-        let masker = self.identities.publication_masker(route_masker)?;
-        crate::presentation::dashboard::project(&mut self.dashboard, policy, &masker, &self.identities)?;
+        crate::presentation::dashboard::project(&mut self.dashboard, policy)?;
         Ok(self.dashboard)
     }
 }
@@ -243,11 +239,7 @@ impl Execution<'_> {
         // An engine without sessions (SQLite) has none to read; its tile says so already.
         self.connections.require_current_route(route)?;
         if live && selected.engine.spec().abilities().sessions {
-            let refreshed = self.dashboard_live_on(route, selected.dashboard).await?;
-            if refreshed.live.is_some() {
-                selected.identities.include_live_tile();
-            }
-            selected.dashboard = refreshed.dashboard;
+            selected.dashboard = self.dashboard_live_on(route, selected.dashboard).await?.dashboard;
         }
         Ok(selected)
     }
@@ -1179,8 +1171,8 @@ fn saved_dashboard(
     let admitted = crate::resolve_report(&report, reports.roster)?;
     let mut dashboard = crate::dashboard_report_in(&admitted);
     dashboard.connection = route.name.clone();
-    let identities = crate::presentation::dashboard::DashboardIdentities::from_report(&report);
-    Ok(PreparedDashboard { engine, dashboard, identities })
+    let holds_another_engine = crate::presentation::disclosure::holds_another_engine(&report);
+    Ok(PreparedDashboard { engine, dashboard, holds_another_engine })
 }
 
 /// "The server reads this text as: select, insert.": the statement types the server's own parser reported.

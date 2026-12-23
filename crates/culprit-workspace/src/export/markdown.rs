@@ -119,7 +119,7 @@ pub fn finding_markdown_in(
 pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_model::error::Result<String> {
     let mut out = String::new();
     finding_section(&mut out, &export, finding, "##")?;
-    footer(&mut out, Some(&export.finding_id(finding)), &exported_at());
+    footer(&mut out, Some(finding.id.as_str()), &exported_at());
     Ok(out)
 }
 
@@ -132,7 +132,7 @@ fn finding_section(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
-    let public_id = export.finding_id(finding);
+    let public_id = &finding.id;
     let verify_after_rescan = culprit_core::analysis::gone_after_rescan(report, finding);
     let finding = &*export.finding(finding)?;
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
@@ -295,8 +295,7 @@ pub fn verification_markdown(v: &Verification, options: &ExportOptions) -> Strin
     let redacted;
     let v = if options.redacts() {
         let mut copy = v.clone();
-        let masker = crate::presentation::mask::IdentityMasker::unstamped();
-        crate::presentation::disclosure::redact_verification(&mut copy, None, &masker);
+        crate::presentation::disclosure::redact_verification(&mut copy, None);
         redacted = copy;
         &redacted
     } else {

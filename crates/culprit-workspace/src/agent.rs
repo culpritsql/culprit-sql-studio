@@ -486,10 +486,6 @@ impl AgentRead<'_> {
         ))
     }
 
-    pub fn identity_masker(&self) -> Result<crate::presentation::mask::IdentityMasker<'static>> {
-        self.workspace.identity_masker_for_route(self.admission.route())
-    }
-
     /// A grant edit fences the old read. An offline operation may start again on
     /// the same saved connection, but may never carry its old report across the fence.
     pub fn is_grant_change_from(&self, original: &AgentRead<'_>) -> bool {

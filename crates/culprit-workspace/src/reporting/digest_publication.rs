@@ -1,10 +1,7 @@
 //! A digest compares private finding keys but publishes only the selectors a reader may use.
 //! Keep raw keys through grouping, advisor linkage, and detail lookup. Translate once at publication.
 
-use crate::presentation::{
-    disclosure::digest_advice,
-    mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match},
-};
+use crate::presentation::{disclosure::digest_advice, mask::unique_finding_match};
 use culprit_core::Report;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::reports::digest::{Digest, DigestFinding};
@@ -56,14 +53,7 @@ struct PublicIds<'a>(BTreeMap<&'a str, String>);
 
 impl<'a> PublicIds<'a> {
     fn for_report(report: &'a Report) -> Self {
-        let masker = IdentityMasker::for_report(report);
-        Self(
-            report
-                .findings
-                .iter()
-                .map(|finding| (finding.id.as_str(), mask_finding_id_for_redaction(finding, &masker)))
-                .collect(),
-        )
+        Self(report.findings.iter().map(|finding| (finding.id.as_str(), finding.id.to_string())).collect())
     }
 
     fn publish_id(&self, id: &mut String) -> Result<()> {

@@ -19,20 +19,7 @@ use culprit_model::{
 };
 use culprit_protocol::SourcePartition;
 fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
-        culprit_postgres_knowledge::redact::visit_scheduler_snapshot(&read, record)
-    });
-    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false, &stamps.lookup())?;
-    Ok(read)
-}
-fn redact_shared_jobs(
-    mut read: Box<TimescaleJobsSnapshot>,
-) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
-    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(
-        &mut read,
-        false,
-        &culprit_model::StampLookup::shared(),
-    )?;
+    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false)?;
     Ok(read)
 }
 use crate::telemetry::*;
@@ -268,7 +255,7 @@ fn a_shared_job_keeps_its_names_its_state_and_its_runs() {
     let original = read();
     let shared = redact_jobs(original.clone()).unwrap();
     assert_eq!(shared, original);
-    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
 }
 
 #[test]
@@ -328,7 +315,7 @@ fn genuine_partial_state_and_run_rosters_keep_original_counts_without_becoming_c
     assert!(shared.is_valid_read(false) && !shared.is_valid());
     assert_eq!(shared.sources, original.sources);
     assert_eq!(shared.observations.len(), original.observations.len());
-    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
 }
 
 #[test]
@@ -375,7 +362,7 @@ fn a_shared_job_shows_an_unknown_state_and_hides_a_password_in_it() {
     assert_eq!(shared.context.observed_until, original.context.observed_until);
     let text = serde_json::to_string(&shared).unwrap();
     assert!(!text.contains(credential));
-    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
     assert_eq!(serde_json::to_value(&original).unwrap(), before, "sharing never rewrites native input");
 
     let shared_snapshot =

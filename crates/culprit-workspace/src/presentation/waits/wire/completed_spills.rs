@@ -1,17 +1,17 @@
 //! A compact projection of the canonical shared view, never a second cache reader or native-owner join.
 
-use crate::presentation::mask::IdentityMasker;
 use crate::presentation::waits::{self, CompletedSpillsUnavailable};
 use crate::reports::mssql::{CompletedSpillEntry, CompletedSpillReference};
 use culprit_core::Report;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::without_secrets;
 use culprit_model::{coverage::SourceOutcome, error::Result};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
 
-pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure) {
     let view = match waits::completed_spills(report) {
         Ok(Some(view)) => view,
         Ok(None) => return,
@@ -20,7 +20,7 @@ pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosur
             return;
         }
     };
-    match value_with(&view, policy, masker) {
+    match value_with(&view, policy) {
         Ok(value) => response["completed_spills"] = value,
         Err(_) => {
             if let Some(gap) = waits::completed_spills_unavailable(report) {
@@ -31,16 +31,12 @@ pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosur
 }
 
 pub fn value(view: &crate::reports::mssql::CompletedSpillReport, policy: SqlDisclosure) -> Result<Value> {
-    value_with(view, policy, &IdentityMasker::unstamped())
+    value_with(view, policy)
 }
 
-pub fn value_with(
-    view: &crate::reports::mssql::CompletedSpillReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+pub fn value_with(view: &crate::reports::mssql::CompletedSpillReport, policy: SqlDisclosure) -> Result<Value> {
     let entries =
-        view.entries.iter().take(ENTRY_LIMIT).map(|entry| point(entry, policy, masker)).collect::<Result<Vec<_>>>()?;
+        view.entries.iter().take(ENTRY_LIMIT).map(|entry| point(entry, policy)).collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "title": view.title, "summary": view.summary,
         "sources": sources(&view.sources), "read_complete": view.read_complete,
@@ -63,11 +59,10 @@ fn unavailable(response: &mut Value, gap: CompletedSpillsUnavailable) {
     });
 }
 
-fn point(entry: &CompletedSpillEntry, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Result<Value> {
+fn point(entry: &CompletedSpillEntry, policy: SqlDisclosure) -> Result<Value> {
     let mut value = entry_details(entry);
-    value["reference"] = reference(&entry.observation, policy, masker)?;
-    value["definition_reference"] =
-        json!(entry.definition.as_ref().map(|item| reference(item, policy, masker)).transpose()?);
+    value["reference"] = reference(&entry.observation, policy)?;
+    value["definition_reference"] = json!(entry.definition.as_ref().map(|item| reference(item, policy)).transpose()?);
     value["statement_preview_truncated"] = json!(entry.statement_preview_truncated);
     Ok(value)
 }
@@ -81,7 +76,7 @@ pub(crate) fn entry_details(entry: &CompletedSpillEntry) -> Value {
     })
 }
 
-fn reference(reference: &CompletedSpillReference, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Result<Value> {
+fn reference(reference: &CompletedSpillReference, policy: SqlDisclosure) -> Result<Value> {
     if !reference.is_valid_with(culprit_protocol::DiagnosticEvidenceRef::is_valid) {
         return Err(DeliveryProblem::Integrity.error());
     }
@@ -90,7 +85,7 @@ fn reference(reference: &CompletedSpillReference, policy: SqlDisclosure, masker:
             let obs_ref = if policy.allows_original() || culprit_model::valid_digest(observation_key) {
                 observation_key.clone()
             } else {
-                masker.mask(SensitiveKind::ObservationId, observation_key)
+                without_secrets(observation_key).into_owned()
             };
             json!({
                 "kind": "native-read", "read_reference": read_key, "observation_reference": obs_ref,

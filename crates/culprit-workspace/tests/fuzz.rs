@@ -479,7 +479,7 @@ mod leak {
         coverage::{SourceOutcome, SourceState},
         deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource},
         events::{EventAction, EventKind, EventLink, EventSource},
-        identity::DatabaseIdentity,
+        identity::{CaptureIdentity, CaptureRevision, DatabaseIdentity},
         plan::{ActivityClient, PayloadUnavailable},
         resources::{CleanupHolder, TransactionActivity},
         workload::TimelineSource,
@@ -492,7 +492,6 @@ mod leak {
     };
     use culprit_workspace::export::{report_html_in, report_markdown_in, verification_markdown};
     use culprit_workspace::presentation::disclosure::{self, index_advice, query_progress};
-    use culprit_workspace::presentation::mask::IdentityMasker;
     use proptest::prelude::*;
     use std::collections::BTreeMap;
 
@@ -842,14 +841,13 @@ mod leak {
     fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_model::Roster) {
         let owner = crate::fixture_admission::fixture_engine(engine);
         let policy = SqlDisclosure::redacted(owner);
-        let masker = IdentityMasker::unstamped();
         let label = engine.as_str();
 
         let mut progress = QueryProgress::unobserved(LOGIN, engine.clone(), "2026-01-01T00:00:00Z".into());
         progress.statement = Some(sql.into());
         progress.note = Some(format!("progress {VALUE}"));
         hits.project("query-progress", label, progress, |mut progress| {
-            query_progress(&mut progress, policy, &masker, roster)?;
+            query_progress(&mut progress, policy, roster)?;
             Ok(progress)
         });
 
@@ -925,7 +923,7 @@ mod leak {
         .unwrap();
         live.sessions[0].application = Some(reported_client().into());
         hits.project("live", label, live, |mut live| {
-            disclosure::live(&mut live, policy, &masker);
+            disclosure::live(&mut live, policy);
             let missing =
                 hidden_names(&serde_json::to_string(&live).unwrap(), &[DATABASE, LOGIN, SHOWN_CLIENT, HOST, SESSION]);
             assert!(missing.is_empty(), "live | {label} | hid {missing:?}");
@@ -934,7 +932,7 @@ mod leak {
         live_blocking(hits, engine, sql);
 
         hits.project("changes", label, changes, |mut changes| {
-            disclosure::changes(&mut changes, policy, &masker, roster)?;
+            disclosure::changes(&mut changes, policy, roster)?;
             Ok(changes)
         });
 
@@ -974,7 +972,7 @@ mod leak {
             ..Default::default()
         };
         hits.project("index-advice", label, advice, |mut advice| {
-            index_advice(&mut advice, policy, &masker, &[], roster)?;
+            index_advice(&mut advice, policy, roster)?;
             Ok(advice)
         });
     }
@@ -1014,7 +1012,7 @@ mod leak {
         live.blocking = Some(blocking);
         let whole = told(&live);
         hits.project("live-blocking", engine.as_str(), live, |mut live| {
-            disclosure::live(&mut live, SqlDisclosure::redacted(owner), &IdentityMasker::unstamped());
+            disclosure::live(&mut live, SqlDisclosure::redacted(owner));
             assert_eq!(told(&live), whole, "{}", engine.as_str());
             Ok(live)
         });
@@ -1028,7 +1026,7 @@ mod leak {
         after.findings[0].impact.label = VALUE.into();
         let (identities, _) = disclosure::VerificationIdentities::resolve(owner, before, &after, &[], true);
         let mut verification = culprit_core::compare_reports(before, &after, &[]);
-        disclosure::redact_verification(&mut verification, Some(&identities), &IdentityMasker::unstamped());
+        disclosure::redact_verification(&mut verification, Some(&identities));
         assert!(verification.findings.iter().any(|finding| finding.title.as_str() != "…"));
         hits.output(
             "verification-of-two-scans",
@@ -1043,12 +1041,11 @@ mod leak {
 
     /// The dashboard as the owner of the data has it, and its shared copy.
     fn dashboards(report: &culprit_core::ResolvedReport<'_>) -> [serde_json::Value; 2] {
-        use culprit_workspace::presentation::dashboard::{DashboardIdentities, project};
+        use culprit_workspace::presentation::dashboard::project;
         let whole = culprit_workspace::dashboard_report_in(report);
         let mut shared = whole.clone();
         let policy = SqlDisclosure::redacted(report.snapshot().engine());
-        let identities = DashboardIdentities::from_report(report.wire());
-        project(&mut shared, policy, &IdentityMasker::unstamped(), &identities).unwrap();
+        project(&mut shared, policy).unwrap();
         [&whole, &shared].map(|dashboard| serde_json::to_value(dashboard).unwrap())
     }
 
@@ -1152,7 +1149,7 @@ mod leak {
         };
         hits.output("verification-markdown", label, &verification_markdown(&verification, &options));
         hits.project("verification-json", label, verification, |mut verification| {
-            disclosure::redact_verification(&mut verification, None, &IdentityMasker::unstamped());
+            disclosure::redact_verification(&mut verification, None);
             Ok(verification)
         });
 
@@ -1282,6 +1279,69 @@ mod leak {
             let output = culprit_model::present_json_string(&report, reader).unwrap();
             assert!(output.contains(VALUE) && output.contains(SHOWN_CLIENT), "{}", engine.as_str());
             assert_eq!(window(&output, PASSWORD), None, "{}", engine.as_str());
+        }
+    }
+
+    /// What a client, a statement or the engine writes into a record. The other texts are names in the database.
+    const WRITTEN: [&str; 6] = ["application", "host", "text", "message", "reason", "error"];
+
+    /// The collector sends a record on as this step leaves it.
+    #[test]
+    fn no_record_for_the_archive_holds_a_password_that_a_client_wrote() {
+        use culprit_core::telemetry::{ExportedRecord, fixture::recorded::read_originals};
+        type Capture = (CollectionDescription, Vec<TelemetryRecord>);
+        let roster = crate::fixture_admission::fixture_roster();
+        let recorded =
+            read_originals().into_values().filter_map(|capture| serde_json::from_str::<Capture>(capture.get()).ok());
+        let capture = CaptureIdentity {
+            observation_id: "a".repeat(32),
+            revision: Some(CaptureRevision {
+                outbox_id: "test-outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        };
+        let (mut planted, mut leaks) = (BTreeMap::<(String, &str), usize>::new(), std::collections::BTreeSet::new());
+        for (source, rows) in recorded
+            .chain(crate::capture_fixtures::current_request_work::current_request_work_evidence_cases())
+            .chain([crate::capture_fixtures::clickhouse::clickhouse_failure_with_family()])
+        {
+            let engine = roster.require(&source.target.engine()).unwrap();
+            let kind = |field: &str| WRITTEN.into_iter().find(|kind| field.ends_with(&format!(".{kind}")));
+            let exported = |row: &serde_json::Value| {
+                let row = serde_json::from_value(row.clone()).ok()?;
+                let record = ExportedRecord::new_in(&source, &capture, row, engine).ok()?;
+                Some(serde_json::to_value(record.record).unwrap())
+            };
+            for row in rows {
+                let mut row = serde_json::to_value(row).unwrap();
+                plant_passwords(&mut row, |row| exported(row).is_some());
+                let Some(archived) = exported(&row) else { continue };
+                for kind in fields_with(PASSWORD, &row).iter().filter_map(|field| kind(field)) {
+                    *planted.entry((engine.id().as_str().to_owned(), kind)).or_default() += 1;
+                }
+                let left = fields_with(PASSWORD, &archived);
+                leaks.extend(
+                    left.into_iter()
+                        .filter(|field| kind(field).is_some())
+                        .map(|field| format!("{}{field}", source.source)),
+                );
+            }
+        }
+        assert!(leaks.is_empty(), "{leaks:#?}");
+        for engine in [engine_ids::MSSQL, engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::CLICKHOUSE] {
+            assert!(
+                planted.contains_key(&(engine.as_str().to_owned(), "text")),
+                "{}: no statement took a password",
+                engine.as_str()
+            );
+        }
+        for engine in [engine_ids::MSSQL, engine_ids::POSTGRES] {
+            assert!(
+                planted.contains_key(&(engine.as_str().to_owned(), "application")),
+                "{}: no client took a password",
+                engine.as_str()
+            );
         }
     }
 

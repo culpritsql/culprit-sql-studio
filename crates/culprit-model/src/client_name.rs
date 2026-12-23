@@ -84,6 +84,15 @@ const SECRETS: [&str; 15] = [
     "authorization",
 ];
 
+/// Cuts the passwords out of names in place, as [`without_secrets`] does.
+pub fn hide_secrets<'a>(names: impl IntoIterator<Item = &'a mut String>) {
+    for name in names {
+        if let Cow::Owned(shown) = without_secrets(name) {
+            *name = shown;
+        }
+    }
+}
+
 /// `name` with `…` in place of each password or key: in an address, after `password=` and the like, and after a flag
 /// such as `--password`. The rest stays, so a reader can still tell which client it is.
 pub fn without_secrets(name: &str) -> Cow<'_, str> {

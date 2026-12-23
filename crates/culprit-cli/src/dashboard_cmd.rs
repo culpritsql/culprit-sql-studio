@@ -4,13 +4,7 @@
 use clap::Args;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileAction, TileKey, TileStatus};
 use culprit_model::{disclosure::SqlDisclosure, error::Result, snapshot_options::SnapshotOptions};
-use culprit_workspace::{
-    Workspace,
-    presentation::{
-        dashboard::{self, DashboardIdentities},
-        mask::IdentityMasker,
-    },
-};
+use culprit_workspace::{Workspace, presentation::dashboard};
 
 use crate::{
     ReportSource,
@@ -64,9 +58,7 @@ fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     let engine = admitted.snapshot().engine();
     let policy = SqlDisclosure::redacted(engine);
-    // Detached input cannot select a workspace key by claiming a connection name.
-    let identities = DashboardIdentities::from_report(&report);
-    dashboard::project(&mut dashboard, policy, &IdentityMasker::unstamped(), &identities)?;
+    dashboard::project(&mut dashboard, policy)?;
     Ok(dashboard)
 }
 
@@ -104,7 +96,7 @@ async fn from_connection(
     }
     let selected = source.dashboard(window, !args.no_live).await?;
     let policy = SqlDisclosure::redacted(selected.engine());
-    let dashboard = selected.present(policy, || source.identity_masker())?;
+    let dashboard = selected.present(policy)?;
     source.require_current()?;
     Ok(dashboard)
 }

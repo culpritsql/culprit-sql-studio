@@ -226,7 +226,6 @@ fn a_shared_memory_failure_names_its_pool_and_hides_the_engines_free_text() {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone())).unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut original);
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let evidence = crate::facts::mssql::memory_failures(&shared).unwrap();
@@ -314,7 +313,6 @@ fn sharing_projects_private_oom_documents_and_descriptions_without_forgetting_na
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     crate::facts::mssql::set_memory_failures(&mut original, Some(read.clone())).unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-oom-"));
     let retained = crate::facts::mssql::memory_failures(&shared).unwrap();

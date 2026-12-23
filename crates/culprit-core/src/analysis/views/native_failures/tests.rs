@@ -353,7 +353,6 @@ fn a_shared_failure_read_names_the_same_source_as_its_observation() {
         assert!(fact.is_valid_native_failures_read());
         let mut original: crate::SnapshotDraft = serde_json::from_str(fixture).unwrap();
         original.set_native_failures_fact(Some(fact.clone())).unwrap();
-        crate::redact::stamp_snapshot_for_test(&mut original);
 
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         let retained = shared.native_failures_fact().unwrap().unwrap();

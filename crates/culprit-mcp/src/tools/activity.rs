@@ -1,11 +1,6 @@
 //! Live and replayed activity have different session selectors, budgets and disclosure rules.
 
-use std::collections::BTreeMap;
-
-use super::{
-    Disclosed, IdentityMasker, ToolRead, ToolResult, arguments::EngineAdmission, saved_report_error, session_not_found,
-    view,
-};
+use super::{Disclosed, ToolRead, ToolResult, arguments::EngineAdmission, session_not_found, view};
 use culprit_model::{Result, disclosure::SqlDisclosure};
 use culprit_workspace::presentation::{records, waits::wire};
 use serde_json::{Value, json};
@@ -17,9 +12,8 @@ impl ToolRead<'_> {
     ) -> ToolResult<Disclosed<Value>> {
         let live = self.read.live_admitted().await;
         let policy = self.policy()?;
-        let masker = self.read.identity_masker()?;
         let mut live = live?;
-        culprit_workspace::presentation::disclosure::live(&mut live, policy, &masker);
+        culprit_workspace::presentation::disclosure::live(&mut live, policy);
         Ok(Disclosed::under(policy, |policy| publish(&live, policy))?)
     }
 
@@ -60,26 +54,14 @@ impl ToolRead<'_> {
         let plan = progress.plan.as_ref().map(|plan| self.server.ws.plan_view(plan)).transpose()?;
         let engine = self.server.roster().require(&self.read.engine())?;
         let policy = crate::disclosure::for_current_grant(engine, &current);
-        let masker = self.read.identity_masker()?;
-        Disclosed::under(policy, |policy| {
-            view::progress_at_publication(&progress, plan, policy, &masker, self.server.roster())
-        })
+        Disclosed::under(policy, |policy| view::progress_at_publication(&progress, plan, policy, self.server.roster()))
     }
 
     pub(super) async fn deadlocks(&self, hours: f64) -> ToolResult<Disclosed<Value>> {
         let result = self.authorized(self.read.deadlocks(hours).await)?;
         let engine = self.server.roster().require(&self.read.engine())?;
         let policy = self.policy()?;
-        let report = if policy.allows_original() {
-            None
-        } else {
-            self.authorized(self.read.report(None, None)).map_err(|error| saved_report_error(self.name, error))?
-        };
-        let masker = self.read.identity_masker()?;
-        let known = report.as_ref().map(public_finding_ids);
-        Ok(Disclosed::under(policy, |policy| {
-            crate::locks::deadlocks(&result, engine, policy, &masker, known.as_ref())
-        })?)
+        Ok(Disclosed::under(policy, |policy| crate::locks::deadlocks(&result, engine, policy))?)
     }
 
     pub(super) async fn sample_waits(&self, seconds: u32) -> ToolResult<Disclosed<Value>> {
@@ -113,16 +95,4 @@ impl ToolRead<'_> {
         }
         self.authorized(projected)
     }
-}
-
-fn public_finding_ids(report: &culprit_core::Report) -> BTreeMap<String, String> {
-    let masker = IdentityMasker::for_report(report);
-    report
-        .findings
-        .iter()
-        .map(|finding| {
-            let public = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
-            (finding.id.to_string(), public)
-        })
-        .collect()
 }

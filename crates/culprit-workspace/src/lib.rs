@@ -201,13 +201,11 @@ impl RegisteredTokenProvider {
     }
 }
 
-/// Only an embedding placeholder can be replaced. Disabling the keychain is an
-/// explicit startup choice, never the result of a failed key lookup.
+/// Only an embedding placeholder can be replaced.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SecretBinding {
     Placeholder,
     Bound,
-    KeychainDisabled,
 }
 
 pub struct Workspace {
@@ -250,11 +248,7 @@ impl Workspace {
         {
             redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
         }
-        let mut workspace = Self::open_existing(paths, secrets, roster)?;
-        if !keychain {
-            workspace.secret_binding = SecretBinding::KeychainDisabled;
-        }
-        Ok(workspace)
+        Self::open_existing(paths, secrets, roster)
     }
 
     fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_model::Roster>) -> Result<Self> {
@@ -370,7 +364,6 @@ impl Workspace {
             store: &self.store,
             roster: &self.roster,
             checks: &self.extra_checks,
-            secrets: (self.secret_binding != SecretBinding::KeychainDisabled).then_some(&self.secrets),
         }
     }
 
@@ -730,9 +723,7 @@ impl Workspace {
                 }
             }
             connections.require_current_route(route)?;
-            let completed = collected
-                .finish(connections.durable_routes(), route.clone(), self.paths.config.clone(), self.secrets.clone())
-                .await;
+            let completed = collected.finish(connections.durable_routes(), route.clone()).await;
             connections.require_current_route(route)?;
             Ok(ProviderCall::completed(completed, finalization, acquisition))
         }

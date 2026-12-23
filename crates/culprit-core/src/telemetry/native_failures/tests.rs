@@ -297,9 +297,6 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
         assert!(condition.is_some(), "{engine:?} starts an incident");
         let mut restored = read.restore([&row]).unwrap();
         assert_eq!(restored.native_failures_count(), Some(1), "{engine:?}");
-        let mut names = Vec::new();
-        restored.visit_sensitive(&mut |_, value| names.push(value.to_owned()));
-        assert!(names.iter().any(|name| name == "fixture-native-server"), "{engine:?} names what sharing must mask");
         assert!(!restored.project_unowned_native_failures(&engine, AdviceDisclosure::Granted), "a server owns it");
 
         let mut wire = serde_json::to_value(&restored).unwrap();

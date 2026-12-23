@@ -281,7 +281,6 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         ws.connections().add(connection).unwrap();
         culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
         let server = CulpritMcp::new(ws.clone(), Options::default());
-        let masker = ws.require_local_saved_report("demo").unwrap().identity_masker().unwrap();
         let redacted = SqlDisclosure::redacted(engine);
 
         // What the app's window receives.
@@ -305,11 +304,11 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         let printed = workspace.json(&["--format", "json", "blocking", "demo"]).await;
         hold("culprit blocking", &printed, &sessions_as_printed(&app, &printed));
         let mut masked = running.clone();
-        disclosure::query_progress(&mut masked, redacted, &masker, &roster).unwrap();
+        disclosure::query_progress(&mut masked, redacted, &roster).unwrap();
         let printed = workspace.json(&["--format", "json", "live", "demo", "--progress", &session]).await;
         hold("culprit live --progress", &printed, &json!(masked));
         let mut masked = compared.clone();
-        disclosure::changes(&mut masked, redacted, &masker, &roster).unwrap();
+        disclosure::changes(&mut masked, redacted, &roster).unwrap();
         let record = json!(masked);
         let printed = workspace.json(&["--format", "json", "changes", "demo"]).await;
         hold("culprit changes", &at_the_periods_of(&record, printed), &record);
@@ -348,9 +347,9 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
             let [said, known] = blocked.in_tile(&board, &app, access == AgentAccess::Stats);
             hold(&format!("MCP dashboard, {access:?}"), &said, &known);
             let (mut app, mut running, mut compared) = (app.clone(), running.clone(), compared.clone());
-            disclosure::live(&mut app, policy, &masker);
-            disclosure::query_progress(&mut running, policy, &masker, &roster).unwrap();
-            disclosure::changes(&mut compared, policy, &masker, &roster).unwrap();
+            disclosure::live(&mut app, policy);
+            disclosure::query_progress(&mut running, policy, &roster).unwrap();
+            disclosure::changes(&mut compared, policy, &roster).unwrap();
             let mut hold = |tool: &str, printed: &Value, mut record: Value, text_chars| {
                 records::shorten(&mut record, policy, text_chars);
                 hold(&format!("MCP {tool}, {access:?}"), printed, &record);

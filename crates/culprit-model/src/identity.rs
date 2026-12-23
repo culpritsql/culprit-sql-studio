@@ -513,16 +513,13 @@ pub struct BaselineReference {
     pub scan: ScanReference,
     // Only the measurement actually used; index and operational counters never borrow a workload's clock.
     pub measurement: Option<MeasurementContext>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub redaction_stamps: Option<crate::RedactionStamps>,
 }
 
 impl BaselineReference {
     /// A reading that names no scan keeps its date.
     pub fn new(purpose: BaselinePurpose, taken_at: &str, scan: Option<&ScanReference>) -> Self {
         let scan = scan.cloned().unwrap_or_else(|| ScanReference::dated(taken_at));
-        Self { purpose, scan, measurement: None, redaction_stamps: None }
+        Self { purpose, scan, measurement: None }
     }
 }
 

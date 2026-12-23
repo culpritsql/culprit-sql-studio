@@ -35,14 +35,13 @@ fn storage_report(files: Vec<FileIo>, slow: &[&FileIo]) -> Report {
 
 fn storage(report: &Report) -> Tile {
     let database = &report.scan.base().fields().server.database;
-    let identities = StorageIdentities::new(database, Some(report.scan.file_stamps()));
+    let identities = StorageIdentities::new(database);
     report.readings().storage(&report.evidence(), identities)
 }
 
 fn file(name: &str, kind: FileKind) -> FileIo {
     FileIo {
         name: name.into(),
-        name_token: None,
         kind,
         context: FileIoContext::STORAGE,
         database: Some("shop".into()),
@@ -63,21 +62,18 @@ fn file(name: &str, kind: FileKind) -> FileIo {
 }
 
 fn bound_file() -> FileIo {
-    let mut file = file("data", FileKind::Data);
-    file.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
-    file
+    file("data", FileKind::Data)
 }
 
 #[test]
-fn matching_file_names_and_tokens_cannot_carry_severity_across_reset_epochs() {
+fn matching_file_names_cannot_carry_severity_across_reset_epochs() {
     use culprit_model::resources::StorageIdentities;
 
     let first = bound_file();
     let mut later = first.clone();
     later.stats_reset = Some("2026-11-12T11:00:00Z".into());
     let report = storage_report(vec![first.clone(), later.clone()], &[&first]);
-    let identities =
-        StorageIdentities::new(&report.scan.base().fields().server.database, Some(report.scan.file_stamps()));
+    let identities = StorageIdentities::new(&report.scan.base().fields().server.database);
     let first_id = identities.key(&first.reference()).unwrap();
     let later_id = identities.key(&later.reference()).unwrap();
     assert_ne!(first_id, later_id);
@@ -87,22 +83,6 @@ fn matching_file_names_and_tokens_cannot_carry_severity_across_reset_epochs() {
     let status = |key: String| tile.items.iter().find(|item| item.id == key).unwrap().status;
     assert_eq!(status(first_id), Some(severity_status(Severity::High)));
     assert_eq!(status(later_id), Some(TileStatus::Info));
-}
-
-#[test]
-fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
-    // A scan from before names were shown holds no name to tell the files apart.
-    let detached = file(culprit_model::REDACTED_PLACEHOLDER, FileKind::Data);
-    let bound = bound_file();
-    let report = storage_report(vec![detached.clone(), detached.clone(), bound.clone()], &[&detached, &bound]);
-
-    let tile = storage(&report);
-    let [first, second, bound] = tile.items.as_slice() else { panic!("expected three measured files") };
-    assert_ne!(first.id, second.id);
-    assert_eq!(first.value, bound.value);
-    assert_eq!(first.status, Some(TileStatus::Info));
-    assert_eq!(second.status, Some(TileStatus::Info));
-    assert_eq!(bound.status, Some(severity_status(Severity::High)));
 }
 
 #[test]

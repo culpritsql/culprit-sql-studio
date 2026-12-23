@@ -38,8 +38,7 @@ impl<'s> ScanInputs<'s> {
     }
 
     pub(crate) fn scan<'a>(&'a self, contributions: &'a Contributions) -> Result<Scan<'a>> {
-        let scan = Scan::open(self.base(), self.source.engine(), contributions, self.source.policies())?;
-        Ok(scan.with_file_stamps(self.source.wire().redaction_stamps.as_ref()))
+        Scan::open(self.base(), self.source.engine(), contributions, self.source.policies())
     }
 
     pub(crate) fn contributions(&self, mut supplied: Contributions) -> Result<Contributions> {

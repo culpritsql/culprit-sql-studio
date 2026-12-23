@@ -1,14 +1,15 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
 
-use crate::presentation::mask::{IdentityMasker, mask_activity_key, project_report_text, shown_wait};
+use crate::presentation::mask::{mask_activity_key, project_report_text, shown_wait};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
 use culprit_core::{
     MetadataQueueReport,
     blocking::{BlockNode, BlockingChain, LockWait, MetadataQueueResource},
     telemetry::*,
 };
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::without_secrets;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::{ActivityWaitOwner, BlockingObservation};
 use serde_json::{Value, json};
@@ -16,25 +17,20 @@ use serde_json::{Value, json};
 use super::ENTRY_LIMIT;
 const NODE_LIMIT: usize = 5;
 
-pub(super) fn captured_with(
-    analysis: &LocalBlockingAnalysis,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+pub(super) fn captured_with(analysis: &LocalBlockingAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     let report = analysis.report();
     let redacted = policy.filter(|policy| !policy.allows_original());
     let original = analysis.original().frame()?;
     let followup = analysis.followup().frame()?;
-    let original_participant =
-        super::context::referenced_participant_with(&original, &report.original, policy, masker)?;
+    let original_participant = super::context::referenced_participant_with(&original, &report.original, policy)?;
     let relationships = report
         .relationships
         .iter()
         .take(ENTRY_LIMIT)
         .map(|edge| match redacted {
             Some(policy) => BlockingObservation {
-                waiter: mask_activity_key(&edge.waiter, policy, masker),
-                owner: mask_wait_owner(&edge.owner, policy, masker),
+                waiter: mask_activity_key(&edge.waiter),
+                owner: mask_wait_owner(&edge.owner, policy),
                 owner_observed: edge.owner_observed,
             },
             None => edge.clone(),
@@ -45,11 +41,11 @@ pub(super) fn captured_with(
         .iter()
         .flat_map(|blocking| &blocking.chains)
         .take(ENTRY_LIMIT)
-        .map(|chain| chain_value(analysis.followup(), &followup, chain, policy, masker))
+        .map(|chain| chain_value(analysis.followup(), &followup, chain, policy))
         .collect::<Result<Vec<_>>>()?;
     let available_chains = report.blocking.as_ref().map_or(0, |blocking| blocking.chains.len());
     let project = |value: &culprit_model::i18n::ReportText| match redacted {
-        Some(policy) => project_report_text(value, policy, masker),
+        Some(policy) => project_report_text(value, policy),
         None => value.clone(),
     };
     let title = project(&report.title);
@@ -59,7 +55,7 @@ pub(super) fn captured_with(
     let verify = project(&report.verify);
     let source_reason = report.source_reason.as_ref().map(&project);
     let metadata_queue = match redacted {
-        Some(policy) => redacted_metadata_queue(&report.metadata_queue, policy, masker),
+        Some(policy) => redacted_metadata_queue(&report.metadata_queue, policy),
         None => json!(report.metadata_queue),
     };
     Ok(json!({
@@ -88,38 +84,36 @@ pub(super) fn captured_with(
     }))
 }
 
-fn mask_wait_owner(owner: &ActivityWaitOwner, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> ActivityWaitOwner {
+fn mask_wait_owner(owner: &ActivityWaitOwner, policy: SqlDisclosure) -> ActivityWaitOwner {
     if policy.allows_original() {
         return owner.clone();
     }
     match owner {
         ActivityWaitOwner::Session { id, generation } => ActivityWaitOwner::Session {
-            id: masker.mask(SensitiveKind::SessionId, id),
-            generation: generation.as_deref().map(|value| masker.mask(SensitiveKind::SessionGeneration, value)),
+            id: without_secrets(id).into_owned(),
+            generation: generation.as_deref().map(|value| without_secrets(value).into_owned()),
         },
-        ActivityWaitOwner::Transaction { native_id, owner } => ActivityWaitOwner::Transaction {
-            native_id: masker.mask(SensitiveKind::NativeIdentity, native_id),
-            owner: *owner,
-        },
-        ActivityWaitOwner::Unknown { native_id, reason } => ActivityWaitOwner::Unknown {
-            native_id: masker.mask(SensitiveKind::NativeIdentity, native_id),
-            reason: *reason,
-        },
+        ActivityWaitOwner::Transaction { native_id, owner } => {
+            ActivityWaitOwner::Transaction { native_id: without_secrets(native_id).into_owned(), owner: *owner }
+        }
+        ActivityWaitOwner::Unknown { native_id, reason } => {
+            ActivityWaitOwner::Unknown { native_id: without_secrets(native_id).into_owned(), reason: *reason }
+        }
     }
 }
 
-fn mask_lock_wait(lock: &LockWait, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+fn mask_lock_wait(lock: &LockWait) -> Value {
     json!({
-        "session": masker.mask_if(policy, SensitiveKind::SessionId, &lock.session),
+        "session": without_secrets(&lock.session).into_owned(),
         "mode": lock.mode,
         "resource": lock.resource,
-        "object": lock.object.as_deref().map(|value| masker.mask_if(policy, SensitiveKind::NativeIdentity, value)),
-        "index": lock.index.as_deref().map(|value| masker.mask_if(policy, SensitiveKind::NativeIdentity, value)),
+        "object": lock.object.as_deref().map(|value| without_secrets(value).into_owned()),
+        "index": lock.index.as_deref().map(|value| without_secrets(value).into_owned()),
         "native": Value::Null,
     })
 }
 
-fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure) -> Value {
     let candidates = report
         .evidence
         .candidates
@@ -127,25 +121,25 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         .map(|candidate| {
             let mask_actor = |actor: &culprit_model::blocking::MetadataQueueCandidateActor| {
                 json!({
-                    "actor": mask_activity_key(&actor.actor, policy, masker),
+                    "actor": mask_activity_key(&actor.actor),
                     "modes": actor.modes,
                     "durations": actor.durations,
                     "requesting_events": actor
                         .requesting_events
                         .iter()
-                        .map(|event| masker.mask(SensitiveKind::NativeIdentity, event))
+                        .map(|event| without_secrets(event).into_owned())
                         .collect::<Vec<_>>(),
                 })
             };
             json!({
-                "key": masker.mask(SensitiveKind::NativeIdentity, &candidate.key),
+                "key": without_secrets(&candidate.key).into_owned(),
                 "observed_at": candidate.observed_at,
                 "resource": {
                     "object_type": candidate.resource.object_type,
-                    "schema": masker.mask(SensitiveKind::NativeIdentity, &candidate.resource.schema),
-                    "name": masker.mask(SensitiveKind::NativeIdentity, &candidate.resource.name),
+                    "schema": without_secrets(&candidate.resource.schema).into_owned(),
+                    "name": without_secrets(&candidate.resource.name).into_owned(),
                 },
-                "affected": mask_activity_key(&candidate.affected, policy, masker),
+                "affected": mask_activity_key(&candidate.affected),
                 "requested_mode": candidate.requested_mode,
                 "pending_exclusive": candidate.pending_exclusive.iter().map(mask_actor).collect::<Vec<_>>(),
                 "granted_holders": candidate.granted_holders.iter().map(mask_actor).collect::<Vec<_>>(),
@@ -161,8 +155,8 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
                 MetadataQueueResource::PostgresRelation(tag) => json!({
                     "kind": "postgres-relation",
                     "native": {
-                        "database_oid": masker.mask(SensitiveKind::DatabaseName, &tag.database_oid),
-                        "relation_oid": masker.mask(SensitiveKind::NativeIdentity, &tag.relation_oid),
+                        "database_oid": without_secrets(&tag.database_oid).into_owned(),
+                        "relation_oid": without_secrets(&tag.relation_oid).into_owned(),
                     },
                 }),
                 MetadataQueueResource::MssqlObject(tag) => json!({
@@ -172,25 +166,25 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
                         "subtype": tag.subtype,
                         "database_id": Value::Null,
                         "description": tag.description.as_deref().map(|value| policy.opaque(value)),
-                        "associated_entity_id": masker.mask(SensitiveKind::NativeIdentity, &tag.associated_entity_id),
+                        "associated_entity_id": without_secrets(&tag.associated_entity_id).into_owned(),
                         "lock_partition": tag.lock_partition,
                         "created_without_offset": tag.created_without_offset,
                     },
                 }),
             };
             json!({
-                "key": masker.mask(SensitiveKind::NativeIdentity, &cascade.key),
+                "key": without_secrets(&cascade.key).into_owned(),
                 "observed_at": cascade.observed_at,
                 "resource": resource,
-                "object_label": cascade.object_label.as_deref().map(|label| masker.mask(SensitiveKind::NativeIdentity, label)),
-                "gatekeeper": mask_activity_key(&cascade.gatekeeper, policy, masker),
+                "object_label": cascade.object_label.as_deref().map(|label| without_secrets(label).into_owned()),
+                "gatekeeper": mask_activity_key(&cascade.gatekeeper),
                 "requested_mode": cascade.requested_mode,
                 "holders": cascade.holders.iter().map(|holder| json!({
-                    "actor": mask_activity_key(&holder.actor, policy, masker),
+                    "actor": mask_activity_key(&holder.actor),
                     "granted_modes": holder.granted_modes,
                 })).collect::<Vec<_>>(),
                 "affected": cascade.affected.iter().map(|affected| json!({
-                    "actor": mask_activity_key(&affected.actor, policy, masker),
+                    "actor": mask_activity_key(&affected.actor),
                     "requested_mode": affected.requested_mode,
                 })).collect::<Vec<_>>(),
             })
@@ -201,11 +195,11 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         .iter()
         .map(|explanation| {
             json!({
-                "key": masker.mask(SensitiveKind::NativeIdentity, &explanation.key),
-                "victim_summary": project_report_text(&explanation.victim_summary, policy, masker),
-                "mechanism": project_report_text(&explanation.mechanism, policy, masker),
-                "investigation": project_report_text(&explanation.investigation, policy, masker),
-                "verify": project_report_text(&explanation.verify, policy, masker),
+                "key": without_secrets(&explanation.key).into_owned(),
+                "victim_summary": project_report_text(&explanation.victim_summary, policy),
+                "mechanism": project_report_text(&explanation.mechanism, policy),
+                "investigation": project_report_text(&explanation.investigation, policy),
+                "verify": project_report_text(&explanation.verify, policy),
             })
         })
         .collect::<Vec<_>>();
@@ -216,9 +210,9 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
             "cascades": cascades,
             "issues": report.evidence.issues,
         },
-        "summary": project_report_text(&report.summary, policy, masker),
+        "summary": project_report_text(&report.summary, policy),
         "explanations": explanations,
-        "limitations": report.limitations.iter().map(|line| project_report_text(line, policy, masker)).collect::<Vec<_>>(),
+        "limitations": report.limitations.iter().map(|line| project_report_text(line, policy)).collect::<Vec<_>>(),
     })
 }
 
@@ -247,7 +241,6 @@ fn chain_value(
     frame: &ActivityFrameEvidence<'_>,
     chain: &BlockingChain,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let redacted = policy.filter(|policy| !policy.allows_original());
     let mut pending = vec![(&chain.tree, None)];
@@ -256,7 +249,7 @@ fn chain_value(
     while let Some((node, parent)) = pending.pop() {
         available += 1;
         if nodes.len() < NODE_LIMIT {
-            nodes.push(node_value(read, frame, node, parent, policy, masker)?);
+            nodes.push(node_value(read, frame, node, parent, policy)?);
         }
         pending.extend(node.children.iter().rev().map(|child| (child, Some(node.key.as_str()))));
     }
@@ -280,7 +273,6 @@ fn node_value(
     node: &BlockNode,
     parent: Option<&str>,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let redacted = policy.filter(|policy| !policy.allows_original());
     let participant = node
@@ -288,7 +280,7 @@ fn node_value(
         .as_ref()
         .map(|session| {
             let key = session.activity_key.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            super::context::graph_participant_with(frame, key, session.sql_context, policy, masker)
+            super::context::graph_participant_with(frame, key, session.sql_context, policy)
         })
         .transpose()?;
     let statement = participant.as_ref().and_then(|context| context.get("statement"));
@@ -296,15 +288,15 @@ fn node_value(
     let truncated =
         statement.and_then(|statement| statement.get("preview_truncated")).and_then(Value::as_bool) == Some(true);
     let session = match redacted {
-        Some(policy) => masker.mask_if(policy, SensitiveKind::SessionId, &node.session),
+        Some(_) => without_secrets(&node.session).into_owned(),
         None => node.session.clone(),
     };
     let owner = match redacted {
-        Some(policy) => node.owner.as_ref().map(|owner| mask_wait_owner(owner, policy, masker)),
+        Some(policy) => node.owner.as_ref().map(|owner| mask_wait_owner(owner, policy)),
         None => node.owner.clone(),
     };
     let lock = match redacted {
-        Some(policy) => node.lock.as_ref().map(|lock| mask_lock_wait(lock, policy, masker)),
+        Some(_) => node.lock.as_ref().map(mask_lock_wait),
         None => node.lock.as_ref().map(|lock| json!(lock)),
     };
     let waits_for = match redacted {

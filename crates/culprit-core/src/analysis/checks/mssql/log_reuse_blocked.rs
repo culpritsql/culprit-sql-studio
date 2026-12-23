@@ -32,7 +32,6 @@ mod tests {
         s.push_space(SpaceUsage {
             origin: None,
             name: "Transaction log".into(),
-            name_token: None,
             kind: FileKind::Log,
             scope: FileScope::Database,
             total_bytes: total,

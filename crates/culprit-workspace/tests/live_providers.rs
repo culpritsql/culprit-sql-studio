@@ -337,18 +337,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(analyzed.snapshot.server.engine, engine_ids::SQLITE);
     assert_eq!(serde_json::to_value(&analyzed.findings).unwrap(), serde_json::to_value(&report.findings).unwrap());
 
-    // Only the saved analysis input and prepared snapshot carry workspace stamps.
-    // Compare the typed evidence before serialization can collapse identical snapshots.
-    let expect_scan_stamps = |detached: &mut Snapshot, live: &Snapshot| {
-        assert!(detached.redaction_stamps.is_none());
-        detached.redaction_stamps = Some(live.redaction_stamps.clone().expect("keyed scan"));
-    };
-    let mut expected_saved = analyzed;
-    expect_scan_stamps(&mut expected_saved.snapshot, &report.snapshot);
-    let evidence = expected_saved.evidence.as_mut().unwrap();
-    assert!(evidence.collected.as_ref().unwrap().redaction_stamps.is_none());
-    expect_scan_stamps(&mut evidence.input, &report.evidence.as_ref().unwrap().input);
-    assert_eq!(serde_json::to_value(&expected_saved).unwrap(), serde_json::to_value(&selected).unwrap());
+    assert_eq!(serde_json::to_value(&analyzed).unwrap(), serde_json::to_value(&selected).unwrap());
 
     let allowed = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });

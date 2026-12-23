@@ -1739,7 +1739,7 @@ fn rotating_only_the_ssh_identity_preserves_preferences_but_detaches_the_previou
 }
 
 #[test]
-fn an_unstamped_latest_pointer_never_borrows_ownership_from_the_report() {
+fn a_latest_pointer_without_an_owner_never_borrows_ownership_from_the_report() {
     let home = tempfile::tempdir().unwrap();
     let ws = configured(home.path(), &Arc::new(State::default()));
     let saved: culprit_core::Report =
@@ -1764,10 +1764,9 @@ fn an_unstamped_latest_pointer_never_borrows_ownership_from_the_report() {
     crate::reports::save(&directory, &saved).unwrap();
     assert!(ws.connections().get("pilot").unwrap().last_report.is_none());
     assert!(read(crate::ReportTarget::default()).unwrap().is_none());
-    assert!(read(exact).unwrap().unwrap().snapshot.redaction_stamps.is_none());
+    assert!(read(exact).unwrap().is_some());
     let detached = ws.reports().latest("pilot", Default::default()).unwrap().unwrap();
     assert_eq!(detached.snapshot.id, saved.snapshot.id);
-    assert!(detached.snapshot.redaction_stamps.is_none());
 
     // A missing hint is a cache miss even if the underlying document is unreadable.
     std::fs::write(crate::reports::report_path(&directory, &saved.snapshot.id).unwrap(), b"{").unwrap();
