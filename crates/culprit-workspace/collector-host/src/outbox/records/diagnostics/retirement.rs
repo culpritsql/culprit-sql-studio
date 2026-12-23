@@ -39,7 +39,7 @@ pub fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
 
 /// The current checkpoint and every queued/native/focus owner remain authoritative, including Deferred work.
 pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> Result<()> {
-    let mut protected = protected_captures::<E>(tx)?;
+    let (mut protected, latest) = protected_captures::<E>(tx)?;
     let steps = {
         let mut query = tx
             .db()
@@ -53,7 +53,7 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
     };
     let mut changed = 0;
     for id in steps {
-        if !protected.contains(&id) {
+        if !protected.contains(&id) && !latest.contains(&id) {
             changed += tx
                 .db()
                 .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
@@ -91,17 +91,22 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
     Ok(())
 }
 
-fn protected_captures<E: CheckpointEpisode + DeserializeOwned>(conn: &JournalRead<'_>) -> Result<BTreeSet<String>> {
+/// Beside what the current state needs, the last diagnosis of each database. It keeps its step, but a copy of it from the
+/// archive is no more than earlier history.
+fn protected_captures<E: CheckpointEpisode + DeserializeOwned>(
+    conn: &JournalRead<'_>,
+) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let mut latest = BTreeSet::new();
     let mut protected = capture_journal::pins::pinned_ids(conn)?;
     protected.extend(crate::outbox::repository::unsettled_capture_ids(conn)?);
     checkpoint::visit_heads(conn, "", [], |head| {
         let checkpoint = head.checkpoint::<E>()?;
-        protected.insert(head.receipt.capture.observation_id);
+        latest.insert(head.receipt.capture.observation_id);
         protected.insert(checkpoint.input.capture.observation_id.clone());
         checkpoint.visit_episode_captures(|observation| {
             protected.insert(observation.to_owned());
             Ok(())
         })
     })?;
-    Ok(protected)
+    Ok((protected, latest))
 }

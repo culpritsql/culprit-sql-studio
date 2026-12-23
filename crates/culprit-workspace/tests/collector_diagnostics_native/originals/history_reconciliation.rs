@@ -1,9 +1,13 @@
 use super::super::recovery::busy_recovery_probe;
 use super::*;
+use culprit_collector_host::outbox::room::DIAGNOSIS;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticOriginalEvidence, original_revision};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::object_store::transport::{
+    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -16,6 +20,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     TelemetryStream, collector_fleet::ActivityPolicy,
 };
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -164,6 +169,17 @@ impl History {
         source_at(&mut repeated.source, 6);
         self.harness.capture_with_budget(repeated, budget()).await
     }
+    /// The server's clock shows this second when these groups are read. The sample is diagnosed at once.
+    async fn diagnosed_at(&mut self, groups: Range<u32>, second: u32) -> Vec<DiagnosticRevision> {
+        let mut frame = frame_of(None, 0, groups);
+        source_at(&mut frame.source, second);
+        let native = self.harness.capture_with_budget(frame, budget()).await;
+        self.archive(&native).await;
+        let cancellation = CancellationToken::new();
+        let (outbox, policies) = (&mut self.harness.outbox, &self.harness.policies);
+        assert_eq!(analyze_pending(outbox, policies, &cancellation, 1, Some(&self.store)).await.unwrap(), 1);
+        self.harness.revisions(&native).await
+    }
     async fn process(&mut self, frame: Frame) -> (CommittedRange, CommittedRange, Vec<DiagnosticRevision>) {
         let native = self.harness.capture_with_budget(frame, budget()).await;
         let source = self.archive(&native).await;
@@ -188,6 +204,27 @@ impl History {
         ).unwrap().capture;
         let derived = self.archive(&capture).await;
         (source, derived, revisions)
+    }
+}
+/// One group is long finished. The other still has an open question, so it is ongoing work.
+#[tokio::test]
+async fn a_sample_from_a_clock_that_went_back_leaves_known_history_alone_and_the_next_one_goes_on() {
+    let mut fixture = History::new().await;
+    let finished = fixture.diagnosed_at(0..1, 10).await.remove(0).episode;
+    assert!(fixture.harness.checkpoint().await.episodes.is_empty());
+    fixture.harness.policies = Harness::new().await.policies;
+    let ongoing = fixture.diagnosed_at(1..2, 20).await.remove(0).episode;
+    assert_eq!(fixture.harness.checkpoint().await.episodes, std::slice::from_ref(&ongoing));
+
+    assert!(fixture.diagnosed_at(0..2, 5).await.is_empty(), "both were seen later than this");
+    assert_eq!(fixture.harness.checkpoint().await.episodes, std::slice::from_ref(&ongoing));
+
+    let later = fixture.diagnosed_at(0..2, 30).await;
+    assert_eq!(later.len(), 2);
+    for before in [&finished, &ongoing] {
+        let after = later.iter().map(|revision| &revision.episode).find(|after| after.id == before.id).unwrap();
+        assert_eq!((&after.first, after.revision.get()), (&before.first, 2));
+        assert!(after.last_seen_at > before.last_seen_at);
     }
 }
 #[tokio::test]
@@ -527,6 +564,182 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
     let known = [(added, known)].into_iter().collect();
     let attached = complete_original_history(outbox, &capture.observation_id, known, witness).await.unwrap();
     assert!(has_original_history(&attached));
+}
+
+/// The archive of the fixture, which can stop answering.
+struct Silent {
+    objects: Arc<FileObjects>,
+    answers_left: AtomicU32,
+    unanswered: AtomicU32,
+    /// Stops the collector instead of failing the request.
+    stops: Option<CancellationToken>,
+}
+impl Silent {
+    fn new(objects: &Arc<FileObjects>, stops: Option<CancellationToken>) -> Arc<Self> {
+        let (answers_left, unanswered) = (AtomicU32::new(u32::MAX), AtomicU32::new(0));
+        Arc::new(Self { objects: objects.clone(), answers_left, unanswered, stops })
+    }
+    fn after(&self, answers: u32) {
+        self.answers_left.store(answers, Ordering::SeqCst);
+    }
+    async fn answer(&self) -> culprit_model::Result<()> {
+        let left = self.answers_left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+        if left.is_ok() {
+            return Ok(());
+        }
+        self.unanswered.fetch_add(1, Ordering::SeqCst);
+        if let Some(collector) = &self.stops {
+            collector.cancel();
+            std::future::pending::<()>().await;
+        }
+        Err(DeliveryProblem::Transport.error())
+    }
+}
+#[async_trait::async_trait]
+impl ObjectReadTransport for Silent {
+    async fn get(&self, key: &str) -> culprit_model::Result<Option<ObjectRead>> {
+        self.answer().await?;
+        self.objects.get(key).await
+    }
+}
+#[async_trait::async_trait]
+impl ObjectTransport for Silent {
+    async fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        condition: WriteCondition<'_>,
+    ) -> culprit_model::Result<ObjectWrite> {
+        self.answer().await?;
+        self.objects.put(key, bytes, condition).await
+    }
+    async fn put_file(&self, key: &str, path: &std::path::Path, bytes: u64) -> culprit_model::Result<ObjectWrite> {
+        self.answer().await?;
+        self.objects.put_file(key, path, bytes).await
+    }
+}
+
+#[tokio::test]
+async fn a_silent_archive_holds_back_only_the_databases_whose_history_it_has_and_is_asked_once() {
+    let mut fixture = History::new().await;
+    for database in [None, Some("second")] {
+        let (_, output) = fixture.analyzed(frame_of(database, 0, 0..1)).await;
+        fixture.archive(&output).await;
+    }
+    // Its first diagnosis is still in the queue, so nothing has to be fetched.
+    fixture.analyzed(frame_of(Some("local"), 0, 0..1)).await;
+    let mut seen_again = vec![];
+    for database in [None, Some("second"), Some("local")] {
+        let mut repeated = frame_of(database, 0, 0..1);
+        source_at(&mut repeated.source, 6);
+        seen_again.push(fixture.harness.capture_with_budget(repeated, budget()).await);
+    }
+    let archive = Silent::new(&fixture.objects, None);
+    let store = ObjectRecoveryStore::open(archive.clone(), fixture.contract.clone()).await.unwrap();
+    archive.after(0);
+    let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
+    let cancellation = CancellationToken::new();
+    for _ in 0..2 {
+        analyze_pending(outbox, policies, &cancellation, 8, Some(&store)).await.unwrap();
+    }
+    assert_eq!(archive.unanswered.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.harness.revisions(&seen_again[2]).await.len(), 1);
+
+    // The archive answers somebody else first.
+    archive.after(u32::MAX);
+    store.checkpoint_head().await.unwrap();
+    let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
+    assert_eq!(analyze_pending(outbox, policies, &cancellation, 8, Some(&store)).await.unwrap(), 2);
+    for capture in &seen_again {
+        assert_eq!(fixture.harness.revisions(capture).await[0].episode.revision.get(), 2, "a known incident goes on");
+    }
+}
+
+/// What the queue holds of earlier incidents that it already gave to the archive: pins, and rows it copied back.
+fn held(journal: &rusqlite::Connection) -> (u32, u32) {
+    let held = "SELECT (SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'original-history:%'),
+                       (SELECT count(*) FROM diagnostic_inputs WHERE evidence_only=1)";
+    journal.query_row(held, [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
+}
+
+/// Two incidents that only the archive still has, and a sample that sees both again.
+async fn two_incidents_seen_again(fixture: &mut History) -> (Vec<DiagnosticEpisode>, CaptureIdentity) {
+    let mut originals = vec![];
+    for group in 0..2 {
+        let (original, output) = fixture.analyzed(frame_of(None, 0, group..group + 1)).await;
+        fixture.archive(&output).await;
+        originals.push(original);
+    }
+    let capture = fixture.seen_again(0..2).await;
+    (originals, capture)
+}
+
+async fn assert_both_go_on(harness: &Harness, capture: &CaptureIdentity, originals: &[DiagnosticEpisode]) {
+    let revisions = harness.revisions(capture).await;
+    assert_eq!(revisions.len(), originals.len());
+    for original in originals {
+        let now = &revisions.iter().find(|revision| revision.episode.id == original.id).unwrap().episode;
+        assert_eq!((&now.first, now.revision.get()), (&original.first, 2));
+        assert_eq!((&now.analysis, &now.issue), (&original.analysis, &original.issue));
+        assert_eq!(now.source_reads, original.source_reads);
+    }
+}
+
+/// At every answer that the diagnosis needs, the archive goes away once.
+#[tokio::test]
+async fn an_archive_that_goes_away_during_a_diagnosis_delays_it_and_leaves_nothing_behind() {
+    let mut fixture = History::new().await;
+    let (originals, capture) = two_incidents_seen_again(&mut fixture).await;
+    let archive = Silent::new(&fixture.objects, None);
+    let store = ObjectRecoveryStore::open(archive.clone(), fixture.contract.clone()).await.unwrap();
+    let journal = rusqlite::Connection::open(fixture.harness.path.join("journal.sqlite3")).unwrap();
+    let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
+    let cancellation = CancellationToken::new();
+    let before = outbox.status(1, None).await.unwrap().charged_bytes;
+    let mut interruptions = 0;
+    for answers in 0.. {
+        archive.after(answers);
+        if analyze_pending(outbox, policies, &cancellation, 1, Some(&store)).await.unwrap() == 1 {
+            break;
+        }
+        interruptions += 1;
+        assert_eq!(held(&journal), (0, 0), "after {answers} answers");
+        assert_eq!(outbox.status(1, None).await.unwrap().charged_bytes, before, "after {answers} answers");
+        archive.after(u32::MAX);
+        store.checkpoint_head().await.unwrap();
+    }
+    assert!(interruptions >= 6, "a lookup and two payloads take more than {interruptions} answers");
+    assert_both_go_on(&fixture.harness, &capture, &originals).await;
+}
+
+/// What a stopped collector had already copied takes the room that the diagnosis needs, so it has to give that back.
+#[tokio::test]
+async fn a_diagnosis_that_was_stopped_gives_its_history_back_when_the_queue_needs_the_room() {
+    let mut fixture = History::new().await;
+    let (originals, capture) = two_incidents_seen_again(&mut fixture).await;
+    let journal = rusqlite::Connection::open(fixture.harness.path.join("journal.sqlite3")).unwrap();
+    let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
+    for answers in 1.. {
+        let stop = CancellationToken::new();
+        let archive = Silent::new(&fixture.objects, Some(stop.clone()));
+        let store = ObjectRecoveryStore::open(archive.clone(), fixture.contract.clone()).await.unwrap();
+        archive.after(answers);
+        assert_eq!(analyze_pending(outbox, policies, &stop, 1, Some(&store)).await.unwrap(), 0);
+        if held(&journal).0 > 0 {
+            break;
+        }
+    }
+
+    let status = outbox.status(1, None).await.unwrap();
+    let filler = status.limits.max_bytes - DIAGNOSIS.bytes - status.charged_bytes + 1;
+    let filled = journal.execute(
+        "UPDATE captures SET charged_bytes=charged_bytes+?1 WHERE observation_id=?2",
+        rusqlite::params![i64::try_from(filler).unwrap(), capture.observation_id],
+    );
+    assert_eq!(filled.unwrap(), 1);
+    let settled = analyze_pending(outbox, policies, &CancellationToken::new(), 1, Some(&fixture.store)).await;
+    assert_eq!(settled.unwrap(), 1);
+    assert_both_go_on(&fixture.harness, &capture, &originals).await;
 }
 
 /// Enough for four tries of a history that needs a lookup and two payloads.

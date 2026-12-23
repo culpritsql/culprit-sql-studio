@@ -26,7 +26,7 @@ pub(super) fn evidence_unavailable(error: &Error) -> bool {
     matches!(
         error.detail,
         Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture))
-            | Some(ErrorDetail::Delivery(DeliveryProblem::NotReady))
+            | Some(ErrorDetail::Delivery(DeliveryProblem::NotReady | DeliveryProblem::Transport))
     )
 }
 

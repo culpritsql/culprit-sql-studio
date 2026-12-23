@@ -19,7 +19,7 @@ use culprit_core::{evidence::NativeRange, telemetry::BuiltinCaptureFiles};
 use culprit_evidence::delivery::{contract::Contract, mutations::Fence, recovery::RecoveryRead as _};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::{MAX_CURSOR_BYTES, collector_fleet::MAX_FLEET_TARGETS};
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 pub struct RecoveredOutbox {
@@ -113,7 +113,9 @@ pub async fn recover(
     Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
 }
 
-/// Without a fleet, nothing else returns to a diagnosis that a full queue left pending at startup.
+const ANALYZE_AGAIN_AFTER: Duration = Duration::from_secs(60);
+
+/// Without a fleet, nothing else returns to a diagnosis that a full queue or a silent archive left pending at startup.
 pub(super) async fn finish_pending(
     outbox: &mut Outbox,
     config: &CollectorConfig,
@@ -124,13 +126,13 @@ pub(super) async fn finish_pending(
     let mut freed = outbox.room_freed();
     while !cancellation.is_cancelled() {
         match drain_pending(outbox, &policies, cancellation, Some(store)).await {
-            Err(error) if outbox.refused_for_room(&error) => {
-                tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
-            }
-            result => {
-                result?;
-                cancellation.cancelled().await;
-            }
+            Err(error) if outbox.refused_for_room(&error) => {}
+            result => result?,
+        }
+        tokio::select! { biased;
+            _ = cancellation.cancelled() => {},
+            _ = freed.changed() => {},
+            _ = tokio::time::sleep(ANALYZE_AGAIN_AFTER) => {},
         }
     }
     Ok(())

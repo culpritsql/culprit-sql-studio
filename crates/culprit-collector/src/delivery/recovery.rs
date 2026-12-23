@@ -19,8 +19,24 @@ pub trait StreamCheckpointRead: Send + Sync {
     async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>>;
 }
 
+/// The archive didn't answer. Whoever needs it tries again later. Its answer, good or bad, is another error.
+pub fn unreachable(error: &culprit_model::Error) -> bool {
+    error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
+}
+
+/// Every request since then failed.
+#[derive(Clone, Copy, Debug)]
+pub struct ArchiveSilence {
+    pub since: tokio::time::Instant,
+    pub last_asked: tokio::time::Instant,
+}
+
 #[async_trait]
 pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
+    /// None while the archive answers, and for a store that can't tell.
+    fn silence(&self) -> Option<ArchiveSilence> {
+        None
+    }
     async fn checkpoint_head(&self) -> Result<Option<String>>;
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.
     async fn captured_range(

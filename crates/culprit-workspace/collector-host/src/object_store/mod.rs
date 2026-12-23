@@ -5,6 +5,7 @@ pub mod files;
 mod recovery;
 #[cfg(test)]
 mod tests;
+mod watched;
 use async_trait::async_trait;
 use culprit_collector::delivery::recovery::{RangeManifest, RecoveryStore};
 use culprit_evidence::delivery::contract::*;
@@ -21,6 +22,7 @@ use culprit_protocol::{DiagnosticCaptureRef, RangeDomain};
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 use tokio::io::{AsyncRead, AsyncReadExt};
+use watched::Watched;
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
@@ -49,7 +51,7 @@ pub trait RecoveryPolicy: Send + Sync + 'static {
 
 pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     reader: TypedRecoveryReader<P::Domain>,
-    transport: Arc<dyn ObjectTransport>,
+    transport: Arc<Watched>,
     root_writer: tokio::sync::Mutex<()>,
     /// The newest commit whose indexes this process has written or checked.
     indexed: std::sync::Mutex<Option<CommitIndex>>,
@@ -83,6 +85,7 @@ impl<P: RecoveryPolicy> std::ops::Deref for ObjectRecoveryStore<P> {
 impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     /// Explicit provisioning. Opening a missing namespace never silently creates a replacement history.
     pub async fn create(transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
+        let transport = Arc::new(Watched::new(transport));
         let root = Root::new(contract.clone())?;
         let bytes = encode(&root, MAX_ROOT_BYTES)?;
         if !matches!(transport.put(ROOT_KEY, bytes, WriteCondition::Absent).await?, ObjectWrite::Written) {
@@ -92,7 +95,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         Ok(Self::new(reader, transport))
     }
 
-    fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<dyn ObjectTransport>) -> Self {
+    fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
         Self { reader, transport, root_writer: tokio::sync::Mutex::new(()), indexed: std::sync::Mutex::default() }
     }
 
@@ -181,6 +184,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
 
     pub async fn open(transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
+        let transport = Arc::new(Watched::new(transport));
         let reader = TypedRecoveryReader::open(transport.clone(), contract).await?;
         Ok(Self::new(reader, transport))
     }

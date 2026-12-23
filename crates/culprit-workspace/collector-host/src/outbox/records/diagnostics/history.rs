@@ -2,6 +2,11 @@
 use super::*;
 
 const ORIGINAL_INDEX_CHARGE: u32 = 128;
+const HISTORY_OWNER: &str = "original-history:";
+/// What the diagnosis of this input holds of earlier incidents.
+pub fn history_owner(input: &str) -> String {
+    format!("{HISTORY_OWNER}{input}")
+}
 
 pub fn original_group(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, u32)>> {
     conn.db()
@@ -37,6 +42,19 @@ pub fn attach_history(tx: &CaptureTx<'_>, observation: &str, json: &str) -> Resu
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
     Ok(())
+}
+/// Gives back what waiting diagnoses hold of earlier incidents. Each collects all of it again at its next try.
+pub fn release_histories(tx: &CaptureTx<'_>) -> Result<()> {
+    tx.db()
+        .execute(
+            "UPDATE diagnostic_inputs
+             SET charged_bytes=charged_bytes-octet_length(original_history_json),original_history_json=NULL
+             WHERE original_history_json IS NOT NULL
+               AND EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner=?1||diagnostic_inputs.observation_id)",
+            [HISTORY_OWNER],
+        )
+        .map_err(failed_here!())?;
+    capture_journal::pins::unpin_owners(tx, HISTORY_OWNER)
 }
 pub fn replace_original_group(tx: &CaptureTx<'_>, capture: &CaptureIdentity, key: &str, ordinal: usize) -> Result<()> {
     let ordinal = u32::try_from(ordinal).map_err(|_| locate_error!(integrity()))?;

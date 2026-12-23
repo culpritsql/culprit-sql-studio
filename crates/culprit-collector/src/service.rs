@@ -4,8 +4,8 @@ use culprit_model::t;
 use culprit_model::{Error, Result};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
-    MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
+    DeliveryBacklog, DeliveryEntry, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
+    HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -16,6 +16,14 @@ use tokio_util::sync::CancellationToken;
 pub enum DeliveryJournalRole {
     Archive,
     Delivery,
+}
+
+/// No capture leaves the queue meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArchiveOutage {
+    pub lasted: Duration,
+    /// Databases are read as before. Without an archive at the start, none is.
+    pub collecting: bool,
 }
 
 pub trait ServiceReporter: Sync {
@@ -34,6 +42,10 @@ pub trait ServiceReporter: Sync {
     /// New work waits until delivery frees room. The error names the limit that was reached. The `_held` captures
     /// don't leave with it.
     fn outbox_full(&self, _error: &Error, _held: HeldCaptures) -> Result<()> {
+        Ok(())
+    }
+    /// The archive doesn't answer, or answers again.
+    fn archive(&self, _outage: Option<ArchiveOutage>) -> Result<()> {
         Ok(())
     }
     /// So many captures stay until it is confirmed that their database work has stopped.

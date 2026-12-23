@@ -1,7 +1,7 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::*;
-use crate::collector::diagnostics::resolve_evidence;
+use crate::collector::diagnostics::{check_archive_answers, read_recovery, resolve_evidence};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
@@ -421,28 +421,33 @@ impl Investigations {
         if storage.outbox.recovery_store_id() != Some(recovery.id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        let recovered = tokio::select! { biased;
-            _ = cancellation.cancelled() => return Ok(false),
-            result = tokio::time::timeout(Duration::from_secs(30), async {
-                let manifest = recovery.capture_manifest(&result.capture).await?;
-                if culprit_evidence::delivery::heads::capture_reference(&manifest)? != *result
-                    || !result_matches_intent(&manifest.source, manifest.investigation.as_ref(), intent)?
-                {
-                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
-                }
-                let recovered = crate::collector::delivery::diagnostic_recovery::load_diagnostic_input(recovery, &manifest.range_id).await?;
-                if recovered.range().manifest_digest() != manifest.digest()?
-                    || culprit_evidence::delivery::heads::capture_reference(recovered.range().manifest())? != *result
-                    || !result_matches_intent(&recovered.range().manifest().source, recovered.range().manifest().investigation.as_ref(), intent)?
-                {
-                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
-                }
-                recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
-            }) => result.map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?,
+        let read = async {
+            check_archive_answers(recovery)?;
+            let manifest = recovery.capture_manifest(&result.capture).await?;
+            if culprit_evidence::delivery::heads::capture_reference(&manifest)? != *result
+                || !result_matches_intent(&manifest.source, manifest.investigation.as_ref(), intent)?
+            {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            }
+            let recovered =
+                crate::collector::delivery::diagnostic_recovery::load_diagnostic_input(recovery, &manifest.range_id)
+                    .await?;
+            let recovered = recovered.range();
+            if recovered.manifest_digest() != manifest.digest()?
+                || culprit_evidence::delivery::heads::capture_reference(recovered.manifest())? != *result
+                || !result_matches_intent(
+                    &recovered.manifest().source,
+                    recovered.manifest().investigation.as_ref(),
+                    intent,
+                )?
+            {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            }
+            recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
         };
-        match recovered {
+        match read_recovery(read, cancellation).await {
             Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),
-            recovered => recovered,
+            recovered => Ok(recovered?.unwrap_or(false)),
         }
     }
 }

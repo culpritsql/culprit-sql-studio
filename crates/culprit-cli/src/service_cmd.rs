@@ -5,13 +5,13 @@ use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_model::error::{Error, Result};
 use culprit_native_collector::collector::service::{
-    DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
+    ArchiveOutage, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
 };
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiscardedQuarantine, FleetCollectionEvent, FleetSummary,
-    HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, QuarantineCounts,
+    DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiscardedQuarantine, FleetCollectionEvent,
+    FleetSummary, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, QuarantineCounts,
     RecoveredQuarantine,
 };
 use culprit_workspace::CollectorRuntime;
@@ -350,6 +350,24 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(match outage {
+                Some(ArchiveOutage { lasted, collecting }) => {
+                    serde_json::json!({"kind":"archive-unreachable","seconds":lasted.as_secs(),"collecting":collecting})
+                }
+                None => serde_json::json!({"kind":"archive-reachable"}),
+            });
+        }
+        match outage {
+            Some(ArchiveOutage { collecting: true, .. }) => {
+                self.out.warning(&culprit_model::t!("outbox.archive_unreachable"))
+            }
+            Some(_) => self.out.warning(&culprit_model::t!("outbox.archive_awaited")),
+            None => self.out.done(&culprit_model::t!("outbox.archive_answers")),
+        }
+        Ok(())
+    }
     fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
         if self.out.format() == Format::Json {
             self.out.event(serde_json::json!({"kind":"outbox-unconfirmed","captures":captures}))
@@ -640,8 +658,13 @@ mod tests {
         let full = culprit_model::error_detail::OutboxProblem::CapturesFull.error();
         reporter.outbox_full(&full, HeldCaptures { unconfirmed: 2, quarantined: 3 }).unwrap();
         reporter.outbox_unconfirmed(2).unwrap();
+        let lasted = std::time::Duration::from_secs(600);
+        reporter.archive(Some(ArchiveOutage { lasted, collecting: true })).unwrap();
+        reporter.archive(None).unwrap();
         let records = read_events(output);
-        assert_eq!(records.len(), 2);
+        assert_eq!(records.len(), 4);
+        assert_eq!(records[2], serde_json::json!({"kind":"archive-unreachable","seconds":600,"collecting":true}));
+        assert_eq!(records[3], serde_json::json!({"kind":"archive-reachable"}));
         assert_eq!(records[0]["kind"], "outbox-full");
         assert_eq!((&records[0]["unconfirmed"], &records[0]["quarantined"]), (&2.into(), &3.into()));
         assert_eq!(records[0]["detail"], serde_json::json!(full.detail));

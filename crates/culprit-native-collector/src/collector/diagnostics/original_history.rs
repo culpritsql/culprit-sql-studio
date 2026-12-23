@@ -43,6 +43,7 @@ async fn reconcile_originals(
         if outbox.recovery_store_id() != Some(store.id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
+        check_archive_answers(store)?;
         let lookup = store.diagnostic_original_groups(&missing).await?;
         lookup.validate_for(&missing)?;
         for pointers in lookup.captures()? {

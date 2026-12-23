@@ -15,7 +15,7 @@ pub(crate) use transition::{defer_question, record_investigation, set_source_rea
 #[doc(hidden)]
 pub mod test_support;
 use crate::collector::delivery::diagnostic_recovery;
-use crate::collector::delivery::recovery::RecoveryStore;
+use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
@@ -36,11 +36,16 @@ use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
-use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
+use culprit_protocol::{
+    DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_digest,
+};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The archive worker tries again within five minutes, and its answer counts for everybody. Collection asks for itself
+/// only if nobody else did, because no database is read while it waits.
+const ASK_SILENT_ARCHIVE_AFTER: Duration = Duration::from_secs(6 * 60);
 
 pub struct DiagnosticPolicies {
     assignments: Vec<DiagnosticAssignment>,
@@ -174,12 +179,23 @@ impl DiagnosticQueue for NativeQueue<'_> {
     }
 
     async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
-        self.outbox.queue_room().await?.admit_diagnosis()?;
-        Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await
+        if self.outbox.queue_room().await?.admit_diagnosis().is_err() {
+            // One that was stopped or that lost a race may already hold a part of the room it needs.
+            self.outbox.release_original_histories().await?;
+            self.outbox.queue_room().await?.admit_diagnosis()?;
+        }
+        match Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await {
+            // It fitted at the start, so what no longer fits is an unusually long history of this database alone.
+            Err(error) if unreachable(&error) || OutboxProblem::refused_for_room(&error) => {
+                self.outbox.release_original_histories().await?;
+                Ok(DiagnosticTurn::Blocked(error))
+            }
+            turn => turn,
+        }
     }
 
-    fn set_aside(&mut self, moved: Error) {
-        self.aside.extend(self.selected.take().map(|input| (input, moved)));
+    fn set_aside(&mut self, error: Error) {
+        self.aside.extend(self.selected.take().map(|input| (input, error)));
     }
 
     fn turn_ended(&mut self) {
@@ -271,7 +287,7 @@ async fn save(outbox: &mut Outbox, input: DiagnosticInput, update: DiagnosticUpd
 enum FollowUp {
     Standard,
     WaitingForParent,
-    Analyzed(Box<DiagnosticUpdate>),
+    Analyzed(Box<Result<Diagnosis>>),
 }
 
 struct FollowUpContext<'a> {
@@ -337,6 +353,7 @@ pub(crate) async fn resolve_evidence(
             if outbox.recovery_store_id() != Some(recovery.id()) {
                 return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
             }
+            check_archive_answers(recovery)?;
             if reference.stream == TelemetryStream::ActivityObservations {
                 let Some(recovered) =
                     read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
@@ -383,7 +400,17 @@ async fn recover_activity_evidence(
     Ok(recovered)
 }
 
-async fn read_recovery<T>(
+/// Several databases must not wait one after the other for the same silent archive.
+pub(crate) fn check_archive_answers(store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>) -> Result<()> {
+    match store.silence() {
+        Some(silence) if silence.last_asked.elapsed() < ASK_SILENT_ARCHIVE_AFTER => {
+            Err(locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.silent"))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) async fn read_recovery<T>(
     read: impl std::future::Future<Output = Result<T>>,
     cancellation: &CancellationToken,
 ) -> Result<Option<T>> {
@@ -401,7 +428,7 @@ fn analyze(
     policy: &ActivityPolicy,
     analyzed_at: &str,
     original_activity: Option<&ActivityFrameEvidence<'_>>,
-) -> Result<DiagnosticUpdate> {
+) -> Result<Diagnosis> {
     let rows = input.original_rows();
     DiagnosticAnalysisInput {
         original_activity,

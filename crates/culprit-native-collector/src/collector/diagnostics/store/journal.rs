@@ -89,7 +89,7 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     stored::replace_checkpoint(tx, &scope, checkpoint, &result)?;
     super::original_history::record_original_groups(tx, &capture.identity, &update.revisions)?;
     let derived_owner = format!("derived:{}", capture.identity.observation_id);
-    capture_journal::pins::transfer(tx, &format!("original-history:{input_id}"), &derived_owner)?;
+    capture_journal::pins::transfer(tx, &stored::history_owner(&input_id), &derived_owner)?;
     for id in transition.capture_ids() {
         pin(tx, &derived_owner, id)?;
     }

@@ -2,18 +2,42 @@
 
 use super::restore::Journals;
 use crate::collector::{
-    delivery::journal::DeliveryHealthReader, health::CollectorHealth, outbox::OutboxDelivery, service::ServiceReporter,
+    delivery::{journal::DeliveryHealthReader, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
+    health::CollectorHealth,
+    outbox::{OutboxDelivery},
+    service::{ArchiveOutage, ServiceReporter},
 };
 use culprit_collector::service::SourceNotice;
 use culprit_model::Result;
 use culprit_protocol::{
-    DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary,
+    DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
+    MonitoringEnrollmentSummary,
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
-const FULL_REMINDER: Duration = Duration::from_secs(600);
+const REMINDER: Duration = Duration::from_secs(600);
+
+/// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers.
+#[derive(Default)]
+pub(super) struct ArchiveNotice {
+    told: Option<tokio::time::Instant>,
+}
+impl ArchiveNotice {
+    pub fn update(&mut self, observed: &ObservedReporter<'_>, outage: Option<ArchiveOutage>) -> Result<()> {
+        observed.health.archive(outage.map(|outage| outage.lasted))?;
+        let known = match self.told {
+            Some(at) => outage.is_some() && at.elapsed() < REMINDER,
+            None => outage.is_none(),
+        };
+        if known {
+            return Ok(());
+        }
+        self.told = outage.map(|_| tokio::time::Instant::now());
+        observed.delegate.archive(outage)
+    }
+}
 
 pub struct ObservedReporter<'a> {
     pub health: &'a CollectorHealth,
@@ -54,19 +78,29 @@ impl ServiceReporter for ObservedReporter<'_> {
 
 pub(super) struct HealthSources {
     outbox: OutboxDelivery,
+    recovery: Arc<ObjectRecoveryStore>,
     archive: DeliveryHealthReader,
     analytical: DeliveryHealthReader,
 }
 
 impl HealthSources {
-    pub fn new(outbox: OutboxDelivery, journals: &Journals) -> Self {
-        Self { outbox, archive: journals.archive.health_reader(), analytical: journals.analytical.health_reader() }
+    pub fn new(outbox: OutboxDelivery, recovery: Arc<ObjectRecoveryStore>, journals: &Journals) -> Self {
+        Self {
+            outbox,
+            recovery,
+            archive: journals.archive.health_reader(),
+            analytical: journals.analytical.health_reader(),
+        }
     }
 
     pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
         let health = observed.health;
         let (mut reported, mut unconfirmed) = (None::<(_, tokio::time::Instant)>, 0);
+        let mut archive = ArchiveNotice::default();
         while !cancellation.is_cancelled() {
+            let silence = self.recovery.silence();
+            let outage = silence.map(|silence| ArchiveOutage { lasted: silence.since.elapsed(), collecting: true });
+            archive.update(observed, outage)?;
             let status = self.outbox.status(1, None).await?;
             if status.unconfirmed_sources > 0 && status.unconfirmed_sources != unconfirmed {
                 observed.outbox_unconfirmed(status.unconfirmed_sources)?;
@@ -75,7 +109,7 @@ impl HealthSources {
             if let Some(error) = self.outbox.refusal() {
                 let state = (error.detail.clone(), status.held());
                 // A queue near its limit is refused and freed many times a minute, which is still one message.
-                if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= FULL_REMINDER) {
+                if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= REMINDER) {
                     observed.outbox_full(&error, state.1)?;
                     reported = Some((state, tokio::time::Instant::now()));
                 }

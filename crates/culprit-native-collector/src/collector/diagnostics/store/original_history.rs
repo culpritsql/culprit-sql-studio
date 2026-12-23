@@ -194,7 +194,7 @@ impl CaptureStore {
 
 /// Until this input is analyzed, no archive or eviction clears the capture. Its diagnosis takes the hold over.
 pub(super) fn hold(tx: &CaptureTx<'_>, input: &str, capture: &str) -> Result<()> {
-    super::journal::pin(tx, &format!("original-history:{input}"), capture)
+    super::journal::pin(tx, &stored::history_owner(input), capture)
 }
 
 /// This owner retains only the selected references/episodes, never a map of full original capture bodies.

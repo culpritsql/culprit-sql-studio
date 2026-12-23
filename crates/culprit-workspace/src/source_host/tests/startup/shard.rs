@@ -1,0 +1,319 @@
+//! A collector with several databases on a clock that the test moves, so that hours take seconds.
+
+use super::collection::LocalProfiles;
+use super::*;
+use culprit_collector::clock;
+use culprit_core::evidence::RangeManifest;
+use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
+use culprit_evidence::delivery::object_store::transport::{
+    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+};
+use culprit_model::{ErrorCode, coverage::StateSourceCoverage};
+use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourceShutdown, StateSnapshotDescription,
+    TelemetryStream, source_observation::SourceObservation,
+};
+use std::sync::atomic::{AtomicBool, AtomicU64};
+
+/// A store in the same region.
+const ROUND_TRIP: Duration = Duration::from_millis(30);
+/// How long a request waits for a store that doesn't answer.
+const GIVEN_UP: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Default)]
+pub(super) struct Archive {
+    blobs: Arc<MemoryBlobs>,
+    silent: Arc<AtomicBool>,
+    upload_ms: Arc<AtomicU64>,
+}
+
+impl Archive {
+    pub(super) fn answers(&self, answers: bool) {
+        self.silent.store(!answers, Ordering::SeqCst);
+    }
+    pub(super) fn uploads_take(&self, longer: Duration) {
+        self.upload_ms.store(longer.as_millis().try_into().unwrap(), Ordering::SeqCst);
+    }
+    async fn answer(&self) -> Result<()> {
+        if self.silent.load(Ordering::SeqCst) {
+            tokio::time::sleep(GIVEN_UP).await;
+            return Err(DeliveryProblem::Transport.error());
+        }
+        tokio::time::sleep(ROUND_TRIP).await;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectReadTransport for Archive {
+    async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        self.answer().await?;
+        self.blobs.get(key).await
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectTransport for Archive {
+    async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        self.answer().await?;
+        self.blobs.put(key, bytes, condition).await
+    }
+    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+        self.answer().await?;
+        tokio::time::sleep(Duration::from_millis(self.upload_ms.load(Ordering::SeqCst))).await;
+        self.blobs.put_file(key, path, bytes).await
+    }
+}
+
+/// Takes its time, as a real server does.
+struct Read {
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    queries: u32,
+}
+
+#[async_trait::async_trait]
+impl CaptureSource<BuiltinCaptureFiles> for Read {
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        self.queries += 1;
+        Ok(self.source.clone())
+    }
+    fn query_count(&self) -> u32 {
+        self.queries
+    }
+    async fn read_page(&mut self, stream: TelemetryStream, _: Option<&str>) -> Result<CollectionRead> {
+        self.queries += 1;
+        let records = self.rows.extract_if(.., |row| row.stream() == stream).collect();
+        Ok(CollectionRead::Page { records, next_cursor: None })
+    }
+    async fn finish(&mut self) -> Result<SourceCompletion> {
+        Ok(SourceCompletion::Verified)
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Quiescent
+    }
+}
+
+type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
+
+/// What the databases answer.
+pub(super) struct Reads {
+    activity: Recorded,
+    /// One recorded read of every SQL Server dataset that needs no other read first.
+    snapshots: Vec<(SnapshotDataset, Recorded)>,
+}
+
+impl Reads {
+    pub(super) fn recorded() -> Self {
+        let mut snapshots: Vec<(SnapshotDataset, Recorded)> = vec![];
+        for original in read_originals().values() {
+            let one = serde_json::from_str::<Recorded>(original.get()).map(|recorded| vec![recorded]);
+            let recorded = one.or_else(|_| serde_json::from_str::<Vec<Recorded>>(original.get())).unwrap_or_default();
+            for recorded in recorded {
+                let Some(dataset) = recorded.0.observation.snapshot().map(|snapshot| snapshot.dataset) else {
+                    continue;
+                };
+                let plain = CollectionRequest {
+                    selection: CollectionSelection::plain_snapshot(dataset),
+                    subject: CollectionSubject::Database,
+                    budget: CollectionBudget::default(),
+                };
+                let fits = plain.validate().is_ok() && recorded.0.matches_request(&plain).is_ok();
+                let database = matches!(&recorded.0.target, CollectionTarget::Database(_));
+                let native = recorded.0.target.engine() == engine_ids::MSSQL;
+                if fits && database && native && snapshots.iter().all(|(known, _)| *known != dataset) {
+                    snapshots.push((dataset, recorded));
+                }
+            }
+        }
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+        Self { activity: (fixture.source, replica_activity_original().1), snapshots }
+    }
+
+    /// The same databases while nobody uses them.
+    pub(super) fn idle(mut self) -> Self {
+        let (source, rows) = &mut self.activity;
+        rows.clear();
+        let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("no activity") };
+        (snapshot.native_rows, snapshot.observations) = (0, 0);
+        snapshot.coverage = StateSourceCoverage::collected(snapshot.coverage.source.clone(), 0);
+        self
+    }
+
+    pub(super) fn datasets(&self) -> impl Iterator<Item = SnapshotDataset> {
+        self.snapshots.iter().map(|(dataset, _)| *dataset)
+    }
+
+    pub(super) fn answer(&self, database: &str, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        self.answer_at(clock::now(), database, request)
+    }
+
+    /// The server has its own clock.
+    pub(super) fn answer_at(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+        database: &str,
+        request: &CollectionRequest,
+    ) -> Result<Box<TelemetrySource>> {
+        let at = |ago: i64| (now - chrono::TimeDelta::milliseconds(ago)).to_rfc3339();
+        let (mut source, mut rows) = self.activity.clone();
+        let CollectionTarget::Database(target) = &mut source.target else { panic!("not a database") };
+        (target.database, target.incarnation) = (database.into(), Some(format!("created-as-{database}")));
+        if request.selection.collection() != TelemetryCollection::Activity {
+            rows.clear();
+        }
+        match &request.selection {
+            CollectionSelection::Activity { focus: None } => {
+                let SourceObservation::Activity { snapshot, .. } = &mut source.observation else {
+                    panic!("no activity")
+                };
+                (snapshot.observed_from, snapshot.at, snapshot.observed_until) = (at(2), at(1), at(0));
+            }
+            CollectionSelection::DeadlockHistory { from, until } => {
+                source.observation = SourceObservation::event_history(EventHistoryDescription {
+                    from: from.clone(),
+                    until: until.clone(),
+                    observed_at: at(0),
+                    retained_from: None,
+                    history_complete: false,
+                    unavailable_error: None,
+                });
+            }
+            CollectionSelection::ResourceHistory { from, until } => {
+                source.observation = SourceObservation::retained_samples(SampleHistoryDescription {
+                    from: from.clone(),
+                    until: until.clone(),
+                    observed_at: at(0),
+                    available_from: Some(from.clone()),
+                    available_until: Some(until.clone()),
+                    expected_samples: 0,
+                    nominal_period_ms: Some(15_000),
+                });
+            }
+            CollectionSelection::Snapshot { dataset, input: None } => {
+                match self.snapshots.iter().find(|(known, _)| known == dataset) {
+                    Some((_, recorded)) => (source, rows) = recorded.clone(),
+                    None => {
+                        source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+                            dataset: *dataset,
+                            observed_from: at(1),
+                            observed_until: at(0),
+                            records: 0,
+                            sources: vec![StateSourceCoverage::collected("fixture".into(), 0)],
+                        });
+                    }
+                }
+            }
+            _ => return Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "refused by the fixture")),
+        }
+        Ok(Box::new(Read { source, rows, queries: 0 }))
+    }
+}
+
+pub(super) fn schedule(id: impl Into<String>, every_seconds: u32, collection: ScheduledCollection) -> FleetSchedule {
+    let budget = CollectionBudget {
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 15_000,
+        max_queries: 12,
+        ..CollectionBudget::default()
+    };
+    FleetSchedule { id: id.into(), every_seconds, jitter_seconds: 0, collection, budget }
+}
+
+/// Every database has the same schedules. The second name is the pool it shares with others.
+pub(super) fn config(root: &Path, databases: &[(&str, &str)], schedules: &[FleetSchedule]) -> CollectorConfig {
+    let mut config = external_config(root);
+    config.health_listen.set_port(0);
+    let connections = Workspace::open_in(&config.workspace, Arc::new(culprit_portable_roster::builtin_roster()));
+    let fixture = config.inventory.targets.pop().unwrap();
+    config.source_credentials.clear();
+    for (name, group) in databases {
+        let mut connection = connections.store.get("fixture").unwrap();
+        (connection.id, connection.database) = (String::new(), Some((*name).into()));
+        connections.store.put(name, connection).unwrap();
+        config.source_credentials.insert((*name).into(), "source".into());
+        let mut target = fixture.clone();
+        (target.id, target.connection, target.admission_group) = ((*name).into(), (*name).into(), (*group).into());
+        target.schedules = schedules.to_vec();
+        config.inventory.targets.push(target);
+    }
+    config.validate().unwrap();
+    config
+}
+
+/// The warehouse is slow and then fails, for the whole test.
+pub(super) fn runtime(
+    archive: &Archive,
+    answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+) -> CollectorRuntime {
+    culprit_admission::durable_fs::skip_the_disk();
+    let registration = super::super::monitoring::scripted_registration(answer);
+    CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
+        .unwrap()
+        .with_provider(engine_ids::MSSQL, registration)
+        .unwrap()
+        .with_credentials(Arc::new(LocalProfiles::slow_warehouse(Duration::from_secs(20))))
+        .unwrap()
+}
+
+/// A whole collector with an archive that can go away. The test chooses what it listens to.
+pub(super) struct Shard<Log> {
+    pub(super) archive: Archive,
+    pub(super) config: CollectorConfig,
+    pub(super) log: Log,
+    pub(super) local: OpenAdapters<Workspace>,
+    runtime: CollectorRuntime,
+    _root: tempfile::TempDir,
+}
+
+impl<Log: ServiceReporter + Default> Shard<Log> {
+    pub(super) async fn new(
+        databases: &[(&str, &str)],
+        schedules: &[FleetSchedule],
+        limits: OutboxLimits,
+        answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+    ) -> Self {
+        let (root, archive) = (tempfile::tempdir().unwrap(), Archive::default());
+        let mut config = config(root.path(), databases, schedules);
+        config.limits = limits;
+        let runtime = runtime(&archive, answer);
+        let local = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &runtime)
+            .unwrap()
+            .open(RecoveryStart::Initialize)
+            .await
+            .unwrap();
+        Self { archive, config, log: Log::default(), local, runtime, _root: root }
+    }
+
+    /// The collector runs while the test does this.
+    pub(super) async fn during<T>(&self, script: impl Future<Output = T>) -> T {
+        let cancellation = CancellationToken::new();
+        let run = self.runtime.run(&self.config, SourceMode::Collect, &cancellation, None, &self.log);
+        tokio::pin!(run);
+        let result = tokio::select! {
+            biased;
+            result = &mut run => panic!("the collector stopped: {result:?}"),
+            result = script => result,
+        };
+        cancellation.cancel();
+        run.await.unwrap();
+        result
+    }
+
+    pub(super) async fn archived(&self) -> Vec<RangeManifest> {
+        let (mut ranges, mut cursor) = (vec![], None);
+        loop {
+            let page = self.local.recovery.recover(cursor.as_deref(), 64).await.unwrap();
+            ranges.extend(page.ranges);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return ranges;
+            }
+        }
+    }
+}

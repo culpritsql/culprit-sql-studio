@@ -531,6 +531,12 @@ impl CaptureStore {
     pub(crate) fn hold_original_history(&mut self, evidence: RestoredInput, holder: &str) -> Result<()> {
         self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(holder))
     }
+    pub(crate) fn release_original_histories(&mut self) -> Result<()> {
+        self.journal.with_tx(|tx| {
+            stored::release_histories(tx)?;
+            super::retirement::compact(tx)
+        })
+    }
     fn install_diagnostic_input(
         &mut self,
         input: RestoredInput,

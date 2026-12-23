@@ -1,10 +1,14 @@
 use super::*;
+use culprit_collector::delivery::recovery::ArchiveSilence;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::object_store::bridge::open_upload;
 use culprit_evidence::delivery::originals::OriginalGroupHeads;
 
 #[async_trait]
 impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
+    fn silence(&self) -> Option<ArchiveSilence> {
+        self.transport.silence()
+    }
     async fn checkpoint_head(&self) -> Result<Option<String>> {
         Ok(self.root().await?.0.head_id().map(str::to_owned))
     }

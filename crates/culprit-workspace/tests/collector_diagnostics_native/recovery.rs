@@ -6,13 +6,13 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::ErrorDetail;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_model::{ErrorCode, ErrorDetail};
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_native_collector::collector::delivery::evidence::PreparedRange;
@@ -426,9 +426,7 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
     tokio::time::advance(recovery_read_timeout()).await;
     let (cold, result) = processing.await.unwrap();
     tokio::time::resume();
-    let error = result.unwrap_err();
-    assert_eq!(error.code, ErrorCode::Timeout);
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Storage)));
+    assert_eq!(result.unwrap(), 0, "a slow archive doesn't stop the collector");
     assert_eq!(reads.active.load(Ordering::SeqCst), 0, "deadline drops its owned read transport");
     cold.assert_untouched().await;
 }

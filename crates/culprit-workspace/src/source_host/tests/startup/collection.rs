@@ -17,6 +17,13 @@ use std::sync::OnceLock;
 #[derive(Clone, Default)]
 pub(super) struct LocalProfiles {
     database_reads: Arc<AtomicUsize>,
+    warehouse_answers_after: Duration,
+}
+
+impl LocalProfiles {
+    pub(super) fn slow_warehouse(answers_after: Duration) -> Self {
+        Self { warehouse_answers_after: answers_after, ..Self::default() }
+    }
 }
 
 impl CredentialResolver for LocalProfiles {
@@ -26,7 +33,7 @@ impl CredentialResolver for LocalProfiles {
     }
     fn bearer(&self, name: &str) -> Result<Arc<dyn BearerTokenProvider>> {
         assert_eq!(name, "analytics");
-        Ok(Arc::new(OfflineWarehouse))
+        Ok(Arc::new(OfflineWarehouse(self.warehouse_answers_after)))
     }
     fn validate_password(&self, _: &str) -> Result<()> {
         panic!("no password profile")
@@ -49,11 +56,12 @@ impl DatabaseTokenProvider for LocalProfiles {
     }
 }
 
-struct OfflineWarehouse;
+struct OfflineWarehouse(Duration);
 
 #[async_trait::async_trait]
 impl BearerTokenProvider for OfflineWarehouse {
     async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
+        tokio::time::sleep(self.0).await;
         Err(DeliveryProblem::Transport.error())
     }
 }

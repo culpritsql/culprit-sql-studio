@@ -27,6 +27,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationState;
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
     SourcePartition, SourceShutdown, TelemetryStream,
@@ -64,8 +65,9 @@ fn native_state(fixture: &QualificationFixture) -> Arc<NativeState> {
         uncertain_close: AtomicBool::new(false),
     })
 }
+type OpenSource = dyn Fn(&CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync;
 struct NativeProvider {
-    fixture: QualificationFixture,
+    open: Arc<OpenSource>,
     native: Arc<NativeState>,
 }
 #[async_trait::async_trait]
@@ -77,14 +79,10 @@ impl TelemetryProvider for NativeProvider {
         culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
-        let open = |request: &CollectionRequest| {
-            assert!(self.fixture.source.matches_request(request).is_ok());
-            self.fixture.telemetry_source()
-        };
         match input {
-            TelemetryRequest::Ordinary(request) => Ok(open(request)),
+            TelemetryRequest::Ordinary(request) => (self.open)(request),
             TelemetryRequest::Profiled { request, profile } => Ok(Box::new(ProfileRead {
-                source: open(request),
+                source: (self.open)(request)?,
                 profile: profile.clone(),
                 native: self.native.clone(),
             })),
@@ -175,18 +173,40 @@ pub(super) fn activity_registration(fixture: &QualificationFixture) -> ProviderR
     registration(fixture, native_state(fixture), false)
 }
 
+/// The answer may depend on the database, on the read and on the time.
+pub(super) fn scripted_registration(
+    answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+) -> ProviderRegistration {
+    let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+    let (native, answer) = (native_state(&fixture), Arc::new(answer));
+    let factory = Arc::new(move |spec: &ConnectionSpec, _context| {
+        let (database, answer) = (spec.database.clone().unwrap(), answer.clone());
+        let open = Arc::new(move |request: &CollectionRequest| answer(&database, request));
+        Ok(Box::new(NativeProvider { open, native: native.clone() }) as Box<dyn Provider>)
+    });
+    let policy = ProviderConstructionPolicy::DeferredNativeWork;
+    ProviderRegistration::new(engine_ids::MSSQL, factory, policy, vec![fixture.recipe.clone()])
+        .unwrap()
+        .with_builtin_safety(fixture.component, Arc::new(|_| Ok(false)))
+        .unwrap()
+}
+
 fn registration(
     fixture: &QualificationFixture,
     native: Arc<NativeState>,
     profile_intake: bool,
 ) -> ProviderRegistration {
     let ordinary = fixture.clone();
+    let open: Arc<OpenSource> = Arc::new(move |request| {
+        assert!(ordinary.source.matches_request(request).is_ok());
+        Ok(ordinary.telemetry_source())
+    });
     let calls = native.clone();
     let mut registration = ProviderRegistration::new(
         engine_ids::MSSQL,
         Arc::new(move |_, _context| {
             calls.factories.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(NativeProvider { fixture: ordinary.clone(), native: calls.clone() }))
+            Ok(Box::new(NativeProvider { open: open.clone(), native: calls.clone() }))
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
         vec![fixture.recipe.clone()],
@@ -540,7 +560,9 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
         .connections()
         .profile_registration_in("fixture", &request, profile, &culprit_portable_roster::builtin_roster())
         .unwrap();
-    let provider = NativeProvider { fixture: fixture.clone(), native: native.clone() };
+    let reads = fixture.clone();
+    let open: Arc<OpenSource> = Arc::new(move |_| Ok(reads.telemetry_source()));
+    let provider = NativeProvider { open, native: native.clone() };
     let mut source = registration.profile_source(&provider, &request, profile).unwrap();
     source.describe().await.unwrap();
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 1);

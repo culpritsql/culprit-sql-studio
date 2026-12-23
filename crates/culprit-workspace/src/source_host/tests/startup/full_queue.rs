@@ -9,7 +9,9 @@ use culprit_evidence::delivery::object_store::transport::{
 use culprit_model::ErrorCode;
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::capture::{self, SourceFactory};
-use culprit_native_collector::collector::{delivery::recovery::RecoveryStore as _, outbox::CaptureLease};
+use culprit_native_collector::collector::{
+    delivery::recovery::RecoveryStore as _, outbox::CaptureLease, service::ArchiveOutage,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ArchiveOutbox as _, CollectionStatus, HeldCaptures, OutboxCaptureState,
@@ -20,17 +22,25 @@ use std::sync::atomic::AtomicBool;
 
 const WATCHDOG: Duration = Duration::from_secs(60);
 
-/// Recovery metadata stays writable, so only the archive is held back.
+/// Recovery metadata stays writable, so only the archive is held back. A silent archive answers nothing at all.
 #[derive(Clone, Default)]
 struct HeldUploads {
     blobs: Arc<MemoryBlobs>,
     released: Arc<AtomicBool>,
+    silent: Arc<AtomicBool>,
     refused: Arc<tokio::sync::Notify>,
+}
+
+impl HeldUploads {
+    fn answer(&self) -> Result<()> {
+        if self.silent.load(Ordering::SeqCst) { Err(DeliveryProblem::Transport.error()) } else { Ok(()) }
+    }
 }
 
 #[async_trait::async_trait]
 impl ObjectReadTransport for HeldUploads {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        self.answer()?;
         self.blobs.get(key).await
     }
 }
@@ -38,6 +48,7 @@ impl ObjectReadTransport for HeldUploads {
 #[async_trait::async_trait]
 impl ObjectTransport for HeldUploads {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        self.answer()?;
         self.blobs.put(key, bytes, condition).await
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
@@ -55,6 +66,8 @@ struct Progress {
     full: std::sync::Mutex<Vec<OutboxProblem>>,
     notices: std::sync::Mutex<Vec<SourceNotice>>,
     unconfirmed: std::sync::Mutex<Vec<u32>>,
+    /// Every change: whether databases are read without the archive, or none when it answers.
+    archive: std::sync::Mutex<Vec<Option<bool>>>,
 }
 
 impl ServiceReporter for Progress {
@@ -72,6 +85,10 @@ impl ServiceReporter for Progress {
     }
     fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
         self.unconfirmed.lock().unwrap().push(captures);
+        Ok(())
+    }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        self.archive.lock().unwrap().push(outage.map(|outage| outage.collecting));
         Ok(())
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
@@ -300,6 +317,44 @@ async fn a_read_that_finds_no_free_bytes_resumes_when_the_archive_frees_them() {
 #[tokio::test]
 async fn a_queue_full_of_undiagnosed_samples_starts_no_read_and_empties_itself() {
     survives_a_full_queue(Limit::Captures, Fills::Undiagnosed).await;
+}
+
+/// Another collector could hold the lease, so no database is read. The process stays, because one that ended would
+/// come back later after every try.
+#[tokio::test]
+async fn a_start_without_an_archive_reads_nothing_and_goes_on_when_it_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = external_config(root.path());
+    config.health_listen.set_port(0);
+    let (archive, service) = (HeldUploads::default(), ActivityService::new());
+    archive.released.store(true, Ordering::SeqCst);
+    let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
+        .unwrap()
+        .with_provider(engine_ids::MSSQL, super::super::monitoring::activity_registration(&service.fixture))
+        .unwrap()
+        .with_credentials(Arc::new(LocalProfiles::default()))
+        .unwrap();
+    runtime.initialize(&config).await.unwrap();
+    archive.silent.store(true, Ordering::SeqCst);
+
+    let (progress, cancellation) = (Progress::default(), CancellationToken::new());
+    let finite = runtime.run(&config, SourceMode::Collect, &cancellation, Some(1), &progress).await;
+    assert_eq!(finite.unwrap_err().detail, DeliveryProblem::Transport.error().detail);
+
+    let (progress, cancellation) = (Progress::default(), CancellationToken::new());
+    let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);
+    let collected = async {
+        until(|| async { *progress.archive.lock().unwrap() == [Some(false)] }).await;
+        assert_eq!(service.fixture.opens(), 0);
+        archive.silent.store(false, Ordering::SeqCst);
+        until(|| async { progress.collected.load(Ordering::SeqCst) > 0 }).await;
+        cancellation.cancel();
+    };
+    let (ended, collected) = tokio::join!(run, tokio::time::timeout(WATCHDOG, collected));
+    collected.expect("the collector goes on when the archive answers");
+    ended.unwrap();
+    assert_eq!(*progress.archive.lock().unwrap(), [Some(false), None]);
 }
 
 /// Reads that failed after they had reached the database. Before a record carried them out, each kept its slot.

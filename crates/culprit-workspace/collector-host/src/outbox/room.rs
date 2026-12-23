@@ -53,7 +53,7 @@ pub const WRITTEN_DIAGNOSIS: Space = Space::capture(
         + CAPTURE_ALLOWANCE,
 );
 /// Earlier incidents that only the archive still has are copied here before the diagnosis is written.
-const DIAGNOSIS: Space = WRITTEN_DIAGNOSIS.and(Space { captures: 0, bytes: diagnostics::MAX_HISTORY_BYTES as u64 });
+pub const DIAGNOSIS: Space = WRITTEN_DIAGNOSIS.and(Space { captures: 0, bytes: diagnostics::MAX_HISTORY_BYTES as u64 });
 /// The last checkpoint of a database stays after its diagnosis has left.
 const CHECKPOINT: Space = Space { captures: 0, bytes: diagnostics::MAX_CHECKPOINT_BYTES as u64 };
 /// Its plan is in the journal until its output is written.

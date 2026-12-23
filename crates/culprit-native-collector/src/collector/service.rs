@@ -8,7 +8,7 @@ use culprit_protocol::{FleetSummary, OutboxRecovery, RangeDomain};
 use tokio_util::sync::CancellationToken;
 
 pub use culprit_collector::service::{
-    DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
+    ArchiveOutage, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
     report_saved_quarantines, run_delivery,
 };
 

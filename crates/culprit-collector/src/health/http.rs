@@ -87,7 +87,13 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
         "GET /live HTTP/1.1" | "GET /live HTTP/1.0" => ("200 OK", "text/plain", b"live\n".to_vec()),
         "GET /ready HTTP/1.1" | "GET /ready HTTP/1.0" => {
             let (ready, waits) = health.readiness()?;
-            let (status, state) = if ready { ("200 OK", "ready") } else { ("503 Service Unavailable", "not ready") };
+            let (status, state) = if ready {
+                ("200 OK", "ready")
+            } else if health.starts_without_archive()? {
+                ("503 Service Unavailable", "not ready: waiting for the archive")
+            } else {
+                ("503 Service Unavailable", "not ready")
+            };
             (status, "text/plain", format!("{state}\n{}", waits.concat()).into_bytes())
         }
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" => {
@@ -126,6 +132,9 @@ mod tests {
         let worker = tokio::spawn(async move { server.run(&ending).await });
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
+        health.archive(Some(Duration::from_secs(90))).unwrap();
+        assert!(get(address, "/ready").await.ends_with("\r\n\r\nnot ready: waiting for the archive\n"));
+        assert!(get(address, "/metrics").await.contains("culprit_collector_archive_silent_seconds 90\n"));
         health.initialized().unwrap();
         health.outbox(&crate::health::tests::status(0)).unwrap();
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 200"));

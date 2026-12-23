@@ -7,6 +7,7 @@ use culprit_native_collector::collector::{
 use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
+mod archive_outage;
 mod collection;
 mod full_queue;
 

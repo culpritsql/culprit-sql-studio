@@ -21,7 +21,7 @@ pub(crate) async fn resolve_original_activity(
     {
         let Some(recovery) = recovery else {
             return Err(locate_error!(Error::new(
-                ErrorCode::NotFound,
+                culprit_model::ErrorCode::NotFound,
                 culprit_model::message!("collection.invalid_source")
             ))
             .with_detail(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
@@ -29,6 +29,7 @@ pub(crate) async fn resolve_original_activity(
         if outbox.recovery_store_id() != Some(recovery.id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
+        check_archive_answers(recovery)?;
         let read = async {
             let advertised = recovery.capture_manifest(&reference.capture).await?;
             if culprit_evidence::delivery::heads::capture_reference(&advertised)? != *reference {

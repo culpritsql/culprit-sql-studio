@@ -16,6 +16,8 @@ pub enum DiagnosticTurn {
     Waiting,
     /// The saved history moved on while the input was analyzed, so nothing was saved. The error names what moved.
     Stale(Error),
+    /// Something this input needs isn't there for now: an archive that answers, or room for its earlier incidents.
+    Blocked(Error),
 }
 
 /// One queue owned by the host.
@@ -28,9 +30,9 @@ pub trait DiagnosticQueue: Send {
     /// An error stops the host. Everything a later turn can settle is an outcome instead.
     fn process(&mut self, input: Self::Input) -> impl std::future::Future<Output = Result<DiagnosticTurn>> + Send;
 
-    /// The last input can't be settled in this turn. The error names what kept moving under it. Until the turn ends,
+    /// The last input can't be settled in this turn. The error is that of its last try. Until the turn ends,
     /// `next` passes over every input that builds on the result of this one.
-    fn set_aside(&mut self, moved: Error);
+    fn set_aside(&mut self, error: Error);
 
     /// Everything that was set aside is pending again.
     fn turn_ended(&mut self);
@@ -60,8 +62,8 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
             DiagnosticTurn::Committed => (processed, stale) = (processed + 1, 0),
             // Selecting again reads the same input with its current history.
             DiagnosticTurn::Stale(_) if stale < STALE_RELOADS => stale += 1,
-            DiagnosticTurn::Stale(moved) => {
-                queue.set_aside(moved);
+            DiagnosticTurn::Stale(error) | DiagnosticTurn::Blocked(error) => {
+                queue.set_aside(error);
                 (set_aside, stale) = (set_aside + 1, 0);
             }
             DiagnosticTurn::Waiting => break,
@@ -187,6 +189,7 @@ mod tests {
     struct Databases {
         pending: Vec<(char, u32)>,
         moving: Vec<char>,
+        archived: Vec<char>,
         selected: char,
         aside: Vec<char>,
         tries: u32,
@@ -204,6 +207,9 @@ mod tests {
         async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
             self.tries += 1;
             self.selected = input.0;
+            if self.archived.contains(&input.0) {
+                return Ok(DiagnosticTurn::Blocked(DeliveryProblem::Transport.error()));
+            }
             if self.moving.contains(&input.0) {
                 return Ok(DiagnosticTurn::Stale(DeliveryProblem::Conflict.error()));
             }
@@ -236,6 +242,19 @@ mod tests {
         queue.moving.clear();
         drain_pending_in(&mut queue, &cancellation).await.unwrap();
         assert_eq!(queue.done[4..], [('a', 1), ('a', 2)], "one database keeps its order");
+    }
+
+    /// Asking again at once would only wait for the same archive.
+    #[tokio::test]
+    async fn an_unreachable_archive_holds_back_only_the_databases_that_need_it_and_is_asked_once_a_turn() {
+        let cancellation = CancellationToken::new();
+        let pending = vec![('a', 1), ('b', 1), ('a', 2), ('b', 2)];
+        let mut queue = Databases { pending, archived: vec!['a'], ..Default::default() };
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 4).await.unwrap(), 2);
+        assert_eq!((queue.done.as_slice(), queue.tries), ([('b', 1), ('b', 2)].as_slice(), 3));
+        queue.archived.clear();
+        drain_pending_in(&mut queue, &cancellation).await.unwrap();
+        assert_eq!(queue.done[2..], [('a', 1), ('a', 2)]);
     }
 
     #[tokio::test]

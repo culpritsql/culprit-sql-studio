@@ -48,6 +48,7 @@ struct State {
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
     failure_diagnostics_overflow: u64,
     outbox: Option<OutboxHealth>,
+    archive_silent_since: Option<Instant>,
     stale_input: Option<StaleInput>,
     backlog: Option<DeliveryBacklog>,
     archive_backlog: Option<DeliveryBacklog>,
@@ -208,6 +209,7 @@ impl CollectorHealth {
                 failure_diagnostics: BTreeMap::new(),
                 failure_diagnostics_overflow: 0,
                 outbox: None,
+                archive_silent_since: None,
                 stale_input: None,
                 backlog: None,
                 archive_backlog: None,
@@ -301,6 +303,14 @@ impl CollectorHealth {
     pub fn outbox(&self, status: &dyn OutboxHealthStatus) -> Result<()> {
         let sample = status.health_sample();
         self.with(|state| state.outbox = Some(OutboxHealth { sample, updated_at: Instant::now() }))
+    }
+    pub fn archive(&self, silent_for: Option<Duration>) -> Result<()> {
+        self.with(|state| state.archive_silent_since = silent_for.and_then(|since| Instant::now().checked_sub(since)))
+    }
+    /// Without the archive's lease another collector could be reading the same databases, so this one hasn't started.
+    pub fn starts_without_archive(&self) -> Result<bool> {
+        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+        Ok(!state.initialized && state.archive_silent_since.is_some())
     }
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
@@ -425,6 +435,9 @@ impl CollectorHealth {
             write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
             write_oldest(&mut body, owner, backlog.oldest_pending_collection_ms)?;
         }
+        let silent = state.archive_silent_since.map_or(0, |since| now.duration_since(since).as_secs().max(1));
+        writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
+            .map_err(|_| locate_error!(metric_error()))?;
         if let Some(input) = &state.stale_input {
             let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
             writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")

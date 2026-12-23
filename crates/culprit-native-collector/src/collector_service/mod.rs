@@ -33,12 +33,13 @@ pub mod test_support {
 }
 
 use crate::collector::{
-    delivery::{object_store::ObjectRecoveryStore, worker::DeliveryWorker},
+    delivery::{object_store::ObjectRecoveryStore, recovery::unreachable, worker::DeliveryWorker},
     health::{CollectorHealth, HealthServer},
     lifecycle::with_background,
     native_capture::{DeclaredCaptures, publication_domain},
     outbox::Outbox,
-    service::{CollectorService, ServiceReporter, run_delivery},
+    service::{ArchiveOutage, CollectorService, ServiceReporter, run_delivery},
+    synthesis::AutomaticSynthesis,
 };
 use config::*;
 use culprit_core::{evidence::NativeRange, telemetry::*};
@@ -46,10 +47,13 @@ use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::FleetSummary;
-use observed::{HealthSources, ObservedReporter};
+use observed::{ArchiveNotice, HealthSources, ObservedReporter};
+use restore::{Journals, RecoveredOutbox};
 use sources::Sources;
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
+
+const ASK_ARCHIVE_AGAIN_AFTER: Duration = Duration::from_secs(5);
 
 /// Delivery-only recovery never opens a native connection or enables native capture allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,27 +156,91 @@ async fn run_with_runtime<H: SourceHost>(
     with_background(cancellation, run_configured(runtime, delivery, &run), probes.run(cancellation)).await
 }
 
+/// Everything that needs the archive before the first read.
+struct Started<H> {
+    recovery: Arc<ObjectRecoveryStore>,
+    destination: Box<dyn StoreWriteDestination>,
+    contract: Contract,
+    roster: Arc<culprit_model::Roster>,
+    automatic: AutomaticSynthesis,
+    recovered: RecoveredOutbox,
+    journals: Journals,
+    sources: Sources<H>,
+}
+
+/// None when the run was cancelled meanwhile.
+async fn start<H: SourceHost>(
+    runtime: &CollectorRuntime<H>,
+    delivery: ConfiguredAdapters<H>,
+    run: &ServiceRun<'_>,
+) -> Result<Option<Started<H>>> {
+    let Adapters { host, credentials, recovery, destination, contract } = delivery.open(RecoveryStart::Open).await?;
+    if run.cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    let automatic = synthesis::configured(runtime, &host)?;
+    let admission = Arc::new(DeclaredCaptures::new(host.roster().clone()));
+    let Some((mut recovered, journals)) = restore::recover(run, admission, &recovery, &contract, &automatic).await?
+    else {
+        return Ok(None);
+    };
+    let roster = host.roster().clone();
+    let sources = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await?;
+    Ok(sources.map(|sources| Started {
+        recovery,
+        destination,
+        contract,
+        roster,
+        automatic,
+        recovered,
+        journals,
+        sources,
+    }))
+}
+
+/// Without the archive's lease another collector could be reading the same databases, so nothing is read until the
+/// archive answers. A process that ended instead would come back later after every try. Each try starts over, because
+/// only an archive that answered can say what this process already owns.
+async fn start_when_archive_answers<H: SourceHost>(
+    runtime: &CollectorRuntime<H>,
+    delivery: ConfiguredAdapters<H>,
+    run: &ServiceRun<'_>,
+) -> Result<Option<Started<H>>> {
+    let asked = tokio::time::Instant::now();
+    let mut notice = ArchiveNotice::default();
+    let mut delivery = Some(delivery);
+    loop {
+        let adapters = match delivery.take() {
+            Some(first) => first,
+            None => ConfiguredAdapters::new(run.config, SourceMode::DeliveryOnly, runtime)?,
+        };
+        match start(runtime, adapters, run).await {
+            // Finite work reports its error instead of becoming a service.
+            Err(error) if run.max_work.is_none() && unreachable(&error) => {
+                run.observed.delivery(None, Err(error))?;
+                notice.update(&run.observed, Some(ArchiveOutage { lasted: asked.elapsed(), collecting: false }))?;
+            }
+            started => {
+                notice.update(&run.observed, None)?;
+                return started;
+            }
+        }
+        tokio::select! { biased;
+            _ = run.cancellation.cancelled() => return Ok(None),
+            _ = tokio::time::sleep(ASK_ARCHIVE_AGAIN_AFTER) => {}
+        }
+    }
+}
+
 async fn run_configured<H: SourceHost>(
     runtime: &CollectorRuntime<H>,
     delivery: ConfiguredAdapters<H>,
     run: &ServiceRun<'_>,
 ) -> Result<FleetSummary> {
-    let Adapters { host, credentials, recovery, destination, contract } = delivery.open(RecoveryStart::Open).await?;
-    if run.cancellation.is_cancelled() {
-        return Ok(FleetSummary::default());
-    }
-    let automatic = synthesis::configured(runtime, &host)?;
-    let admission = Arc::new(DeclaredCaptures::new(host.roster().clone()));
-    let Some((mut recovered, mut journals)) =
-        restore::recover(run, admission, &recovery, &contract, &automatic).await?
-    else {
+    let Some(started) = Box::pin(start_when_archive_answers(runtime, delivery, run)).await? else {
         return Ok(FleetSummary::default());
     };
-    let roster = host.roster().clone();
-    let Some(sources) = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await? else {
-        return Ok(FleetSummary::default());
-    };
-
+    let Started { recovery, destination, contract, roster, automatic, mut recovered, mut journals, sources } = started;
     let publication = destination::open(
         destination,
         contract,
@@ -181,7 +249,7 @@ async fn run_configured<H: SourceHost>(
         publication_domain(roster),
     )?;
     let outbox = &mut recovered.outbox;
-    let readers = HealthSources::new(outbox.delivery(), &journals);
+    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), &journals);
     let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
     let health = run.observed.health;
     health.initialized()?;

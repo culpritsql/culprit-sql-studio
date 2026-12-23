@@ -61,6 +61,10 @@ impl Outbox {
         self.files.run(|| move |files| files.hold_original_history(evidence, &holder)).await
     }
 
+    pub(crate) async fn release_original_histories(&mut self) -> Result<()> {
+        self.files.run(|| |files| files.release_original_histories()).await
+    }
+
     pub(crate) async fn local_original_groups(
         &self,
         keys: &[String],

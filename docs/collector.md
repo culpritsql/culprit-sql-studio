@@ -2431,6 +2431,18 @@ have stopped. The event `outbox-unconfirmed` gives the same count as soon as the
 not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
 in the [guide](guide.md#collect-native-telemetry-to-files).
 
+An archive that doesn't answer does not stop the collector either. Reads go on for as long as the outbox has room, and a
+database waits with its diagnoses only when the next one needs evidence from the archive. In a test with five databases
+and 115 schedules, 4,096 captures lasted 49.5 minutes. At that rate the default of 8,192 lasts about 99 minutes, which
+is calculated and not measured. A new outbox also has 1 GiB, which is 128 KiB for each of the 8,192 captures. Whichever
+limit is reached first counts, so larger captures shorten that time. The event `outbox-full` says which one it was. The
+service reports the event `archive-unreachable` with the seconds so far, again every ten minutes, and
+`archive-reachable` at the next answer.
+`culprit_collector_archive_silent_seconds` is 0 while the archive answers. At a start without the archive the collector
+reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
+every five seconds, reports the event with `collecting` set to `false`, and `/ready` answers
+`not ready: waiting for the archive`.
+
 Three ages show where evidence is stuck. All three count from the end of the capture, so a capture keeps its age when it
 moves on:
 
