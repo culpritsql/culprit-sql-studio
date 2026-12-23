@@ -982,7 +982,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
             database.test = Mock()
         topology.verify()
         for role, database, rows in topology.members:
-            self.assertEqual(database.test.call_count, 2)
+            self.assertEqual(database.test.call_count, 3 if role == "secondary" else 2)
             self.assertEqual(database.test.call_args_list[0].args, ("culprit-workspace", smoke.AG_REPLICATION_TEST))
             self.assertEqual(database.test.call_args_list[0].kwargs["test_features"], ("mssql-native-tests",))
             self.assertEqual(database.test.call_args_list[1].args, ("culprit-workspace", smoke.AG_WORKLOAD_TEST))
@@ -991,8 +991,11 @@ class MssqlNativePrerequisites(unittest.TestCase):
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE"], role)
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS"], str(rows))
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP"], topology.name)
+        failover = secondary.test.call_args
+        self.assertEqual(failover.args, ("culprit-workspace", smoke.AG_SECONDARY_TEST))
+        self.assertEqual(failover.kwargs["environment"]["CULPRIT_MSSQL_AG_PRIMARY_OWNER"], primary.owner)
         topology.verify([("culprit-workspace", smoke.AG_WORKLOAD_TEST)])
-        self.assertTrue(all(database.test.call_count == 3 for _, database, _ in topology.members))
+        self.assertEqual([database.test.call_count for _, database, _ in topology.members], [3, 4])
 
 
 class NativeSelection(unittest.TestCase):
@@ -1004,17 +1007,12 @@ class NativeSelection(unittest.TestCase):
         self.assertEqual(agent.configuration()[0]["MSSQL_AGENT_ENABLED"], "true")
         self.assertEqual(agent.configuration()[0]["MSSQL_SA_PASSWORD"], agent.password)
         plain.test_environment = Mock(return_value={})
-        cache_control = "exact_original_scalar_metadata_is_observed_without_memory_collection"
-        phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      smoke.MSSQL_SQL2016_TEST]
-        for selection, expected in [
-            ("native_tests::", [cache_control, phase_control]),
-            ("jobs::native_tests::", [cache_control, phase_control]),
-        ]:
+        for selection in ("native_tests::", "jobs::native_tests::"):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)
-                self.assertEqual(run_tests.call_args.kwargs["skip"], expected + dedicated)
+                self.assertEqual(run_tests.call_args.kwargs["skip"], dedicated)
         with patch.object(smoke, "run_tests") as run_tests:
             plain.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
             self.assertIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
@@ -1033,26 +1031,6 @@ class NativeSelection(unittest.TestCase):
         with patch.object(database, "test") as run:
             database.verify([("culprit-workspace", selected)])
             run.assert_called_once_with("culprit-workspace", selected, test_features=("mssql-native-tests",))
-
-    def test_instance_census_requires_its_explicit_owned_namespace(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        database.test_environment = Mock(return_value={})
-        module = smoke.MSSQL_INSTANCE_CENSUS
-        selected = module + "owned_boxed_instance_census_preserves_native_member_idle_clients_recent_view_and_canonical_original"
-        for selection in ("", "native_tests::", module, selected):
-            with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-workspace", selection)
-                self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::"))
-
-    def test_schema_queue_requires_its_explicit_owned_namespace(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        database.test_environment = Mock(return_value={})
-        module = smoke.MSSQL_SCHEMA_QUEUE
-        selected = module + "same_owned_schema_queue_excludes_the_other_object_and_ended_request"
-        for selection in ("", "native_tests::", module, selected):
-            with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-workspace", selection)
-                self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::"))
 
     def test_mssql_default_verification_runs_the_native_tests_of_the_provider_once(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
@@ -1073,22 +1051,6 @@ class NativeSelection(unittest.TestCase):
             self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
             database.test("culprit-mssql-provider", "activity::page_targets::writers::sql::native_tests::")
             self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
-
-    def test_fixture_cache_diagnostics_require_their_exact_selectors(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        database.test_environment = Mock(return_value={})
-        prefix = "activity::memory::native_tests::"
-        quiet = "exact_original_scalar_metadata_is_observed_without_memory_collection"
-        phases = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
-        acceptance = "native_memory_grants_identify_current_reservation_holders_and_affected_waiters_without_plan_traversal"
-        tests = [prefix + name for name in [quiet, phases, acceptance]]
-        for selection, expected in [("native_tests::", [prefix + acceptance]), (prefix, [prefix + acceptance]),
-                                    (quiet, [prefix + quiet]), (prefix + quiet, [prefix + quiet]),
-                                    (phases, [prefix + phases]), (prefix + phases, [prefix + phases])]:
-            with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql-provider", selection)
-                skips = run_tests.call_args.kwargs["skip"]
-                self.assertEqual([test for test in tests if selection in test and not any(skip in test for skip in skips)], expected)
 
     def test_scalar_grant_archive_requires_the_dedicated_workspace_fixture(self):
         fixture_type, allowed_cases = smoke.MSSQL_DEDICATED_CASES["mssql-scalar-grant"]

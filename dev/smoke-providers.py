@@ -18,9 +18,9 @@ import time
 from dataclasses import dataclass, replace
 
 from replication_fixtures import MySqlReplication, PostgresReplication, PostgresReadableRecovery
-from mssql_replication_fixture import AG_REPLICATION_TEST, AG_WORKLOAD_TEST, SqlServerReplication
+from mssql_replication_fixture import AG_REPLICATION_TEST, AG_SECONDARY_TEST, AG_WORKLOAD_TEST, SqlServerReplication
 from mysql_replication_fixture import MySqlMovingReplication
-from mysql_group_replication_fixture import MySqlGroupReplication
+from mysql_group_replication_fixture import NEGATIVE_SELECTION as NO_GROUP_REPLICATION_TEST, MySqlGroupReplication
 from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
 from postgres_subscription_fixture import seed_subscription_failure
@@ -53,7 +53,8 @@ class Fixture:
 
 
 FIXTURES = (
-    Fixture("postgres", "postgres:18.6", "postgres", 5432, "culprit_smoke", "postgres"),
+    Fixture("postgres", "postgres:18.6", "postgres", 5432, "culprit_smoke", "postgres",
+            options=("-c", "wal_level=logical", "-c", "max_prepared_transactions=16", "-c", "autovacuum=on")),
     Fixture("mysql", "mysql:8.4", "mysql", 3306, "culprit_smoke", "root", "2g"),
     Fixture("mysql-5.7", "mysql:5.7", "mysql", 3306, "culprit_smoke", "root", "2g", "linux/amd64",
             ("--master-info-repository=TABLE", "--relay-log-info-repository=TABLE")),
@@ -107,11 +108,26 @@ OPTIONAL_NATIVE_MODULES = {
         "registry::postgres::telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
-        "exact_original_scalar_metadata_is_observed_without_memory_collection",
-        "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
         MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST,
     ),
 }
+# These need PostgreSQL 18, which the plain fixture is, and a directory for their receipts.
+POSTGRES_18_TESTS = (
+    "registry::postgres::telemetry::native_tests::maintenance_waits::",
+    "registry::postgres::telemetry::native_tests::metadata_queue::",
+    "registry::postgres::telemetry::transaction_metadata::native_tests::",
+    "registry::postgres::telemetry::settings_profile::native_tests::",
+    "registry::postgres::telemetry::statement_profile::native_tests::",
+    "registry::postgres::scan::recorded::",
+    "registry::postgres::scan::settings::",
+    "registry::postgres::scan::blocking::native_tests::",
+    "checks_synthesis::explanations::context_tests::native_commit_pipeline::",
+    "checks_synthesis::explanations::context_tests::native_transaction_metadata::",
+)
+POSTGRES_MONITORING_TESTS = (
+    "source_host::tests::monitoring::native_tests::normal_builtin_pg_",
+    "source_host::tests::monitoring::native_tests::settings::",
+)
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
                                  "owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_through_canonical_gold_and_retirement")
 
@@ -128,6 +144,9 @@ MSSQL_WORKER_STARVATION_TEST = (
 MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
+MSSQL_EXPLANATION_TESTS = tuple(f"checks_synthesis::explanations::context_tests::native_{name}::"
+                                for name in ("mssql_output_retention", "parallel_operator", "serial_tvp"))
+MSSQL_UNSETTLED_TEST = "unsettled::real_server::"
 MSSQL_SCAN_FULL_TEST = "registry::mssql::scan::full_scan::"
 MSSQL_SCAN_STORAGE_TEST = (
     "registry::mssql::scan::operations::"
@@ -137,8 +156,6 @@ MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_f
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
-MSSQL_INSTANCE_CENSUS = MSSQL_NATIVE_CAPTURES + "census::"
-MSSQL_SCHEMA_QUEUE = MSSQL_NATIVE_CAPTURES + "schema_queue::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
@@ -328,7 +345,7 @@ def run_tests(commands, crate, selection, environment, *, library=True, skip=Non
     required_features = list(dict.fromkeys([*NATIVE_TEST_FEATURES.get(crate, "").split(","), *test_features]))
     required_features = [feature for feature in required_features if feature]
     features = ["--features", ",".join(required_features)] if required_features else []
-    worker_fixture = crate == "culprit-workspace" and selection == MSSQL_WORKER_STARVATION_TEST
+    worker_fixture = crate == "culprit-workspace" and selection in MSSQL_WORKER_STARVATION_TEST
     with worker_fixture_file_limit() if worker_fixture else nullcontext():
         _, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
                                  "--", "--ignored", "--test-threads=1", *filters],
@@ -354,6 +371,9 @@ class Database:
         self.commands = Commands([self.password, self.limited_password])
         self.port = None
         self.options = list(fixture.options)
+        if fixture.name == "postgres":
+            # One test cancels sessions, so it asks the server itself whose it is.
+            self.options += ["-c", f"culprit.fixture_nonce={self.owner}"]
         self.container_options = []
         self.launch_configuration = launch_configuration
 
@@ -620,7 +640,7 @@ SELECT 1;"""
             skips.append(YUGABYTE_CLUSTER_MODULE)
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_MARS_CENSUS, MSSQL_STRICT_WRITER, MSSQL_SCHEMA_QUEUE, AG_REPLICATION_TEST, AG_WORKLOAD_TEST,
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_SECONDARY_TEST,
                          MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
@@ -633,8 +653,9 @@ SELECT 1;"""
                     self.test(crate, selection, test_features=("postgres-native-tests",))
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
-                elif crate == "culprit-workspace" and (selection.startswith("registry::mssql::")
-                                                     or selection in (MSSQL_WORKER_STARVATION_TEST, MSSQL_STRICT_WRITER)):
+                elif crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
+                        selection.startswith(("registry::mssql::", "checks_synthesis::", "unsettled::"))
+                        or selection == MSSQL_STRICT_WRITER):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
                     library = crate != "culprit-workspace" or selection.startswith(YUGABYTE_REGISTRY)
@@ -660,10 +681,22 @@ SELECT 1;"""
                 self.test("culprit-postgres-provider", "wire::tests::live_postgres_hypothetical_")
                 if fixture.name == "postgres":
                     self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::absent::", test_features=("postgres-native-tests",))
+                    features = ("postgres-native-tests",)
+                    collector = (*features, "store-adx", "recovery-azure", "auth-azure")
+                    for selection in POSTGRES_18_TESTS + POSTGRES_MONITORING_TESTS:
+                        with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
+                            environment = {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory,
+                                           "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM": "on"}
+                            self.test("culprit-workspace", selection, environment=environment,
+                                      test_features=collector if selection in POSTGRES_MONITORING_TESTS else features)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
             self.test("culprit-workspace", "registry::mysql::fixture::scheduled_events::", test_features=("mysql-native-tests",))
+            if fixture.name in ("mysql", "mariadb-11.8"):
+                self.test("culprit-workspace", "registry::mysql::fixture::settings::", test_features=("mysql-native-tests",))
+            if fixture.name == "mysql":
+                self.test("culprit-workspace", NO_GROUP_REPLICATION_TEST, test_features=("mysql-native-tests",))
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")
@@ -677,6 +710,10 @@ SELECT 1;"""
             self.test("culprit-workspace", MSSQL_SCAN_STORAGE_TEST, test_features=("mssql-native-tests",))
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
+            self.test("culprit-mssql-provider", "query_store::reader::native_")
+            self.test("culprit-mssql-provider", "telemetry::streamed::tests::page_cost::")
+            for selection in (*MSSQL_EXPLANATION_TESTS, MSSQL_UNSETTLED_TEST):
+                self.test("culprit-workspace", selection, test_features=("mssql-native-tests",))
             with tempfile.TemporaryDirectory(prefix="culprit-attention-") as directory:
                 self.test("culprit-mssql-provider", "read::admission_prerequisites::",
                           environment={"CULPRIT_NATIVE_COST_RECEIPT_DIR": directory})

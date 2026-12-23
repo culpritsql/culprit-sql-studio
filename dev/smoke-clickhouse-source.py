@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
+from telemetry_fixture import test_binary
 from test_workspace import launcher
 
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
@@ -558,7 +559,7 @@ def verify(image, provider_test, cli):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
-    parser.add_argument("--provider-test", help="Path to the compiled culprit-workspace library test binary with ClickHouse enabled")
+    parser.add_argument("--provider-test", help="The compiled culprit-workspace library tests. Without it, they are built first")
     parser.add_argument("--cli", help="Verify connection, scan and sealed outbox capture with this CLI binary")
     args = parser.parse_args()
-    verify(args.image, args.provider_test, args.cli)
+    verify(args.image, args.provider_test or test_binary("culprit-workspace"), args.cli)

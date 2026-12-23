@@ -3,7 +3,6 @@ use crate::{
     NewConnection,
     recovery_config::{RecoveryConfig, RecoveryOptions},
 };
-use culprit_auth::CredentialProfile;
 use culprit_auth_azure::{AzureProfile, IdentityConfig};
 use culprit_blob_azure::AzureBlobConfig;
 use culprit_core::telemetry::*;
@@ -604,7 +603,10 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
     let mut config = config(root.path());
     config.credentials.insert(
         "warehouse".into(),
-        CredentialProfile::password_environment("fixture", "CULPRIT_UNSET_WAREHOUSE_FIXTURE_PASSWORD_6D7B"),
+        culprit_auth::CredentialProfile::password_environment(
+            "fixture",
+            "CULPRIT_UNSET_WAREHOUSE_FIXTURE_PASSWORD_6D7B",
+        ),
     );
     config.target = TargetConfig::ClickHouse(culprit_store_clickhouse::write::WriteOptions {
         query: culprit_store_clickhouse::client::ClickHouseConfig {
