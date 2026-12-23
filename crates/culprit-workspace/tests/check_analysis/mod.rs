@@ -1,6 +1,6 @@
 //! Every integration test file in `tests/`, as a module of this one test binary: one link (and one scan of a fresh
 //! binary) for all of them, where a binary per file relinks every one after each change. A new file in `tests/` is
-//! listed here, or `every_test_file_is_listed` fails.
+//! listed here; `dev/check-boundaries.py` refuses one that isn't.
 
 mod actionability;
 mod actual_words;
@@ -197,24 +197,4 @@ pub fn info(check: &str) -> String {
         .find(|info| info.id == check)
         .expect("a built-in check");
     format!("{}\n{}", info.title, info.description)
-}
-
-#[test]
-fn every_test_file_is_listed() {
-    let listed = include_str!("mod.rs");
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/check_analysis");
-    for entry in std::fs::read_dir(&dir).expect("tests/") {
-        let path = entry.expect("an entry").path();
-        let Some(name) =
-            path.file_stem().and_then(|n| n.to_str()).filter(|_| path.extension().is_some_and(|e| e == "rs"))
-        else {
-            continue;
-        };
-        if name != "mod" {
-            assert!(
-                listed.contains(&format!("\nmod {name};")),
-                "tests/{name}.rs isn't listed in tests/all.rs: add `mod {name};`"
-            );
-        }
-    }
 }
