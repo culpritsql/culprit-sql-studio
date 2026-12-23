@@ -1,6 +1,8 @@
 //! Pure original change-feed context. Errors are retained cache rows, never unique events or exclusive causes.
 use super::{MssqlChangeFeedData, MssqlChangeFeedObservation};
-use crate::operations::change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample};
+use crate::operations::change_capture::{
+    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample, digits,
+};
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
     i18n::Message,
@@ -116,26 +118,22 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlChangeFeedObservation>) -> ChangeCaptu
                     field("batch_processing_phase", t!("view.change_feed.field.phase"), scan.native_phase.clone()),
                     field("start_time", t!("view.change_feed.field.started"), scan.started_without_offset.clone()),
                     field("end_time", t!("view.change_feed.field.ended"), scan.ended_without_offset.clone()),
-                    field("tran_count", t!("view.change_feed.field.transactions"), scan.transactions.map(String::from)),
-                    field("error_count", t!("view.change_feed.field.errors"), scan.error_count.map(String::from)),
-                    field("latency", t!("view.change_feed.field.latency"), scan.latency_seconds.map(String::from)),
+                    field("tran_count", t!("view.change_feed.field.transactions"), scan.transactions.map(digits)),
+                    field("error_count", t!("view.change_feed.field.errors"), scan.error_count.map(digits)),
+                    field("latency", t!("view.change_feed.field.latency"), scan.latency_seconds.map(digits)),
                     field(
                         "schema_change_count",
                         t!("view.change_feed.field.schema_changes"),
-                        scan.schema_changes.map(String::from),
+                        scan.schema_changes.map(digits),
                     ),
-                    field(
-                        "empty_scan_count",
-                        t!("view.change_feed.field.empty_scans"),
-                        scan.empty_scans.map(String::from),
-                    ),
-                    field("duration", t!("view.change_feed.field.duration"), scan.duration_seconds.map(String::from)),
-                    field("log_record_count", t!("view.change_feed.field.records"), scan.log_records.map(String::from)),
-                    field("command_count", t!("view.change_feed.field.commands"), scan.commands.map(String::from)),
+                    field("empty_scan_count", t!("view.change_feed.field.empty_scans"), scan.empty_scans.map(digits)),
+                    field("duration", t!("view.change_feed.field.duration"), scan.duration_seconds.map(digits)),
+                    field("log_record_count", t!("view.change_feed.field.records"), scan.log_records.map(digits)),
+                    field("command_count", t!("view.change_feed.field.commands"), scan.commands.map(digits)),
                     field(
                         "failed_sessions_count",
                         t!("view.change_feed.field.failed_scans"),
-                        scan.failed_sessions.map(String::from),
+                        scan.failed_sessions.map(digits),
                     ),
                     field(
                         "currently_processed_commit_time",

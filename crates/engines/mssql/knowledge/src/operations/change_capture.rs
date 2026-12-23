@@ -12,7 +12,7 @@ use super::{
 use crate::dataset::MssqlDataset;
 use crate::facts::snapshot::SnapshotSample;
 use culprit_model::SourceContinuity;
-use culprit_model::{Result, SourceState, StateSourceCoverage, locate_error};
+use culprit_model::{Counter, Result, SourceState, StateSourceCoverage, format, locate_error};
 use culprit_protocol::captured_snapshot::population;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
@@ -244,6 +244,11 @@ impl PointCoordinates<'_> {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// A recorded counter as a report prints it.
+pub(super) fn digits(value: Counter) -> String {
+    format::digits(value.into())
 }
 
 pub(super) fn local_time(value: &Option<String>) -> bool {

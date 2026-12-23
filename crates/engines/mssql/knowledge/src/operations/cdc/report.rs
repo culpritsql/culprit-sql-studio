@@ -1,7 +1,8 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use super::{MssqlCdcData, MssqlCdcObservation};
-use crate::operations::change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample};
-use culprit_model::Counter;
+use crate::operations::change_capture::{
+    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample, digits,
+};
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
     i18n::Message,
@@ -143,9 +144,6 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry
         investigation,
         verify,
     }
-}
-fn digits(value: Counter) -> String {
-    format::digits(value.into())
 }
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {
     ChangeCaptureField { key: key.into(), label, value }
