@@ -808,7 +808,7 @@ mod tests {
                     value,
                     serde_json::json!({
                         "code":"invalid_input",
-                        "message":format!("Impossible de lire la requête de plan : données invalides à la ligne 3, colonne {column}"),
+                        "message":format!("Impossible de lire la requête : données invalides à la ligne 3, colonne {column}"),
                         "hint":null
                     }),
                     "{endpoint}"
