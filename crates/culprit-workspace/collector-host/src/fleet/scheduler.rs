@@ -7,6 +7,7 @@ use culprit_protocol::{
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
@@ -97,6 +98,7 @@ pub enum Outcome {
     FocusedComplete {
         result: DiagnosticCaptureRef,
     },
+    /// With [`FocusRetry::Withheld`] nothing was asked, so only the question waits.
     FocusedRetry {
         reason: FocusRetry,
         attempt: Option<CaptureIdentity>,
@@ -108,6 +110,7 @@ pub enum FocusRetry {
     More,
     NotStarted,
     NoRoom,
+    Withheld,
     ReadUnavailable,
     Failed,
     Pressure,
@@ -115,6 +118,7 @@ pub enum FocusRetry {
 #[derive(Clone, Copy)]
 enum OutcomeKind {
     Complete,
+    Withheld,
     NotReady,
     NotStarted,
     NoRoom,
@@ -129,7 +133,7 @@ impl OutcomeKind {
             Self::Failed | Self::NotStarted | Self::ReadUnavailable | Self::Pressure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
-            Self::NotReady | Self::NoRoom => Ok(previous),
+            Self::NotReady | Self::NoRoom | Self::Withheld => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
     }
@@ -163,6 +167,7 @@ impl Outcome {
             }
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
+            Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
@@ -337,7 +342,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         {
             return Err(locate_error!(state_failed()));
         }
-        let deadlines = self.periodic_deadlines();
+        let deadlines = self.deadlines(now, &allowed);
         let scheduled = self
             .jobs
             .iter()
@@ -355,9 +360,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now)
                     && fits(Due::Focused(&pending.job))
             })
-            .min_by(|(left_key, left), (right_key, right)| {
-                left.turn.cmp(&right.turn).then_with(|| left_key.cmp(right_key))
-            })
+            .max_by_key(|(key, pending)| (pending.precedence(), Reverse(*key)))
             .map(|(key, _)| key.clone())
             .filter(|_| scheduled.is_none_or(|(rank, _)| rank < Rank::FollowUp));
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
@@ -392,7 +395,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.finish_with_cost(now, outcome, ReadCost::default())
     }
     pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
-        if matches!(outcome.kind(), OutcomeKind::NotStarted | OutcomeKind::NoRoom)
+        if matches!(outcome.kind(), OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld)
             && (cost != ReadCost::default()
                 || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
         {
@@ -473,7 +476,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         allowed: impl Fn(&FocusedJob) -> bool,
         fits: impl Fn(Due<'_, N>) -> bool,
     ) -> Duration {
-        let deadlines = self.periodic_deadlines();
+        let deadlines = self.deadlines(now, &allowed);
         let periodic = self
             .jobs
             .iter()
@@ -491,6 +494,10 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .fold(periodic, Duration::min)
             .saturating_sub(now)
+    }
+    /// When a poll first saw the live request, as long as nothing was asked about it yet.
+    pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
     }
     fn focus_admission_at(
         &self,
@@ -530,7 +537,10 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
-        if !matches!(outcome, OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom) {
+        if !matches!(
+            outcome,
+            OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld
+        ) {
             let poll_delay = match outcome {
                 OutcomeKind::Pressure => {
                     resource.pressure_failures = resource.pressure_failures.saturating_add(1);

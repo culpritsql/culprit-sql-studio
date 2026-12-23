@@ -1808,7 +1808,7 @@ an old epoch is not declared healthy when a different source generation is obser
 
 An incident can owe several different follow-up questions. Each keeps its own original evidence, admission,
 result and answer. Completing one question does not discard another or replace the original analysis. All questions
-share the existing resource budget, cooldown and scheduler; adding a question does not grant another production-read
+share the existing resource budget and scheduler; adding a question does not grant another production-read
 allowance. Planning resumes within an incident when its per-pass work limit is reached.
 
 A later activity sample that loses a statement token cannot cancel an unanswered question about an already pinned

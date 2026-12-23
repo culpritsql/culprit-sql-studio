@@ -414,7 +414,10 @@ fn withheld(job: &FocusedJob, issue: &DiagnosticAnalysisIssue) -> Result<WorkRes
         DiagnosticAnalysisIssue::BudgetExhausted => CollectionStop::QueryLimit,
         _ => CollectionStop::SourceNotReady,
     };
-    failed(job, stopped.error(), None, SourceWorkState::NotStarted)
+    let source_work = SourceWorkState::NotStarted;
+    let mut result = failed(job, stopped.error(), None, source_work)?;
+    result.outcome = Outcome::FocusedRetry { reason: FocusRetry::Withheld, attempt: None, source_work };
+    Ok(result)
 }
 
 pub(in crate::collector::fleet) fn failed(

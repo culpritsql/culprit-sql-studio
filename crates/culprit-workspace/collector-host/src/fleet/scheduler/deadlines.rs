@@ -21,9 +21,10 @@ const TAKEN_AFTER: Duration = Duration::from_secs(600);
 
 /// Which of the reads that could start now goes first. Nothing else decides between them.
 ///
-/// A follow-up looks at a wait that may be over in two seconds, so it is lost if it waits itself. Two of them on one
-/// pool are a minute apart, which leaves time for the others. The SQL and plans of the costliest queries can wait
-/// that minute. They go before the rest because the counters name queries that nobody can read without them.
+/// A follow-up looks at a wait that may be over in two seconds, so it is lost if it waits itself. The first question
+/// about a new wait needs only the usual rest of its pool. Any other one comes a minute after the last, which leaves
+/// time for the others. The SQL and plans of the costliest queries can wait that long. They go before the rest because
+/// the counters name queries that nobody can read without them.
 ///
 /// Query history alone can use every opening between the polls of a pool, and costly polls leave none at all. So a pool
 /// owes a turn to query history and one to the other reads from time to time.
@@ -107,6 +108,8 @@ pub(super) struct PeriodicDeadlines<'a> {
     periodic: Deadlines,
     incidents: Deadlines,
     heavy: Deadlines,
+    /// When the first question about a live request may start.
+    followup: Option<Duration>,
     last_turn: BTreeMap<&'a str, u64>,
     last_reads: BTreeMap<&'a str, LastReads>,
 }
@@ -121,6 +124,11 @@ impl PeriodicDeadlines<'_> {
         } else {
             fits(&self.periodic)
         }
+    }
+
+    /// All reads share one slot, so a background read that starts just before a follow-up may start would take it.
+    fn leaves_followup(&self, start: Duration, reservation: Duration) -> bool {
+        self.followup.is_none_or(|followup| followup <= start || start.saturating_add(reservation) <= followup)
     }
 
     pub(super) fn rank<N>(&self, pending: &ScheduledJob<N>, now: Duration) -> Rank {
@@ -267,6 +275,18 @@ impl<N: Clone + Eq> Scheduler<N> {
         deadlines
     }
 
+    /// The deadlines of one look at the queue, with the start of the next follow-up that hurries.
+    pub(super) fn deadlines(&self, now: Duration, allowed: &impl Fn(&FocusedJob) -> bool) -> PeriodicDeadlines<'_> {
+        let mut deadlines = self.periodic_deadlines();
+        deadlines.followup = self
+            .focused
+            .values()
+            .filter(|pending| pending.hurries())
+            .filter_map(|pending| self.focus_admission_at(pending, now, allowed, &deadlines))
+            .min();
+        deadlines
+    }
+
     /// Once the first possible start misses a poll, a later start cannot fit either.
     /// Both waiting and taking must yield to that poll instead of spinning on overdue work.
     /// Only a read that has waited too long doesn't have to fit.
@@ -281,13 +301,16 @@ impl<N: Clone + Eq> Scheduler<N> {
             return None;
         }
         let at = self.periodic_ready_at(pending).max(now);
-        if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident
-            || deadlines.incidents.permits(&job.resource, at, native_reservation(&job.schedule.budget))
-        {
-            Some(at)
-        } else {
-            let last = deadlines.last_reads.get(job.resource.as_str())?;
-            Some(at.max(last.goes_before_polls_at(&job.schedule)?))
+        if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident {
+            return Some(at);
         }
+        let reservation = native_reservation(&job.schedule.budget);
+        // A row of incidents doesn't hold back a read that its pool owes a turn.
+        let leaves_followup = deadlines.rank(pending, at) == Rank::Owed || deadlines.leaves_followup(at, reservation);
+        if leaves_followup && deadlines.incidents.permits(&job.resource, at, reservation) {
+            return Some(at);
+        }
+        let last = deadlines.last_reads.get(job.resource.as_str())?;
+        Some(at.max(last.goes_before_polls_at(&job.schedule)?))
     }
 }

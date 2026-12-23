@@ -2,11 +2,13 @@
 
 use super::*;
 use chrono::{DateTime, Utc};
+use std::cmp::Reverse;
 
 pub fn focused_job<D>(
     intent: IntentIdentity<'_>,
     target: &collector_fleet::FleetTarget<D>,
     cooldown_seconds: u32,
+    first_seen_at: Option<DateTime<Utc>>,
 ) -> Result<FocusedJob> {
     if target.subject != intent.subject {
         return Err(locate_error!(state_failed()));
@@ -24,6 +26,7 @@ pub fn focused_job<D>(
         family: focus_family_key(&target.id, intent.recipe_id)?,
         budget: intent.budget.clone(),
         cooldown_seconds,
+        first_seen_at,
     };
     if !job.is_valid() {
         return Err(locate_error!(state_failed()));
@@ -66,8 +69,22 @@ pub(super) struct FocusedAdmission {
     pub failures: u32,
     pub turn: u64,
     pub status: FocusStatus,
+    pub asked: bool,
     pub last_attempt: Option<CaptureIdentity>,
     pub source_work: SourceWorkState,
+}
+impl FocusedAdmission {
+    /// The first question about a request that can be gone at any moment. A retry has had its chance.
+    pub fn hurries(&self) -> bool {
+        self.first_seen_at().is_some()
+    }
+    pub fn first_seen_at(&self) -> Option<DateTime<Utc>> {
+        self.job.first_seen_at.filter(|_| !self.asked)
+    }
+    /// The newest incident goes first, then every other question in turn.
+    pub fn precedence(&self) -> (Option<DateTime<Utc>>, Reverse<u64>) {
+        (self.first_seen_at(), Reverse(self.turn))
+    }
 }
 
 #[derive(Clone)]
@@ -76,6 +93,8 @@ pub(super) struct FocusFamilyAdmission {
     pub recipe_id: String,
     pub cooldown_seconds: u32,
     pub due: Duration,
+    /// For a question that hurries.
+    pub first_due: Duration,
 }
 
 pub enum FocusEnrollment {
@@ -144,6 +163,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             recipe_id: job.recipe_id.clone(),
             cooldown_seconds: job.cooldown_seconds,
             due: now,
+            first_due: now,
         });
         family.cooldown_seconds = family.cooldown_seconds.max(job.cooldown_seconds);
         let pending = FocusedAdmission {
@@ -153,6 +173,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             failures: 0,
             turn: self.sequence,
             status: FocusStatus::Pending,
+            asked: false,
             last_attempt: None,
             source_work: SourceWorkState::NotStarted,
         };
@@ -233,7 +254,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     ) -> Result<Option<ScheduleUpdate>> {
         self.require_idle()?;
         let Some(family) = self.focused_families.get(key) else { return Ok(None) };
-        if family.due > now || self.focused.values().any(|pending| pending.job.family == key) {
+        if family.due.max(family.first_due) > now || self.focused.values().any(|pending| pending.job.family == key) {
             return Ok(None);
         }
         let route = self.routes.get(&family.target).ok_or_else(|| locate_error!(state_failed()))?;
@@ -274,12 +295,22 @@ impl<N: Clone + Eq> Scheduler<N> {
         })
     }
     pub(super) fn focus_ready_at(&self, pending: &FocusedAdmission) -> Duration {
+        let first = pending.hurries();
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
-                if ScheduleClass::bounded(&pending.job.budget) { state.focus_due } else { state.due }
-            }))
-            .max(self.focused_families.get(&pending.job.family).map_or(Duration::ZERO, |family| family.due))
+            .max(self.resources.get(&pending.job.resource).map_or(
+                Duration::ZERO,
+                |state| match ScheduleClass::bounded(&pending.job.budget) {
+                    true if first => state.batch_due,
+                    true => state.focus_due,
+                    false => state.due,
+                },
+            ))
+            .max(
+                self.focused_families
+                    .get(&pending.job.family)
+                    .map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }),
+            )
     }
     pub(super) fn focus_completion(
         &self,
@@ -326,11 +357,29 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut family =
             self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
-        if !matches!(kind, OutcomeKind::NoRoom) {
-            pending.due = now
-                .checked_add(failure_delay(family.cooldown_seconds, pending.failures))
-                .ok_or_else(|| locate_error!(state_failed()))?;
-            family.due = pending.due;
+        let after = |rest| now.checked_add(rest).ok_or_else(|| locate_error!(state_failed()));
+        let live = pending.job.first_seen_at.is_some();
+        let reached = !matches!(
+            kind,
+            OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Withheld | OutcomeKind::Pressure
+        );
+        pending.asked |= reached;
+        match kind {
+            OutcomeKind::NoRoom => {}
+            // The whole pool waits, so the database owes no rest of its own and the question stays a first one.
+            OutcomeKind::Pressure if live => pending.due = now,
+            // The request may still be there in a minute, but hardly in fifteen.
+            _ if live || matches!(kind, OutcomeKind::Withheld) => {
+                pending.due = after(Duration::from_secs(u64::from(family.cooldown_seconds)))?
+            }
+            _ => {
+                pending.due = after(failure_delay(family.cooldown_seconds, pending.failures))?;
+                family.due = family.due.max(pending.due);
+            }
+        }
+        if reached {
+            family.due = family.due.max(pending.due);
+            family.first_due = after(cadence::FIRST_FOLLOWUP_REST)?;
         }
         let resource = self.resource_completion(
             &pending.job.resource,

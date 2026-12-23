@@ -4,6 +4,7 @@ use super::{
     journal::{NativeSchedule, ScheduleDomain},
     scheduler,
 };
+use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, DiagnosticInvestigationIntent, FleetTarget, NativeDataset};
 use culprit_model::Result;
 use culprit_protocol::read_metrics::ReadCost;
@@ -16,8 +17,9 @@ pub(super) fn focused_job(
     intent: &DiagnosticInvestigationIntent,
     target: &FleetTarget,
     cooldown_seconds: u32,
+    first_seen_at: Option<DateTime<Utc>>,
 ) -> Result<FocusedJob> {
-    scheduler::focused_job(NativeSchedule::identity(intent)?, target, cooldown_seconds)
+    scheduler::focused_job(NativeSchedule::identity(intent)?, target, cooldown_seconds, first_seen_at)
 }
 
 pub(super) fn matches_intent(job: &FocusedJob, intent: &DiagnosticInvestigationIntent) -> bool {
@@ -54,7 +56,7 @@ mod tests {
             admission_group: "shared".into(),
             schedules: Vec::new(),
         };
-        let job = focused_job(&fixture.intent, &target, 60).unwrap();
+        let job = focused_job(&fixture.intent, &target, 60, None).unwrap();
         assert!(matches_intent(&job, &fixture.intent));
         assert_eq!(job.key, fixture.intent.key().unwrap());
         assert_eq!(&job.budget, fixture.intent.qualification.budget());

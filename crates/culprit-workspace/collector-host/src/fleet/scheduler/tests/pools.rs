@@ -105,7 +105,7 @@ fn only_a_settled_single_lane_history_batch_can_resume_early() {
     assert_eq!(scheduler.wait(seconds(2)), seconds(120));
 }
 
-fn pool_member(index: usize, group: &str) -> FleetTarget {
+pub(in crate::fleet::scheduler) fn pool_member(index: usize, group: &str) -> FleetTarget {
     let mut schedules = vec![
         poll(),
         FleetSchedule {

@@ -40,6 +40,7 @@ pub(super) fn focus_state(focus: &FocusedAdmission, now: Duration, wall: DateTim
         failures: focus.failures,
         turn: focus.turn,
         status: focus.status.clone(),
+        asked: focus.asked,
         last_attempt: focus.last_attempt.clone(),
         source_work: focus.source_work,
     };
@@ -54,6 +55,7 @@ fn focus_family_state(family: &FocusFamilyAdmission, now: Duration, wall: DateTi
         recipe_id: family.recipe_id.clone(),
         cooldown_seconds: family.cooldown_seconds,
         delay: Delay::new(family.due, now, wall)?,
+        first_delay: Delay::new(family.first_due, now, wall)?,
     };
     if !state.is_valid() {
         return Err(locate_error!(state_failed()));

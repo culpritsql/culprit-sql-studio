@@ -160,20 +160,16 @@ impl<N: Clone + Eq> Scheduler<N> {
                     return Err(locate_error!(state_failed()));
                 }
                 let pending = matches!(interrupted, Some(Work::Focused(job)) if job.family == *key);
-                let due = saved.delay.restore(
-                    &state.clock,
-                    now,
-                    wall,
-                    maximum_focus_delay(saved.cooldown_seconds),
-                    pending,
-                )?;
+                let maximum = maximum_focus_delay(saved.cooldown_seconds);
+                let restore = |delay: &Delay| delay.restore(&state.clock, now, wall, maximum, pending);
                 Ok((
                     key.clone(),
                     FocusFamilyAdmission {
                         target: saved.target.clone(),
                         recipe_id: saved.recipe_id.clone(),
                         cooldown_seconds: saved.cooldown_seconds,
-                        due,
+                        due: restore(&saved.delay)?,
+                        first_due: restore(&saved.first_delay)?,
                     },
                 ))
             })
@@ -228,6 +224,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     failures: saved.failures,
                     turn: saved.turn,
                     status: if pending { FocusStatus::Pending } else { saved.status.clone() },
+                    asked: saved.asked,
                     last_attempt: saved.last_attempt.clone(),
                     source_work: if pending { SourceWorkState::Unconfirmed } else { saved.source_work },
                 },

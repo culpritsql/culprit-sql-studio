@@ -17,6 +17,8 @@ const BYTES_PER_SECOND_OF_REST: u64 = 8 * 1024 * 1024;
 const CPU_MS_PER_SECOND_OF_REST: u64 = 20;
 const LOGICAL_READS_PER_SECOND_OF_REST: u64 = 5_000;
 pub(super) const CONTINUATION_DELAY: Duration = Duration::from_secs(30);
+/// Between a follow-up in a database and the first question about a new incident of that kind. Chosen, not measured.
+pub(super) const FIRST_FOLLOWUP_REST: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::fleet) enum ScheduleClass {

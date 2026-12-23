@@ -34,6 +34,10 @@ pub struct FocusedJob {
     pub family: String,
     pub budget: CollectionBudget,
     pub cooldown_seconds: u32,
+    /// When a poll first saw the live request, if this is the first question about it. The request can be gone at any
+    /// moment, so this question goes first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_seen_at: Option<DateTime<Utc>>,
 }
 impl FocusedJob {
     pub fn is_valid(&self) -> bool {
@@ -48,6 +52,7 @@ impl FocusedJob {
             && self.subject.validate().is_ok()
             && self.budget.validate().is_ok()
             && valid_cooldown(self.cooldown_seconds)
+            && self.first_seen_at.is_none_or(valid_wall)
             && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
     }
     pub fn matches(&self, intent: &IntentIdentity<'_>) -> bool {
@@ -270,6 +275,8 @@ pub struct FocusState {
     pub failures: u32,
     pub turn: u64,
     pub status: FocusStatus,
+    /// The database took the question, whatever came of it. A pool that was at its limit didn't.
+    pub asked: bool,
     pub last_attempt: Option<CaptureIdentity>,
     pub source_work: SourceWorkState,
 }
@@ -281,6 +288,7 @@ impl FocusState {
             && self.last_attempt.as_ref().is_none_or(valid_attempt)
             && (self.attempts > 0
                 || (self.status == FocusStatus::Pending
+                    && !self.asked
                     && self.last_attempt.is_none()
                     && self.source_work == SourceWorkState::NotStarted))
             && match &self.status {
@@ -306,6 +314,7 @@ pub struct FocusFamilyState {
     pub recipe_id: String,
     pub cooldown_seconds: u32,
     pub delay: Delay,
+    pub first_delay: Delay,
 }
 impl FocusFamilyState {
     pub fn key(&self) -> Result<String> {
@@ -319,6 +328,7 @@ impl FocusFamilyState {
             && identifier(&self.recipe_id)
             && valid_cooldown(self.cooldown_seconds)
             && valid_wall(self.delay.observed_at)
+            && valid_wall(self.first_delay.observed_at)
     }
 }
 

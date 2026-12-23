@@ -257,6 +257,7 @@ fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
             ..CollectionBudget::default()
         },
         cooldown_seconds: 60,
+        first_seen_at: None,
     };
     assert!(value.is_valid());
     value
@@ -924,6 +925,7 @@ fn restore_rejects_unknown_route_duplicate_episode_and_unmatched_admitted_marker
 }
 
 mod catalogs;
+mod first_followups;
 
 #[test]
 fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {

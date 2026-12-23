@@ -493,7 +493,11 @@ impl EvidencePlanner<'_> {
         {
             return Ok(None);
         }
-        let job = crate::collector::fleet::schedule::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS)?;
+        // A question about recorded work, or a further one about a page that is already known, can wait its turn.
+        let first_seen_at = (intent.focus.activity_participant().is_some() && episode.report.is_none())
+            .then(|| episode.first_seen_at.datetime());
+        let job =
+            crate::collector::fleet::schedule::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS, first_seen_at)?;
         Ok(Some(PreparedInvestigation { intent, job, route_revision: route.revision.clone() }))
     }
 }

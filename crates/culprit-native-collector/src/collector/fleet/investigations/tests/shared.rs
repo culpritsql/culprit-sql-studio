@@ -534,6 +534,7 @@ fn elapse_quiet_scheduler_downtime(path: &Path) {
         ("admission_families", "/observed_at"),
         ("admission_focused", "/delay/observed_at"),
         ("admission_focus_families", "/delay/observed_at"),
+        ("admission_focus_families", "/first_delay/observed_at"),
     ] {
         let rows = transaction
             .prepare(&format!("SELECT CAST(id AS TEXT),state_json FROM {table}"))
