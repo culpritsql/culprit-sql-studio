@@ -168,8 +168,9 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
         count
     };
     assert_eq!(count().await, 9, "every interval with a published read, whatever its reads disagree on");
+    // Without the table's name, WHERE reads the replaced RangeId and finds no row to copy.
     server.execute(&format!(
-        "INSERT INTO CulpritPublishedRangesV1 SELECT * REPLACE(lower(hex(SHA256('covers one'))) AS RangeId,replaceAll(SourceDescription,'{input}','{covered}') AS SourceDescription) FROM CulpritPublishedRangesV1 WHERE RangeId='{}'",
+        "INSERT INTO CulpritPublishedRangesV1 SELECT P.* REPLACE(lower(hex(SHA256('covers one'))) AS RangeId,replaceAll(P.SourceDescription,'{input}','{covered}') AS SourceDescription) FROM CulpritPublishedRangesV1 AS P WHERE P.RangeId='{}'",
         range.manifest().range_id
     ));
     assert_eq!(count().await, 8, "an analysis of one read covers the interval");
@@ -249,12 +250,19 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
         ];
         let answer = server.send(&format!("{} FORMAT TSV", example(&assets, "query-store-executions")), &settings, 300);
         assert_eq!(answer.trim(), format!("{}\t{hours}\t0\t0\t0\t0", hours * ROWS * per_row), "{name}");
-        server.execute("SYSTEM FLUSH LOGS");
-        let cost = server.send(
-            &format!("SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage) FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"),
-            &[],
-            30,
+        let logged = format!(
+            "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage) FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
         );
+        // The server answers first and writes its log afterwards.
+        let mut cost = String::new();
+        for _ in 0..40 {
+            server.execute("SYSTEM FLUSH LOGS");
+            cost = server.send(&logged, &[], 30);
+            if !cost.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
         let cost = cost.trim().split('\t').collect::<Vec<_>>();
         let [duration, rows, bytes, memory] = cost.as_slice() else { panic!("the query log lacks {query_id}") };
         println!("Query Store executions of {name}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory");
