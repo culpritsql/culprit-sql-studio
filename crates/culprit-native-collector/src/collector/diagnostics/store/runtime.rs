@@ -235,6 +235,23 @@ impl Outbox {
             .await
     }
 
+    /// The next input of a target that isn't waiting, behind everything that was already passed over.
+    pub(crate) async fn next_diagnostic_input_beside(
+        &self,
+        controller_version: u32,
+        waiting: Vec<String>,
+        passed: i64,
+    ) -> Result<Option<(i64, Box<DiagnosticInput>)>> {
+        self.files
+            .run(|| {
+                move |files| {
+                    let next = files.next_diagnostic_input_beside(controller_version, &waiting, passed)?;
+                    Ok(next.map(|(passed, input)| (passed, Box::new(input))))
+                }
+            })
+            .await
+    }
+
     /// Consume only sealed native evidence; this path never creates a native source session.
     pub async fn next_diagnostic_input(&self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
         self.files.run(|| move |files| files.next_diagnostic_input(controller_version)).await

@@ -256,9 +256,9 @@ async fn cached_replay_requires_its_original_controller_and_full_retained_charge
     cold.restore_diagnostic_input(input).unwrap();
     assert!(pinned(&cold));
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
-    let id = cold
+    let (_, id) = cold
         .journal
-        .with_conn(|conn| records::diagnostics::next_input(conn, DIAGNOSTIC_CONTROLLER_VERSION))
+        .with_conn(|conn| records::diagnostics::next_input(conn, DIAGNOSTIC_CONTROLLER_VERSION, 0))
         .unwrap()
         .unwrap();
     let pending = cold.diagnostic_input(&id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();

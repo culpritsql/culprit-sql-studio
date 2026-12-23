@@ -154,7 +154,7 @@ pub struct HeldCaptures {
     pub quarantined: u32,
 }
 
-/// An input whose saved history moves on during every analysis. Nothing behind it is analyzed either.
+/// An input whose saved history moves on during every analysis. The later inputs of its database wait for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StaleInput {
     pub moved: Option<culprit_model::error::NamedRule>,

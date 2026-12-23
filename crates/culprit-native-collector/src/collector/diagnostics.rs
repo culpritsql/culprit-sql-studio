@@ -37,7 +37,7 @@ use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -132,31 +132,60 @@ struct NativeQueue<'a> {
     policies: &'a DiagnosticPolicies,
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &'a CancellationToken,
-    selected: String,
+    selected: Option<Selected>,
     /// What this turn could not settle, oldest first.
-    aside: Vec<(String, Error)>,
+    aside: Vec<(Selected, Error)>,
+    /// Up to here, every pending input belongs to a target that was set aside.
+    passed: i64,
+}
+
+struct Selected {
+    observation: String,
+    /// All inputs of one target continue the same checkpoint, so they keep their order.
+    target: String,
+}
+
+impl<'a> NativeQueue<'a> {
+    fn new(
+        outbox: &'a mut Outbox,
+        policies: &'a DiagnosticPolicies,
+        recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
+        Self { outbox, policies, recovery, cancellation, selected: None, aside: vec![], passed: 0 }
+    }
 }
 
 impl DiagnosticQueue for NativeQueue<'_> {
     const MAX_INPUTS: u32 = MAX_DIAGNOSTIC_INPUTS as u32;
-    type Input = DiagnosticInput;
+    type Input = Box<DiagnosticInput>;
 
-    fn next(&mut self) -> impl Future<Output = Result<Option<Self::Input>>> + Send {
-        self.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION)
+    async fn next(&mut self) -> Result<Option<Self::Input>> {
+        let waiting = self.aside.iter().map(|(input, _)| input.target.clone()).collect();
+        let next =
+            self.outbox.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, waiting, self.passed).await?;
+        let Some((passed, input)) = next else { return Ok(None) };
+        self.passed = passed;
+        self.selected = Some(Selected {
+            observation: input.parent.capture.observation_id.clone(),
+            target: input.controller_target()?.telemetry_id()?,
+        });
+        Ok(Some(input))
     }
 
     async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
-        self.selected.clone_from(&input.parent.capture.observation_id);
         self.outbox.queue_room().await?.admit_diagnosis()?;
-        Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation)).await
+        Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await
     }
 
     fn set_aside(&mut self, moved: Error) {
-        self.aside.push((std::mem::take(&mut self.selected), moved));
+        self.aside.extend(self.selected.take().map(|input| (input, moved)));
     }
 
     fn turn_ended(&mut self) {
-        self.outbox.left_stale(std::mem::take(&mut self.aside).into_iter().next());
+        self.passed = 0;
+        let oldest = std::mem::take(&mut self.aside).into_iter().next();
+        self.outbox.left_stale(oldest.map(|(input, moved)| (input.observation, moved)));
     }
 }
 
@@ -167,7 +196,7 @@ pub async fn analyze_pending(
     limit: u32,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<u32> {
-    let mut queue = NativeQueue { outbox, policies, recovery, cancellation, selected: String::new(), aside: vec![] };
+    let mut queue = NativeQueue::new(outbox, policies, recovery, cancellation);
     analyze_pending_in(&mut queue, cancellation, limit).await
 }
 
@@ -177,7 +206,7 @@ pub async fn drain_pending(
     cancellation: &CancellationToken,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<()> {
-    let mut queue = NativeQueue { outbox, policies, recovery, cancellation, selected: String::new(), aside: vec![] };
+    let mut queue = NativeQueue::new(outbox, policies, recovery, cancellation);
     drain_pending_in(&mut queue, cancellation).await
 }
 

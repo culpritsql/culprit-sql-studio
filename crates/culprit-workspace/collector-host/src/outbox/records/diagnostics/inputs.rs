@@ -134,14 +134,17 @@ pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
         .map(|restored| restored.unwrap_or(false))
         .map_err(failed_here!())
 }
-pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
-    conn.db().query_row(
-                "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",
-                [controller_version],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(failed_here!())
+/// The oldest pending input behind this position, with its own.
+pub fn next_input(conn: &JournalRead<'_>, controller_version: u32, after: i64) -> Result<Option<(i64, String)>> {
+    conn.db()
+        .query_row(
+            "SELECT rowid,observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 AND rowid>?2
+             ORDER BY rowid LIMIT 1",
+            params![controller_version, after],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(failed_here!())
 }
 pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInputContents>> {
     conn.db().query_row(

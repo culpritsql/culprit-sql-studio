@@ -84,8 +84,36 @@ impl CaptureStore {
     }
 
     pub(super) fn next_diagnostic_input(&mut self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
-        let id: Option<String> = self.journal.with_conn(|conn| stored::next_input(conn, controller_version))?;
-        id.map(|id| self.diagnostic_input(&id, controller_version)).transpose()
+        Ok(self.next_diagnostic_input_beside(controller_version, &[], 0)?.map(|(_, input)| input))
+    }
+
+    /// The oldest pending input of a target that isn't waiting, with the position of the last one passed over.
+    pub(super) fn next_diagnostic_input_beside(
+        &mut self,
+        controller_version: u32,
+        waiting: &[String],
+        mut passed: i64,
+    ) -> Result<Option<(i64, DiagnosticInput)>> {
+        while let Some((position, id)) =
+            self.journal.with_conn(|conn| stored::next_input(conn, controller_version, passed))?
+        {
+            if waiting.is_empty() || !waiting.contains(&self.input_target(&id)?) {
+                return Ok(Some((passed, self.diagnostic_input(&id, controller_version)?)));
+            }
+            passed = position;
+        }
+        Ok(None)
+    }
+
+    /// The target whose checkpoint the analysis of this input continues.
+    fn input_target(&self, id: &str) -> Result<String> {
+        let stored = self
+            .journal
+            .with_conn(|conn| stored::acknowledgement(conn, id))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        let source: CollectionDescription = decode(&stored.source)?;
+        let investigation = decode_investigation(stored.investigation.as_deref())?;
+        controller_target(&source, investigation.as_ref())?.telemetry_id()
     }
     pub(crate) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
         let input = self.diagnostic_input_base(id, controller_version)?;

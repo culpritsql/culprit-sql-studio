@@ -28,7 +28,8 @@ pub trait DiagnosticQueue: Send {
     /// An error stops the host. Everything a later turn can settle is an outcome instead.
     fn process(&mut self, input: Self::Input) -> impl std::future::Future<Output = Result<DiagnosticTurn>> + Send;
 
-    /// The last input can't be settled in this turn. The error names what kept moving under it.
+    /// The last input can't be settled in this turn. The error names what kept moving under it. Until the turn ends,
+    /// `next` passes over every input that builds on the result of this one.
     fn set_aside(&mut self, moved: Error);
 
     /// Everything that was set aside is pending again.
@@ -45,8 +46,10 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut processed = 0;
+    let mut set_aside = 0;
     let mut stale = 0;
-    while processed < limit && !cancellation.is_cancelled() {
+    // An input that is set aside uses up its place in the turn, so the work of one turn stays bounded.
+    while processed + set_aside < limit && !cancellation.is_cancelled() {
         let Some(input) = queue.next().await? else {
             break;
         };
@@ -59,7 +62,7 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
             DiagnosticTurn::Stale(_) if stale < STALE_RELOADS => stale += 1,
             DiagnosticTurn::Stale(moved) => {
                 queue.set_aside(moved);
-                break;
+                (set_aside, stale) = (set_aside + 1, 0);
             }
             DiagnosticTurn::Waiting => break,
         }
@@ -177,6 +180,71 @@ mod tests {
         queue.stale = 0;
         drain_pending_in(&mut queue, &cancellation).await.unwrap();
         assert_eq!(queue.remaining, 0);
+    }
+
+    /// Several databases in one queue, by name and position. An input builds on the one before it in its database.
+    #[derive(Default)]
+    struct Databases {
+        pending: Vec<(char, u32)>,
+        moving: Vec<char>,
+        selected: char,
+        aside: Vec<char>,
+        tries: u32,
+        done: Vec<(char, u32)>,
+    }
+
+    impl DiagnosticQueue for Databases {
+        const MAX_INPUTS: u32 = 4;
+        type Input = (char, u32);
+
+        async fn next(&mut self) -> Result<Option<Self::Input>> {
+            Ok(self.pending.iter().find(|(database, _)| !self.aside.contains(database)).copied())
+        }
+
+        async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
+            self.tries += 1;
+            self.selected = input.0;
+            if self.moving.contains(&input.0) {
+                return Ok(DiagnosticTurn::Stale(DeliveryProblem::Conflict.error()));
+            }
+            self.pending.retain(|pending| *pending != input);
+            self.done.push(input);
+            Ok(DiagnosticTurn::Committed)
+        }
+
+        fn set_aside(&mut self, _: Error) {
+            self.aside.push(self.selected);
+        }
+
+        fn turn_ended(&mut self) {
+            self.aside.clear();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_moving_history_holds_back_only_its_own_database() {
+        let cancellation = CancellationToken::new();
+        let pending = vec![('a', 1), ('b', 1), ('a', 2), ('b', 2), ('c', 1), ('b', 3)];
+        let mut queue = Databases { pending, moving: vec!['a'], ..Default::default() };
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 2);
+        assert_eq!(queue.done, [('b', 1), ('b', 2)]);
+        assert_eq!(queue.tries, STALE_RELOADS + 1 + 2);
+        // The next turn starts with the oldest input again and still reaches the others.
+        drain_pending_in(&mut queue, &cancellation).await.unwrap();
+        assert_eq!(queue.done[2..], [('c', 1), ('b', 3)]);
+        assert_eq!(queue.pending, [('a', 1), ('a', 2)]);
+        queue.moving.clear();
+        drain_pending_in(&mut queue, &cancellation).await.unwrap();
+        assert_eq!(queue.done[4..], [('a', 1), ('a', 2)], "one database keeps its order");
+    }
+
+    #[tokio::test]
+    async fn a_turn_tries_no_more_inputs_when_every_history_moves() {
+        let pending = ('a'..='h').map(|database| (database, 1)).collect::<Vec<_>>();
+        let mut queue = Databases { moving: ('a'..='h').collect(), pending, ..Default::default() };
+        assert_eq!(analyze_pending_in(&mut queue, &CancellationToken::new(), 3).await.unwrap(), 0);
+        assert_eq!(queue.tries, 3 * (STALE_RELOADS + 1));
+        assert_eq!(queue.pending.len(), 8);
     }
 
     #[tokio::test]

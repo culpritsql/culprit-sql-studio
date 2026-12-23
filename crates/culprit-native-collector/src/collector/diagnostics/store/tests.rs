@@ -15,6 +15,7 @@ use culprit_protocol::{
     NativeRecordIdentity, OutboxLimits, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
+mod beside;
 mod canonical_rows;
 mod events;
 mod focus;
