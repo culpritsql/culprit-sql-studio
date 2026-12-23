@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
-    evidence::{counter_rate_per_day, severity_for_workload_time},
-    settings::{CounterClock, setting_change, setting_decision, setting_words},
+    evidence::severity_for_workload_time,
+    settings::{CounterClock, counter_rate_per_day, setting_change, setting_decision, setting_words},
     workload_finding::number as numeric,
 };
 use culprit_model::{
@@ -241,7 +241,7 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         .as_ref()
         .and_then(|p| p.signal(&culprit_model::MetricKey::from_static("wal-buffers-full")))
         .map(|s| s.value)
-        && counter_rate_per_day(Some(full), uptime_hours).is_some_and(|r| r >= 24_000.0)
+        && counter_rate_per_day(uptime_hours, full).is_some_and(|r| r >= 24_000.0)
         && value(base, &["wal_buffers"]).and_then(bytes).is_none_or(|b| b < 64.0 * 1024.0 * 1024.0)
     {
         out.push(Case::WalBuffers { full, current: value(base, &["wal_buffers"]) });

@@ -1,7 +1,7 @@
 //! Portable database-time dashboard tile.
 
 use crate::views::database_time::DatabaseTime;
-use culprit_check_kit::evidence::counter_rate_per_day;
+use culprit_check_kit::settings::counter_rate_per_day;
 use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
 use culprit_model::{
     catalog_key,
@@ -36,8 +36,7 @@ impl Trend {
     /// The recent stretch carries a real amount of work: about a minute of database time a day.
     pub fn material(&self) -> bool {
         const MATERIAL_MS_PER_DAY: f64 = 60_000.0;
-        counter_rate_per_day(Some(self.recent_ms), Some(self.recent_hours))
-            .is_some_and(|rate| rate >= MATERIAL_MS_PER_DAY)
+        counter_rate_per_day(Some(self.recent_hours), self.recent_ms).is_some_and(|rate| rate >= MATERIAL_MS_PER_DAY)
     }
 }
 
@@ -61,8 +60,8 @@ pub fn trend<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<Trend> {
     }
     let recent_hours = recent.seconds / SECONDS_PER_HOUR;
     let baseline_hours = baseline.seconds / SECONDS_PER_HOUR;
-    let recent_rate = counter_rate_per_day(Some(recent.milliseconds), Some(recent_hours))?;
-    let baseline_rate = counter_rate_per_day(Some(baseline.milliseconds), Some(baseline_hours))?;
+    let recent_rate = counter_rate_per_day(Some(recent_hours), recent.milliseconds)?;
+    let baseline_rate = counter_rate_per_day(Some(baseline_hours), baseline.milliseconds)?;
     let ratio = recent_rate / baseline_rate;
     let partial_window = (recent.missing || baseline.missing).then_some(ComparisonWindow {
         recent_hours: (series.end() - cut) / SECONDS_PER_HOUR,

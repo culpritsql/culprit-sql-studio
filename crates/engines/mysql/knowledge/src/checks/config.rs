@@ -6,8 +6,9 @@ use culprit_mysql_portable::advice_fragments as frag;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
-    evidence::counter_rate_per_day,
-    settings::{CounterClock, setting_decision, setting_words, settings_change as settings_change_in},
+    settings::{
+        CounterClock, counter_rate_per_day, setting_decision, setting_words, settings_change as settings_change_in,
+    },
     workload_finding::number as numeric,
 };
 use culprit_model::{
@@ -162,7 +163,7 @@ fn health(base: &SnapshotBase) -> Vec<Case> {
     if let Some(pressure) = &base.fields().pressure
         && let Some(waits) =
             pressure.signal(&culprit_model::MetricKey::from_static("buffer-pool-wait-free")).map(|signal| signal.value)
-        && let Some(rate) = counter_rate_per_day(Some(waits), pressure.uptime_hours).filter(|r| *r >= 240.0)
+        && let Some(rate) = counter_rate_per_day(pressure.uptime_hours, waits).filter(|r| *r >= 240.0)
     {
         let severity = if rate >= 2_400.0 || waits >= 1_000.0 { Severity::Medium } else { Severity::Low };
         out.push(Case::BufferPoolWaitFree { waits, severity });

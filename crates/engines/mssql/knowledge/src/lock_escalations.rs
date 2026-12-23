@@ -2,8 +2,9 @@
 
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
-    evidence::{counter_rate_per_day_since, requirements::Requirement},
+    evidence::requirements::Requirement,
     query_health::{per_execution, since_start_severity},
+    settings::counter_rate_per_day_since,
     statement_handle::TableTarget,
 };
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
@@ -302,7 +303,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                 counts
                     .reset
                     .as_ref()
-                    .and_then(|reset| counter_rate_per_day_since(Some(counts.escalations), reset, scan.taken_at()))
+                    .and_then(|reset| counter_rate_per_day_since(counts.escalations, reset, scan.taken_at().as_str()))
             } else {
                 None
             };

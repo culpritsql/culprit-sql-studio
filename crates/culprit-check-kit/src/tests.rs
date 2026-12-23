@@ -12,6 +12,7 @@ use crate::{
     engine_policy::AnalysisPolicies,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
+    settings::counter_rate_per_day,
     test_support::{ScanFixture, profile},
 };
 
@@ -105,12 +106,10 @@ fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from
 
 #[test]
 fn optional_rates_refuse_unknown_and_keep_measured_zero() {
-    assert_eq!(evidence::counter_rate_per_day(None, Some(24.0)), None);
-    assert_eq!(evidence::counter_rate_per_day(Some(0.0), None), None);
-    assert_eq!(evidence::counter_rate_per_day(Some(0.0), Some(0.5)), None);
-    assert_eq!(evidence::counter_rate_per_day(Some(0.0), Some(1.0)), Some(0.0));
-    assert_eq!(evidence::counter_rate_per_day(Some(10.0), Some(12.0)), Some(20.0));
-    assert_eq!(evidence::counter_rate_per_day(Some(f64::NAN), Some(24.0)), None);
+    assert_eq!(counter_rate_per_day(None, 0.0), None);
+    assert_eq!(counter_rate_per_day(Some(0.5), 0.0), None);
+    assert_eq!(counter_rate_per_day(Some(1.0), 0.0), Some(0.0));
+    assert_eq!(counter_rate_per_day(Some(12.0), 10.0), Some(20.0));
     assert!(!RateBasis::CounterHours(19.0).per_day_is_measured());
     assert!(RateBasis::CounterHours(20.0).per_day_is_measured());
     assert!(!evidence::silent_long_enough(71_999.0));

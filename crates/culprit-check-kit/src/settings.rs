@@ -235,9 +235,10 @@ pub fn counter_days_for_rate(uptime_hours: Option<f64>) -> Option<f64> {
     counter_days(uptime_hours).filter(|d| d * 24.0 >= RATE_MIN_HOURS)
 }
 
-/// A cumulative counter's `total` as a daily rate for comparing with a threshold.
-pub fn counter_rate_per_day(uptime_hours: Option<f64>, total: f64) -> Option<f64> {
-    counter_days_for_rate(uptime_hours).map(|d| total / d)
+/// A cumulative counter's `total` as a daily rate for comparing with a threshold. A total below zero is no count, so it
+/// has no rate.
+pub fn counter_rate_per_day(counted_hours: Option<f64>, total: f64) -> Option<f64> {
+    AdmittedCounterRate::new(total, counted_hours? * 3_600.0).map(AdmittedCounterRate::per_day)
 }
 
 /// A counter's own declared reset, without borrowing the server or workload clock.
@@ -246,9 +247,7 @@ pub fn counter_days_since(reset: &ResetMarker, taken_at: &str) -> Option<f64> {
 }
 
 pub fn counter_rate_per_day_since(total: f64, reset: &ResetMarker, taken_at: &str) -> Option<f64> {
-    counter_days_since(reset, taken_at)
-        .and_then(|days| AdmittedCounterRate::new(total, days * 86_400.0))
-        .map(AdmittedCounterRate::per_day)
+    AdmittedCounterRate::new(total, counter_span_seconds(reset, taken_at)?).map(AdmittedCounterRate::per_day)
 }
 
 /// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted

@@ -8,6 +8,7 @@ use serde_json::json;
 use super::*;
 use crate::{
     counter_period::CounterPeriod,
+    settings::counter_rate_per_day,
     test_support::{FixtureScan, ScanFixture},
     workload_finding::{at_least_per_day, runs_phrase, workload_at_least},
 };
@@ -73,12 +74,12 @@ fn a_short_window_supports_less() {
     assert!(!RateBasis::Unknown.per_day_is_measured() && !RateBasis::ObservedTotal.per_day_is_measured());
 
     for (hours, rate) in [(None, None), (Some(0.9), None), (Some(1.0), Some(240.0)), (Some(24.0), Some(10.0))] {
-        assert_eq!(counter_rate_per_day(Some(10.0), hours), rate, "counted for {hours:?} h");
+        assert_eq!(counter_rate_per_day(hours, 10.0), rate, "counted for {hours:?} h");
         let scan = counted_over(hours, 10.0);
         assert_eq!(rate_per_day(&scan.scan(), Some(10.0)), rate, "a window of {hours:?} h");
     }
-    for total in [None, Some(-1.0), Some(f64::NAN)] {
-        assert_eq!(counter_rate_per_day(total, Some(24.0)), None);
+    for total in [-1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(counter_rate_per_day(Some(24.0), total), None, "{total} is no count");
     }
 
     for (days, supported) in [(None, false), (Some(6.9), false), (Some(7.0), true), (Some(f64::INFINITY), false)] {

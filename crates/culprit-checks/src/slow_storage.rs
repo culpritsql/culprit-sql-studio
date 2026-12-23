@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
-    evidence::{MEDIUM_MS_A_DAY, counter_rate_per_day_since, requirements::Requirement},
+    evidence::{MEDIUM_MS_A_DAY, requirements::Requirement},
+    settings::counter_rate_per_day_since,
     storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
 };
 use culprit_model::{
@@ -318,10 +319,9 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
                 file.scope != Some(FileScope::Database)
                     || file.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database))
             });
-            let amount = g.files[0]
-                .stats_reset
-                .as_ref()
-                .and_then(|at| counter_rate_per_day_since(Some(g.ms), &ResetMarker::At(at.clone()), scan.taken_at()));
+            let amount = g.files[0].stats_reset.as_ref().and_then(|at| {
+                counter_rate_per_day_since(g.ms, &ResetMarker::At(at.clone()), scan.taken_at().as_str())
+            });
             // Historical/shared averages do not establish a current incident in this database. A slow read also
             // needs an amount behind it: a thousand old reads on a mostly idle database need no urgent warning.
             let severity = if may_be_bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {

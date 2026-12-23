@@ -70,25 +70,6 @@ pub fn rate_per_day_of(scan: &Scan<'_>, queries: &[&QueryStat], total: Option<f6
         .sum()
 }
 
-/// For counters whose reset, scope and observed clock have already been established.
-pub fn counter_rate_per_day(total: Option<f64>, counted_hours: Option<f64>) -> Option<f64> {
-    let hours = counted_hours.filter(|hours| hours.is_finite() && *hours >= RATE_MIN_HOURS)?;
-    let rate = measured_total(total)? / (hours / HOURS_PER_DAY);
-    rate.is_finite().then_some(rate)
-}
-
-/// A counter's own recorded reset clock. The caller establishes the source and population.
-pub fn counter_rate_per_day_since(
-    total: Option<f64>,
-    reset: &culprit_model::ResetMarker,
-    observed_at: &culprit_model::UtcInstant,
-) -> Option<f64> {
-    let hours = (culprit_model::format::epoch_seconds(observed_at.as_str())?
-        - culprit_model::format::epoch_seconds(reset.at()?)?)
-        / SECONDS_PER_HOUR;
-    counter_rate_per_day(total, Some(hours))
-}
-
 fn measured_total(total: Option<f64>) -> Option<f64> {
     total.filter(|total| total.is_finite() && *total >= 0.0)
 }
