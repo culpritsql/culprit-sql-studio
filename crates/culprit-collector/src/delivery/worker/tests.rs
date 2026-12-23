@@ -318,6 +318,49 @@ async fn a_capture_that_cannot_be_archived_is_quarantined_and_the_next_one_goes_
     assert_eq!(store.commits(), 2, "the last capture, and the one that was damaged after its commit");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_scan_reaches_what_is_behind_ranges_that_the_archive_lost() {
+    // The scan reads 128 ranges at a time, so the second case fills the first pages from both ends.
+    for (lost, memory_full) in [(2, false), (130, false), (130, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let ranges = captures(1..=2 * lost + 1);
+        let healthy = &ranges[lost as usize];
+        let mut store = ScriptedStore::new();
+        for (place, range) in ranges.iter().enumerate().filter(|(_, range)| *range != healthy) {
+            let problem = if place % 2 == 0 { DeliveryProblem::NotReady } else { DeliveryProblem::Integrity };
+            store.lost.insert(range.range_id.clone(), problem);
+        }
+        ranges.iter().for_each(|range| store.commit_elsewhere(range));
+        let outbox = ScriptedOutbox::new(&store);
+        let warehouse = ScriptedWarehouse::arriving_after(0);
+        let mut machine = Machine::new(root.path());
+        if memory_full {
+            for made_up in 0..crate::delivery::journal::MAX_LOST {
+                machine.analytical.pass_over(&made_up.to_string(), &DeliveryProblem::NotReady.error()).await.unwrap();
+            }
+        }
+        let reported = std::sync::Mutex::new(std::collections::BTreeMap::<String, u32>::new());
+        let report = |before: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+            if result.is_err() {
+                *reported.lock().unwrap().entry(before.unwrap().range_id.clone()).or_default() += 1;
+            }
+            Ok(())
+        };
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        run_reporting(&mut worker, &report, sleep(secs(200))).await.0.unwrap();
+        drop(worker);
+
+        assert_eq!(warehouse.sent(&healthy.range_id).len(), 1, "{lost} lost ranges, memory full: {memory_full}");
+        let expected =
+            if memory_full { Default::default() } else { store.lost.keys().map(|id| (id.clone(), 1)).collect() };
+        assert_eq!(*reported.lock().unwrap(), expected);
+        let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+        let known = if memory_full { crate::delivery::journal::MAX_LOST } else { 2 * lost as usize };
+        let counted = backlog.quarantine_rules.by_rule.values().sum::<u32>() + backlog.quarantine_rules.unknown;
+        assert_eq!((backlog.pending, backlog.quarantined, counted), (0, known as u32, known as u32));
+    }
+}
+
 /// Its transfer is given up after ten seconds. The next start of the loops sends the range again.
 #[tokio::test(start_paused = true)]
 async fn a_step_that_ends_halfway_gives_its_place_back() {

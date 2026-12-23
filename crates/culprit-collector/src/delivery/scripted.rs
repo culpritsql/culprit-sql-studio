@@ -62,6 +62,8 @@ pub struct ScriptedStore {
     pub page_takes: Duration,
     /// Another collector owns the store now.
     pub replaced: AtomicBool,
+    /// Manifests that the store answers for, but can't give back.
+    pub lost: BTreeMap<String, DeliveryProblem>,
     /// How often a manifest was opened.
     pub opened: AtomicUsize,
     id: String,
@@ -79,6 +81,7 @@ impl ScriptedStore {
         Self {
             page_takes: Duration::ZERO,
             replaced: AtomicBool::new(false),
+            lost: BTreeMap::new(),
             opened: AtomicUsize::new(0),
             id: digest(b"scripted store"),
             saved: Mutex::default(),
@@ -110,6 +113,9 @@ impl RecoveryRead<FixtureDomain> for ScriptedStore {
     }
     async fn load(&self, range_id: &str) -> Result<Manifest> {
         self.opened.fetch_add(1, Ordering::SeqCst);
+        if let Some(problem) = self.lost.get(range_id) {
+            return Err(culprit_model::locate_error!(problem.error(), "delivery.test.manifest_usable"));
+        }
         let saved = self.saved.lock().unwrap();
         saved.ranges.get(range_id).cloned().ok_or_else(|| DeliveryProblem::NotReady.error())
     }

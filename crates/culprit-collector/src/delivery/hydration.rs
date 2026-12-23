@@ -4,14 +4,14 @@
 //! committed before this process started, and what the journal had no room for.
 use super::driver::DeliveryPolicy;
 use super::journal::DeliveryJournal;
-use super::journal::HydrationPriority;
-use super::recovery::RecoveryStore;
-use super::worker::fatal;
+use super::journal::{HydrationPriority, unread};
+use super::recovery::{RecoveryStore, is_lost};
+use super::worker::{Report, fatal};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::RangeDomain;
+use culprit_protocol::{DeliveryPhase, RangeDomain};
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
 const DISCOVERY_PAGE: u32 = 128;
@@ -34,16 +34,16 @@ impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
             historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical),
         }
     }
-    pub async fn step(&mut self, now: i64) -> Result<()> {
+    pub async fn step(&mut self, now: i64, report: &Report<'_>) -> Result<()> {
         self.journal.bind_store(self.store.id()).await?;
         // Only here, before a page is read: a range that this forgets is no longer on any page that follows, so it
         // can't be taken for one that delivery never had.
         self.journal.compact_retired(COMPACTED_A_TURN).await?;
-        let current = self.current.step(self.journal, self.store, self.policy, now).await;
+        let current = self.current.step(self.journal, self.store, self.policy, now, report).await;
         if current.as_ref().err().is_some_and(fatal) {
             return current;
         }
-        let historical = self.historical.step(self.journal, self.store, self.policy, now).await;
+        let historical = self.historical.step(self.journal, self.store, self.policy, now, report).await;
         if historical.as_ref().err().is_some_and(fatal) {
             return historical;
         }
@@ -71,6 +71,7 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
         store: &dyn RecoveryStore<D>,
         policy: DeliveryPolicy,
         now: i64,
+        report: &Report<'_>,
     ) -> Result<()> {
         if now < self.next_attempt {
             return Ok(());
@@ -79,12 +80,23 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
             Some(candidate) => candidate,
             None if now < self.next_scan => return Ok(()),
             None => {
-                let page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order).await?;
-                let Some(id) = journal.first_unknown(page.range_ids).await? else {
-                    self.finish_page(page.next_cursor, now);
-                    return Ok(());
-                };
-                culprit_evidence::delivery::recovery::reopen(store, &id).await?
+                let mut page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order).await?;
+                loop {
+                    let Some(id) = journal.first_unknown(page.range_ids.clone()).await? else {
+                        self.finish_page(page.next_cursor, now);
+                        return Ok(());
+                    };
+                    match culprit_evidence::delivery::recovery::reopen(store, &id).await {
+                        // It stays on the list, so the ranges behind it can't wait for it.
+                        Err(error) if is_lost(&error) => {
+                            if journal.pass_over(&id, &error).await? {
+                                report.emit(Some(&unread(&id, DeliveryPhase::Committed)), Err(error))?;
+                            }
+                            page.range_ids.retain(|other| *other != id);
+                        }
+                        range => break range?,
+                    }
+                }
             }
         };
         match journal.restore(&candidate, self.priority, now).await {

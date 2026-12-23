@@ -2204,6 +2204,10 @@ available for current observations; exhausting the remaining budget backpressure
 observations and older backlog receive delivery work. Verified
 manifests are cached within bounded process-local limits; restarting reopens their authoritative recovery commits.
 
+If the archive lists a range but answers that its manifest is missing or damaged, delivery reports the range once, counts
+it with its own quarantined ranges and goes on with the next one. After a restart it looks at the range again. When the
+archive doesn't answer at all, the search stops and tries again later.
+
 Eight ranges are delivered side by side, so a slow answer from the warehouse holds up only its own range. The archive
 tells delivery about each new range at once. When the warehouse answers that it gets too many requests, all eight pause
 together, and that uses up none of a range's attempts. A large manifest waits until there is memory for it. After half

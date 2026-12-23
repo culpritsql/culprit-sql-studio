@@ -15,6 +15,7 @@ use culprit_protocol::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryTi
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -23,6 +24,8 @@ const JOURNAL_VERSION: i64 = 5;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
+/// The archive lists no more unfinished ranges than this.
+pub(super) const MAX_LOST: usize = culprit_evidence::delivery::pending::MAX_PENDING_RANGES;
 // Keep room for mutable proof progress and bounded WAL work while target hydration is backpressured.
 #[doc(hidden)]
 pub const MAX_IMMUTABLE_BYTES: u64 = JOURNAL_PAGES as u64 * 4096 / 2;
@@ -163,6 +166,8 @@ struct Journal {
     _owner: durable_fs::FileLock,
     /// When the oldest committed range was collected that there is no room for yet.
     without_room_ms: Option<i64>,
+    /// What the archive lists but can't give back, and the rule that it breaks. A restart looks at each of them again.
+    lost: BTreeMap<String, Option<NamedRule>>,
 }
 impl Journal {
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
@@ -197,7 +202,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
-        Ok(Self { contract, connection, _owner: owner, without_room_ms: None })
+        Ok(Self { contract, connection, _owner: owner, without_room_ms: None, lost: BTreeMap::new() })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
@@ -221,7 +226,7 @@ impl Journal {
         if decode::<Contract>(&stored)? != contract {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        Ok(Self { contract, connection, _owner: owner, without_room_ms: None })
+        Ok(Self { contract, connection, _owner: owner, without_room_ms: None, lost: BTreeMap::new() })
     }
     pub fn register<D: RangeDomain>(&mut self, range: &PreparedRange<D>) -> Result<()> {
         self.insert_range(range.manifest(), &range.directory, &State::default(), HydrationPriority::Current)
@@ -469,6 +474,8 @@ impl Journal {
         if result.quarantined != 0 {
             result.quarantine_rules = self.quarantine_counts()?;
         }
+        result.quarantined += self.lost.len() as u32;
+        self.lost.values().for_each(|rule| quarantine::count_rule(&mut result.quarantine_rules, rule.clone()));
         Ok(result)
     }
     fn entry(&self, id: &str) -> Result<DeliveryEntry> {
@@ -504,15 +511,20 @@ impl Journal {
             times: decode(&times)?,
         })
     }
+    /// False when it was already known, or when no more fit in memory.
+    fn pass_over(&mut self, id: String, error: &culprit_model::Error) -> bool {
+        self.lost.len() < MAX_LOST && self.lost.insert(id, quarantine::code_rule(error)).is_none()
+    }
     fn first_unknown(&self, range_ids: &[String]) -> Result<Option<String>> {
         let mut statement = self
             .connection
             .prepare_cached("SELECT 1 FROM deliveries WHERE id=?1")
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         for id in range_ids {
-            if !statement
-                .exists([id])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            if !self.lost.contains_key(id)
+                && !statement
+                    .exists([id])
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             {
                 return Ok(Some(id.clone()));
             }
@@ -649,6 +661,15 @@ impl DeliveryJournal {
     /// The first of these ranges that this journal doesn't hold, whatever became of the others.
     pub(super) async fn first_unknown(&self, range_ids: Vec<String>) -> Result<Option<String>> {
         self.state.run(|| move |journal| journal.first_unknown(&range_ids)).await
+    }
+    /// Leaves out a range that the archive can't give back. True when nobody has been told of it yet.
+    pub(super) async fn pass_over(&self, id: &str, error: &culprit_model::Error) -> Result<bool> {
+        self.state
+            .run(|| {
+                let (id, error) = (id.to_owned(), error.clone());
+                move |journal| Ok(journal.pass_over(id, &error))
+            })
+            .await
     }
     pub(crate) async fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
         self.state.run(|| move |journal| journal.quarantine_page(after)).await

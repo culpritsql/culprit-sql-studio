@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included};
 
-const MAX_PENDING_RANGES: usize = 20_000;
+pub const MAX_PENDING_RANGES: usize = 20_000;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(transparent)]
