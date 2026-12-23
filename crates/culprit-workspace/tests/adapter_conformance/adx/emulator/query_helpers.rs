@@ -5,6 +5,7 @@ mod deployment;
 mod eligibility;
 mod heads;
 mod matrix;
+mod query_store;
 mod status;
 use super::*;
 
@@ -438,4 +439,5 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         vec![vec![json!("ambiguous-label")]],
         "two published native resource targets cannot be selected by one shared display label"
     );
+    query_store::assert_shared_cases(emulator, catalog).await;
 }

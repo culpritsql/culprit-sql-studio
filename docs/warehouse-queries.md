@@ -55,8 +55,71 @@ not reinterpret raw telemetry, join current database names or infer a cause from
 functions below remain useful for a reproducible historical read. The wrapper's current `asof` permits a later
 resolved revision to suppress an older active alert, even when the requested window is historical.
 
+### Query Store counters
+
+The collector reads each Query Store interval several times, and every read publishes all counters of the interval
+again. Adding up the rows of `CulpritQueryRuntimeV1` therefore counts the same executions more than once. Choose by
+where the database runs:
+
+- **Azure SQL Database:** use the helpers below. They count one read of each interval, the newest one, and give totals.
+- **SQL Server on a machine, Azure SQL Managed Instance and Amazon RDS:** the helpers list the intervals but give no
+  total. A database there can be restored or replaced under the same name, and a read doesn't say which one it saw. The
+  rows of every read are in `CulpritQueryRuntimeV1Rows`.
+
+`PilotQueryStoreIntervalsDuring` lists the intervals, `PilotQueryStoreRuntimeDuring` has their runtime rows and
+`PilotQueryStoreWaitsDuring` their wait rows. All three take a label and a window, like the helpers above. A window
+contains the intervals that start in it, so two windows next to each other never share one.
+
+A total doesn't show which intervals it leaves out. Print it together with their number:
+
+```kusto
+declare query_parameters(resource:string,window_from:datetime,window_until:datetime);
+let Total=toscalar(PilotQueryStoreRuntimeDuring(resource,window_from,window_until) | summarize sum(Executions));
+PilotQueryStoreIntervalsDuring(resource,window_from,window_until)
+| summarize IntervalsCounted=countif(RuntimeIncluded),
+    RowsMissing=countif(State == "rows-missing" and not(RuntimeIncluded)),
+    Ambiguous=countif(State == "ambiguous"),
+    NotPublished=countif(State == "not-published"),
+    DatabaseNotIdentified=countif(State == "database-not-identified")
+| project Executions=iff(IntervalsCounted == 0,decimal(null),Total),IntervalsCounted,RowsMissing,Ambiguous,NotPublished,DatabaseNotIdentified
+```
+
+```sql
+SELECT if(IntervalsCounted=0,NULL,(SELECT sum(Executions) FROM PilotQueryStoreRuntimeDuring(resource={resource:String},
+    window_from={window_from:DateTime64(9, 'UTC')},window_until={window_until:DateTime64(9, 'UTC')}))) AS Executions,
+    countIf(RuntimeIncluded) AS IntervalsCounted,
+    countIf(State='rows-missing' AND NOT RuntimeIncluded) AS RowsMissing,
+    countIf(State='ambiguous') AS Ambiguous,
+    countIf(State='not-published') AS NotPublished,
+    countIf(State='database-not-identified') AS DatabaseNotIdentified
+FROM PilotQueryStoreIntervalsDuring(resource={resource:String},
+    window_from={window_from:DateTime64(9, 'UTC')},window_until={window_until:DateTime64(9, 'UTC')})
+```
+
+`State` says why an interval is left out:
+
+| `State` | Meaning |
+|---|---|
+| `complete` | Every published row is there. |
+| `rows-missing` | The table no longer has every row of the newest read. The helpers don't fall back to an older read or add up a part. |
+| `ambiguous` | The reads disagree on the bounds of the interval, come from two collector queues, or have the same position. |
+| `not-published` | Rows have arrived, but no read of the interval is published yet. |
+| `database-not-identified` | The reads can belong to different databases under one name. |
+
+`RuntimeIncluded` and `WaitsIncluded` say whether the rows of the interval count. An interval can miss wait rows and
+still have all of its runtime rows. `WaitCapture` says whether Query Store recorded waits at all, and `CollectedUntil`
+how recent the counters are. The archive in the application follows the same rules.
+
+An hour that isn't listed is unknown, not quiet. Compare the number of intervals with the hours of the window.
+
+The cost depends on how far back the window starts, not on its length, because a read can be published at any time after
+its interval. To try the ADX functions before you install anything, run the `query-store-interval-standalone`,
+`query-store-runtime-standalone` and `query-store-wait-standalone` entries of the JSON output. Each is one read-only
+query that needs only the tables.
+
 The JSON asset output includes the closed `incident-window`, `finding-window`, `change-window`,
-`recorded-incident-alert-window` and `evidence-availability-alert` pack entries. Their values are externally bound
+`recorded-incident-alert-window`, `query-store-interval-window`, `query-store-runtime-window`,
+`query-store-wait-window`, `query-store-executions` and `evidence-availability-alert` pack entries. Their values are externally bound
 query parameters; user labels never become identifiers or substituted SQL/KQL. For example, the incident pack is:
 
 ```kusto

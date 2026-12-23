@@ -27,6 +27,7 @@ use std::{collections::BTreeMap, sync::Arc};
 const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
 mod evidence;
+mod query_store;
 mod waits;
 struct Server {
     origin: String,
@@ -53,18 +54,24 @@ impl Server {
         Self { origin, client, ingestion }
     }
     fn execute(&self, sql: &str) {
-        let agent = culprit_http::direct_agent(false, std::time::Duration::from_secs(30));
-        let mut response = agent
+        let body = self.send(sql, &[], 30);
+        assert!(body.trim().is_empty(), "owned fixture DDL failed: {body}");
+    }
+    fn send(&self, sql: &str, settings: &[(&str, &str)], seconds: u64) -> String {
+        let agent = culprit_http::direct_agent(false, std::time::Duration::from_secs(seconds));
+        let mut request = agent
             .post(format!("{}/", self.origin))
             .header("X-ClickHouse-User", USER)
             .header("X-ClickHouse-Key", PASSWORD)
-            .query("database", "culprit_fixture")
-            .send(format!("/* culprit */ {sql}"))
-            .unwrap();
+            .query("database", "culprit_fixture");
+        for (name, value) in settings {
+            request = request.query(name, value);
+        }
+        let mut response = request.send(format!("/* culprit */ {sql}")).unwrap();
         let status = response.status().as_u16();
         let body = response.body_mut().with_config().limit(1024 * 1024).read_to_string().unwrap();
         assert_eq!(status, 200, "owned fixture SQL failed: {body}");
-        assert!(body.trim().is_empty(), "owned fixture DDL failed: {body}");
+        body
     }
     async fn values(
         &self,

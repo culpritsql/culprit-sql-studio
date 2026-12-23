@@ -1,6 +1,9 @@
 //! Controlled derived outputs consume the existing original revision corpus, not invented native observations.
 use super::{CollectionDescription, DiagnosticRevision, ExportedRecord, SourceObservation, TelemetryRecord};
-use crate::capture_fixtures::{diagnostics::diagnostic_evidence_cases, fixture};
+use crate::capture_fixtures::{
+    diagnostics::{diagnostic_evidence, diagnostic_evidence_cases},
+    fixture,
+};
 use culprit_core::evidence::NativeCaptureRows;
 use culprit_core::{
     ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
@@ -23,7 +26,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryStream,
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryStream,
     collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
 };
 use culprit_protocol::{
@@ -95,6 +98,20 @@ pub fn first_observation_evidence(
         }
         FirstObservationCase::Original | FirstObservationCase::LaterActive => {}
     }
+    seal(&mut derived_source, &mut output);
+    (derived_source, output)
+}
+
+/// The diagnosis by whose label a warehouse query finds this database.
+pub fn labeled_diagnosis(target: CollectionTarget, label: &str) -> (CollectionDescription, DerivedDiagnosis) {
+    let (source, records) = diagnostic_evidence(target);
+    let (mut source, mut output) = from_history(source, records, false);
+    output.description.display.connection_alias = label.into();
+    seal(&mut source, &mut output);
+    (source, output)
+}
+
+fn seal(source: &mut CollectionDescription, output: &mut DerivedDiagnosis) {
     output.description.analysis_id = output.description.expected_analysis_id().unwrap();
     for incident in &mut output.incidents {
         incident.analysis_id = output.description.analysis_id.clone();
@@ -109,8 +126,7 @@ pub fn first_observation_evidence(
         change.display = output.description.display.clone();
     }
     output.validate().unwrap();
-    derived_source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
-    (derived_source, output)
+    source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
 }
 
 fn from_history(

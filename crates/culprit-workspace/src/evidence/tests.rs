@@ -1,6 +1,7 @@
 use super::*;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
+mod interval_reads;
 mod lifecycle;
 mod profiles;
 mod session;

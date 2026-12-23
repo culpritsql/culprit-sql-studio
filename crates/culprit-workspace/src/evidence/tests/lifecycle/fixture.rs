@@ -420,9 +420,21 @@ impl Fixture {
         rows: Vec<TelemetryRecord>,
         sequence: u64,
     ) -> CommittedRange {
-        self.objects.readonly.store(false, Ordering::SeqCst);
         let native = Recovery::try_capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence)
             .unwrap_or_else(|error| panic!("archive capture {sequence}: {error:?}"));
+        self.append(native).await
+    }
+    pub(in crate::evidence::tests) async fn append_read(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        capture: culprit_model::CaptureIdentity,
+    ) -> CommittedRange {
+        let schema = self.store.catalog.digest();
+        self.append(Recovery::capture_as("fixture:archive", schema, source, rows, capture)).await
+    }
+    async fn append(&self, native: Recovery) -> CommittedRange {
+        self.objects.readonly.store(false, Ordering::SeqCst);
         let archive =
             Arc::new(ObjectRecoveryStore::open(self.objects.clone(), native.manifest.contract.clone()).await.unwrap());
         let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native).await;

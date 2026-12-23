@@ -8,6 +8,9 @@ use culprit_model::{Result, error_detail::DeliveryProblem};
 fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
+fn split(text: &str) -> impl Iterator<Item = String> {
+    text.split(";\n\n").filter(|part| !part.trim().is_empty()).map(|part| part.trim().trim_end_matches(';').to_string())
+}
 pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     binding.validate()?;
     let catalog = SchemaCatalog::new()?;
@@ -35,23 +38,21 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         .ok()
         .and_then(|at| at.timestamp_nanos_opt())
         .ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+    let history = format!("fromUnixTimestamp64Nano({history})");
     let text = render_friendly_query(
         include_str!("sql/friendly.sql"),
         &[
             ("$N", binding.policy.name.clone()),
             ("$CONTRACT", literal(&binding.contract_id)),
             ("$STORE", literal(&binding.recovery_store_id)),
-            ("$FROM", format!("fromUnixTimestamp64Nano({history})")),
+            ("$FROM", history.clone()),
             ("$HEADER_ANALYZER_MATCH", analyzer("JSONExtractRaw(Header,'analyzer')")),
             ("$ANALYZER_MATCH", analyzer("Analyzer")),
             ("$RULES", literal(&binding.policy.rules_version)),
         ],
     )?;
-    commands.extend(
-        text.split(";\n\n")
-            .filter(|part| !part.trim().is_empty())
-            .map(|part| part.trim().trim_end_matches(';').to_string()),
-    );
+    commands.extend(split(&text));
+    commands.extend(query_store::commands(&catalog, &binding, &history)?);
     let n = &binding.policy.name;
     let args = "resource='orders',from=now64(9)-INTERVAL 1 HOUR,until=now64(9),asof=now64(9)";
     let mut examples = vec![
@@ -85,6 +86,9 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),
         ("new-regressions-alert-window", "NewRegressionsDuring"),
+        ("query-store-interval-window", "QueryStoreIntervalsDuring"),
+        ("query-store-runtime-window", "QueryStoreRuntimeDuring"),
+        ("query-store-wait-window", "QueryStoreWaitsDuring"),
     ] {
         examples.push(QueryExample { name: label, query: format!("SELECT * FROM {n}{function}({window})") });
     }
@@ -107,10 +111,12 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             "SELECT * FROM {n}FleetSummary(from=now64(9,'UTC')-INTERVAL 24 HOUR,until=now64(9,'UTC'),asof=now64(9,'UTC'),max_age_seconds=1800)"
         ),
     });
+    examples.push(query_store::executions(n));
     let script = format!("{};\n", commands.join(";\n\n"));
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
 mod operators;
+mod query_store;
 #[cfg(test)]
 mod tests;

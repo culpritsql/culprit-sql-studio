@@ -1,0 +1,98 @@
+.create-or-alter function $NQueryStorePublished($PARAMETERS) {
+let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
+CulpritPublishedV1($CONTRACT,$STORE,Matched,window_from,asof)
+| where window_from >= $FROM and window_from < window_until and window_until <= asof
+| where RangeKind == "native-interval" and tostring(SourceDescription.observation.kind) == "query-history"
+}
+
+.create-or-alter function $NQueryStoreSelection($PARAMETERS) {
+let Reads=materialize($NQueryStorePublished($ARGS)
+    | where IntervalFrom < window_until and IntervalUntil > window_from
+    | project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,OutboxId,OwnerEpoch,CaptureSequence,RangeId,SameDatabase=coalesce(DatabaseIdentified,false));
+let Newest=Reads
+    | summarize arg_max(CaptureSequence,RangeId) by ResourceId,SourceId,IntervalId,OwnerEpoch
+    | summarize arg_max(OwnerEpoch,RangeId) by ResourceId,SourceId,IntervalId
+    | project ResourceId,SourceId,IntervalId,NewestRead=RangeId;
+Reads
+| summarize PublishedRevisions=count(),OtherDatabases=countif(not(SameDatabase)),Queues=make_set(OutboxId,2),Positions=make_set(strcat(OwnerEpoch,"/",CaptureSequence)),
+    FirstStart=min(IntervalFrom),LastStart=max(IntervalFrom),FirstEnd=min(IntervalUntil),LastEnd=max(IntervalUntil) by ResourceId,SourceId,IntervalId
+| where LastStart >= window_from
+| join kind=inner Newest on ResourceId,SourceId,IntervalId
+| extend DatabaseIdentified=OtherDatabases == 0,Comparable=FirstStart == LastStart and FirstEnd == LastEnd and array_length(Queues) == 1 and array_length(Positions) == PublishedRevisions
+| project ResourceId,SourceId,IntervalId,IntervalFrom=FirstStart,IntervalUntil=LastEnd,PublishedRevisions,DatabaseIdentified,RangeId=iff(DatabaseIdentified and Comparable,NewestRead,"")
+}
+
+.create-or-alter function $NQueryStoreReads($PARAMETERS) {
+let Newest=$NQueryStoreSelection($ARGS) | where isnotempty(RangeId) | project RangeId;
+$NQueryStorePublished($ARGS) | join kind=leftsemi Newest on RangeId
+}
+
+$RUNTIME_ROWS
+
+$WAIT_ROWS
+
+.create-or-alter function $NQueryStoreExpectedRows($PARAMETERS) {
+let Reads=materialize($NQueryStoreReads($ARGS));
+let Rows=Reads
+    | mv-expand Batch=Batches
+    | where tobool(Batch.delivery_required)
+    | summarize RuntimeRows=sumif(tolong(Batch.rows),tostring(Batch.table) == "CulpritQueryRuntimeV1"),WaitRows=sumif(tolong(Batch.rows),tostring(Batch.table) == "CulpritQueryWaitsV1") by RangeId;
+Reads
+| join kind=leftouter Rows on RangeId
+| project RangeId,CollectedUntil,ReferencesComplete,WaitCapture=tostring(SourceDescription.observation.data.waits.capture),
+    ExpectedRuntimeRows=coalesce(RuntimeRows,0),ExpectedWaitRows=coalesce(WaitRows,0)
+}
+
+.create-or-alter function $NQueryStoreIntervals($PARAMETERS) {
+let Selection=materialize($NQueryStoreSelection($ARGS));
+let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
+let Unpublished=CulpritQueryRuntimeV1
+    | where ContractId == $CONTRACT and ResourceId == Matched and CollectedUntil >= window_from and CollectedUntil <= asof
+    | where window_from >= $FROM and window_until <= asof and IntervalFrom >= window_from and IntervalFrom < window_until
+    | summarize IntervalFrom=min(IntervalFrom),IntervalUntil=max(IntervalUntil) by ResourceId,SourceId,IntervalId
+    | join kind=leftanti Selection on SourceId,IntervalId
+    | project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,PublishedRevisions=long(0),DatabaseIdentified=true,RangeId="";
+let Runtime=$NQueryStoreRuntimeRows($ARGS) | summarize SeenRuntimeRows=count() by RangeId;
+let Waits=$NQueryStoreWaitRows($ARGS) | summarize SeenWaitRows=count() by RangeId;
+union Selection,Unpublished
+| join kind=leftouter ($NQueryStoreExpectedRows($ARGS)) on RangeId
+| join kind=leftouter Runtime on RangeId
+| join kind=leftouter Waits on RangeId
+| extend OneRead=isnotempty(RangeId)
+| extend VisibleRuntimeRows=iff(OneRead,coalesce(SeenRuntimeRows,0),long(null)),VisibleWaitRows=iff(OneRead,coalesce(SeenWaitRows,0),long(null))
+| extend RuntimeComplete=OneRead and coalesce(VisibleRuntimeRows == ExpectedRuntimeRows,false),WaitsComplete=OneRead and coalesce(VisibleWaitRows == ExpectedWaitRows,false)
+| project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,
+    State=case(PublishedRevisions == 0,"not-published",not(DatabaseIdentified),"database-not-identified",not(OneRead),"ambiguous",not(RuntimeComplete and WaitsComplete),"rows-missing","complete"),
+    RuntimeIncluded=RuntimeComplete,WaitsIncluded=WaitsComplete and WaitCapture == "enabled",
+    WaitCapture=iff(OneRead and isempty(WaitCapture),"unknown",WaitCapture),PublishedRevisions,CollectedUntil,
+    ExpectedRuntimeRows,VisibleRuntimeRows,ExpectedWaitRows,VisibleWaitRows,ReferencesComplete,RangeId
+}
+
+.create-or-alter function $NQueryStoreRuntime($PARAMETERS) {
+let Included=$NQueryStoreIntervals($ARGS) | where RuntimeIncluded | project RangeId;
+$NQueryStoreRuntimeRows($ARGS)
+| join kind=leftsemi Included on RangeId
+| project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,NativeRowId,NativeDimensions,NativeCohort,NativeReferences,QueryDefinitionId,PlanDefinitionId,
+    Executions,Metrics,PageServerReads,FirstExecutionAt,LastExecutionAt,ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
+}
+
+.create-or-alter function $NQueryStoreWaits($PARAMETERS) {
+let Included=$NQueryStoreIntervals($ARGS) | where WaitsIncluded | project RangeId;
+$NQueryStoreWaitRows($ARGS)
+| join kind=leftsemi Included on RangeId
+| project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,NativeRowId,NativeDimensions,NativeCohort,NativeReferences,QueryDefinitionId,PlanDefinitionId,
+    WaitCategory,WaitCategoryDescription,TimeUnit,TotalWait,AverageWait,MinimumWait,MaximumWait,LastWait,WaitStandardDeviation,ExecutionOutcomeDescription,
+    ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
+}
+
+.create-or-alter function $NQueryStoreIntervalsDuring(resource:string,window_from:datetime,window_until:datetime) {
+$NQueryStoreIntervals(resource,window_from,window_until,now())
+}
+
+.create-or-alter function $NQueryStoreRuntimeDuring(resource:string,window_from:datetime,window_until:datetime) {
+$NQueryStoreRuntime(resource,window_from,window_until,now())
+}
+
+.create-or-alter function $NQueryStoreWaitsDuring(resource:string,window_from:datetime,window_until:datetime) {
+$NQueryStoreWaits(resource,window_from,window_until,now())
+}

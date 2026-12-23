@@ -68,6 +68,7 @@ pub mod index_configuration;
 pub mod indexed_views;
 pub mod informational;
 pub mod instance_resources;
+pub mod interval_reads;
 pub mod investigations;
 #[cfg(any(test, feature = "collector"))]
 pub mod job_executions;

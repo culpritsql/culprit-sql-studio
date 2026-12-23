@@ -5,6 +5,15 @@ use culprit_evidence::analytical::{
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::Result;
+fn string(value: &str) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
+}
+fn split(text: &str) -> impl Iterator<Item = String> {
+    text.trim_end()
+        .split("\n\n.create")
+        .enumerate()
+        .map(|(i, part)| if i == 0 { part.to_string() } else { format!(".create{part}") })
+}
 pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     binding.validate()?;
     let catalog = SchemaCatalog::new()?;
@@ -20,9 +29,6 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let deadlocks = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
-    let string = |value: &str| {
-        serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
-    };
     let analyzer = |field: &str| -> Result<String> {
         let revision = match &binding.policy.analyzer.revision {
             Some(value) => format!("tostring({field}.revision) == {}", string(value)?),
@@ -46,11 +52,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$RULES", string(&binding.policy.rules_version)?),
         ],
     )?;
-    commands.extend(
-        text.split("\n\n.create")
-            .enumerate()
-            .map(|(i, part)| if i == 0 { part.to_string() } else { format!(".create{part}") }),
-    );
+    commands.extend(split(&text));
+    commands.extend(query_store::commands(&catalog, &binding)?);
     let name = &binding.policy.name;
     let mut examples = vec![
         QueryExample { name: "resources", query: format!("{name}Resources(now())") },
@@ -78,6 +81,9 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),
         ("new-regressions-alert-window", "NewRegressionsDuring"),
+        ("query-store-interval-window", "QueryStoreIntervalsDuring"),
+        ("query-store-runtime-window", "QueryStoreRuntimeDuring"),
+        ("query-store-wait-window", "QueryStoreWaitsDuring"),
     ] {
         examples.push(QueryExample {
             name: label,
@@ -99,6 +105,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     });
     examples
         .push(QueryExample { name: "fleet-summary", query: format!("{name}FleetSummary(ago(24h),now(),now(),30m)") });
+    examples.push(query_store::executions(name));
+    examples.extend(query_store::standalone(&catalog, name, &commands)?);
     // A range is published only when all of its tables have arrived, so one that is left out keeps the old delay.
     #[cfg(feature = "write")]
     examples.push(QueryExample {
@@ -111,5 +119,6 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
 mod operators;
+mod query_store;
 #[cfg(test)]
 mod tests;

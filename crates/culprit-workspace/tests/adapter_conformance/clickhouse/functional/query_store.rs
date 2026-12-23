@@ -1,0 +1,208 @@
+//! The SQL half of the shared cases, the guide's example and the cost of a long window.
+use super::*;
+use crate::{
+    adapter_conformance::interval_views::{COUNTS, LABEL, LISTED, UNIDENTIFIED_LABEL, assert_verdicts},
+    capture_fixtures::{
+        derived_diagnoses::labeled_diagnosis,
+        interval_reads::{IntervalCase, IntervalRead, cases, requested, unidentified},
+    },
+};
+use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding, QueryHelperPolicy};
+use culprit_protocol::{PublishedResourceWindow, TelemetryStream};
+
+async fn deliver(server: &Server, catalog: &SchemaCatalog, read: IntervalRead) -> CommittedRange {
+    let recovery =
+        Recovery::capture_as(server.client.destination(), catalog.digest(), read.source, read.records, read.capture);
+    let scenario = Scenario::new(server, recovery).await;
+    if read.published {
+        scenario.complete().await;
+    } else {
+        scenario.dispatch().await;
+    }
+    if read.loses_a_row {
+        server.execute(&format!(
+            "ALTER TABLE CulpritQueryRuntimeV1 DELETE WHERE RangeId='{}' AND RowOrdinal=1 SETTINGS mutations_sync=2",
+            scenario.range.manifest().range_id
+        ));
+    }
+    scenario.range
+}
+
+/// Publish a diagnosis, because a query names a database by the label of one, and install the views.
+async fn install(server: &Server, catalog: &SchemaCatalog, read: &IntervalRead, label: &str) -> QueryHelperAssets {
+    let (source, output) = labeled_diagnosis(read.source.target.clone(), label);
+    let mut capture = read.capture.clone();
+    capture.observation_id.push_str("-diagnosis");
+    let policy = QueryHelperPolicy {
+        name: "Pilot".into(),
+        analyzer: output.description.analyzer.clone(),
+        rules_version: output.description.rules_version.clone(),
+        history_from: "2019-01-01T00:00:00Z".into(),
+    };
+    let records = output.into_records().collect();
+    let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, capture);
+    let scenario = Scenario::new(server, recovery).await;
+    scenario.complete().await;
+    let range = &scenario.range;
+    let binding = QueryHelperBinding::new(policy, &range.manifest().contract, range.store_id()).unwrap();
+    let assets = culprit_store_clickhouse::query_assets::configured(binding).unwrap();
+    for command in &assets.commands {
+        server.execute(command);
+    }
+    assets
+}
+
+async fn both_databases(server: &Server, catalog: &SchemaCatalog) -> QueryHelperAssets {
+    let (identified, other) = (cases(), unidentified());
+    install(server, catalog, &other.reads[0], UNIDENTIFIED_LABEL).await;
+    let assets = install(server, catalog, &identified[0].reads[0], LABEL).await;
+    for read in identified.into_iter().chain([other]).flat_map(|case| case.reads) {
+        deliver(server, catalog, read).await;
+    }
+    assets
+}
+
+fn parameters(label: &str, window: &PublishedResourceWindow) -> BTreeMap<String, String> {
+    let time = |value: &str| value.trim_end_matches('Z').replace('T', " ");
+    BTreeMap::from([
+        ("resource".into(), label.into()),
+        ("window_from".into(), time(&window.from)),
+        ("window_until".into(), time(&window.until)),
+    ])
+}
+
+fn example<'a>(assets: &'a QueryHelperAssets, name: &str) -> &'a str {
+    &assets.examples.iter().find(|example| example.name == name).unwrap().query
+}
+
+async fn assert_cases(server: &Server, assets: &QueryHelperAssets, label: &str, cases: &[IntervalCase]) {
+    let window = parameters(label, &requested());
+    let listed = format!("SELECT {} FROM ({})", LISTED.join(","), example(assets, "query-store-interval-window"));
+    let columns = LISTED.into_iter().zip(["String", "String", "Bool", "Bool", "UInt64"]).collect::<Vec<_>>();
+    let listed = server.values(listed, window.clone(), &columns).await;
+    let totals = async |name: &str, value: &str| {
+        let rows = example(assets, name);
+        let query =
+            format!("SELECT assumeNotNull(IntervalId) AS Id,toString({value}) AS Total FROM ({rows}) GROUP BY Id");
+        server.values(query, window.clone(), &[("Id", "String"), ("Total", "String")]).await
+    };
+    let executions = totals("query-store-runtime-window", "sum(Executions)").await;
+    let waits = totals("query-store-wait-window", "count()").await;
+    assert_verdicts(cases, &listed, &executions, &waits);
+}
+
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
+async fn the_views_count_the_same_read_of_an_interval_as_the_reader() {
+    let server = Server::new();
+    server.deploy();
+    let assets = both_databases(&server, &SchemaCatalog::new().unwrap()).await;
+    assert_cases(&server, &assets, LABEL, &cases()).await;
+    assert_cases(&server, &assets, UNIDENTIFIED_LABEL, &[unidentified()]).await;
+    assert_cases(&server, &assets, "Unknown label", &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
+async fn the_guides_example_prints_the_total_with_what_it_leaves_out() {
+    let server = Server::new();
+    server.deploy();
+    let assets = both_databases(&server, &SchemaCatalog::new().unwrap()).await;
+    let query = format!(
+        "SELECT toString(Executions) AS Total,{} FROM ({})",
+        COUNTS.join(","),
+        example(&assets, "query-store-executions")
+    );
+    let columns = [("Total", "Nullable(String)")].into_iter().chain(COUNTS.map(|name| (name, "UInt64")));
+    let columns = columns.collect::<Vec<_>>();
+    let answer = server.values(query.clone(), parameters(LABEL, &requested()), &columns).await;
+    assert_eq!(answer, [[json!("800"), json!(5), json!(1), json!(3), json!(1), json!(0)]]);
+    let answer = server.values(query, parameters(UNIDENTIFIED_LABEL, &requested()), &columns).await;
+    assert_eq!(answer, [[Value::Null, json!(0), json!(0), json!(0), json!(0), json!(1)]], "no total isn't zero");
+}
+
+/// Five databases, each with 320 runtime and 320 wait rows an hour and six reads of every interval, for 14 days.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
+async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
+    const HOURS: u64 = 14 * 24;
+    const READS: u64 = 6;
+    const ROWS: u64 = 320;
+    let server = Server::new();
+    server.deploy();
+    let catalog = SchemaCatalog::new().unwrap();
+    let read = cases().remove(0).reads.remove(0);
+    let assets = install(&server, &catalog, &read, LABEL).await;
+    let range = deliver(&server, &catalog, read).await;
+    let manifest = range.manifest();
+    let batch = |stream| &manifest.batches.iter().find(|batch| batch.stream == stream).unwrap().batch_id;
+    let (runtime, waits) = (batch(TelemetryStream::QueryRuntime), batch(TelemetryStream::QueryWaits));
+    let template = &manifest.range_id;
+    let id = |database: u64, hour: &str, read: &str| {
+        format!("lower(hex(SHA256(concat('{database}/',toString({hour}),'/',toString({read})))))")
+    };
+    for database in 0..5 {
+        // Only the first database keeps its label. The others are there to be left out.
+        let resource = if database == 0 { "ResourceId".into() } else { format!("repeat('{database}',64)") };
+        let reads = |hour: &str, read: &str| {
+            let start = format!("(toDateTime64('2020-02-01 00:00:00',9,'UTC')+toIntervalHour({hour}))");
+            format!(
+                "{} AS RangeId,{resource} AS ResourceId,{read}+1 AS CaptureSequence,toString({hour}) AS IntervalId,{start} AS IntervalFrom,{start}+toIntervalHour(1) AS IntervalUntil,{start}+toIntervalMinute(10*{read}+15) AS CollectedFrom,{start}+toIntervalMinute(10*{read}+15) AS CollectedUntil",
+                id(database, hour, read)
+            )
+        };
+        let (hour, revision) = (format!("intDiv(N.number,{READS})"), format!("(N.number%{READS})"));
+        server.send(
+            &format!(
+                "INSERT INTO CulpritPublishedRangesV1 SELECT P.* REPLACE({},'[{{\"batch_id\":\"{runtime}\",\"table\":\"CulpritQueryRuntimeV1\",\"rows\":{ROWS},\"delivery_required\":true}},{{\"batch_id\":\"{waits}\",\"table\":\"CulpritQueryWaitsV1\",\"rows\":{ROWS},\"delivery_required\":true}}]' AS Batches) FROM CulpritPublishedRangesV1 AS P CROSS JOIN numbers({}) AS N WHERE P.RangeId='{template}'",
+                reads(&hour, &revision),
+                HOURS * READS
+            ),
+            &[],
+            120,
+        );
+        // Only the search for unpublished rows can meet another database, and it reads no waits.
+        let tables = if database == 0 {
+            &["CulpritQueryRuntimeV1", "CulpritQueryWaitsV1"][..]
+        } else {
+            &["CulpritQueryRuntimeV1"][..]
+        };
+        let (hour, revision) =
+            (format!("intDiv(N.number,{})", READS * ROWS), format!("(intDiv(N.number,{ROWS})%{READS})"));
+        for table in tables {
+            server.send(
+                &format!(
+                    "INSERT INTO {table} SELECT R.* REPLACE({},N.number%{ROWS}+1 AS RowOrdinal) FROM {table} AS R CROSS JOIN numbers({}) AS N WHERE R.RangeId='{template}' AND R.RowOrdinal=1",
+                    reads(&hour, &revision),
+                    HOURS * READS * ROWS
+                ),
+                &[],
+                300,
+            );
+        }
+    }
+    let per_row = format!(
+        "SELECT toString(Executions) FROM CulpritQueryRuntimeV1 WHERE RangeId='{template}' AND RowOrdinal=1 FORMAT TSV"
+    );
+    let per_row = server.send(&per_row, &[], 30).trim().parse::<u64>().unwrap();
+    for (name, until, hours) in [("24 hours", "2020-02-02 00:00:00", 24), ("14 days", "2020-02-15 00:00:00", HOURS)] {
+        let query_id = format!("cost-of-{hours}-hours");
+        let settings = [
+            ("query_id", query_id.as_str()),
+            ("param_resource", LABEL),
+            ("param_window_from", "2020-02-01 00:00:00"),
+            ("param_window_until", until),
+        ];
+        let answer = server.send(&format!("{} FORMAT TSV", example(&assets, "query-store-executions")), &settings, 300);
+        assert_eq!(answer.trim(), format!("{}\t{hours}\t0\t0\t0\t0", hours * ROWS * per_row), "{name}");
+        server.execute("SYSTEM FLUSH LOGS");
+        let cost = server.send(
+            &format!("SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage) FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"),
+            &[],
+            30,
+        );
+        let cost = cost.trim().split('\t').collect::<Vec<_>>();
+        let [duration, rows, bytes, memory] = cost.as_slice() else { panic!("the query log lacks {query_id}") };
+        println!("Query Store executions of {name}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory");
+    }
+}

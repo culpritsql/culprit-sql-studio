@@ -11,6 +11,9 @@ IMAGE = "clickhouse/clickhouse-server@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6
 TESTS = (
     "adapter_conformance::clickhouse::functional::functional_contract_and_canonical_sets",
     "adapter_conformance::clickhouse::functional::evidence::typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter_epochs",
+    "adapter_conformance::clickhouse::functional::query_store::the_views_count_the_same_read_of_an_interval_as_the_reader",
+    "adapter_conformance::clickhouse::functional::query_store::the_guides_example_prints_the_total_with_what_it_leaves_out",
+    "adapter_conformance::clickhouse::functional::query_store::a_long_window_counts_one_read_per_interval_and_prints_its_cost",
     "adapter_conformance::clickhouse::functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
 )
 

@@ -96,6 +96,17 @@ pub trait FixtureBinding: Send + Sync + 'static {
 pub type Source<F> = <<F as FixtureBinding>::Domain as RangeDomain>::Source;
 pub type Row<F> = <<F as FixtureBinding>::Domain as EvidenceDomain>::Row;
 
+fn numbered(sequence: u64) -> CaptureIdentity {
+    CaptureIdentity {
+        observation_id: format!("native-observation-{sequence}"),
+        revision: Some(CaptureRevision {
+            outbox_id: "outbox".into(),
+            owner_epoch: "1".into(),
+            sequence: sequence.to_string(),
+        }),
+    }
+}
+
 pub struct Recovery<F: FixtureBinding> {
     pub manifest: RangeManifest<F::Domain>,
     pub(super) objects: BTreeMap<String, Vec<u8>>,
@@ -131,12 +142,35 @@ impl<F: FixtureBinding> Recovery<F> {
         Self::try_capture_in(destination, schema, source, records, sequence, owner)
     }
 
+    /// A read with a position of its own, for tests in which several reads of one interval compete.
+    pub fn capture_as(
+        destination: &str,
+        schema: &str,
+        source: Source<F>,
+        records: Vec<Row<F>>,
+        capture: CaptureIdentity,
+    ) -> Self {
+        let owner = F::owner(&Row::<F>::source_owner(&source));
+        Self::admit(destination, schema, source, records, capture, owner).unwrap()
+    }
+
     pub fn try_capture_in(
         destination: &str,
         schema: &str,
         source: Source<F>,
         records: Vec<Row<F>>,
         sequence: u64,
+        owner: culprit_model::Engine,
+    ) -> Result<Self> {
+        Self::admit(destination, schema, source, records, numbered(sequence), owner)
+    }
+
+    fn admit(
+        destination: &str,
+        schema: &str,
+        source: Source<F>,
+        records: Vec<Row<F>>,
+        capture: CaptureIdentity,
         owner: culprit_model::Engine,
     ) -> Result<Self> {
         let streams = F::Domain::streams(&source);
@@ -147,7 +181,7 @@ impl<F: FixtureBinding> Recovery<F> {
             ));
         }
         culprit_protocol::require_capture_owner(&source, &owner.id())?;
-        Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
+        Self::seal_capture(destination, schema, source, records, capture, |source, capture, record| {
             ExportedRecord::new_in(source, capture, record, owner)
         })
     }
@@ -165,7 +199,7 @@ impl<F: FixtureBinding> Recovery<F> {
             .err()
             .expect("the historical fixture must fail admitted export");
         expected.check(&refusal);
-        Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
+        Self::seal_capture(destination, schema, source, records, numbered(sequence), |source, capture, record| {
             F::historical_record(source, capture, record, expected)
         })
         .unwrap()
@@ -176,17 +210,9 @@ impl<F: FixtureBinding> Recovery<F> {
         schema: &str,
         source: Source<F>,
         records: Vec<Row<F>>,
-        sequence: u64,
+        capture: CaptureIdentity,
         export: impl Fn(&Source<F>, &CaptureIdentity, Row<F>) -> Result<ExportedRecord<Row<F>>>,
     ) -> Result<Self> {
-        let capture = CaptureIdentity {
-            observation_id: format!("native-observation-{sequence}"),
-            revision: Some(CaptureRevision {
-                outbox_id: "outbox".into(),
-                owner_epoch: "1".into(),
-                sequence: sequence.to_string(),
-            }),
-        };
         let contract = Contract::new("pipeline".into(), "shard-0".into(), destination.into(), schema.into())?;
         // Real manifest bytes are exercised by the collector's sealed-manifest fixtures.
         let mut manifest = RangeManifest::<F::Domain> {

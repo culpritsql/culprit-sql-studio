@@ -51,7 +51,7 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
     assert!(assets.script.starts_with(".execute database script with (ContinueOnErrors=false) <|\n"));
     assert!(assets.script.ends_with('\n'));
     assert!(assets.commands.iter().all(|command| assets.script.contains(command)));
-    assert_eq!(assets.examples.len(), 20);
+    assert_eq!(assets.examples.len(), 27);
     assert!(
         assets
             .examples
@@ -66,6 +66,8 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
         assets
             .examples
             .iter()
+            // Nothing is installed yet for a stand-alone query, so it has to name the binding itself.
+            .filter(|example| !example.name.ends_with("-standalone"))
             .all(|example| !example.query.contains(&b.contract_id) && !example.query.contains(&b.recovery_store_id))
     );
     let mut foreign = b;
@@ -476,7 +478,8 @@ fn latest_interpretation_census_precedes_latest_timestamp_and_conflict_refusal_w
     assert!(heads.contains("| project-away InterpretationSignature,"));
     assert!(!heads.contains("take_any(*)") && !heads.contains("arg_max("));
     for command in &assets.commands {
-        if !command.starts_with(".create-or-alter function PilotEpisodeCensus(") {
+        let owners = ["PilotEpisodeCensus(", "PilotQueryStoreSelection("];
+        if !owners.iter().any(|owner| command.starts_with(&format!(".create-or-alter function {owner}"))) {
             assert!(
                 !command.contains("arg_max("),
                 "native revision, publication and time guards retain their original owner"
@@ -599,4 +602,61 @@ fn publication_and_eligibility_are_single_pass_without_self_joins_and_alerts_mat
     assert!(
         alert_wrapper.contains("let Selected=materialize(PilotNewIncidents(resource,window_from,window_until,now()));")
     );
+}
+
+fn defined_by(command: &str) -> &str {
+    command.split_once(" function ").unwrap().1.split_once('(').unwrap().0
+}
+
+#[test]
+fn every_function_is_installed_after_the_ones_that_it_calls() {
+    let assets = configured(binding()).unwrap();
+    let installed = assets.commands.iter().map(|command| defined_by(command)).collect::<Vec<_>>();
+    for (at, command) in assets.commands.iter().enumerate() {
+        for later in &installed[at + 1..] {
+            assert!(!command.contains(&format!("{later}(")), "{} calls {later}", installed[at]);
+        }
+    }
+}
+
+#[test]
+fn a_standalone_query_has_the_installed_bodies_and_needs_only_the_tables() {
+    let assets = configured(binding()).unwrap();
+    let base = eligibility::published(&SchemaCatalog::new().unwrap(), EligibilityScope::Resource);
+    let bodies = assets.commands.iter().chain([&base]).map(|command| {
+        let body = command.trim_end().strip_suffix('}').unwrap().split_once('{').unwrap().1;
+        (defined_by(command), body.trim())
+    });
+    let bodies = bodies.collect::<std::collections::BTreeMap<_, _>>();
+    let standalone = assets.examples.iter().filter(|example| example.name.ends_with("-standalone")).collect::<Vec<_>>();
+    assert_eq!(standalone.len(), 3);
+    for example in standalone {
+        let query = &example.query;
+        let (parameters, rest) = query.split_once(";\n").unwrap();
+        assert_eq!(parameters, "declare query_parameters(resource:string,window_from:datetime,window_until:datetime)");
+        assert!(!query.contains(".create") && !query.contains('$'), "{}", example.name);
+        assert!(!query.contains("\n\n"), "a blank line ends a query in the web editor: {}", example.name);
+        assert!(query.len() < 64 * 1024, "{}: {}", example.name, query.len());
+        let mut declared = Vec::new();
+        for part in rest.split("\n};\n") {
+            for (name, body) in &bodies {
+                let own = part.starts_with(&format!("let {name}=("));
+                if own {
+                    assert!(part.ends_with(*body), "{name}");
+                    declared.push(*name);
+                } else if part.contains(&format!("{name}(")) {
+                    assert!(declared.contains(name), "{}: {name} is used before it exists", example.name);
+                }
+            }
+        }
+        assert!(rest.ends_with("(resource,window_from,window_until)"));
+    }
+}
+
+#[test]
+fn the_guide_prints_the_example_that_the_package_ships() {
+    let assets = configured(binding()).unwrap();
+    let example = assets.examples.iter().find(|example| example.name == "query-store-executions").unwrap();
+    let guide = include_str!("../../../../../docs/warehouse-queries.md");
+    assert!(guide.contains(&format!("```kusto\n{}\n```", example.query)), "{}", example.query);
 }

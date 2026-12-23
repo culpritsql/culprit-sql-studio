@@ -55,7 +55,7 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
     assert!(assets.script.starts_with("CREATE OR REPLACE VIEW "));
     assert!(assets.script.ends_with(";\n"));
     assert!(assets.commands.iter().all(|command| assets.script.contains(command)));
-    assert_eq!(assets.examples.len(), 19);
+    assert_eq!(assets.examples.len(), 23);
     assert!(
         assets
             .examples
@@ -428,4 +428,26 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
         let query = rule["data"][0]["model"]["rawSql"].as_str().unwrap();
         assert!(query.contains("10000") && query.contains("8388608"));
     }
+}
+
+#[test]
+fn every_view_is_installed_after_the_ones_that_it_reads() {
+    let assets = configured(binding()).unwrap();
+    let name = |command: &str| {
+        command.strip_prefix("CREATE OR REPLACE VIEW ").unwrap().split_once(' ').unwrap().0.trim_matches('`').to_owned()
+    };
+    let installed = assets.commands.iter().map(|command| name(command)).collect::<Vec<_>>();
+    for (at, command) in assets.commands.iter().enumerate() {
+        for later in &installed[at + 1..] {
+            assert!(!command.contains(&format!("{later}(")), "{} reads {later}", installed[at]);
+        }
+    }
+}
+
+#[test]
+fn the_guide_prints_the_example_that_the_package_ships() {
+    let assets = configured(binding()).unwrap();
+    let example = assets.examples.iter().find(|example| example.name == "query-store-executions").unwrap();
+    let guide = include_str!("../../../../../docs/warehouse-queries.md");
+    assert!(guide.contains(&format!("```sql\n{}\n```", example.query)), "{}", example.query);
 }

@@ -20,10 +20,14 @@ pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
 }
 
 pub fn case(hour: u32, epoch: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    case_until(hour, hour + 1, epoch)
+}
+
+pub fn case_until(hour: u32, until: u32, epoch: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = epoch.map(str::to_owned);
-    move_interval(&mut source, &mut rows, hour, hour + 1);
+    move_interval(&mut source, &mut rows, hour, until);
     rebind(&source, &mut rows);
     (source, rows)
 }

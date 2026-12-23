@@ -87,7 +87,7 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     cases
 }
 
-fn diagnostic_evidence(target: CollectionTarget) -> (CollectionDescription, Vec<TelemetryRecord>) {
+pub fn diagnostic_evidence(target: CollectionTarget) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let partition = match &target {
         CollectionTarget::Shared(instance) => SourcePartition::InstanceLocal {
             member: Some(instance.clone()),
