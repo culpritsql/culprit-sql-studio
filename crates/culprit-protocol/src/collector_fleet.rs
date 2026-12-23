@@ -441,3 +441,6 @@ pub enum DiagnosticAnalysisIssue {
     Interrupted,
     Capacity,
 }
+
+#[cfg(test)]
+mod tests;

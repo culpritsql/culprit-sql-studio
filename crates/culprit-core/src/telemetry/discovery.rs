@@ -6,9 +6,7 @@ mod tests {
     use culprit_model::identity::DatabaseIdentity;
     use culprit_model::time::TelemetryInterval;
     use culprit_protocol::CollectionBudget;
-    use culprit_protocol::collector_fleet::{
-        IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS,
-    };
+    use culprit_protocol::collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest};
 
     #[test]
     fn metadata_discovery_can_span_a_week_without_weakening_the_capture_window_limit() {
@@ -62,20 +60,6 @@ mod tests {
         let request = request();
         assert!(request.validate().is_ok());
         assert!(page().matches_request(&request));
-    }
-    #[test]
-    fn invalid_bounds_limits_and_cursors_are_rejected_before_reading() {
-        let mut request = request();
-        request.limit = 0;
-        assert!(request.validate().is_err());
-        request.limit = MAX_INTERVAL_DISCOVERY_ROWS + 1;
-        assert!(request.validate().is_err());
-        request.limit = 1;
-        request.cursor = Some(String::new());
-        assert!(request.validate().is_err());
-        request.cursor = None;
-        request.until = "2026-11-18T08:00:00Z".into();
-        assert!(request.validate().is_err());
     }
     #[test]
     fn future_open_duplicate_out_of_window_and_unordered_intervals_never_schedule_work() {

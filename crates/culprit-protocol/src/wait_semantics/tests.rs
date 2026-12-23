@@ -1,4 +1,6 @@
 use super::*;
+use crate::QueryHistoryDescription;
+use culprit_model::TelemetryInterval;
 
 fn semantics() -> QueryWaitSemantics {
     QueryWaitSemantics {
@@ -108,4 +110,41 @@ fn wait_counter_increases_subtract_exact_native_totals_and_decline_any_visible_r
     ] {
         assert!(restarted.increase_from(before).is_none());
     }
+}
+
+#[test]
+fn enabled_capture_requires_a_dictionary_but_never_establishes_read_completeness() {
+    let mut evidence = QueryWaitSemantics {
+        capture: WaitCaptureState::Enabled,
+        coverage: WaitCaptureCoverage::Unverified,
+        categories: BTreeMap::new(),
+    };
+    assert!(!evidence.is_valid());
+    for capture in [WaitCaptureState::Disabled, WaitCaptureState::Unavailable] {
+        evidence.capture = capture;
+        assert!(evidence.is_valid());
+    }
+    let mut source = QueryHistoryDescription {
+        acquisition_owner: None,
+        population_binding: crate::QueryHistoryPopulationBinding::Unknown,
+        population_catalog: None,
+        interval: TelemetryInterval {
+            native_id: "interval".into(),
+            from: "2020-01-01T06:00:00Z".into(),
+            until: "2020-01-01T07:00:00Z".into(),
+        },
+        waits: None,
+        dimensions: Default::default(),
+        native_properties: Default::default(),
+    };
+    assert!(source.is_valid());
+    evidence.capture = WaitCaptureState::Enabled;
+    evidence.categories.insert(
+        "lock".into(),
+        NativeWaitMeaning { native_name: "Lock".into(), disposition: WaitDisposition::Analyze(WaitClass::Lock) },
+    );
+    source.waits = Some(evidence);
+    assert!(source.is_valid());
+    source.waits.as_mut().unwrap().categories.clear();
+    assert!(!source.is_valid());
 }

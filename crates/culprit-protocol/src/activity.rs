@@ -337,6 +337,8 @@ pub fn qualify_live_in<N: RequestSession, L: ActivityLock, Source>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CollectionStop;
+    use crate::collector_fleet::ActivityPolicy;
 
     #[test]
     fn activity_frame_requires_a_current_clock_and_complete_native_population() {
@@ -359,5 +361,64 @@ mod tests {
         assert!(frame.is_valid());
         frame.at = "2026-03-04T12:01:01Z".into();
         assert!(!frame.is_valid());
+    }
+
+    fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
+        ActivitySnapshotDescription {
+            database_writable: None,
+            epoch: Some("native-process-epoch".into()),
+            observed_from: "2020-01-01T06:00:00Z".into(),
+            at: "2020-01-01T06:00:00.100000Z".into(),
+            observed_until: "2020-01-01T06:00:00.200000Z".into(),
+            scope: culprit_model::MeasurementScope::Database,
+            population: ActivityPopulation::ClientBackends,
+            native_rows: records,
+            observations: records,
+            coverage: StateSourceCoverage::observed("activity".into(), records, complete),
+        }
+    }
+
+    #[test]
+    fn a_fully_read_prefix_keeps_positive_partial_coverage_without_absence_authority() {
+        let mut prefix = description(2, false);
+        prefix.native_rows = 3;
+        prefix.coverage.stopped = Some(CollectionStop::RowLimit);
+        assert!(prefix.is_valid());
+        assert_eq!(prefix.coverage.state, culprit_model::coverage::SourceState::Partial);
+        assert!(!prefix.coverage.complete_scope);
+        let encoded = serde_json::to_string(&prefix).unwrap();
+        assert_eq!(serde_json::from_str::<ActivitySnapshotDescription>(&encoded).unwrap(), prefix);
+        let mut hidden = description(0, false);
+        hidden.native_rows = 1;
+        hidden.coverage.error_code = Some(culprit_model::error::ErrorCode::PermissionDenied);
+        assert!(hidden.is_valid(), "a hidden actor is not a measured empty population");
+        let mut unqualified = description(1, false);
+        unqualified.epoch = None;
+        assert!(unqualified.is_valid(), "positive native actors can remain unowned");
+        unqualified.coverage = StateSourceCoverage::collected("activity".into(), 1);
+        assert!(!unqualified.is_valid(), "an unknown epoch cannot authorize absence");
+    }
+
+    #[test]
+    fn baseline_clocks_counts_and_source_state_are_validated_as_one_contract() {
+        let original = description(1, true);
+        for field in ["observed_from", "observed_until", "at", "observations", "native_rows", "coverage"] {
+            let mut value = serde_json::to_value(&original).unwrap();
+            value[field] = match field {
+                "observed_from" => serde_json::json!("2020-01-01T07:00:00Z"),
+                "observed_until" => serde_json::json!("2020-01-01T05:00:00Z"),
+                "at" => serde_json::json!("not-a-clock"),
+                "observations" => serde_json::json!(0),
+                "native_rows" => serde_json::json!(0),
+                "coverage" => {
+                    serde_json::json!({"source":"activity","state":"partial","records":1,"complete_scope":true,"error_code":null,"stopped":null})
+                }
+                _ => unreachable!(),
+            };
+            assert!(!serde_json::from_value::<ActivitySnapshotDescription>(value).unwrap().is_valid(), "{field}");
+        }
+        let mut old_shape = serde_json::to_value(original).unwrap();
+        old_shape["policy"] = serde_json::to_value(ActivityPolicy::default()).unwrap();
+        assert!(serde_json::from_value::<ActivitySnapshotDescription>(old_shape).is_err());
     }
 }

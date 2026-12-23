@@ -95,3 +95,6 @@ impl RequestResourceCounters {
             && [&self.memory_bytes, &self.cpu_us].into_iter().flatten().all(|value| exact_counter(value))
     }
 }
+
+#[cfg(test)]
+mod tests;

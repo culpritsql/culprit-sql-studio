@@ -245,18 +245,6 @@ fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the
     );
 }
 #[test]
-fn unknown_counters_remain_unknown_and_resets_are_not_progress() {
-    let zero = ActivityCounters { cpu_ms: Some("0".into()), ..ActivityCounters::default() };
-    assert_eq!(ActivityCounters::default().progress(&ActivityCounters::default()), ActivityProgress::Unknown);
-    assert_eq!(zero.progress(&zero), ActivityProgress::NoObservedCounterChange);
-    let padded_zero = ActivityCounters { cpu_ms: Some("00".into()), ..ActivityCounters::default() };
-    assert_eq!(zero.progress(&padded_zero), ActivityProgress::NoObservedCounterChange);
-    let high = ActivityCounters { cpu_ms: Some("9007199254740993".into()), ..ActivityCounters::default() };
-    assert_eq!(high.progress(&zero), ActivityProgress::ChangedCounters);
-    assert_eq!(zero.progress(&high), ActivityProgress::Unknown);
-}
-
-#[test]
 fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_threshold_blocking() {
     let mut row = request("1");
     row.elapsed_ms = Some("40000".into());

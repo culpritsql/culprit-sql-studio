@@ -1,11 +1,7 @@
 use crate::telemetry::WaitCounterBinding;
-use culprit_model::TelemetryInterval;
 use culprit_model::waits::{LogRateGovernanceReason, WaitClass, WaitMechanism};
-use culprit_protocol::wait_semantics::{
-    NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
-};
-use culprit_protocol::{QueryHistoryDescription, wait_semantics::WaitCounterObservation};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_protocol::wait_semantics::WaitCounterObservation;
+use std::collections::BTreeSet;
 
 #[test]
 fn typed_classes_use_the_existing_unique_analytical_keys() {
@@ -16,43 +12,6 @@ fn typed_classes_use_the_existing_unique_analytical_keys() {
         assert_eq!(serde_json::to_value(class).unwrap(), serde_json::json!(class.key()));
     }
     assert_eq!(keys.len(), 15);
-}
-
-#[test]
-fn enabled_capture_requires_a_dictionary_but_never_establishes_read_completeness() {
-    let mut evidence = QueryWaitSemantics {
-        capture: WaitCaptureState::Enabled,
-        coverage: WaitCaptureCoverage::Unverified,
-        categories: BTreeMap::new(),
-    };
-    assert!(!evidence.is_valid());
-    for capture in [WaitCaptureState::Disabled, WaitCaptureState::Unavailable] {
-        evidence.capture = capture;
-        assert!(evidence.is_valid());
-    }
-    let mut source = QueryHistoryDescription {
-        acquisition_owner: None,
-        population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
-        population_catalog: None,
-        interval: TelemetryInterval {
-            native_id: "interval".into(),
-            from: "2020-01-01T06:00:00Z".into(),
-            until: "2020-01-01T07:00:00Z".into(),
-        },
-        waits: None,
-        dimensions: Default::default(),
-        native_properties: Default::default(),
-    };
-    assert!(source.is_valid());
-    evidence.capture = WaitCaptureState::Enabled;
-    evidence.categories.insert(
-        "lock".into(),
-        NativeWaitMeaning { native_name: "Lock".into(), disposition: WaitDisposition::Analyze(WaitClass::Lock) },
-    );
-    source.waits = Some(evidence);
-    assert!(source.is_valid());
-    source.waits.as_mut().unwrap().categories.clear();
-    assert!(!source.is_valid());
 }
 
 #[test]
