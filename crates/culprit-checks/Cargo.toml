@@ -20,3 +20,4 @@ culprit-plans = { path = "../culprit-plans", default-features = false }
 
 [dev-dependencies]
 culprit-check-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

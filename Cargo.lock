@@ -1120,6 +1120,7 @@ dependencies = [
  "culprit-plans",
  "culprit-protocol",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
