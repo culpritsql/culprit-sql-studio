@@ -1,5 +1,8 @@
 //! A node-qualified YSQL metadata baseline. SQL text and lock RPCs have separate acquisition.
-use super::native::{self, metadata};
+use super::{
+    native::{self, metadata},
+    recipes::Registration,
+};
 use culprit_model::{ErrorCode, MeasurementScope, Result, StateSourceCoverage, time::canonical_time};
 use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
@@ -7,17 +10,22 @@ use culprit_protocol::{
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
 
-use crate::{activity::local, family::activity_point::BackendPoint};
+use crate::{activity::local, family::activity_point::BackendPoint, probe::Probe};
 
-const MAX_BASELINE_ROWS: u32 = 500;
-const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
-    budget.page_rows = budget.page_rows.min(MAX_BASELINE_ROWS);
-    budget.max_queries = budget.max_queries.min(MAX_BASELINE_QUERIES);
-    budget
+/// Three metadata reads at either bound, one local frame and the session's own setup, within a short deadline.
+pub(super) const LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: 500,
+    page_rows: 500,
+    max_queries: 8,
+    statement_timeout_ms: 1_000,
+    total_timeout_ms: 5_000,
+    ..CollectionBudget::upper_limits()
+};
+
+pub(super) fn statements(read: &Registration, _: &Probe) -> Result<Vec<String>> {
+    Ok(vec![crate::activity::selected_query(read.limit.max_snapshot_rows as usize + 1)])
 }
+
 pub async fn capture<R: NoticeRead>(
     reader: &mut R,
     host: &str,

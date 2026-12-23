@@ -238,6 +238,13 @@ pub fn global_metric_settings_sql(relation: &QuotedRelation) -> String {
     )
 }
 
+/// Every column of `pg_stat_statements` that a capture can use.
+pub(crate) fn known_columns() -> BTreeSet<String> {
+    let own = ["userid", "dbid", "queryid", "query", "calls", "rows", "total_exec_time", "toplevel"];
+    let temporary = [READ_BLOCKS, WRITTEN_BLOCKS, READ_TIME, WRITE_TIME];
+    own.into_iter().chain(temporary).chain(METRICS.iter().map(|metric| metric.column)).map(str::to_owned).collect()
+}
+
 pub struct StatementLayout {
     pub columns: BTreeSet<String>,
     pub function: QuotedRelation,

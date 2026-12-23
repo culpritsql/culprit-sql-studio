@@ -3,10 +3,11 @@ use super::{metadata::Metadata, *};
 use crate::{
     paged_capture::RetainedPlanRow,
     plan_capture::{decode_retained_plan, retained_plans_sql},
+    probe::Probe,
 };
 
-pub fn query(meta: &Metadata, limit: usize, maximum_bytes: usize) -> Result<String> {
-    retained_plans_sql(meta.probe.oid, meta.probe.statement_role.is_some(), limit, maximum_bytes)
+pub fn query(probe: &Probe, limit: usize, maximum_bytes: usize) -> Result<String> {
+    retained_plans_sql(probe.oid, probe.statement_role.is_some(), limit, maximum_bytes)
 }
 
 pub fn decode(row: &Row, meta: &Metadata, maximum_bytes: usize) -> Result<RetainedPlanRow> {

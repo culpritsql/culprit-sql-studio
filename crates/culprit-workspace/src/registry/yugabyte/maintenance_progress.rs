@@ -7,10 +7,8 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionBudget;
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlIndexBuildProgress;
-use culprit_yugabyte_provider::{
-    native_test_support::{capture_progress, index_work},
-    progress_budget as bounded_budget,
-};
+use culprit_yugabyte_provider::native_test_support::{capture_progress, index_work};
+use culprit_yugabyte_provider::recipes::Route;
 
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {
     let read = capture_progress(
@@ -18,7 +16,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Mainte
         "fixture.invalid",
         9,
         focus.request_origin(),
-        &bounded_budget(&CollectionBudget::default()),
+        &CollectionBudget::default().intersection(&Route::MaintenanceProgress.declared().limit),
     )
     .await?;
     culprit_core::read_adapter::bind_yugabyte_progress_snapshot(read, focus)

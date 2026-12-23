@@ -2,9 +2,14 @@
 use super::native::{
     self,
     metadata::{self, Metadata},
-    schema, statements,
+    schema, statements as counters,
 };
-use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
+use super::recipes::{Registration, Route};
+use crate::{
+    paged_capture::{PageHeader, PageRead as Recipe, PageRow},
+    probe::Probe,
+    statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
+};
 use culprit_model::{Engine, Error, ErrorCode, Result, t};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
@@ -12,7 +17,7 @@ use culprit_protocol::{
 };
 use std::convert::Infallible;
 fn partition(recipe: Recipe, meta: &Metadata) -> Result<SourcePartition> {
-    if matches!(recipe, Recipe::Statements | Recipe::Definitions) {
+    if counts_statements(recipe) {
         return meta
             .completed_action_context(meta)
             .map(|context| context.partition)
@@ -20,24 +25,52 @@ fn partition(recipe: Recipe, meta: &Metadata) -> Result<SourcePartition> {
     }
     Ok(SourcePartition::Target)
 }
+
+fn counts_statements(recipe: Recipe) -> bool {
+    matches!(recipe, Recipe::Statements | Recipe::Definitions)
+}
+
+/// Column statistics leave out the tables that the login can't read. The read checks that there are none.
+fn needs_visibility(recipe: Recipe) -> bool {
+    matches!(recipe, Recipe::Schema(schema::Kind::Catalog(CatalogDefinitionKind::Statistics)))
+}
+
+/// The statement of the pages, and the questions that the read asks before it can write that statement.
+pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
+    let Route::Snapshot(recipe) = read.route else { return Err(native::invalid()) };
+    let mut statements = vec![];
+    if needs_visibility(recipe) {
+        statements.push(crate::family::catalog::statistics_visibility_sql());
+    }
+    let layout = if counts_statements(recipe) {
+        statements.extend([TRUSTED_EXTENSION_FUNCTION_SQL.into(), RELATION_COLUMNS_SQL.into()]);
+        Some(counters::Layout::known(server)?)
+    } else {
+        None
+    };
+    let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+    statements.push(query(recipe, server, layout.as_ref(), &read.limit, grammar)?);
+    Ok(statements)
+}
+
 fn query(
     recipe: Recipe,
-    meta: &Metadata,
-    layout: Option<&statements::Layout>,
+    probe: &Probe,
+    layout: Option<&counters::Layout>,
     budget: &CollectionBudget,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<String> {
     let limit = budget.max_snapshot_rows as usize + 1;
     match recipe {
         Recipe::Statements | Recipe::Definitions => layout.ok_or_else(native::invalid)?.query(
-            meta,
+            probe,
             matches!(recipe, Recipe::Definitions),
             limit,
             budget.max_sql_bytes as usize,
             grammar,
         ),
-        Recipe::Schema(kind) => Ok(schema::query(kind, meta, limit)),
-        Recipe::Plans => native::plans::query(meta, limit, budget.max_plan_bytes as usize),
+        Recipe::Schema(kind) => Ok(schema::query(kind, probe, limit)),
+        Recipe::Plans => native::plans::query(probe, limit, budget.max_plan_bytes as usize),
     }
 }
 
@@ -45,16 +78,16 @@ fn decode(
     recipe: Recipe,
     row: &Row,
     meta: &Metadata,
-    layout: Option<&statements::Layout>,
+    layout: Option<&counters::Layout>,
     budget: &CollectionBudget,
 ) -> Result<PageRow> {
     match recipe {
         Recipe::Schema(kind) => schema::decode(kind, row, meta, budget.max_snapshot_rows as usize + 1),
         Recipe::Plans => native::plans::decode(row, meta, budget.max_plan_bytes as usize).map(PageRow::RetainedPlan),
         Recipe::Statements => {
-            statements::counters(row, layout.ok_or_else(native::invalid)?, meta).map(PageRow::StatementCounters)
+            counters::counters(row, layout.ok_or_else(native::invalid)?, meta).map(PageRow::StatementCounters)
         }
-        Recipe::Definitions => statements::definition(row, meta).map(PageRow::StatementDefinition),
+        Recipe::Definitions => counters::definition(row, meta).map(PageRow::StatementDefinition),
     }
 }
 
@@ -66,7 +99,7 @@ pub struct PageQuery {
 
 struct Baseline {
     metadata: Metadata,
-    layout: Option<statements::Layout>,
+    layout: Option<counters::Layout>,
     notices: u64,
 }
 
@@ -85,7 +118,7 @@ impl PageCapture {
     }
 
     async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
-        if !matches!(self.recipe, Recipe::Schema(schema::Kind::Catalog(CatalogDefinitionKind::Statistics))) {
+        if !needs_visibility(self.recipe) {
             return Ok(true);
         }
         crate::family::catalog::statistics_visible(move |sql, limit| async move { reader.query(&sql, limit).await })
@@ -100,8 +133,8 @@ impl PageCapture {
         if !self.visible(reader).await? {
             return Err(Error::new(ErrorCode::PermissionDenied, t!("collection.invalid_source")));
         }
-        let layout = if matches!(self.recipe, Recipe::Statements | Recipe::Definitions) {
-            Some(statements::Layout::read(reader, &meta, self.owner.spec()).await?)
+        let layout = if counts_statements(self.recipe) {
+            Some(counters::Layout::read(reader, &meta, self.owner.spec()).await?)
         } else {
             None
         };
@@ -127,7 +160,8 @@ impl PageCapture {
 
     pub fn request(&self) -> Result<PageQuery> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        let sql = query(self.recipe, &before.metadata, before.layout.as_ref(), &self.budget, self.owner.grammar())?;
+        let sql =
+            query(self.recipe, &before.metadata.probe, before.layout.as_ref(), &self.budget, self.owner.grammar())?;
         let parameter = matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)).then(|| {
             let names = crate::settings::READ.names();
             ArrayParameter::Text(names.map(str::to_owned).collect())

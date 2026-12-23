@@ -1,5 +1,5 @@
 //! Node-scoped progress and the evidence required before estimating a running statement.
-use super::{ScanDriver, native, probe};
+use super::{ScanDriver, native, probe, recipes::Registration};
 use crate::interactive::{ProgressCommand, YsqlProgress, progress_activity_sql, progress_phase_sql};
 use culprit_model::{ActivityKey, NativeActivityIdentity, Result, t};
 use culprit_protocol::{
@@ -12,15 +12,26 @@ mod reader;
 pub use reader::{capture, validate_origin};
 pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
-const MAX_PROGRESS_QUERIES: u32 = 10; // Owned setup, two three-query identity bounds, two actor points and progress.
-const MAX_PROGRESS_ROWS: u32 = 1;
+/// The session's own setup, two three-query identity bounds, two actor points and progress, within a short deadline.
+pub(super) const LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: 1,
+    page_rows: 1,
+    max_queries: 10,
+    statement_timeout_ms: 1_000,
+    total_timeout_ms: 5_000,
+    ..CollectionBudget::upper_limits()
+};
 
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
-    budget.page_rows = budget.page_rows.min(MAX_PROGRESS_ROWS);
-    budget
+/// The clocks of the selected request are parameters, so any request has the same statements.
+pub(super) fn statements(_: &Registration, server: &probe::Probe) -> Result<Vec<String>> {
+    let node = server.node.as_deref().ok_or_else(native::invalid)?;
+    let clock = |id| NativeActivityIdentity { id, generation: "2000-01-01T00:00:00.000000Z".into() };
+    let actor = ActivityKey {
+        session: clock(format!("{node}/1")),
+        request: Some(clock("statement".into())),
+        transaction: None,
+    };
+    Ok(vec![crate::activity::target_query(1), index::sql(server.oid, node, &actor)?.0])
 }
 
 /// Reject a malformed session key before the provider starts acquiring a reader.

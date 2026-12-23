@@ -4,12 +4,33 @@ use super::native::{
     metadata::{self, Metadata},
     operational,
 };
+use super::recipes::Registration;
+use crate::docdb::{self, Population, Visibility, Window};
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead,
 };
 use std::convert::Infallible;
+
+/// One statement or more for each of the sources, all of them about this node alone.
+pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> Result<Vec<String>> {
+    let rows = read.limit.max_snapshot_rows;
+    let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
+    let window = Window::from_epoch_seconds(0.0, 1.0)?;
+    let requests = server.ash_request_ids;
+    Ok(vec![
+        docdb::database_counters_sql(server.oid),
+        crate::probe::nodes_sql(),
+        docdb::clock_sql(),
+        docdb::resources_sql(rows),
+        docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, requests, rows).0,
+        docdb::activity_bounds_sql(&window).0,
+        docdb::terminations_sql(Population::Local(None), visibility, &window, rows)?.0,
+        docdb::termination_bounds_sql(&window, visibility).0,
+    ])
+}
+
 pub struct OperationalCapture {
     host: String,
     port: u16,

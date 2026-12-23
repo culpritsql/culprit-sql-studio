@@ -367,7 +367,7 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
     )
 }
 
-fn statistics_visibility_sql() -> String {
+pub fn statistics_visibility_sql() -> String {
     format!(
         "SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}

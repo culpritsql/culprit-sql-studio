@@ -51,7 +51,7 @@ python3 -B dev/architecture_metrics.py \
 
 The report requires successful builds, matching compiler targets, profiles and features, zero baseline rebuilds, and a rebuild of the edited owner. `rebuilt_packages` lists the actual dirty workspace packages. `possible_consumers_including_optional_targets` is the wider reverse manifest graph, including desktop and optional features. A rebuild outside that graph fails the measurement.
 
-### Checking all six providers
+### Checking the providers
 
 Use a fresh pair of receipts for each edit. Each constant lives in
 `crates/engines/<engine>/provider/src/execution.rs`. Change one bound at a time, restore
@@ -60,7 +60,7 @@ the file and pass `--rebuild culprit-<engine>-provider` to the report.
 | Engine | Control | Temporary edit |
 |---|---|---|
 | sqlite | `METADATA_TIMEOUT_MS` | 250 to 249 |
-| postgres, yugabyte | `STATEMENT_TIMEOUT_MS` | 1,000 to 999 in each provider separately |
+| postgres | `STATEMENT_TIMEOUT_MS` | 1,000 to 999 |
 | clickhouse | `LIVE_SQL_BYTES` | 4,096 to 4,095 |
 | mssql | `QUERY_STORE_TIMEOUT_MS` | 120,000 to 119,999 |
 | mysql | `MAX_LIVE_QUERIES` | `MAX_SOURCE_QUERIES + 1` to `MAX_SOURCE_QUERIES` |

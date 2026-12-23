@@ -1,6 +1,5 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
 mod collect;
-mod execution;
 #[cfg(test)]
 mod interactive_tests;
 #[cfg(test)]
@@ -232,7 +231,6 @@ impl YugabyteProvider {
 
 pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
 pub use culprit_yugabyte_knowledge::reads::recipes;
-pub use execution::{activity_budget, native_budget, progress_budget};
 pub use paged::PageReader;
 pub use progress::ProgressReader;
 pub use telemetry::activity::ActivityReader;
