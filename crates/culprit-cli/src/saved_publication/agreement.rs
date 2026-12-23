@@ -1,16 +1,17 @@
-//! One name for each fact. What the command line and MCP print about a saved scan is a field of the scan's published
-//! report, with the name and the value it has there. The published report is what `scan --json` prints and what the app
-//! reads, so a script, an agent and a person see the same number under the same name.
+//! One answer, whoever asks. The app receives the saved scan itself. The command line prints that record masked, and an
+//! agent gets it masked or, with Query access, as it is. What a door prints of a scan is a field of its record, with the
+//! name and the value it has there, so a person, a script and an agent see the same number under the same name.
 //!
-//! A door may leave a field out. Everything else it prints is looked up in the report, for every engine's demo: a new
-//! field or a new record is held to this without a new test. What a door can't yet say in the report's own words is in
+//! A door may leave a field out. Everything else it prints is looked up in the record, for every engine's demo: a new
+//! field or a new record is held to this without a new test. What a door can't yet say in the record's own words is in
 //! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test.
 
 use super::SavedWorkspace;
 use culprit_mcp::{CulpritMcp, Options};
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
+use culprit_model::{AdviceDisclosure, EngineId, format, present_json_for_engine};
 use culprit_workspace::presentation::records::{self, QueryDetail};
-use culprit_workspace::{AgentAccess, NewConnection};
+use culprit_workspace::{AgentAccess, NewConnection, ReportTarget, Workspace};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -24,7 +25,7 @@ const DEMOS: [(&str, &str); 6] = [
     ("clickhouse-demo.json", "clickhouse://reader@demo.invalid/shop"),
 ];
 
-/// What a door prints that the published report doesn't hold under that name. This list only gets shorter.
+/// What a door prints that the record doesn't hold under that name. This list only gets shorter.
 const OWN_WORDS: &[(&str, &str)] = &[
     ("query.hottest_operator.cost_share", "the plan's owner works it out, the app gets it with the plan's view"),
     ("query.hottest_operator.time_share", "the plan's owner works it out, the app gets it with the plan's view"),
@@ -68,10 +69,20 @@ const NOT_ASKED: &[(&str, &str)] = &[
     ("analyze_event_xel", "a file of events, not a scan"),
 ];
 
+/// What the masked record has that the app's record doesn't, and why. Take a line out once it's no longer true.
+const MASKING_WRITES: [(&str, &str); 3] = [
+    ("report.schema_version", "a printed document says its version"),
+    ("report.snapshot.identity.location.port", "masking writes port 1, because this field can't be empty"),
+    (
+        "report.snapshot.workload.queries.plan.facts.statement_hints",
+        "read from the statement before its text is hidden",
+    ),
+];
+
 /// How much of a statement's text MCP keeps in a list and on its own.
 const CUTS: [(&str, usize); 2] = [("top_queries", 300), ("query", 8_000)];
 
-/// The published report, and where each printed record is in it.
+/// The record a door prints from, and where each printed record is in it.
 struct Published {
     report: Value,
     /// The one brief of the finding that is asked for.
@@ -186,6 +197,102 @@ fn check(
     wrong.into_iter().map(|line| format!("{door}: {line}")).collect()
 }
 
+struct EveryStatement;
+
+impl QueryAccess for EveryStatement {
+    fn allows_original_sql(&self, _: &EngineId) -> bool {
+        true
+    }
+}
+
+/// What the app's window receives of the latest scan, by the calls its `latest_report` command makes.
+fn app_record(ws: &Workspace) -> Value {
+    let scope = ws.connections().get("demo").unwrap().preference_scope;
+    let report = ws.report_for_target("demo", &scope, ReportTarget::Latest(Default::default())).unwrap().unwrap();
+    let owner = ws.roster().require(&report.snapshot.server.engine).unwrap();
+    present_json_for_engine(&report, owner, ws.roster(), AdviceDisclosure::Granted).unwrap()
+}
+
+/// The brief the app copies for a coding agent, by the calls its `brief` command makes.
+fn app_brief(ws: &Workspace, report_id: &str, finding: &str) -> String {
+    let (report, at) =
+        ws.reports().select_at("demo", report_id, |report| Ok(report.finding_index(finding).unwrap())).unwrap();
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster()).unwrap();
+    culprit_core::analysis::agent_brief_in(&admitted, &report.findings[at]).unwrap()
+}
+
+/// Masking hides words and may leave something out. It never states another number and never adds a fact.
+fn masked_only(path: &str, masked: &Value, original: &Value, own: &mut BTreeSet<String>, wrong: &mut Vec<String>) {
+    match (masked, original) {
+        _ if masked == original => {}
+        _ if MASKING_WRITES.iter().any(|(written, _)| *written == path) => {
+            own.insert(path.into());
+        }
+        (Value::Object(fields), Value::Object(known)) => {
+            for (name, value) in fields {
+                let path = format!("{path}.{name}");
+                match known.get(name) {
+                    // An empty list says what a missing one says.
+                    None if *value == json!([]) || *value == json!({}) => {}
+                    // Which of Culprit's sentences stands in for the hidden words.
+                    None if value["key"].as_str().is_some_and(|key| key.starts_with("core.redact.")) => {}
+                    known => masked_only(&path, value, known.unwrap_or(&json!("no such field")), own, wrong),
+                }
+            }
+        }
+        (Value::Array(items), Value::Array(known)) if items.len() == known.len() => {
+            items.iter().zip(known).for_each(|(item, known)| masked_only(path, item, known, own, wrong));
+        }
+        (Value::Array(items), Value::Array(known)) if items.len() < known.len() => {}
+        (Value::Null, _) | (Value::String(_), Value::String(_)) => {}
+        _ => wrong.push(format!("{path} is {masked} once masked, and {original} in the app")),
+    }
+}
+
+/// Whether `line` says `masked`, whose hidden words may be readable in it: an export keeps the names of tables.
+fn says(line: &str, masked: &str) -> bool {
+    let mut rest = Some(line);
+    for piece in masked.split("[redacted]").flat_map(|words| words.split('…')) {
+        rest = rest.and_then(|rest| rest.split_once(piece)).map(|(_, rest)| rest);
+    }
+    rest.is_some()
+}
+
+/// The texts a person reads hold the record's facts too: each finding, and each statement's share and time.
+async fn texts(workspace: &SavedWorkspace, record: &Value) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let findings = record["findings"].as_array().unwrap();
+    let text = workspace.publish(&["--format", "text", "findings", "demo"]).await;
+    let export = workspace.publish(&["export", "demo"]).await;
+    let table: Vec<_> = export.lines().filter(|line| line.starts_with("| ")).skip(1).collect();
+    if table.len() != findings.len() {
+        wrong.push(format!("culprit export: {} rows for {} findings", table.len(), findings.len()));
+    }
+    for (row, finding) in table.iter().zip(findings) {
+        let [id, title, impact] =
+            [&finding["id"], &finding["title"], &finding["impact"]["label"]].map(|said| said.as_str().unwrap());
+        if !text.contains(id) || !text.contains(title) {
+            wrong.push(format!("culprit findings: no finding {title:?}"));
+        }
+        if !says(row, title) || !says(row, impact) {
+            wrong.push(format!("culprit export: {row:?} doesn't say {title:?} and {impact:?}"));
+        }
+    }
+    let text = workspace.publish(&["--format", "text", "top", "demo"]).await;
+    let rows = workspace.json(&["--format", "json", "top", "demo"]).await;
+    for (line, row) in text.lines().skip(1).zip(rows["queries"].as_array().unwrap()) {
+        let cost = &row["cost"];
+        let share = cost["share"].as_f64().map(format::percent);
+        let time = cost["mean_ms"].as_f64().map(format::duration);
+        for said in [share, time, row["id"].as_str().map(str::to_string)].into_iter().flatten() {
+            if !line.contains(&said) {
+                wrong.push(format!("culprit top: {line:?} doesn't say {said:?}"));
+            }
+        }
+    }
+    wrong
+}
+
 /// The names in the first column of the table in docs/agents.md that lists a statement's fields.
 fn documented_query_fields() -> BTreeSet<String> {
     let docs = include_str!("../../../../docs/agents.md");
@@ -195,7 +302,9 @@ fn documented_query_fields() -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn every_door_says_a_saved_scan_in_the_words_of_its_published_report() {
+async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
+    let tools = CulpritMcp::registered_tool_names();
+    assert!(NOT_ASKED.iter().all(|(name, _)| tools.contains(name)), "a tool in NOT_ASKED is gone");
     let mut own = BTreeSet::new();
     let mut wrong = Vec::new();
     for (name, input) in DEMOS {
@@ -212,55 +321,57 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_published_report() {
                 ..Default::default()
             })
             .unwrap();
-        ws.set_agent_access("demo", AgentAccess::Stats).unwrap();
         culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
-
-        let report = workspace.json(&["--format", "json", "findings", "demo"]).await;
-        let finding = report["findings"].as_array().unwrap().iter().find(|finding| finding["queries"][0].is_object());
-        let finding = finding.expect("a finding about a query")["id"].as_str().unwrap().to_string();
-        let policy = SqlDisclosure::redacted(ws.roster().require(&engine).unwrap());
-        let brief = {
-            let loaded = ws.require_local_saved_report("demo").unwrap().report().unwrap().unwrap();
-            let admitted = culprit_workspace::resolve_report(&loaded, ws.roster()).unwrap();
-            let published = records::published(&admitted, policy).unwrap();
-            let asked = published.findings.iter().find(|entry| entry.id.as_str() == finding).unwrap();
-            records::brief(&published, asked).unwrap()
-        };
-        let report = Published { report, brief };
-        for command in [&["top", "demo"][..], &["show", "demo", &finding]] {
-            let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
-            wrong.extend(check(&format!("{name}: culprit {}", command[0]), &answer, &report, None, &mut own));
-        }
-
         let query = saved.snapshot.queries()[0].id.clone();
-        let server = CulpritMcp::new(ws, Options::default());
-        let tools = CulpritMcp::registered_tool_names();
-        assert!(NOT_ASKED.iter().all(|(name, _)| tools.contains(name)), "a tool in NOT_ASKED is gone");
-        for tool in tools {
-            if NOT_ASKED.iter().any(|(name, _)| *name == tool) {
-                continue;
-            }
-            let mut args = serde_json::Map::from_iter([("connection".to_string(), json!("demo"))]);
-            match tool {
-                "query" => args.insert("query_id".into(), json!(query)),
-                "finding" => args.insert("id".into(), json!(finding)),
-                "findings" => args.insert("limit".into(), json!(100)),
-                _ => None,
+        let engine = ws.roster().require(&engine).unwrap();
+        let server = CulpritMcp::new(ws.clone(), Options::default());
+
+        let app = app_record(&ws);
+        let masked = workspace.json(&["--format", "json", "findings", "demo"]).await;
+        let mut changed = Vec::new();
+        masked_only("report", &masked, &app, &mut own, &mut changed);
+        changed.extend(texts(&workspace, &masked).await);
+        wrong.extend(changed.into_iter().map(|line| format!("{name}: {line}")));
+
+        for access in [AgentAccess::Stats, AgentAccess::Query] {
+            ws.set_agent_access("demo", access).unwrap();
+            let original = access == AgentAccess::Query;
+            let report = if original { app.clone() } else { masked.clone() };
+            let about_a_query = |finding: &&Value| finding["queries"][0].is_object();
+            let finding = report["findings"].as_array().unwrap().iter().find(about_a_query).unwrap()["id"].clone();
+            let finding = finding.as_str().unwrap();
+            let (policy, brief) = if original {
+                (SqlDisclosure::at_publication(engine, &EveryStatement), app_brief(&ws, &saved.snapshot.id, finding))
+            } else {
+                let text = workspace.publish(&["--format", "text", "show", "demo", finding]).await;
+                (SqlDisclosure::redacted(engine), text)
             };
-            let reply = server.handle("agreement", tool, args).await;
-            let body = &reply.content[0].as_text().unwrap().text;
-            assert_ne!(reply.is_error, Some(true), "{tool}: {body}");
-            let cut = CUTS.iter().find(|(name, _)| *name == tool).map(|(_, chars)| (policy, *chars));
-            let answer = serde_json::from_str(body).unwrap();
-            wrong.extend(check(&format!("{name}: MCP {tool}"), &answer, &report, cut, &mut own));
+            let report = Published { report, brief };
+            for command in [&["top", "demo"][..], &["show", "demo", finding]].into_iter().filter(|_| !original) {
+                let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
+                wrong.extend(check(&format!("{name}: culprit {}", command[0]), &answer, &report, None, &mut own));
+            }
+            for tool in tools.iter().filter(|tool| NOT_ASKED.iter().all(|(name, _)| name != *tool)) {
+                let mut args = serde_json::Map::from_iter([("connection".to_string(), json!("demo"))]);
+                match *tool {
+                    "query" => args.insert("query_id".into(), json!(query)),
+                    "finding" => args.insert("id".into(), json!(finding)),
+                    "findings" => args.insert("limit".into(), json!(100)),
+                    _ => None,
+                };
+                let reply = server.handle("agreement", tool, args).await;
+                let body = &reply.content[0].as_text().unwrap().text;
+                assert_ne!(reply.is_error, Some(true), "{tool}: {body}");
+                let cut = CUTS.iter().find(|(name, _)| name == tool).map(|(_, chars)| (policy, *chars));
+                let answer = serde_json::from_str(body).unwrap();
+                wrong.extend(check(&format!("{name}: MCP {tool}, {access:?}"), &answer, &report, cut, &mut own));
+            }
         }
     }
     let fields: BTreeSet<_> = QueryDetail::Whole.names().map(str::to_string).collect();
     assert_eq!(documented_query_fields(), fields, "docs/agents.md names the fields of a statement");
+    let listed = OWN_WORDS.iter().chain(&MASKING_WRITES);
+    let unused = listed.filter(|(word, _)| !own.contains(*word));
+    wrong.splice(..0, unused.map(|(word, _)| format!("{word} is in the record's words now, so take it off the list")));
     assert!(wrong.is_empty(), "{} fields disagree:\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
-    let unused: Vec<_> = OWN_WORDS.iter().filter(|(word, _)| !own.contains(*word)).collect();
-    assert!(
-        unused.is_empty(),
-        "every door says these in the report's words now, so take them off the list: {unused:?}"
-    );
 }
