@@ -105,3 +105,6 @@ pub fn signal_status(s: SignalStatus) -> TileStatus {
         SignalStatus::Info => TileStatus::Info,
     }
 }
+
+#[cfg(test)]
+mod tests;

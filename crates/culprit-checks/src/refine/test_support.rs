@@ -10,10 +10,10 @@ use culprit_model::{
 
 use super::{RefineContext, RefineHost, RefinePolicy, RefineSnapshot, RefinementInputs};
 
-pub(super) use culprit_model::SnapshotBaseFields as Snapshot;
+pub(crate) use culprit_model::SnapshotBaseFields as Snapshot;
 
 /// Two statements that shared a day of database time.
-pub(super) fn snapshot() -> Snapshot {
+pub(crate) fn snapshot() -> Snapshot {
     let busy = |query: &mut QueryStat| {
         query.executions = 100.0;
         query.total_time_ms = 1_000_000.0;
@@ -62,7 +62,7 @@ pub(super) fn refine(
 }
 
 /// A finding with the role and the claim on elapsed time that its check declares.
-pub(super) fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
+pub(crate) fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let role = match check {
         "heavy-query" => Some(FindingRole::HeavyQuery),
         "plan-regression" => Some(FindingRole::PlanRegression),
@@ -107,7 +107,7 @@ pub(super) fn finding(check: &str, key: &str, category: Category, subject: Subje
     }
 }
 
-pub(super) fn subject(kind: SubjectKind, name: &str) -> Subject {
+pub(crate) fn subject(kind: SubjectKind, name: &str) -> Subject {
     Subject { kind, name: name.into() }
 }
 

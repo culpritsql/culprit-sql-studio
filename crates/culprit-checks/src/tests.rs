@@ -2,9 +2,15 @@
 
 use culprit_check_kit::{
     index_definition::KeyLayout,
-    test_support::{FixtureScan, checks_without_a_scan},
+    test_support::{FixtureScan, ScanFixture, checks_without_a_scan, profile::PROFILE},
 };
-use culprit_model::{Severity, finding::Actionability};
+use culprit_model::{
+    Engine, EngineId, PlanPolicy, Profile, ReadUnit, Severity,
+    finding::Actionability,
+    plan::{NoNativePlanFacts, PlanContributions, PlanRegistration},
+    profile::{ReportingProfile, StatementMetricValues},
+    workload::{QueryTrend, Timeline, TimelineSource},
+};
 
 use crate::{
     indexes::{AdmittedCatalog, CatalogFacts, catalog::Usage, filter_groups::PreparedScans},
@@ -18,9 +24,22 @@ pub(crate) mod queries;
 mod regression;
 mod server;
 mod workload;
+pub(crate) mod writing;
+
+/// An engine that counts the rows each statement examined instead of the pages it read.
+pub(crate) static COUNTS_ROWS_EXAMINED: Profile = Profile {
+    reporting: &ReportingProfile {
+        statement_metrics: StatementMetricValues {
+            reads: ReadUnit::RowsExamined,
+            ..PROFILE.reporting.statement_metrics
+        },
+        ..*PROFILE.reporting
+    },
+    ..PROFILE
+};
 
 /// The fixture's catalog, read in full, with ordered indexes whose reads were counted for `watched_days`.
-fn admitted_catalog(fixture: &FixtureScan, watched_days: f64) -> AdmittedCatalog<'_> {
+pub(crate) fn admitted_catalog(fixture: &FixtureScan, watched_days: f64) -> AdmittedCatalog<'_> {
     let facts = CatalogFacts {
         catalog_available: true,
         layouts: vec![KeyLayout::Ordered; fixture.base().fields().indexes.len()],
@@ -30,9 +49,37 @@ fn admitted_catalog(fixture: &FixtureScan, watched_days: f64) -> AdmittedCatalog
 }
 
 /// The full scans of that catalog, with an index to look for on every table.
-fn prepared_scans(fixture: &FixtureScan) -> PreparedScans<'_> {
+pub(crate) fn prepared_scans(fixture: &FixtureScan) -> PreparedScans<'_> {
     let catalog = admitted_catalog(fixture, 10.0);
     PreparedScans::admit(catalog, &fixture.scan(), fixture.roster(), |_, _| true).unwrap()
+}
+
+/// What the engine has installed for its plans: no reader, and these additions to what a plan says.
+pub(crate) fn plan_registrations(
+    engine: Engine,
+    hooks: Option<&'static PlanContributions<NoNativePlanFacts>>,
+) -> [PlanRegistration<NoNativePlanFacts, EngineId>; 1] {
+    let policy: &'static PlanPolicy = Box::leak(Box::new(engine.plan_policy()));
+    [PlanRegistration { id: policy.id, policy, codecs: &[], deadlocks: &[], events: &[], hooks }]
+}
+
+/// The first statement as Culprit's own scans of the last day measured it, beside `others` milliseconds of other work.
+/// Its source keeps running totals.
+pub(crate) fn over_a_day_of_scans(scan: ScanFixture, runs: f64, mean_ms: f64, others: f64) -> ScanFixture {
+    scan.workload(|workload| {
+        let time = runs * mean_ms;
+        workload.windowed = false;
+        workload.queries[0].trend =
+            Some(QueryTrend { time_ms: vec![Some(time)], executions: vec![Some(runs)], ..Default::default() });
+        workload.timeline = Some(Timeline {
+            source: TimelineSource::Scans,
+            starts: vec!["2026-10-10T12:00:00Z".into()],
+            end: ScanFixture::TAKEN_AT.into(),
+            time_ms: vec![Some(time + others)],
+            executions: vec![Some(runs + 1.0)],
+            unknown: None,
+        });
+    })
 }
 
 #[test]

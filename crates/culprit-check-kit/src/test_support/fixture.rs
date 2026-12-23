@@ -201,7 +201,10 @@ impl ScanFixture {
 
     /// Settle the coverage and assemble the scan with Model's own constructor.
     pub fn admit(mut self) -> FixtureScan {
-        let mut coverage = Coverage::with(CAPABILITIES.to_vec(), Vec::new());
+        let missing = std::mem::take(&mut self.fields.server.missing);
+        let lacks = |capability: &Capability| missing.iter().any(|gap| gap.capability == *capability);
+        let have = CAPABILITIES.iter().copied().filter(|capability| !lacks(capability)).collect();
+        let mut coverage = Coverage::with(have, missing);
         for (name, rows) in read_rows(&self.fields) {
             if !self.outcomes.contains_key(name) && !self.unread.contains(&name) {
                 coverage.completed(&source(name), rows);
@@ -285,9 +288,14 @@ impl FixtureScan {
 
     /// Open the scan through the same admission a check gets in production, on an engine that opted in to every check.
     pub fn scan(&self) -> Scan<'_> {
+        self.scan_opted_in(OptInCheck::ALL)
+    }
+
+    /// The scan on an engine that opted in to only these checks.
+    pub fn scan_opted_in(&self, checks: &'static [OptInCheck]) -> Scan<'_> {
         self.roster.admit_value(&self.base).unwrap();
         let mut scan = Scan::open(&self.base, self.engine, &self.contributions, &self.policies).unwrap();
-        scan.opt_in_checks = OptInCheck::ALL;
+        scan.opt_in_checks = checks;
         scan.with_file_stamps(Some(&self.file_stamps))
     }
 

@@ -231,7 +231,8 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = capabilities(false);
 
-const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityProfile {
+/// What the fixture engine can do, for a test that needs an engine differing in one of them.
+pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityProfile {
     CapabilityProfile {
         capability_labels: &[],
         query_log_status: None,
@@ -392,7 +393,8 @@ pub fn case_sensitive_grammar() -> GrammarProfile {
 
 static GRAMMAR: GrammarProfile = base_grammar();
 
-const fn base_grammar() -> GrammarProfile {
+/// The fixture engine's grammar, for a test that needs one differing in one rule.
+pub const fn base_grammar() -> GrammarProfile {
     GrammarProfile {
         editor_batch_word: None,
         editor_configuration_section: None,

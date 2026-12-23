@@ -1,5 +1,7 @@
 //! Portable report views built over findings and snapshots without adding new findings.
 
+#[cfg(test)]
+mod activity_fixture;
 pub mod advisor;
 pub mod brief;
 pub mod cleanup;

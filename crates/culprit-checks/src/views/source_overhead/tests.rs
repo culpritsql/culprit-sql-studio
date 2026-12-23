@@ -16,8 +16,8 @@ use culprit_protocol::{
 };
 
 /// An engine that measures no session work of its own.
-#[derive(Clone, Debug, serde::Serialize)]
-enum NoSession {}
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(super) enum NoSession {}
 
 impl NativeSummary for NoSession {
     fn is_valid(&self) -> bool {
