@@ -15,10 +15,10 @@ import type { IndexStat } from "./IndexStat";
 import type { MissingIndex } from "./MissingIndex";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { NativeResourceReplicaRole } from "./NativeResourceReplicaRole";
+import type { NativeSnapshotFacts } from "./NativeSnapshotFacts";
 import type { Observation } from "./Observation";
 import type { PageServerReadSummary } from "./PageServerReadSummary";
 import type { Plan } from "./Plan";
-import type { PlanCacheUse } from "./PlanCacheUse";
 import type { PlanVariant } from "./PlanVariant";
 import type { Pressure } from "./Pressure";
 import type { QueryCosts } from "./QueryCosts";
@@ -35,7 +35,6 @@ import type { StatisticsInfo } from "./StatisticsInfo";
 import type { SuspectPageRow } from "./SuspectPageRow";
 import type { SuspectPagesScope } from "./SuspectPagesScope";
 import type { TableStat } from "./TableStat";
-import type { TuningAdvice } from "./TuningAdvice";
 import type { WaitStat } from "./WaitStat";
 import type { Workload } from "./Workload";
 import type { CapturedRead } from "./protocol/CapturedRead";
@@ -55,13 +54,9 @@ pressure: Pressure | null,
  */
 query_families: Array<QueryFamily>, 
 /**
- * Single-use plans in the plan cache (SQL Server).
+ * Facts only this snapshot's engine has.
  */
-plan_cache: PlanCacheUse | null, 
-/**
- * Query Store's tuning recommendations, forced plans and hints (SQL Server).
- */
-tuning: TuningAdvice | null, 
+native?: NativeSnapshotFacts, 
 /**
  * Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
  */

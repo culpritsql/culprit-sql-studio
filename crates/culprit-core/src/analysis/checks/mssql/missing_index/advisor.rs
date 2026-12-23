@@ -24,7 +24,7 @@ pub(crate) fn candidates(
         policies: source.policies(),
         workload: snapshot.workload.as_ref(),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        tuning: snapshot.tuning.as_ref(),
+        tuning: snapshot.mssql().and_then(|facts| facts.tuning.as_ref()),
         columns: &snapshot.columns,
         reading: diagnosis::counter_reading(snapshot, access),
         covers_week: diagnosis::usage(snapshot, access.profile()).covers_week(),

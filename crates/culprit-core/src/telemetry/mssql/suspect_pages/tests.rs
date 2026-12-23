@@ -256,7 +256,7 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
     for (has_witness, has_sample) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut snapshot = baseline.clone();
         let read = has_witness.then(|| scan_read(snapshot.identity.clone().unwrap()));
-        snapshot.set_mssql_suspect_pages(read).unwrap();
+        snapshot.suspect_pages = read;
         if has_sample {
             let mut loose_row = point();
             loose_row.row.database = "private-copied-selected-database".into();
@@ -294,13 +294,13 @@ fn current_format_preserves_a_native_suspect_pages_witness() {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let read = scan_read(draft.identity.clone().unwrap());
-    draft.set_mssql_suspect_pages(Some(read.clone())).unwrap();
+    draft.suspect_pages = Some(read.clone());
 
     let pair = draft.checked_pair().unwrap();
     let flat = serde_json::to_value(&pair).unwrap();
     assert_eq!(flat["format"], crate::SNAPSHOT_FORMAT);
     assert_eq!(flat["suspect_pages"], serde_json::to_value(&read).unwrap());
-    assert!(flat.get("native").is_none());
+    assert_eq!(flat["native"], serde_json::json!({ "engine": "mssql", "facts": {} }));
     let decoded: crate::Snapshot = serde_json::from_value(flat.clone()).unwrap();
     assert_eq!(decoded.mssql_suspect_pages(), Some(&read));
     assert_eq!(serde_json::to_value(decoded).unwrap(), flat);
@@ -308,9 +308,8 @@ fn current_format_preserves_a_native_suspect_pages_witness() {
     let mut bad = flat.clone();
     bad["suspect_pages"]["rows"][0]["row"]["database"] = serde_json::json!("unrelated");
     assert!(serde_json::from_value::<crate::Snapshot>(bad).is_err());
-    let mut cleared: crate::Snapshot = serde_json::from_value(flat).unwrap();
-    cleared.clear_mssql_suspect_pages();
-    assert!(serde_json::to_value(cleared).unwrap().get("suspect_pages").is_none());
+    draft.suspect_pages = None;
+    assert!(serde_json::to_value(draft).unwrap().get("suspect_pages").is_none());
 }
 
 fn published(source: &CollectionDescription) -> culprit_model::Result<serde_json::Value> {

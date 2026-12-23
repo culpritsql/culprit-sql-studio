@@ -2,9 +2,9 @@
 
 use super::Mssql;
 use crate::engines::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
-use crate::telemetry::StatementGrantSnapshot;
+use crate::{NativeSnapshotFacts, telemetry::StatementGrantSnapshot};
 use culprit_model::{GrammarProfile, Profile, StampLookup, native_counters::NativeCounterSet};
-use culprit_mssql::{redact, workload_advice::TuningAdvice};
+use culprit_mssql::redact;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
 impl NativeSnapshotRedaction for Mssql {
@@ -31,14 +31,15 @@ impl NativeSnapshotRedaction for Mssql {
         }
     }
 
-    fn tuning_advice(&self, tuning: &mut Option<TuningAdvice>, grammar: &GrammarProfile) {
-        if let Some(tuning) = tuning {
-            redact::redact_tuning_advice(
-                tuning,
+    fn snapshot_facts(&self, facts: &mut Option<NativeSnapshotFacts>, grammar: &GrammarProfile) {
+        match facts {
+            None => {}
+            Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(
+                facts,
                 grammar,
                 || culprit_model::t!("core.redact.failure_omitted"),
                 || culprit_model::t!("core.redact.recommendation_reason_omitted"),
-            );
+            ),
         }
     }
 

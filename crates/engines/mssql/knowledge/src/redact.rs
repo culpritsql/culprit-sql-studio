@@ -256,7 +256,21 @@ pub fn redact_mssql_resource_counters(
     (!clerks.is_empty(), redacted)
 }
 
-pub fn redact_tuning_advice(
+/// Every fact is masked here or said to be public.
+pub fn redact_snapshot_facts(
+    facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+    failure_omitted: impl Fn() -> String,
+    recommendation_reason_omitted: impl Fn() -> String,
+) {
+    let crate::snapshot_facts::MssqlSnapshotFacts { plan_cache, tuning } = facts;
+    culprit_model::redact::public(plan_cache);
+    if let Some(tuning) = tuning {
+        redact_tuning_advice(tuning, grammar, failure_omitted, recommendation_reason_omitted);
+    }
+}
+
+fn redact_tuning_advice(
     tuning: &mut crate::workload_advice::TuningAdvice,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
     failure_omitted: impl Fn() -> String,

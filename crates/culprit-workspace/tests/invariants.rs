@@ -1953,7 +1953,7 @@ fn lock_observations_keep_their_native_query_without_inventing_a_shared_holder()
 fn a_plan_forced_by_hand_says_what_automatic_correction_does() {
     let mut seen = 0;
     for (name, report) in demo_reports() {
-        let on = report.snapshot.tuning.as_ref().is_some_and(|t| {
+        let on = report.snapshot.mssql().and_then(|facts| facts.tuning.as_ref()).is_some_and(|t| {
             t.automatic_tuning
                 .iter()
                 .any(|o| o.name.eq_ignore_ascii_case("FORCE_LAST_GOOD_PLAN") && o.actual.eq_ignore_ascii_case("ON"))

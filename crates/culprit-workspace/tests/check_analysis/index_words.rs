@@ -1858,7 +1858,7 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
     );
     let m = s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap();
     m.include = names(&["a1", "a2", "a3", "a4", "a5", "a6", "a7"]);
-    s.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             name: "IR_1".into(),
             kind: "CreateIndex".into(),
@@ -1894,7 +1894,7 @@ verify: Check whether the queries listed here use the new index and compare read
 caveat: SQL Server also suggested including 7 more columns. That makes a large, write-heavy index; the fix keeps the keys only. Add INCLUDE columns only for the columns the hot queries actually select.
 caveat: Missing-index suggestions are per-query and ignore the cost of maintaining the index; review overlapping suggestions together."#,
     );
-    s.tuning.as_mut().unwrap().recommendations[0].score = None;
+    s.mssql_mut().unwrap().tuning.as_mut().unwrap().recommendations[0].score = None;
     pin(
         "missing-index",
         &s,

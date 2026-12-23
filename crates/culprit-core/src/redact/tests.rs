@@ -1049,7 +1049,7 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
             reference,
             ..Default::default()
         });
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    snapshot.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             script: Some("SELECT 'literal-value-canary'".into()),
             reason: Some("Value 'literal-value-canary' was observed".into()),
@@ -1059,7 +1059,7 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
     });
     let shared = share_with_private_endpoint(&snapshot);
     assert!(!serde_json::to_string(&shared).unwrap().contains("literal-value-canary"));
-    assert_eq!(shared.tuning.as_ref().unwrap().recommendations.len(), 1);
+    assert_eq!(shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations.len(), 1);
     assert_eq!(shared.escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
     assert_eq!(shared.contention_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
 }
@@ -2326,7 +2326,7 @@ fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    snapshot.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             name: "rec-unquoted".into(),
             kind: "DropIndex".into(),
@@ -2343,7 +2343,7 @@ fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
     );
     assert!(!wire.contains("Secret"), "unquoted recommendation reason prose leaked into shared snapshot: {wire}");
     assert_eq!(
-        shared.tuning.as_ref().unwrap().recommendations[0].reason.as_deref(),
+        shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations[0].reason.as_deref(),
         Some("Recommendation details omitted from shared data.")
     );
     let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
@@ -2402,7 +2402,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
     let drop_schema = drop_ix.schema.clone();
     let drop_table = drop_ix.table.clone();
     snapshot.indexes.push(drop_ix);
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    snapshot.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         forced_plans: vec![
             culprit_mssql::workload_advice::ForcedPlan {
@@ -2503,7 +2503,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
 
     // Snapshot redaction also preserves known Query Store failure codes and omits other text.
     let shared_snap = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let shared_tuning = shared_snap.tuning.as_ref().unwrap();
+    let shared_tuning = shared_snap.mssql().unwrap().tuning.as_ref().unwrap();
     assert_eq!(shared_tuning.forced_plans[0].last_failure_reason.as_deref(), Some("NO_INDEX"));
     assert_eq!(shared_tuning.hints[0].last_failure_reason.as_deref(), Some("QUERY_HINT_ERROR"));
     let shared_wire = serde_json::to_string(&shared_snap).unwrap();

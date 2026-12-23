@@ -1,8 +1,7 @@
 //! An engine may sanitize its native fields. Core owns the snapshot traversal and coverage.
 
-use crate::telemetry::StatementGrantSnapshot;
+use crate::{NativeSnapshotFacts, telemetry::StatementGrantSnapshot};
 use culprit_model::{GrammarProfile, Profile, StampLookup, i18n::Message, native_counters::NativeCounterSet};
-use culprit_mssql::workload_advice::TuningAdvice;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
 pub struct SharingGap {
@@ -40,8 +39,9 @@ pub trait NativeSnapshotRedaction: Send + Sync {
         SharedResourceCounters { withheld: None, counters }
     }
 
-    fn tuning_advice(&self, tuning: &mut Option<TuningAdvice>, _grammar: &GrammarProfile) {
-        *tuning = None;
+    /// An engine that keeps facts of its own must say how to mask them. Until then none are shared.
+    fn snapshot_facts(&self, facts: &mut Option<NativeSnapshotFacts>, _grammar: &GrammarProfile) {
+        *facts = None;
     }
 
     fn statement_grants(

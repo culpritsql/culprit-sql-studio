@@ -221,7 +221,7 @@ fn plan_cache(platform: Option<Platform>, ad_hoc: &str, single_use_gb: f64) -> S
     let reading = s.settings.iter_mut().find(|row| row.name == option).expect("native setting in the fixture");
     reading.value = ad_hoc.to_owned();
     let gb = 1024.0 * 1024.0 * 1024.0;
-    s.plan_cache = Some(PlanCacheUse {
+    s.mssql_mut().unwrap().plan_cache = Some(PlanCacheUse {
         single_use_plans: 40_000.0,
         single_use_bytes: single_use_gb * gb,
         total_plans: 50_000.0,
@@ -326,7 +326,7 @@ fn force(query: &str, good: &str, bad: Option<&str>) -> TuningRecommendation {
 
 fn tuned(advice: TuningAdvice) -> Snapshot {
     let mut s = fixture("mssql-demo.json");
-    s.tuning = Some(advice);
+    s.mssql_mut().unwrap().tuning = Some(advice);
     s
 }
 
@@ -813,7 +813,7 @@ fn a_forced_plan_that_scans_past_an_index_says_so() {
     // Forced by hand, or by no one the view names, past an index that holds every column the query returns.
     s.indexes.last_mut().unwrap().include = vec!["product_id".into(), "quantity".into(), "unit_price".into()];
     for forcing in [Some("MANUAL"), None] {
-        let tuning = s.tuning.as_mut().unwrap();
+        let tuning = s.mssql_mut().unwrap().tuning.as_mut().unwrap();
         tuning.recommendations.clear();
         tuning.forced_plans[0].forcing = forcing.map(str::to_string);
         all.extend(advice(&s).into_iter().filter(|f| f.id == "tuning-advice:forced-scan:9"));
@@ -1020,7 +1020,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
     filtered.columns = vec!["opened_at".into()];
     filtered.filter = Some("([status]='open')".into());
     s.indexes.push(filtered);
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![
             recommend("support_tickets", &["priority", "customer_id"], &["subject"], 2.0),

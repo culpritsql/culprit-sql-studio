@@ -67,6 +67,7 @@ pub mod scan;
 pub mod secondary_recovery;
 pub mod session;
 pub mod session_work;
+pub mod snapshot_facts;
 pub mod source_read;
 pub mod sources;
 pub mod sql_lint;

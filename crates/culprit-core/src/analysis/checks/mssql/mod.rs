@@ -46,7 +46,7 @@ pub(crate) fn optimizer_inputs<'a>(
         catalog,
         super::indexes::diagnosis::catalog_origin(source)?,
         crate::facts::mssql::indexed_views(snapshot),
-        snapshot.tuning.as_ref(),
+        snapshot.mssql().and_then(|facts| facts.tuning.as_ref()),
         snapshot.queries(),
         source.plans(),
     )

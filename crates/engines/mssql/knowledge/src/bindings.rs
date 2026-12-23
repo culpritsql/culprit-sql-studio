@@ -166,6 +166,7 @@ fn export_engine_declarations() {
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
     crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
     crate::plan_cache::PlanCacheUse::export(&config).unwrap();
+    crate::snapshot_facts::MssqlSnapshotFacts::export(&config).unwrap();
     crate::plan_cache::memory::MssqlCacheEntryMemory::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementContext::export(&config).unwrap();
     crate::plan_cache::runtime::read::CachedRuntimeRead::<(), ()>::export(&config).unwrap();

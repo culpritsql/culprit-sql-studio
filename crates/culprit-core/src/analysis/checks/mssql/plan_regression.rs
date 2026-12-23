@@ -187,7 +187,8 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut snapshot = replaced();
         let mut observed = |options| {
-            snapshot.tuning = Some(TuningAdvice { automatic_tuning: options, ..Default::default() });
+            snapshot.mssql_mut().unwrap().tuning =
+                Some(TuningAdvice { automatic_tuning: options, ..Default::default() });
             let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             let inputs = ScanInputs::new(source).unwrap();
             let contributions = inputs.contributions(Default::default()).unwrap();
@@ -231,7 +232,7 @@ mod tests {
             script: Some("EXEC raw_native_plan_script".into()),
             ..Default::default()
         };
-        snapshot.tuning = Some(TuningAdvice {
+        snapshot.mssql_mut().unwrap().tuning = Some(TuningAdvice {
             plan_scope: QueryStoreScope::Local,
             automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),

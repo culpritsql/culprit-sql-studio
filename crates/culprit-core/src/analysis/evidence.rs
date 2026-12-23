@@ -133,6 +133,6 @@ impl ScanEvidenceSource for Snapshot {
     }
 
     fn has_plan_cache(&self) -> bool {
-        self.plan_cache.is_some()
+        self.mssql().is_some_and(|facts| facts.plan_cache.is_some())
     }
 }

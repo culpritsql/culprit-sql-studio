@@ -397,7 +397,7 @@ fn a_plan_regression_says_what_changed_in_english() {
     let mut gone = burst();
     gone.tables.retain(|t| t.name != "orders");
     let mut automatic = running();
-    automatic.tuning = Some(TuningAdvice {
+    automatic.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
@@ -544,7 +544,7 @@ fn a_regression_says_when_and_how_much_in_english() {
         Queries whose runs became much slower at some point in the window, with when it started and whether a plan change coincides. Needs Query Store history or a few earlier scans."
     );
     let mut automatic = stretched(4.0);
-    automatic.tuning = Some(TuningAdvice {
+    automatic.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
@@ -674,7 +674,7 @@ fn recommend(query: &str, good: &str, bad: &str) -> TuningAdvice {
 fn sql_servers_recommendation_carries_the_regression_of_its_query() {
     // The demo's query 8 got 3.4× slower when plan 47 replaced plan 8 (`regression`); SQL Server recommends plan 8.
     let mut s = snapshot("mssql-demo.json");
-    s.tuning = Some(recommend("8", "8", "47"));
+    s.mssql_mut().unwrap().tuning = Some(recommend("8", "8", "47"));
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -712,7 +712,7 @@ fn sql_servers_recommendation_carries_the_regression_of_its_query() {
 #[test]
 fn sql_servers_recommendation_tells_the_regression_in_another_language() {
     let mut s = snapshot("mssql-demo.json");
-    s.tuning = Some(recommend("8", "8", "47"));
+    s.mssql_mut().unwrap().tuning = Some(recommend("8", "8", "47"));
     let report = culprit_model::i18n::scope("fr", || {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -751,7 +751,7 @@ fn native_plan_recommendations_keep_their_authorized_fix_beside_an_unresolved_va
         plan("8", 900.0, 9.0, "2026-10-11T07:44:00Z", "2026-10-11T12:12:00Z"),
         plan("47", 100.0, 300.0, "2026-10-11T07:50:00Z", "2026-10-11T12:13:00Z"),
     ]);
-    s.tuning = Some(recommend("8", "47", "8"));
+    s.mssql_mut().unwrap().tuning = Some(recommend("8", "47", "8"));
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -3345,7 +3345,7 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
     for plan in &mut q.plans {
         plan.compiled = Some(format!("@P1 = ({})", plan.id));
     }
-    costly.tuning = Some(TuningAdvice {
+    costly.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
@@ -3839,7 +3839,7 @@ fn ysql_unstable_writes_describe_key_share_locks_and_cumulative_spreads() {
 /// index leading with order_id exists. The scan keeps `kept` of the table's 1.5M rows.
 fn forced_scan_snapshot(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> Snapshot {
     let mut s = snapshot("mssql-demo.json");
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_9".into(),
@@ -3904,7 +3904,7 @@ fn ambiguous_query_store_peers_authorize_neither_scan_advice_nor_inactivity() {
 
     let mut pending = recommend("9", "9", "10");
     pending.recommendations[0].last_execution = Some("2026-10-01T00:00:00Z".into());
-    snapshot.tuning = Some(pending);
+    snapshot.mssql_mut().unwrap().tuning = Some(pending);
     let force = "tuning-advice:force:9";
     let facts = check(&snapshot);
     let ambiguous = find(&facts, force).expect("native recommendation");

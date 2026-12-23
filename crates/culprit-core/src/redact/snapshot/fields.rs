@@ -55,8 +55,7 @@ impl SnapshotShare<'_, '_> {
             pressure,
             options,
             query_families,
-            plan_cache,
-            tuning,
+            native,
             deadlocks,
             constraints,
             histograms,
@@ -69,7 +68,7 @@ impl SnapshotShare<'_, '_> {
             identity,
             redaction_stamps,
         } = shared;
-        public((format, id, connection, environment, taken_at, duration_ms, plan_cache));
+        public((format, id, connection, environment, taken_at, duration_ms));
         masked((suspect_pages, runtime_populations, workload, resources, notes, pressure, sources, redaction_stamps));
 
         for observation in observations {
@@ -155,7 +154,7 @@ impl SnapshotShare<'_, '_> {
         for wait in waits {
             self.waits.redact_stat(wait);
         }
-        self.redaction.tuning_advice(tuning, grammar);
+        self.redaction.snapshot_facts(native, grammar);
         for QueryFamily { key, sample, variants, executions, total_time_ms, cached_bytes, query_ids } in query_families
         {
             public((key, variants, executions, total_time_ms, cached_bytes, query_ids));

@@ -22,16 +22,14 @@ use culprit_mssql::{
         },
         projection::{MssqlIndexExt, MssqlTableExt},
     },
-    plan_cache::PlanCacheUse,
     query_store::compilation::baseline::CompilationBaseline,
-    workload_advice::TuningAdvice,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_postgres_knowledge::timescale::HypertableStorage;
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
 use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
-use super::SnapshotDraft;
+use super::{NativeSnapshotFacts, SnapshotDraft};
 use culprit_model::snapshot_options::RecordedScanRequest;
 
 mod acquisition;
@@ -55,8 +53,7 @@ pub struct SnapshotNative {
     pub resource_measurements: BTreeMap<usize, Box<ResourceMeasurement>>,
     pub wait_categories: BTreeMap<usize, String>,
     pub pressure: Option<PressureNative>,
-    pub plan_cache: Option<PlanCacheUse>,
-    pub tuning: Option<TuningAdvice>,
+    pub facts: Option<NativeSnapshotFacts>,
     pub escalations_before: Option<EscalationBaseline>,
     pub compilations_before: Option<CompilationBaseline>,
     pub contention_before: Option<ContentionBaseline>,
@@ -100,8 +97,7 @@ impl SnapshotNative {
             resource_measurements: BTreeMap::new(),
             wait_categories: BTreeMap::new(),
             pressure: None,
-            plan_cache: None,
-            tuning: None,
+            facts: None,
             escalations_before: None,
             compilations_before: None,
             contention_before: None,
@@ -210,17 +206,6 @@ impl Snapshot {
         self.native.suspect_pages.as_ref()
     }
 
-    pub fn set_mssql_suspect_pages(&mut self, read: Option<SuspectPagesRead>) -> Result<()> {
-        let fields = self.base.fields();
-        validate_suspect_pages(&fields.server, fields.identity.as_ref(), read.as_ref())?;
-        self.native.suspect_pages = read;
-        Ok(())
-    }
-
-    pub fn clear_mssql_suspect_pages(&mut self) {
-        self.native.suspect_pages = None;
-    }
-
     pub fn plan_at(&self, query: usize, slot: WorkloadPlanSlot) -> Result<Option<Plan>> {
         let workload = self.base.fields().workload.as_ref().ok_or_else(invalid_pair)?;
         self.native.workload.plan_at(workload, query, slot)
@@ -285,8 +270,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
             resource_measurements,
             wait_categories,
             pressure: native_pressure,
-            plan_cache: draft.plan_cache,
-            tuning: draft.tuning,
+            facts: draft.native,
             escalations_before: draft.escalations_before,
             compilations_before: draft.compilations_before,
             contention_before: draft.contention_before,
@@ -369,8 +353,7 @@ impl Snapshot {
                 .map(|base| crate::waits::Pressure { base, native: native.pressure.unwrap_or_default() }),
             options: request.into_options().map_err(|_| invalid_pair())?,
             query_families: base.query_families,
-            plan_cache: native.plan_cache,
-            tuning: native.tuning,
+            native: native.facts,
             deadlocks: base.deadlocks,
             constraints: base.constraints,
             histograms: base.histograms,
@@ -399,16 +382,6 @@ impl SnapshotDraft {
 
     pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {
         self.suspect_pages.as_ref()
-    }
-
-    pub fn set_mssql_suspect_pages(&mut self, read: Option<SuspectPagesRead>) -> Result<()> {
-        validate_suspect_pages(&self.server, self.identity.as_ref(), read.as_ref())?;
-        self.suspect_pages = read;
-        Ok(())
-    }
-
-    pub fn clear_mssql_suspect_pages(&mut self) {
-        self.suspect_pages = None;
     }
 }
 

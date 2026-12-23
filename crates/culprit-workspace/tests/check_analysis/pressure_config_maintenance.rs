@@ -943,7 +943,7 @@ fn server_compiles_do_not_prove_this_database_causes_cpu_pressure() {
             Signal::new("batch-requests", "b", 200.0, SignalUnit::PerSecond, SignalScope::SinceStartup),
         ],
     );
-    s.plan_cache = Some(PlanCacheUse {
+    s.mssql_mut().unwrap().plan_cache = Some(PlanCacheUse {
         total_plans: 40_000.0,
         total_bytes: 2.0 * 1024.0 * 1024.0 * 1024.0,
         single_use_plans: 30_000.0,

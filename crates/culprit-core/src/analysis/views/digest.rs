@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn azure_index_recommendations_join_the_advice() {
         let mut s = report().snapshot;
-        s.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+        s.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
             recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
                 name: "IR_1".into(),
                 kind: "CreateIndex".into(),
@@ -907,7 +907,7 @@ mod tests {
         let finding =
             report.findings.iter_mut().find(|finding| Some(finding.id.as_str()) == azure.finding.as_deref()).unwrap();
         finding.fix.as_mut().unwrap().sql = None;
-        assert!(report.snapshot.tuning.as_ref().unwrap().recommendations[0].script.is_some());
+        assert!(report.snapshot.mssql().unwrap().tuning.as_ref().unwrap().recommendations[0].script.is_some());
         let reduced = {
             let report: &crate::Report = &report;
             let roster =
@@ -919,7 +919,7 @@ mod tests {
         let native = reduced.create.iter().find(|entry| entry.source == "azure").unwrap();
         assert!(native.sql.is_none(), "raw native scripts cannot restore withheld executable advice");
 
-        let recommendation = report.snapshot.tuning.as_ref().unwrap();
+        let recommendation = report.snapshot.mssql().unwrap().tuning.as_ref().unwrap();
         let paired = report.snapshot.checked_pair().unwrap();
         let linked = report.findings.iter_mut().find(|f| Some(f.id.as_str()) == native.finding.as_deref()).unwrap();
         linked.inactive = true;

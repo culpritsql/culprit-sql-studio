@@ -119,7 +119,7 @@ mod tests {
         use culprit_model::finding::FindingCause;
 
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-        snapshot.plan_cache = Some(culprit_mssql::plan_cache::PlanCacheUse {
+        snapshot.mssql_mut().unwrap().plan_cache = Some(culprit_mssql::plan_cache::PlanCacheUse {
             single_use_plans: 10_000.0,
             total_plans: 12_000.0,
             single_use_bytes: 512.0 * 1024.0 * 1024.0,

@@ -1624,7 +1624,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
         CheckEvidence::Insufficient(_)
     ));
     // A payload doesn't say it was read in full, and a note is prose, not a failure.
-    s.tuning = Some(Default::default());
+    s.mssql_mut().unwrap().tuning = Some(Default::default());
     s.notes.push(CollectorNote {
         collector: "tuning".into(),
         message: culprit_model::LocalizedText::raw("Read 3 recommendations."),

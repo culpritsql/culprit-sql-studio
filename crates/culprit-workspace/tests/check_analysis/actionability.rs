@@ -10,6 +10,9 @@ use std::sync::Arc;
 fn snapshot(engine: EngineId) -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     s.server.engine = engine.clone();
+    if engine != culprit_portable_roster::engine_ids::MSSQL {
+        s.native = None;
+    }
     if let Some(identity) = &mut s.identity {
         identity.engine = engine.clone();
     }

@@ -15,7 +15,7 @@ fn snapshot(platform: Option<Platform>) -> Snapshot {
         server.set_platform_in(platform, owner).unwrap()
     };
     let gb = 1024.0 * 1024.0 * 1024.0;
-    s.plan_cache = Some(PlanCacheUse {
+    s.mssql_mut().unwrap().plan_cache = Some(PlanCacheUse {
         single_use_plans: 40_000.0,
         single_use_bytes: 2.0 * gb,
         total_plans: 50_000.0,
@@ -101,7 +101,7 @@ fn the_ad_hoc_setting_is_changed_where_the_server_keeps_it() {
 #[test]
 fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
     let mut s = snapshot(None);
-    s.plan_cache = None;
+    s.mssql_mut().unwrap().plan_cache = None;
     let w = s.workload.as_mut().unwrap();
     w.queries.truncate(2);
     w.source = "Plan cache".into();

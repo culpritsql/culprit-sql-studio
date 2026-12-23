@@ -115,7 +115,7 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.sources.clear();
     scan.identity = None;
     scan.server.database = "sample".into();
-    scan.set_mssql_suspect_pages(Some(read("0", "3"))).unwrap();
+    scan.suspect_pages = Some(read("0", "3"));
     assert!(explain_snapshot(&scan).unwrap().is_some());
     scan.record_unavailable_evidence(
         crate::source_id::SUSPECT_PAGES,

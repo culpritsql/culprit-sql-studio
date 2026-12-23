@@ -110,7 +110,6 @@
     "indexes": [],
     "missing_indexes": [],
     "notes": [],
-    "plan_cache": null,
     "pressure": null,
     "query_families": [],
     "resources": [],
@@ -141,7 +140,6 @@
     "statistics": [],
     "tables": [],
     "taken_at": "2026-10-11T12:00:02Z",
-    "tuning": null,
     "waits": [],
     "workload": null
   },

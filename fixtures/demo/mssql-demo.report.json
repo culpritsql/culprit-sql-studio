@@ -4612,6 +4612,10 @@
         "table": "order_items"
       }
     ],
+    "native": {
+      "engine": "mssql",
+      "facts": {}
+    },
     "notes": [],
     "observations": [
       {
@@ -4623,7 +4627,6 @@
         "source": "indexes"
       }
     ],
-    "plan_cache": null,
     "pressure": {
       "cpus": null,
       "files": [
@@ -5898,7 +5901,6 @@
       }
     ],
     "taken_at": "2026-10-11T12:13:47Z",
-    "tuning": null,
     "waits": [
       {
         "category": "Latch",

@@ -56,8 +56,8 @@ impl NativeCheckEvidence for Mssql {
         let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
         let config_cases = crate::analysis::checks::mssql::query_store::query_store_contribution(snapshot, access)?;
         let automatic_plan_correction = snapshot
-            .tuning
-            .as_ref()
+            .mssql()
+            .and_then(|facts| facts.tuning.as_ref())
             .and_then(|advice| advice.automatic_plan_correction())
             .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
         Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
@@ -85,7 +85,7 @@ impl NativeChecks for Mssql {
         source: crate::ResolvedSnapshot<'a>,
         base: &'a culprit_model::SnapshotBase,
     ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
-        source.wire().plan_cache.as_ref().map(|cache| {
+        source.wire().mssql().and_then(|facts| facts.plan_cache.as_ref()).map(|cache| {
             Box::new(culprit_mssql::plan_cache::PlanCacheCheck::bind(base, cache)) as Box<dyn culprit_check_kit::Check>
         })
     }

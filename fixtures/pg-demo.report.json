@@ -3430,7 +3430,6 @@
         "source": "indexes"
       }
     ],
-    "plan_cache": null,
     "pressure": {
       "cpus": null,
       "files": [
@@ -4141,7 +4140,6 @@
       }
     ],
     "taken_at": "2026-10-11T11:54:21Z",
-    "tuning": null,
     "waits": [
       {
         "category": "io",

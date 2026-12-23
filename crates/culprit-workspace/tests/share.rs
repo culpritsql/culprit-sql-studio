@@ -837,8 +837,7 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
             r.snapshot.observations.clear();
             r.snapshot.pressure = None;
             r.snapshot.options = None;
-            r.snapshot.plan_cache = None;
-            r.snapshot.tuning = None;
+            r.snapshot.native = None;
             r.snapshot.suspect_pages = None;
             r.snapshot.escalations_before = None;
             r.snapshot.compilations_before = None;
@@ -986,8 +985,7 @@ fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
         r.snapshot.observations.clear();
         r.snapshot.pressure = None;
         r.snapshot.options = None;
-        r.snapshot.plan_cache = None;
-        r.snapshot.tuning = None;
+        r.snapshot.native = None;
         r.snapshot.suspect_pages = None;
         r.snapshot.escalations_before = None;
         r.snapshot.compilations_before = None;

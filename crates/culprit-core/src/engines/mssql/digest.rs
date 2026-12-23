@@ -29,7 +29,7 @@ impl NativeDigest for Mssql {
         indexes: &[culprit_model::catalog::IndexStat],
         findings: &[crate::Finding],
     ) -> Option<NativeDigestIndexes> {
-        let tuning = snapshot.tuning.as_ref()?;
+        let tuning = snapshot.mssql()?.tuning.as_ref()?;
         let (creates, drops) = tuning.digest_indexes(indexes, findings.iter().map(|finding| &finding.base));
         Some(NativeDigestIndexes { creates, drops })
     }

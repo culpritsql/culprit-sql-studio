@@ -19,7 +19,8 @@ fn snapshot() -> Snapshot {
         requires_selection: false,
         populations: Vec::new(),
     });
-    snapshot.tuning = Some(TuningAdvice { plan_scope: QueryStoreScope::Local, ..Default::default() });
+    snapshot.mssql_mut().unwrap().tuning =
+        Some(TuningAdvice { plan_scope: QueryStoreScope::Local, ..Default::default() });
     snapshot
 }
 
@@ -52,7 +53,7 @@ fn findings(snapshot: &Snapshot) -> Vec<crate::Finding> {
 
 fn force_snapshot() -> Snapshot {
     let mut snapshot = snapshot();
-    let advice = snapshot.tuning.as_mut().unwrap();
+    let advice = snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap();
     advice.recommendations.push(TuningRecommendation {
         name: "PR_9".into(),
         kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -80,7 +81,7 @@ fn only_positive_matching_native_population_authorizes_plan_runtime_joins() {
     assert!(plan_workload(&base).is_some());
     for scope in [QueryStoreScope::Unknown, QueryStoreScope::ReplicaGroup { id: "7".into() }] {
         let mut snapshot = base.clone();
-        snapshot.tuning.as_mut().unwrap().plan_scope = scope;
+        snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope = scope;
         assert!(plan_workload(&snapshot).is_none());
     }
     let mut absent = base.clone();
@@ -95,11 +96,14 @@ fn only_positive_matching_native_population_authorizes_plan_runtime_joins() {
     let mut selected = base;
     select(&mut selected, "7");
     assert!(plan_workload(&selected).is_none(), "Local forcing never describes a selected replica group");
-    selected.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
+    selected.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "7".into() };
     assert!(plan_workload(&selected).is_some());
-    selected.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "8".into() };
+    selected.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "8".into() };
     assert!(plan_workload(&selected).is_none());
-    selected.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
+    selected.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "7".into() };
     selected.workload.as_mut().unwrap().population = Some(NativeIdentity::new("7").qualified("other", "context"));
     assert!(plan_workload(&selected).is_none(), "matching text cannot remove native identity qualifiers");
 }
@@ -109,8 +113,8 @@ fn unknown_global_forcing_keeps_native_facts_without_borrowing_selected_group_co
     let mut snapshot = force_snapshot();
     assert!(findings(&snapshot).iter().any(|finding| finding.id == "tuning-advice:forced-scan:9"));
     select(&mut snapshot, "7");
-    snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::Unknown;
-    snapshot.tuning.as_mut().unwrap().forced_plans.push(ForcedPlan {
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope = QueryStoreScope::Unknown;
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().forced_plans.push(ForcedPlan {
         query_id: "7".into(),
         plan_id: "1".into(),
         failures: 34.0,
@@ -137,7 +141,8 @@ fn unknown_global_forcing_keeps_native_facts_without_borrowing_selected_group_co
 fn exact_group_scope_preserves_measured_scan_and_targets_its_group_in_both_directions() {
     let mut snapshot = force_snapshot();
     select(&mut snapshot, "7");
-    snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "7".into() };
     let findings = findings(&snapshot);
     let scan = findings.iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
     assert!(scan.impact.db_time_share.is_some());
@@ -161,7 +166,7 @@ fn exact_group_scope_preserves_measured_scan_and_targets_its_group_in_both_direc
 #[test]
 fn malformed_recommendation_target_keeps_native_advice_without_a_command() {
     let mut snapshot = force_snapshot();
-    snapshot.tuning.as_mut().unwrap().recommendations[0].recommended_plan_id = Some("09".into());
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().recommendations[0].recommended_plan_id = Some("09".into());
     let recommendation = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:force:9").unwrap();
     assert_eq!(recommendation.facts.refine_role, Some(culprit_model::finding::FindingRole::TuningAdvice));
     assert!(recommendation.facts.fix_kind.is_none());
@@ -174,7 +179,8 @@ fn malformed_recommendation_target_keeps_native_advice_without_a_command() {
 fn readable_secondary_keeps_same_group_measurements_but_never_supplies_local_management_sql() {
     let mut snapshot = force_snapshot();
     select(&mut snapshot, "7");
-    snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "7".into() };
     for mode in ["READ_CAPTURE_SECONDARY", "READ_ONLY", "unknown"] {
         snapshot
             .settings
@@ -194,7 +200,7 @@ fn readable_secondary_keeps_same_group_measurements_but_never_supplies_local_man
 fn explicit_hint_group_is_not_erased_by_unknown_plan_forcing_scope() {
     let mut snapshot = snapshot();
     select(&mut snapshot, "7");
-    let tuning = snapshot.tuning.as_mut().unwrap();
+    let tuning = snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap();
     tuning.plan_scope = QueryStoreScope::Unknown;
     tuning.hints.push(QueryHint {
         query_id: "9".into(),
@@ -238,7 +244,7 @@ fn native_drop_only_adds_advice_for_an_index_the_catalog_does_not_already_cover(
     use culprit_model::catalog::IndexUsageScope;
     let mut snapshot = snapshot();
     snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
-    snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
     let row = snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
     row.reads = Some(5.0);
     let mut keeper = row.clone();
@@ -260,7 +266,7 @@ fn native_drop_only_adds_advice_for_an_index_the_catalog_does_not_already_cover(
 fn only_a_qualified_optimizer_request_for_the_same_table_and_keys_replaces_azure_advice() {
     let mut snapshot = snapshot();
     let create = index_recommendation("CreateIndex");
-    snapshot.tuning.as_mut().unwrap().recommendations = vec![create];
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().recommendations = vec![create];
     snapshot.missing_indexes = vec![culprit_model::catalog::MissingIndex {
         schema: "SHOP".into(),
         table: "Orders".into(),
@@ -290,8 +296,8 @@ fn only_a_qualified_optimizer_request_for_the_same_table_and_keys_replaces_azure
 #[test]
 fn database_wide_index_recommendations_do_not_borrow_selected_group_queries_or_costs() {
     let mut snapshot = snapshot();
-    snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::Unknown;
-    snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("CreateIndex")];
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope = QueryStoreScope::Unknown;
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().recommendations = vec![index_recommendation("CreateIndex")];
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.text = "SELECT total FROM shop.orders WHERE channel = @channel AND created_at = @at".into();
     query.plan = None;
@@ -313,7 +319,7 @@ fn database_wide_index_recommendations_do_not_borrow_selected_group_queries_or_c
 fn native_drop_recommendation_cannot_bypass_all_read_member_usage_coverage() {
     use culprit_model::catalog::IndexUsageScope;
     let mut snapshot = snapshot();
-    snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
     // Positive local use avoids the ordinary unused-index route; this is specifically the native recommendation.
     snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap().reads = Some(5.0);
     for scope in [
@@ -344,7 +350,8 @@ fn native_drop_recommendation_cannot_bypass_all_read_member_usage_coverage() {
 fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_management_authority() {
     let mut snapshot = force_snapshot();
     select(&mut snapshot, "7");
-    snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "7".into() };
     let scan = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
     assert!(
         crate::test_support::granted_fix(&snapshot, scan.fix.as_ref().unwrap())

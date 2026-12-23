@@ -1985,8 +1985,6 @@
   ],
   "pressure": null,
   "query_families": [],
-  "plan_cache": null,
-  "tuning": null,
   "deadlocks": null,
   "constraints": [],
   "histograms": null,

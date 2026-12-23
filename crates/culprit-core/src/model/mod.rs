@@ -3,6 +3,7 @@ use ts_rs::TS;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 
+mod native_facts;
 #[cfg(test)]
 mod snapshot_admission_tests;
 mod snapshot_pair;
@@ -10,6 +11,7 @@ mod snapshot_pair;
 mod tests;
 mod workload;
 
+pub use native_facts::NativeSnapshotFacts;
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use workload::{
@@ -191,10 +193,10 @@ mod telemetry_model {
                 $($request)*
                 /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
                 pub query_families: Vec<culprit_model::workload::QueryFamily>,
-                /// Single-use plans in the plan cache (SQL Server).
-                pub plan_cache: Option<culprit_mssql::plan_cache::PlanCacheUse>,
-                /// Query Store's tuning recommendations, forced plans and hints (SQL Server).
-                pub tuning: Option<culprit_mssql::workload_advice::TuningAdvice>,
+                /// Facts only this snapshot's engine has.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub native: Option<super::NativeSnapshotFacts>,
                 /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
                 pub deadlocks: Option<culprit_model::deadlock::DeadlockReport>,
                 /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.

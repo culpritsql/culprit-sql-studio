@@ -2,6 +2,7 @@ use super::{ClickHouseAcquisition, CollectionStop, ResolvedServer, SnapshotAcqui
 use crate::ResolvedSnapshot;
 use crate::facts::clickhouse::observations;
 use culprit_model::{DatabaseLocation, snapshot::SnapshotBase};
+use culprit_mssql::snapshot_facts::MssqlSnapshotFacts;
 use culprit_portable_roster::engine_ids;
 
 fn clickhouse_demo() -> SnapshotDraft {
@@ -205,8 +206,9 @@ fn admitting_both_engines_does_not_make_another_sources_native_read_part_of_the_
 }
 
 #[test]
-fn a_native_plan_cache_cannot_be_attached_to_a_different_database_engine() {
+fn a_snapshot_holds_facts_of_its_own_engine_only_and_opens_only_where_that_engine_is_installed() {
     let roster = culprit_portable_roster::builtin_roster();
+    let only = |engine| culprit_portable_roster::builtin_subset(&[engine]).unwrap();
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     let mut original: SnapshotDraft =
@@ -217,14 +219,19 @@ fn a_native_plan_cache_cannot_be_attached_to_a_different_database_engine() {
         total_plans: 20.0,
         total_bytes: 65536.0,
     };
-    original.plan_cache = Some(cache.clone());
+    original.mssql_mut().unwrap().plan_cache = Some(cache.clone());
     assert!(ResolvedSnapshot::resolve(&original, &roster).is_ok());
+    assert!(ResolvedSnapshot::resolve(&original, &only(engine_ids::POSTGRES)).is_err());
     let mut wire = serde_json::to_value(&draft).unwrap();
-    wire["plan_cache"] = serde_json::to_value(&cache).unwrap();
-    draft.plan_cache = Some(cache);
-    assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
-    assert!(draft.checked_pair().is_err());
-    assert!(serde_json::from_value::<SnapshotDraft>(wire).is_err());
+    assert!(serde_json::from_value::<SnapshotDraft>(wire.clone()).is_ok());
+    for facts in [MssqlSnapshotFacts::default(), MssqlSnapshotFacts { plan_cache: Some(cache), ..Default::default() }] {
+        wire["native"] = serde_json::json!({ "engine": "mssql", "facts": facts });
+        draft.native = Some(facts.into());
+        assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
+        assert!(ResolvedSnapshot::resolve(&draft, &only(engine_ids::POSTGRES)).is_err());
+        assert!(draft.checked_pair().is_err());
+        assert!(serde_json::from_value::<SnapshotDraft>(wire.clone()).is_err());
+    }
 }
 
 #[test]

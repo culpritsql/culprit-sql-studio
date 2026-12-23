@@ -1218,7 +1218,6 @@
         }
       }
     ],
-    "plan_cache": null,
     "pressure": null,
     "query_families": [],
     "resources": [],
@@ -1502,7 +1501,6 @@
       }
     ],
     "taken_at": "2026-10-16T21:01:15Z",
-    "tuning": null,
     "waits": [],
     "workload": {
       "hourly_time_ms": null,

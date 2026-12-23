@@ -3831,7 +3831,6 @@
         "source": "docdb-node-resources"
       }
     ],
-    "plan_cache": null,
     "pressure": null,
     "query_families": [],
     "resources": [],
@@ -5466,7 +5465,6 @@
       }
     ],
     "taken_at": "2026-10-24T06:52:49.190547Z",
-    "tuning": null,
     "waits": [],
     "workload": {
       "counter_set": {

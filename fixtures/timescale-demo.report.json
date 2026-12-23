@@ -1027,7 +1027,6 @@
         "source": "multixacts"
       }
     ],
-    "plan_cache": null,
     "pressure": {
       "cpus": null,
       "files": [
@@ -1805,7 +1804,6 @@
       }
     ],
     "taken_at": "2026-10-23T21:32:41Z",
-    "tuning": null,
     "waits": [],
     "workload": {
       "hourly_time_ms": null,

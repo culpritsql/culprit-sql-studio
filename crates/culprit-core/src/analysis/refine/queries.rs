@@ -25,7 +25,8 @@ mod scope_tests {
             requires_selection: false,
             populations: Vec::new(),
         });
-        snapshot.tuning = Some(TuningAdvice { plan_scope: QueryStoreScope::Local, ..Default::default() });
+        snapshot.mssql_mut().unwrap().tuning =
+            Some(TuningAdvice { plan_scope: QueryStoreScope::Local, ..Default::default() });
         let query = &snapshot.queries()[0];
         let mut native = support::finding(
             "tuning-advice",
@@ -52,7 +53,7 @@ mod scope_tests {
         let stories = vec![native.clone(), timeline];
         let causes = vec![native, heavy];
         for (scope, should_join) in [(QueryStoreScope::Unknown, false), (QueryStoreScope::Local, true)] {
-            snapshot.tuning.as_mut().unwrap().plan_scope = scope;
+            snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope = scope;
             let mut findings = stories.clone();
             let trace = Rule(Policy::PlanStory).refine_fixture_traced(&snapshot, &mut findings);
             assert_eq!(!trace.is_empty(), should_join);

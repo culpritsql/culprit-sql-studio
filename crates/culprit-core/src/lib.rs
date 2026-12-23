@@ -49,9 +49,9 @@ pub use engines::{
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};
 pub use model::{
-    IndexNative, IndexStat, LiveState, PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative,
-    QueryStat, ResourceSample, SNAPSHOT_FORMAT, Snapshot, SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft,
-    SnapshotNative, TableNative, TableStat, WaitStat, Workload, WorkloadNative, WorkloadPlanSlot,
+    IndexNative, IndexStat, LiveState, NativeSnapshotFacts, PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative,
+    QueryNative, QueryStat, ResourceSample, SNAPSHOT_FORMAT, Snapshot, SnapshotAcquisition, SnapshotDeclaration,
+    SnapshotDraft, SnapshotNative, TableNative, TableStat, WaitStat, Workload, WorkloadNative, WorkloadPlanSlot,
 };
 pub use provenance::ReportEvidence;
 pub use signals::{QueryCosts, TableStorage};

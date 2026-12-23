@@ -2567,7 +2567,6 @@
         "source": "indexes"
       }
     ],
-    "plan_cache": null,
     "pressure": {
       "cpus": null,
       "files": [
@@ -3526,7 +3525,6 @@
       }
     ],
     "taken_at": "2026-10-11T12:09:00Z",
-    "tuning": null,
     "waits": [
       {
         "category": "Table IO",

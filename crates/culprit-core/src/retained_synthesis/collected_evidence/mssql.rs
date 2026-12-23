@@ -52,12 +52,14 @@ fn populate_plan_cache(
         points.iter().map(|&(position, row)| PlanCacheSummary::recorded_counter(row).map(|sample| (position, sample)));
     let complete = original.is_read_complete();
     let summary = PlanCacheSummary::retained(&header.sources, samples, complete)?;
-    snapshot.plan_cache = summary.map(|point| {
+    let plan_cache = summary.map(|point| {
         for position in point.advice_positions {
             measured.record(FindingCause::PlanCache, position);
         }
         point.application
     });
+    snapshot.native =
+        Some(culprit_mssql::snapshot_facts::MssqlSnapshotFacts { plan_cache, ..Default::default() }.into());
     culprit_evidence::original_projection::state::record_sources(
         &mut snapshot.sources,
         &header.sources,
