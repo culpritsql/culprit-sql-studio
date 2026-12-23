@@ -274,7 +274,6 @@ impl CulpritMcp {
                             let provider_operation = provider_operation?;
                             self.handle_started(
                                 client,
-                                tool,
                                 call,
                                 operation,
                                 provider_operation,
@@ -370,7 +369,6 @@ impl CulpritMcp {
     async fn handle_started(
         &self,
         client: &str,
-        tool: &str,
         call: tools::ToolCall,
         operation: culprit_model::error::Result<Option<OperationHandle>>,
         provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
@@ -378,7 +376,7 @@ impl CulpritMcp {
     ) -> Result<tools::ToolOutput, tools::ToolFailure> {
         let operation = operation?;
         let result =
-            self.dispatch(client, tool, call, operation.clone(), provider_observation, warehouse_cancellation).await?;
+            self.dispatch(client, call, operation.clone(), provider_observation, warehouse_cancellation).await?;
         if let Some(operation) = operation {
             tools::check_local_operation(&operation)?;
         }

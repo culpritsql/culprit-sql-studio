@@ -40,6 +40,7 @@ pub(crate) fn is_native_events_tool(tool: &str) -> bool {
 }
 mod plans;
 mod registry;
+use registry::{Independent, Online, Runner, Saved};
 pub(crate) use registry::{Policy, ToolId};
 mod resources;
 pub(crate) mod response;
@@ -744,11 +745,19 @@ where
     Box::pin(async move { factory().await.map(ToolOutput::Value) })
 }
 pub(crate) enum ToolCall {
-    Independent { id: ToolId, input: CallArguments },
+    Independent { tool: Independent, input: CallArguments },
     Native(NativeCall),
 }
 
+enum NativeTool {
+    Online(Online),
+    Saved(Saved),
+    #[cfg(test)]
+    Broken,
+}
+
 pub(crate) struct NativeCall {
+    tool: NativeTool,
     input: CallArguments,
     connections: AgentConnections,
 }
@@ -756,85 +765,106 @@ pub(crate) struct NativeCall {
 impl CulpritMcp {
     /// Only native work and local captures consume a saved connection snapshot.
     pub(crate) fn admit_tool(&self, tool: &str, input: CallArguments) -> Result<ToolCall> {
-        match ToolId::find(tool) {
-            Some(id) => match id.policy() {
-                Policy::Warehouse | Policy::Document => return Ok(ToolCall::Independent { id, input }),
-                Policy::Saved | Policy::Bound if self.options.tool_mode == crate::ToolMode::EvidenceOnly => {
-                    return Err(Error::new(
-                        ErrorCode::PermissionDenied,
-                        culprit_model::t!("mcp.warehouse.native_disabled"),
-                    ));
-                }
-                Policy::Capture | Policy::Saved | Policy::Bound => {}
+        let tool = match ToolId::find(tool) {
+            Some(id) if id.policy().saved_connection() && self.options.tool_mode == crate::ToolMode::EvidenceOnly => {
+                return Err(Error::new(
+                    ErrorCode::PermissionDenied,
+                    culprit_model::t!("mcp.warehouse.native_disabled"),
+                ));
+            }
+            Some(id) => match id.runner() {
+                Runner::Independent(tool) => return Ok(ToolCall::Independent { tool, input }),
+                Runner::Online(tool) => NativeTool::Online(tool),
+                Runner::Saved(tool) => NativeTool::Saved(tool),
             },
             #[cfg(test)]
-            None if tool == contract_tests::BROKEN_TOOL => {}
+            None if tool == contract_tests::BROKEN_TOOL => NativeTool::Broken,
             None => return Err(unknown_tool(tool)),
-        }
+        };
         let connections = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
         #[cfg(test)]
         if let Some(after_snapshot) = &self.after_store_snapshot {
             after_snapshot();
         }
-        Ok(ToolCall::Native(NativeCall { input, connections }))
+        Ok(ToolCall::Native(NativeCall { tool, input, connections }))
     }
 
     pub(crate) fn dispatch<'a>(
         &'a self,
         client: &'a str,
-        tool: &'a str,
         call: ToolCall,
         operation: Option<culprit_model::limits::OperationHandle>,
         provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
         warehouse_cancellation: Option<tokio_util::sync::CancellationToken>,
     ) -> ToolTask<'a> {
         match call {
-            ToolCall::Independent { id, input } => {
-                self.dispatch_independent(id, input, operation, warehouse_cancellation)
+            ToolCall::Independent { tool, input } => {
+                self.dispatch_independent(tool, input, operation, warehouse_cancellation)
             }
-            ToolCall::Native(call) => self.dispatch_native(client, tool, call, operation, provider_observation),
+            ToolCall::Native(NativeCall { tool, input, connections }) => match tool {
+                NativeTool::Online(tool) => {
+                    self.dispatch_online(client, tool, input, connections, operation, provider_observation)
+                }
+                NativeTool::Saved(tool) => {
+                    let client = client.to_owned();
+                    self.on_worker(move |server| server.dispatch_saved(&client, tool, input, &connections))
+                }
+                #[cfg(test)]
+                NativeTool::Broken => self.on_worker(move |server| {
+                    let args: SqlArgs = input.decode()?;
+                    server.start_agent_read(&connections, &args.connection)?;
+                    Ok(Value::Null)
+                }),
+            },
         }
+    }
+
+    /// Report replay, shaping and disk-only tools share the bounded engine workers, including their policy checks.
+    fn on_worker(&self, answer: impl FnOnce(&Self) -> ToolResult<Value> + Send + 'static) -> ToolTask<'_> {
+        tool_task(move || async move {
+            let server = self.clone();
+            self.blocking.run(move || Ok(answer(&server))).await?
+        })
     }
 
     fn dispatch_independent(
         &self,
-        id: ToolId,
+        tool: Independent,
         input: CallArguments,
         operation: Option<culprit_model::limits::OperationHandle>,
         warehouse_cancellation: Option<tokio_util::sync::CancellationToken>,
     ) -> ToolTask<'_> {
-        match id {
-            ToolId::Window => tool_task(move || self.warehouse_window(input.value, warehouse_cancellation)),
-            ToolId::Artifacts => tool_task(move || self.warehouse_artifacts(input.value, warehouse_cancellation)),
-            ToolId::Incident => tool_task(move || self.incident(input.value, warehouse_cancellation)),
-            ToolId::Resources => tool_task(move || self.resources(input.value, warehouse_cancellation)),
-            ToolId::FleetAttention => tool_task(move || self.fleet_attention(input.value, warehouse_cancellation)),
-            ToolId::WarehousePlanInsights => {
+        match tool {
+            Independent::Window => tool_task(move || self.warehouse_window(input.value, warehouse_cancellation)),
+            Independent::Artifacts => tool_task(move || self.warehouse_artifacts(input.value, warehouse_cancellation)),
+            Independent::Incident => tool_task(move || self.incident(input.value, warehouse_cancellation)),
+            Independent::Resources => tool_task(move || self.resources(input.value, warehouse_cancellation)),
+            Independent::FleetAttention => tool_task(move || self.fleet_attention(input.value, warehouse_cancellation)),
+            Independent::WarehousePlanInsights => {
                 tool_task(move || self.warehouse_plan_insights(input.value, warehouse_cancellation))
             }
-            ToolId::WarehousePlanCompare => {
+            Independent::WarehousePlanCompare => {
                 tool_task(move || self.warehouse_plan_compare(input.value, warehouse_cancellation))
             }
-            ToolId::NativeEvents => tool_task(move || self.analyze_event_xml(input.value, operation)),
-            ToolId::NativeEventsXel => tool_task(move || self.analyze_event_xel(input.value, operation)),
-            _ => tool_task(move || async move { Err(unknown_tool(id.name()).into()) }),
+            Independent::NativeEvents => tool_task(move || self.analyze_event_xml(input.value, operation)),
+            Independent::NativeEventsXel => tool_task(move || self.analyze_event_xel(input.value, operation)),
         }
     }
 
-    fn dispatch_native<'a>(
+    fn dispatch_online<'a>(
         &'a self,
         client: &'a str,
-        tool: &'a str,
-        call: NativeCall,
+        tool: Online,
+        input: CallArguments,
+        connections: AgentConnections,
         operation: Option<culprit_model::limits::OperationHandle>,
         provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
     ) -> ToolTask<'a> {
-        let NativeCall { input, connections } = call;
-        match ToolId::find(tool) {
-            Some(ToolId::LocalCapture) => {
+        match tool {
+            Online::LocalCapture => {
                 tool_task(move || async move { self.analyze_capture(&connections, input, operation).await })
             }
-            Some(ToolId::Scan) => Box::pin(async move {
+            Online::Scan => Box::pin(async move {
                 let (args, window) = input.checked(with_window!(ScanArgs))?;
                 let route = match self.start_agent_read(&connections, &args.connection) {
                     Ok(route) => route,
@@ -842,74 +872,74 @@ impl CulpritMcp {
                 };
                 route.scan(window, provider_observation).await
             }),
-            Some(ToolId::Dashboard) => tool_task(move || async move {
+            Online::Dashboard => tool_task(move || async move {
                 let (args, window) = input.checked(with_window!(DashboardArgs))?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 route.dashboard(window, args.live.unwrap_or(true)).await
             }),
-            Some(ToolId::QueryPlan) => tool_task(move || async move {
+            Online::QueryPlan => tool_task(move || async move {
                 let args: QueryPlanArgs = input.decode()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 let result = route.read.query_plan(&args.query_id, args.plan_id.as_deref()).await;
                 route.prepared_plan(result)
             }),
-            Some(ToolId::LastActualPlan) => tool_task(move || async move {
+            Online::LastActualPlan => tool_task(move || async move {
                 let args: QueryPlanArgs = input.decode()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 let result = route.read.last_actual_plan(&args.query_id, args.plan_id.as_deref()).await;
                 route.prepared_plan(result)
             }),
-            Some(ToolId::PlanInsights) => tool_task(move || async move {
+            Online::PlanInsights => tool_task(move || async move {
                 let ((connection, selector), receipt) = input.prepare(PlanInsightsArgs::selection)?;
                 let admitted = receipt.admit()?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 route.plan_insights(selector, admitted).await
             }),
-            Some(ToolId::Explain) => tool_task(move || async move {
+            Online::Explain => tool_task(move || async move {
                 let (args, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 route.explain(&args.sql, args.with_indexes.as_deref().unwrap_or_default(), admitted).await
             }),
-            Some(ToolId::QueryProgress) => tool_task(move || async move {
+            Online::QueryProgress => tool_task(move || async move {
                 let (args, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 route.progress(args.session, admitted).await
             }),
-            Some(ToolId::WhatChanged) => tool_task(move || async move {
+            Online::WhatChanged => tool_task(move || async move {
                 let (connection, request) = input.checked(WhatChangedArgs::request)?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 route.changes(request).await
             }),
-            Some(ToolId::Events) => tool_task(move || async move {
+            Online::Events => tool_task(move || async move {
                 let (connection, request) = input.checked(EventsArgs::events)?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 let events = route.read.events(&request).await;
                 route.timeline(events, view::events)
             }),
-            Some(ToolId::CloudMetrics) => tool_task(move || async move {
+            Online::CloudMetrics => tool_task(move || async move {
                 let (connection, request) = input.checked(EventsArgs::cloud_metrics)?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 let metrics = route.read.cloud_metrics(&request).await;
                 route.timeline(metrics, view::cloud)
             }),
-            Some(ToolId::Live) => tool_task(move || async move {
+            Online::Live => tool_task(move || async move {
                 let args: ConnectionArgs = input.decode()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 route.live(view::live).await
             }),
-            Some(ToolId::Blocking) => tool_task(move || async move {
+            Online::Blocking => tool_task(move || async move {
                 let args: ConnectionArgs = input.decode()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 route.live(crate::locks::blocking).await
             }),
-            Some(ToolId::Deadlocks) => tool_task(move || async move {
+            Online::Deadlocks => tool_task(move || async move {
                 let (connection, hours) = input.checked(DeadlocksArgs::period)?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 route.deadlocks(hours).await
             }),
-            Some(ToolId::Waits) => tool_task(move || async move {
+            Online::Waits => tool_task(move || async move {
                 let ((connection, selection), receipt) = input.prepare(WaitsArgs::selection)?;
                 match selection {
                     WaitSelection::Live { seconds } => {
@@ -931,43 +961,33 @@ impl CulpritMcp {
                     }
                 }
             }),
-            Some(ToolId::Verify) => tool_task(move || async move {
+            Online::Verify => tool_task(move || async move {
                 let args: VerifyArgs = input.decode()?;
                 let route = self.start_agent_read(&connections, &args.connection)?;
                 route.verify(args.finding_ids.as_deref().unwrap_or_default()).await
             }),
-            Some(ToolId::RunQuery) => tool_task(move || async move {
+            Online::RunQuery => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<SqlArgs, _>(Ok)?;
                 self.run_query(&connections, client, &a.connection, &a.sql, receipt.admit()?).await
-            }),
-            _ => tool_task(move || async move {
-                let server = self.clone();
-                let client = client.to_owned();
-                let tool = tool.to_owned();
-                self.blocking
-                    .run(move || Ok(server.dispatch_saved(&client, &tool, NativeCall { input, connections })))
-                    .await?
             }),
         }
     }
 
-    /// Report replay, shaping and disk-only tools share the bounded engine workers, including their policy checks.
-    fn dispatch_saved(&self, client: &str, tool: &str, call: NativeCall) -> ToolResult<Value> {
-        let NativeCall { input, connections } = call;
-        match ToolId::find(tool) {
-            #[cfg(test)]
-            None if tool == contract_tests::BROKEN_TOOL => {
-                let args: SqlArgs = input.decode()?;
-                self.start_agent_read(&connections, &args.connection)?;
-                Ok(Value::Null)
-            }
-            Some(ToolId::ListConnections) => {
+    fn dispatch_saved(
+        &self,
+        client: &str,
+        tool: Saved,
+        input: CallArguments,
+        connections: &AgentConnections,
+    ) -> ToolResult<Value> {
+        match tool {
+            Saved::ListConnections => {
                 let _: EmptyArgs = input.decode()?;
-                Ok(self.list_connections(&connections)?)
+                Ok(self.list_connections(connections)?)
             }
-            Some(ToolId::Findings) => {
+            Saved::Findings => {
                 let (a, window) = input.checked(with_window!(FindingsArgs))?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 #[cfg(test)]
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
@@ -982,9 +1002,9 @@ impl CulpritMcp {
                     source.policy_for(&admitted)?,
                 )?)
             }
-            Some(ToolId::Finding) => {
+            Saved::Finding => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let missing = missing_finding(&source.read, source.name, &a.id)
                     .with_hint(culprit_model::t!("mcp.error.no_finding_hint"));
                 let result = source.read.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
@@ -996,17 +1016,17 @@ impl CulpritMcp {
                 let policy = source.policy_for(&admitted)?;
                 Ok(view::finding(&admitted, index, policy)?)
             }
-            Some(ToolId::TopQueries) => {
+            Saved::TopQueries => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let report = source.report(window, a.report_id.as_deref())?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = source.policy_for(&admitted)?;
                 Ok(view::top_queries(&admitted, a.by.unwrap_or_default(), a.limit.unwrap_or(15).clamp(1, 50), policy)?)
             }
-            Some(ToolId::Query) => {
+            Saved::Query => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let result = source.read.select_report_query(
                     window,
                     a.report_id.as_deref(),
@@ -1022,12 +1042,12 @@ impl CulpritMcp {
                 let policy = crate::disclosure::for_current_grant(engine, &current);
                 Ok(view::query_at_publication(&report, &a.query_id, policy, self.roster())?)
             }
-            Some(ToolId::Mark) => {
+            Saved::Mark => {
                 let a = input.checked(|a: MarkArgs| {
                     validate_argument(culprit_workspace::marks::validate(&a.text, a.at.as_deref()))?;
                     Ok(a)
                 })?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 #[cfg(test)]
                 if let Some(probe) = &self.mark_probe {
                     probe(false);
@@ -1044,9 +1064,9 @@ impl CulpritMcp {
                 let mark = mark.map_err(|error| self.agent_route_error(error, &a.connection))?;
                 Ok(json!({ "marked": mark, "compare_since": mark.at }))
             }
-            Some(ToolId::Schema) => {
+            Saved::Schema => {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let report = source.report(window, a.report_id.as_deref())?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = source.policy_for(&admitted)?;
@@ -1057,9 +1077,9 @@ impl CulpritMcp {
                     None => Ok(view::tables(&admitted, policy)?),
                 }
             }
-            Some(ToolId::IndexAdvice) => {
+            Saved::IndexAdvice => {
                 let a: ConnectionArgs = input.decode()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let report = source.report(None, None)?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let mut advice = culprit_workspace::index_advice_in(&admitted);
@@ -1074,9 +1094,9 @@ impl CulpritMcp {
                 )?;
                 Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(advice))?)
             }
-            Some(ToolId::ExportFinding) => {
+            Saved::ExportFinding => {
                 let a: ExportFindingArgs = input.decode()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let redact = a.redact.unwrap_or(true);
                 if !redact {
                     require_query_grant(&a.connection, source.current()?.agent_access)?;
@@ -1107,9 +1127,9 @@ impl CulpritMcp {
                 }
                 Ok(json!({ "markdown": markdown, "redacted": !policy.allows_original() }))
             }
-            Some(ToolId::LintSql) => {
+            Saved::LintSql => {
                 let a: SqlArgs = input.decode()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
+                let source = self.start_agent_read(connections, &a.connection)?;
                 let report = source.report(None, None)?;
                 let findings = self.lint_report(&report, &a.sql);
                 #[cfg(test)]
@@ -1118,14 +1138,14 @@ impl CulpritMcp {
                 }
                 Ok(self.publish_lint_sql(&source, &a, &report, findings)?)
             }
-            Some(ToolId::Drift) => {
+            Saved::Drift => {
                 let a = input.checked(|a: DriftArgs| {
                     validate_argument(culprit_workspace::store::validate_name(&a.a))?;
                     validate_argument(culprit_workspace::store::validate_name(&a.b))?;
                     Ok(a)
                 })?;
-                let left = self.start_agent_read(&connections, &a.a)?;
-                let right = self.start_agent_read(&connections, &a.b)?;
+                let left = self.start_agent_read(connections, &a.a)?;
+                let right = self.start_agent_read(connections, &a.b)?;
                 let ra = left.report(None, None)?;
                 let rb = right.report(None, None)?;
                 let mut drift = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
@@ -1143,7 +1163,6 @@ impl CulpritMcp {
                 )?;
                 Ok(culprit_model::with_presentation(left_policy.advice_presentation(), || response::value(&drift))?)
             }
-            _ => Err(unknown_tool(tool).into()),
         }
     }
 
