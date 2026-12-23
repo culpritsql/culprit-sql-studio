@@ -17,6 +17,7 @@ use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, StagedBatch};
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
+use culprit_evidence::delivery::recovery::PendingPage;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::recovery::RecoveryReader;
@@ -277,7 +278,7 @@ impl RecoveryStore<NativeRange> for ScriptedStore {
         // These scripted pages contain no native inputs. An unimplemented exact lookup is unknown, not pending.
         Err(DeliveryProblem::UnsupportedSchema.error())
     }
-    async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<RecoveryPage> {
+    async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<PendingPage> {
         panic!("publication lag is not pending diagnostic work")
     }
     async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {

@@ -11,12 +11,11 @@ use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::locate_error;
 use culprit_protocol::RangeDomain;
 use tokio::sync::mpsc;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
-const CURRENT_DISCOVERY_WINDOW: u32 = 32;
+const DISCOVERY_PAGE: u32 = 128;
 /// Manifests held in memory while delivery is busy. More than that waits for the scan.
 const MAX_COMMITTED_RANGES: usize = 64;
 
@@ -31,8 +30,8 @@ impl<D: RangeDomain + PartialEq> Hydration<D> {
         let (archived, committed) = mpsc::channel(MAX_COMMITTED_RANGES);
         let hydration = Self {
             committed,
-            current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current, CURRENT_DISCOVERY_WINDOW),
-            historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical, u32::MAX),
+            current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current),
+            historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical),
         };
         (archived, hydration)
     }
@@ -67,23 +66,20 @@ impl<D: RangeDomain + PartialEq> Hydration<D> {
         Ok(())
     }
 }
-struct Candidate<D: RangeDomain + PartialEq> {
-    committed: CommittedRange<D>,
-    next_cursor: Option<String>,
-}
+/// Admits one unknown range a turn. A page is read again until delivery holds all of it, because a range that was
+/// published since the page was read must not be sent twice.
 struct Lane<D: RangeDomain + PartialEq> {
     order: RecoveryOrder,
     priority: HydrationPriority,
-    window: u32,
-    remaining: u32,
     cursor: Option<String>,
     next_scan: i64,
     next_attempt: i64,
-    candidate: Option<Candidate<D>>,
+    /// Verified, but the journal has no room for it yet.
+    candidate: Option<CommittedRange<D>>,
 }
 impl<D: RangeDomain + PartialEq> Lane<D> {
-    fn new(order: RecoveryOrder, priority: HydrationPriority, window: u32) -> Self {
-        Self { order, priority, window, remaining: 0, cursor: None, next_scan: 0, next_attempt: 0, candidate: None }
+    fn new(order: RecoveryOrder, priority: HydrationPriority) -> Self {
+        Self { order, priority, cursor: None, next_scan: 0, next_attempt: 0, candidate: None }
     }
     async fn step(
         &mut self,
@@ -95,59 +91,31 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
         if now < self.next_attempt {
             return Ok(());
         }
-        if self.candidate.is_some() {
-            return self.admit(journal, policy, now).await;
-        }
-        if now >= self.next_scan && (self.remaining == 0 || self.order == RecoveryOrder::NewestFirst) {
-            self.cursor = None;
-            self.remaining = self.window;
-            self.next_scan = now.saturating_add(DISCOVERY_INTERVAL_MS);
-        }
-        if self.remaining == 0 {
-            return Ok(());
-        }
-        let page = store.pending_ranges(self.cursor.as_deref(), 1, self.order).await?;
-        if page.ranges.len() > 1 {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        for manifest in &page.ranges {
-            match journal.status(&manifest.range_id).await {
-                Ok(_) => continue,
-                Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
-                }
-                Err(error) => return Err(error),
+        let candidate = match self.candidate.take() {
+            Some(candidate) => candidate,
+            None if now < self.next_scan => return Ok(()),
+            None => {
+                let page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order).await?;
+                let Some(id) = journal.first_unknown(page.range_ids).await? else {
+                    self.finish_page(page.next_cursor, now);
+                    return Ok(());
+                };
+                culprit_evidence::delivery::recovery::reopen(store, &id).await?
             }
-            let committed = culprit_evidence::delivery::recovery::reopen(store, &manifest.range_id).await?;
-            if committed.manifest() != manifest {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            // Each lane retains at most one verified manifest while its metadata budget drains.
-            self.candidate = Some(Candidate { committed, next_cursor: page.next_cursor });
-            return self.admit(journal, policy, now).await;
-        }
-        self.advance(page.next_cursor, now);
-        Ok(())
-    }
-    async fn admit(&mut self, journal: &DeliveryJournal, policy: DeliveryPolicy, now: i64) -> Result<()> {
-        let candidate = self.candidate.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        match journal.restore(&candidate.committed, self.priority).await {
-            Ok(()) => (),
+        };
+        match journal.restore(&candidate, self.priority).await {
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
                 self.next_attempt = now.saturating_add(i64::from(policy.retry_delay_ms));
-                return Ok(());
+                self.candidate = Some(candidate);
+                Ok(())
             }
-            Err(error) => return Err(error),
+            result => result,
         }
-        let candidate = self.candidate.take().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        self.next_attempt = 0;
-        self.advance(candidate.next_cursor, now);
-        Ok(())
     }
-    fn advance(&mut self, cursor: Option<String>, now: i64) {
-        self.cursor = cursor;
-        self.remaining = if self.cursor.is_some() { self.remaining.saturating_sub(1) } else { 0 };
-        if self.remaining == 0 {
-            self.cursor = None;
+    fn finish_page(&mut self, next: Option<String>, now: i64) {
+        // Only the newest page is worth looking at first. The other lane reaches everything behind it.
+        self.cursor = next.filter(|_| self.order == RecoveryOrder::OldestFirst);
+        if self.cursor.is_none() {
             self.next_scan = now.saturating_add(DISCOVERY_INTERVAL_MS);
         }
     }

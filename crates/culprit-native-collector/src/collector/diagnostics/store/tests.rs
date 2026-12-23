@@ -538,8 +538,11 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     stage_and_commit(store.as_ref(), &owner, Some(&committed.manifest().range_id), &prepared).await.unwrap();
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     let pending = store.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap();
-    assert_eq!(pending.ranges.len(), 1);
-    assert_eq!(pending.ranges[0].capture, derived, "only the derived publication remains pending");
+    assert_eq!(
+        pending.range_ids,
+        [prepared.manifest().range_id.clone()],
+        "only the derived publication remains pending"
+    );
     let heads = store.diagnostic_heads(None, 10).await.unwrap();
     assert_eq!(heads.heads.len(), 1);
     let recovered =

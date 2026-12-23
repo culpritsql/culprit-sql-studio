@@ -98,6 +98,12 @@ pub enum RecoveryOrder {
     OldestFirst,
     NewestFirst,
 }
+/// Unpublished ranges in the order asked for. Whoever scans them opens only the manifests that it doesn't hold yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPage {
+    pub range_ids: Vec<String>,
+    pub next_cursor: Option<String>,
+}
 #[derive(Clone)]
 pub struct RecoveryPage<D: RangeDomain> {
     pub ranges: Vec<RangeManifest<D>>,

@@ -50,7 +50,7 @@ impl RecoveryStore<NativeRange> for ReadProbe<'_> {
     async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {
         panic!("no history sweep")
     }
-    async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<RecoveryPage> {
+    async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<PendingPage> {
         panic!("no delivery enumeration")
     }
     async fn pending_diagnostic_inputs(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {

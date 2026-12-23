@@ -27,7 +27,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicI64, AtomicUsize, Ordering},
     },
 };
 
@@ -46,6 +46,8 @@ pub fn contract() -> Contract {
 }
 
 pub struct ScriptedStore {
+    /// How often a manifest was opened.
+    pub opened: AtomicUsize,
     id: String,
     saved: Mutex<Saved>,
 }
@@ -58,7 +60,7 @@ struct Saved {
 }
 impl ScriptedStore {
     pub fn new() -> Self {
-        Self { id: digest(b"scripted store"), saved: Mutex::default() }
+        Self { opened: AtomicUsize::new(0), id: digest(b"scripted store"), saved: Mutex::default() }
     }
     pub fn fence(&self) -> Fence {
         Fence::issued(1, "owner".into(), self.id.clone()).unwrap()
@@ -82,6 +84,7 @@ impl RecoveryRead<FixtureDomain> for ScriptedStore {
         &self.id
     }
     async fn load(&self, range_id: &str) -> Result<Manifest> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
         let saved = self.saved.lock().unwrap();
         saved.ranges.get(range_id).cloned().ok_or_else(|| DeliveryProblem::NotReady.error())
     }
@@ -132,16 +135,10 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
     async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage<FixtureDomain>> {
         unreachable!()
     }
-    async fn pending_ranges(
-        &self,
-        cursor: Option<&str>,
-        limit: u32,
-        order: RecoveryOrder,
-    ) -> Result<RecoveryPage<FixtureDomain>> {
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         let saved = self.saved.lock().unwrap();
-        let (ids, next_cursor) = saved.pending.page(cursor, limit, &self.id, saved.order, order)?;
-        let ranges = ids.iter().map(|id| saved.ranges[id].clone()).collect();
-        Ok(RecoveryPage { ranges, next_cursor, high_sequence: 0 })
+        let (range_ids, next_cursor) = saved.pending.page(cursor, limit, &self.id, saved.order, order)?;
+        Ok(PendingPage { range_ids, next_cursor })
     }
     async fn pending_diagnostic_inputs(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage<FixtureDomain>> {
         unreachable!()

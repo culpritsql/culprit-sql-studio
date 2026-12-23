@@ -119,12 +119,37 @@ async fn a_range_that_never_reached_delivery_is_found_by_a_scan_and_sent_once() 
             machine = machine.restarted(root.path());
             worker = machine.worker(&outbox, &store, &warehouse);
         }
-        for turn in 0..110 {
+        for turn in 0..60 {
             deliver(&mut worker, &warehouse, turn * TURN_MS).await;
         }
         let times_sent = ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
         assert_eq!(times_sent, [1; 100], "restarted: {restart}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scan_passes_the_ranges_that_delivery_holds_without_opening_them() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+    let mut machine = Machine::new(root.path());
+    let ranges = captures(1..=400);
+    let lost = &ranges[200];
+    machine.holds(&store, &ranges[..200]).await;
+    store.commit_elsewhere(lost);
+    machine.holds(&store, &ranges[201..]).await;
+    store.opened.store(0, Ordering::SeqCst);
+    for known in ranges.iter().filter(|range| *range != lost) {
+        machine.wait_until(known, NEVER).await;
+    }
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    // One turn for each page of the scan, and one to send what it found.
+    for turn in 0..3 {
+        deliver(&mut worker, &warehouse, turn * TURN_MS).await;
+    }
+    assert_eq!(warehouse.sent(&lost.range_id).len(), 1);
+    assert_eq!(store.opened.load(Ordering::SeqCst), 2, "once to admit the range and once to send it");
 }
 
 #[tokio::test(start_paused = true)]

@@ -6,7 +6,7 @@ use culprit_evidence::delivery::range::RangeDomain;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 pub use culprit_evidence::delivery::{
     range::RangeManifest,
-    recovery::{CommittedRange, RecoveryPage},
+    recovery::{CommittedRange, PendingPage, RecoveryPage},
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -30,7 +30,7 @@ pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
 
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Cold recovery enumerates unpublished work, rather than replaying the entire retained history.
-    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage<D>>;
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage>;
     /// Native inputs still lacking their initial diagnostic checkpoint, including already-published captures.
     async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Exact current obligation membership for an authenticated native capture. Sequence maxima prove no absence.

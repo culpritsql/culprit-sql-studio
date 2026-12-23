@@ -3,7 +3,6 @@ use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
-use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_evidence::delivery::{range::RangeManifest, recovery::RecoveryPage};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -24,18 +23,6 @@ pub async fn restore_page<D: RangeDomain + PartialEq>(
     Ok(page)
 }
 
-/// Cold startup restores only ranges that have not completed verified analytical publication.
-pub async fn restore_pending_page<D: RangeDomain + PartialEq>(
-    journal: &DeliveryJournal,
-    store: &dyn RecoveryStore<D>,
-    cursor: Option<&str>,
-    limit: u32,
-) -> Result<RecoveryPage<D>> {
-    journal.bind_store(store.id()).await?;
-    let page = store.pending_ranges(cursor, limit, RecoveryOrder::OldestFirst).await?;
-    restore_ranges(journal, store, &page, limit).await?;
-    Ok(page)
-}
 async fn restore_ranges<D: RangeDomain + PartialEq>(
     journal: &DeliveryJournal,
     store: &dyn RecoveryStore<D>,

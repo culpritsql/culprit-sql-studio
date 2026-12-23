@@ -57,7 +57,7 @@ async fn publication_retirement_waits_for_the_local_commit_and_preserves_its_new
 
     let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
     let pending = reopened.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
-    assert_eq!(pending.ranges, [second.manifest().clone()]);
+    assert_eq!(pending.range_ids, [second.manifest().range_id.clone()]);
     assert_eq!(reopened.recover(None, 128).await.unwrap().ranges.len(), 2);
 }
 
@@ -78,16 +78,16 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
     assert_eq!(problem(store.retire(&stale, &publication).await.err().unwrap()), DeliveryProblem::Fenced);
     blobs.fail(ROOT_KEY, false);
     assert_eq!(problem(store.retire(&fence, &publication).await.err().unwrap()), DeliveryProblem::Transport);
-    assert_eq!(store.pending_ranges(None, 1, RecoveryOrder::OldestFirst).await.unwrap().ranges, before.ranges);
+    assert_eq!(store.pending_ranges(None, 1, RecoveryOrder::OldestFirst).await.unwrap(), before);
     blobs.fail(ROOT_KEY, true);
     assert_eq!(problem(store.retire(&fence, &publication).await.err().unwrap()), DeliveryProblem::Transport);
     let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
     let pending = reopened.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
-    assert_eq!(pending.ranges, [second.manifest().clone()]);
+    assert_eq!(pending.range_ids, [second.manifest().range_id.clone()]);
     assert!(pending.next_cursor.is_none());
     let continued =
         reopened.pending_ranges(before.next_cursor.as_deref(), 1, RecoveryOrder::OldestFirst).await.unwrap();
-    assert_eq!(continued.ranges, [second.manifest().clone()]);
+    assert_eq!(continued.range_ids, [second.manifest().range_id.clone()]);
     assert!(continued.next_cursor.is_none());
     reopened.retire(&fence, &publication).await.unwrap();
     assert_eq!(reopened.recover(None, 128).await.unwrap().ranges.len(), 2);

@@ -59,24 +59,11 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         }
         OriginalHistoryLookup::new(keys, entries)
     }
-    async fn pending_ranges(
-        &self,
-        cursor: Option<&str>,
-        limit: u32,
-        order: RecoveryOrder,
-    ) -> Result<RecoveryPage<P::Domain>> {
-        if !(1..=128).contains(&limit) {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         let (root, _) = self.root().await?;
-        let (ids, next_cursor) =
-            root.pending.page(cursor, 1, self.reader.id(), root.head.as_ref().map_or(0, |head| head.order), order)?;
-        let mut ranges = Vec::new();
-        for id in ids {
-            let index = self.committed_index(&id, &root).await?.ok_or_else(|| locate_error!(integrity()))?;
-            ranges.push(self.manifest(&index).await?);
-        }
-        Ok(RecoveryPage { ranges, next_cursor, high_sequence: root.high_sequence })
+        let committed = root.head.as_ref().map_or(0, |head| head.order);
+        let (range_ids, next_cursor) = root.pending.page(cursor, limit, self.reader.id(), committed, order)?;
+        Ok(PendingPage { range_ids, next_cursor })
     }
     async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<P::Domain>> {
         let (root, _) = self.root().await?;

@@ -427,6 +427,21 @@ impl Journal {
                 .transpose()?,
         })
     }
+    fn first_unknown(&self, range_ids: &[String]) -> Result<Option<String>> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT 1 FROM deliveries WHERE id=?1")
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        for id in range_ids {
+            if !statement
+                .exists([id])
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            {
+                return Ok(Some(id.clone()));
+            }
+        }
+        Ok(None)
+    }
     fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
         let mut statement = self
             .connection
@@ -535,6 +550,10 @@ impl DeliveryJournal {
         let journal = Journal::open(root, contract)?;
         journal.check_store(store_id)?;
         Ok(Self::from_journal(journal))
+    }
+    /// The first of these ranges that this journal doesn't hold, whatever became of the others.
+    pub(super) async fn first_unknown(&self, range_ids: Vec<String>) -> Result<Option<String>> {
+        self.state.run(|| move |journal| journal.first_unknown(&range_ids)).await
     }
     pub(crate) async fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
         self.state.run(|| move |journal| journal.quarantine_page(after)).await

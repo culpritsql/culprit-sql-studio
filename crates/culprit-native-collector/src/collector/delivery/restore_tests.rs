@@ -99,14 +99,8 @@ async fn cold_recovery_restores_only_unpublished_work_and_keeps_historical_sourc
     drop(owner);
     let store = ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
     let page = store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
-    assert_eq!(page.ranges.len(), 1);
-    assert_eq!(page.ranges[0], *second.manifest());
+    assert_eq!(page.range_ids, [second.manifest().range_id.clone()]);
     assert!(page.next_cursor.is_none());
-    assert_eq!(page.high_sequence, 2);
     assert_eq!(store.recover(None, 128).await.unwrap().ranges.len(), 2);
     assert!(store.captured_range(&range.manifest().source.captured_range().unwrap()).await.unwrap().is_some());
-    let journal = DeliveryJournal::create(&root.path().join("replacement"), contract()).unwrap();
-    restore_pending_page(&journal, &store, None, 128).await.unwrap();
-    assert!(journal.status(&range.manifest().range_id).await.is_err());
-    assert_eq!(journal.status(&second.manifest().range_id).await.unwrap().phase, DeliveryPhase::Committed);
 }

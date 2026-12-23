@@ -41,7 +41,7 @@ impl RecoveryStore<NativeRange> for CrashStore {
         self.inner.diagnostic_original_groups(keys).await
     }
 
-    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage> {
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         self.inner.pending_ranges(cursor, limit, order).await
     }
     async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {

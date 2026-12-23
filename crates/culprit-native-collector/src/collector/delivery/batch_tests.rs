@@ -56,7 +56,7 @@ impl RecoveryStore<NativeRange> for Transfers {
         self.store.diagnostic_original_groups(keys).await
     }
 
-    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage> {
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         self.pending_calls.fetch_add(1, Ordering::SeqCst);
         if self.pending_unavailable.load(Ordering::SeqCst) {
             return Err(DeliveryProblem::Transport.error());
@@ -343,7 +343,7 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
     assert!(transfers.diagnostic_heads(None, 10).await.unwrap().heads.is_empty());
     let reopened = ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
     assert_eq!(reopened.load(&id).await.unwrap(), *range.manifest());
-    assert!(reopened.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap().ranges.is_empty());
+    assert!(reopened.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap().range_ids.is_empty());
 }
 
 #[tokio::test]
@@ -496,7 +496,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
     }
     assert_eq!(
         transfers.pending_calls.load(Ordering::SeqCst),
-        3,
+        2,
         "a quota-deferred manifest must not be downloaded on every turn"
     );
     transfers.pending_unavailable.store(true, Ordering::SeqCst);
@@ -509,7 +509,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
         .await
         .unwrap();
     drop(worker);
-    assert_eq!(transfers.pending_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(transfers.pending_calls.load(Ordering::SeqCst), 2);
     assert_eq!(analytical.status(&second.manifest().range_id).await.unwrap().phase, DeliveryPhase::DispatchPending);
 }
 
