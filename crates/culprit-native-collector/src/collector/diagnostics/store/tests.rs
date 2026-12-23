@@ -2,7 +2,7 @@ use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::{mutations::Fence, recovery::RecoveryOrder};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, NativeActivityIdentity,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, ErrorDetail, NativeActivityIdentity,
     coverage::StateSourceCoverage,
     error_detail::OutboxProblem,
     identity::NativeIdentity,
@@ -739,15 +739,19 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
     let mut files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(files.recover().unwrap().interrupted, 1);
     let fence = Fence::issued(2, "next".into(), store).unwrap();
-    assert!(files.begin_remote_epoch(&fence, 2).is_err());
     files.begin_diagnostic_epoch(&fence, 2).unwrap();
-    assert!(files.reserve("fixture", &request).is_err());
+    for connection in ["fixture", "another"] {
+        assert!(files.reserve(connection, &request).is_err(), "nothing is read while only diagnoses are written");
+    }
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let derived = files.commit_diagnostics(input.clone(), start(&input)).unwrap();
     assert_eq!(files.journal.capture(&derived.observation_id).unwrap().source_work, SourceWorkState::Quiescent);
     assert_eq!(files.journal.debts().unwrap(), 1);
-    assert!(files.begin_remote_epoch(&fence, 3).is_err());
-    assert!(files.reserve("fixture", &request).is_err());
+    // From here on reading is allowed, and only the connection of the lost read still waits.
+    files.begin_remote_epoch(&fence, 3).unwrap();
+    let refused = files.reserve("fixture", &request).err().unwrap();
+    assert_eq!(refused.detail, Some(ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
+    files.reserve("another", &request).unwrap();
 }
 
 #[test]
