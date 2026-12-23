@@ -37,19 +37,26 @@ fn a_statement_without_time_is_not_listed() {
     assert!(told(untimed).takeaway.starts_with("No application queries ran"));
 }
 
+/// The same statements, of which some haven't run for two days.
+fn with_stopped(of: &[f64], stopped: &[&str]) -> Tile {
+    told(shares(of).with(|fields| {
+        for query in &mut fields.workload.as_mut().unwrap().queries {
+            let runs = !stopped.contains(&query.id.as_str());
+            query.last_seen = Some(if runs { ScanFixture::TAKEN_AT } else { "2026-10-08T12:00:00Z" }.into());
+        }
+    }))
+}
+
+#[test]
+fn a_stopped_statement_comes_last_however_much_time_it_took() {
+    let tile = with_stopped(&[50.0, 20.0], &["q0"]);
+    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["q1", "q0"]);
+    assert!(tile.takeaway.starts_with("2 queries are 70%"), "two statements are never three: {}", tile.takeaway);
+}
+
 #[test]
 fn statements_that_stopped_are_counted() {
-    let detail = |stopped: &[&str]| {
-        let scan = shares(&[20.0, 10.0]).with(|fields| {
-            for query in &mut fields.workload.as_mut().unwrap().queries {
-                query.last_seen = Some(ScanFixture::TAKEN_AT.into());
-                if stopped.contains(&query.id.as_str()) {
-                    query.last_seen = Some("2026-10-08T12:00:00Z".into());
-                }
-            }
-        });
-        told(scan).detail.unwrap()
-    };
+    let detail = |stopped: &[&str]| with_stopped(&[20.0, 10.0], stopped).detail.unwrap();
     assert!(!detail(&[]).contains("stopped"));
     assert!(detail(&["q1"]).contains("1 of these stopped"));
     assert!(detail(&["q0", "q1"]).contains("All of these stopped"));
