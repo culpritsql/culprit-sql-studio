@@ -2,7 +2,7 @@ use super::*;
 use crate::{ProviderReadContext, ProviderReadObservation, TelemetryRequest};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
-    CaptureIdentity, error::Result, error_detail::CollectionStop, interactive::ExplainMode, plan::digest,
+    CaptureIdentity, error::Result, error_detail::CollectionStop, interactive::ExplainMode,
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::provider_observation::ProviderReadKind;
@@ -13,7 +13,6 @@ use culprit_core::telemetry::*;
 use culprit_model::error::ErrorCode;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_sqlite_provider::sources::{FileDataset, selected_read};
 use std::{path::PathBuf, time::Duration};
 
 use rusqlite::Connection;
@@ -206,15 +205,6 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             let templates = serde_json::to_string(&metrics).unwrap();
             for statement in ["PRAGMA …", "BEGIN …", "ROLLBACK …"] {
                 assert!(templates.contains(statement), "{statement}: {templates}");
-            }
-            if matches!(dataset, SnapshotDataset::Tables | SnapshotDataset::Triggers) {
-                let read = if dataset == SnapshotDataset::Tables { FileDataset::Tables } else { FileDataset::Triggers };
-                let statements = selected_read(read).unwrap().statements();
-                assert_eq!(statements.len(), 1);
-                let id = digest(statements[0].as_bytes());
-                let template =
-                    metrics.templates.iter().find(|row| row.template_id == id).expect("declared catalog read");
-                assert_eq!(template.completed_tasks, 1);
             }
             // A reader retained while destination paging stalls must not hold up a rollback-journal commit.
             let writer = Connection::open(&fixture.0).unwrap();

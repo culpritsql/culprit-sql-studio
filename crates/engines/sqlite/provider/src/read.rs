@@ -32,6 +32,9 @@ const BUSY_WAIT: Duration = Duration::from_millis(20);
 static STATEMENTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 const CLOSE_GRACE: Duration = Duration::from_millis(500);
 pub(crate) const STATEMENT_PREFIX: &str = "/* culprit */ ";
+/// Every file session refuses writes before it reads.
+pub(crate) const SESSION_SETUP: [&str; 2] =
+    ["/* culprit */ PRAGMA query_only=1", "/* culprit */ PRAGMA trusted_schema=OFF"];
 
 #[derive(Clone, Default)]
 struct Interruption(Arc<Mutex<Option<rusqlite::InterruptHandle>>>);
@@ -242,7 +245,7 @@ fn run<T>(
         let progress = handle.clone();
         conn.progress_handler(100, Some(move || progress.stopped())).map_err(|error| map_error(&error))?;
         conn.busy_timeout(BUSY_WAIT).map_err(|error| map_error(&error))?;
-        for sql in ["/* culprit */ PRAGMA query_only=1", "/* culprit */ PRAGMA trusted_schema=OFF"] {
+        for sql in SESSION_SETUP {
             accounting
                 .statement(sql, &Default::default(), || conn.execute_batch(sql).map_err(|error| map_error(&error)))?;
         }

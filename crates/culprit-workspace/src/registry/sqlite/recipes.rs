@@ -1,16 +1,16 @@
-//! Attach the native file recipes to the installed telemetry roster.
+//! Attach the declared file reads to the installed telemetry roster.
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::recipes::RecipeSubject;
-use culprit_sqlite_provider::sources::FileRecipe;
+use culprit_sqlite_provider::sources::{READS, Read};
 
-fn descriptor(recipe: &FileRecipe<NativeDataset>) -> RecipeDescriptor {
+fn descriptor(read: &Read) -> RecipeDescriptor {
     RecipeDescriptor {
-        id: recipe.id.into(),
-        version: 1,
-        purpose: recipe.purpose(),
-        selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(recipe.dataset)),
+        id: read.id.into(),
+        version: read.version,
+        purpose: read.purpose,
+        selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(read.dataset.recorded())),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::upper_limits(),
         admission: RecipeAdmission::Unqualified,
@@ -18,16 +18,16 @@ fn descriptor(recipe: &FileRecipe<NativeDataset>) -> RecipeDescriptor {
 }
 
 pub(in crate::registry) fn declarations() -> Vec<RecipeDescriptor> {
-    FileRecipe::ALL.iter().map(descriptor).collect()
+    READS.iter().map(descriptor).collect()
 }
 
-pub(super) fn select(request: &CollectionRequest) -> Result<FileRecipe<NativeDataset>> {
-    FileRecipe::select(&request.subject, &request.selection)
+pub(super) fn select(request: &CollectionRequest) -> Result<&'static Read> {
+    Read::select(&request.subject, &request.selection)
 }
 
-pub(super) fn bounded_request(request: &CollectionRequest, recipe: &FileRecipe<NativeDataset>) -> CollectionRequest {
+pub(super) fn bounded_request(request: &CollectionRequest, read: &Read) -> CollectionRequest {
     let mut bounded = request.clone();
-    bounded.budget = bounded.budget.intersection(&descriptor(recipe).budget);
+    bounded.budget = bounded.budget.intersection(&descriptor(read).budget);
     bounded
 }
 

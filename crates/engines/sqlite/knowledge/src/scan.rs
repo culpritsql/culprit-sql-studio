@@ -69,7 +69,7 @@ pub(crate) fn scalar(session: &mut impl Session, statement: &str) -> Result<Stri
 }
 
 pub(crate) fn pragma(session: &mut impl Session, key: FilePragma) -> Result<String> {
-    scalar(session, &key.sql())
+    scalar(session, key.sql())
 }
 
 fn server_info(session: &mut impl Session, database: String, measurements: &FilePragmas) -> ServerInfo {

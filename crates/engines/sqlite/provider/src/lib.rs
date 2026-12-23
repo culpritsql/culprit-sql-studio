@@ -154,10 +154,10 @@ async fn interactive<T: Send + 'static>(
 impl SqliteProvider {
     pub fn capture_reader(
         &self,
-        dataset: culprit_sqlite_knowledge::reads::FileDataset,
+        read: &'static culprit_sqlite_knowledge::reads::Read,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<CaptureReader> {
-        CaptureReader::new(self.reader.clone(), dataset, budget)
+        CaptureReader::new(self.reader.clone(), read, budget)
     }
 
     pub fn engine(&self) -> culprit_model::Engine {
@@ -270,7 +270,7 @@ mod tests {
         for max_queries in [1, CollectionBudget::default().max_queries] {
             let budget = CollectionBudget { max_queries, ..CollectionBudget::default() };
             let mut reader =
-                CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables, &budget).unwrap();
+                CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables.read(), &budget).unwrap();
             let first = reader.describe().await;
             if max_queries == 1 {
                 let error = first.err().expect("query budget exhausted");
@@ -305,7 +305,7 @@ mod tests {
         let original = path.with_extension("original");
         let mut reader = CaptureReader::new(
             read::FileReader::new(path.clone()),
-            FileDataset::Settings,
+            FileDataset::Settings.read(),
             &CollectionBudget::default(),
         )
         .unwrap();

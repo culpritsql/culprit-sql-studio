@@ -31,31 +31,34 @@ pub fn editor_virtual_columns(name: &str) -> String {
     )
 }
 
-pub const SCHEMA: &str = "/* culprit */ SELECT s.type, s.name, s.sql, t.type, t.wr, s.tbl_name, s.rootpage
+macro_rules! schema {
+    () => {
+        "/* culprit */ SELECT s.type, s.name, s.sql, t.type, t.wr, s.tbl_name, s.rootpage
  FROM main.sqlite_schema s LEFT JOIN pragma_table_list t ON t.schema='main' AND t.name=s.name AND s.type='table'
  WHERE s.type IN ('table','index','view','trigger') AND s.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
- AND coalesce(t.type,'') <> 'shadow' ORDER BY s.name";
+ AND coalesce(t.type,'') <> 'shadow' ORDER BY s.name"
+    };
+}
+pub const SCHEMA: &str = schema!();
 pub const COLUMNS: &str =
     "/* culprit */ SELECT cid,name,type,\"notnull\",dflt_value,pk,hidden FROM pragma_table_xinfo(?1)";
 /// Keep the table census and its key flags in one bounded statement.
-pub fn tables_with_keys() -> String {
-    format!(
-        "/* culprit */ WITH catalog_rows(kind,name,definition,table_kind,without_rowid,table_name,root_page)
-         AS ({SCHEMA})
+pub const TABLES_WITH_KEYS: &str = concat!(
+    "/* culprit */ WITH catalog_rows(kind,name,definition,table_kind,without_rowid,table_name,root_page)
+         AS (",
+    schema!(),
+    ")
          SELECT catalog_rows.*,
              CASE WHEN table_kind='table'
                   THEN EXISTS (SELECT 1 FROM pragma_table_xinfo(catalog_rows.name) WHERE pk>0) END
          FROM catalog_rows WHERE kind='table' ORDER BY name"
-    )
-}
+);
 
 pub const INDEXES: &str = "/* culprit */ SELECT name,\"unique\",origin,partial FROM pragma_index_list(?1)";
 pub const INDEX_KEYS: &str =
     "/* culprit */ SELECT seqno,name,\"desc\",coll,cid,key FROM pragma_index_xinfo(?1) WHERE key=1 ORDER BY seqno";
 pub const FOREIGN_KEYS: &str = "/* culprit */ SELECT id,seq,\"table\",\"from\",\"to\",on_delete,on_update,match FROM pragma_foreign_key_list(?1) ORDER BY id,seq";
 pub const STATISTICS: &str = "/* culprit */ SELECT tbl,idx,stat FROM main.sqlite_stat1";
-pub const FILE_PRAGMAS: &[&str] =
-    &["journal_mode", "auto_vacuum", "page_size", "page_count", "freelist_count", "encoding"];
 
 pub const SCHEMA_CONTAINS: &str = "/* culprit */ SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?1";
 pub const SEQUENCES: &str = "/* culprit */ SELECT name,seq FROM main.sqlite_sequence";
@@ -276,15 +279,6 @@ pub struct SequenceRow {
     pub table: String,
     /// The stored high-water rowid, not the next value.
     pub last_rowid: Counter,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct SizeRow {
-    pub object: String,
-    pub bytes: Counter,
-    pub rows: Option<Counter>,
 }
 
 pub(crate) fn optional(row: &NativeRow, index: usize) -> Result<Option<&str>> {

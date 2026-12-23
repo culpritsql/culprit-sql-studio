@@ -87,7 +87,7 @@ fn file_recipe_envelopes_preserve_valid_large_callers_and_every_stricter_limit()
     let large = request(SnapshotDataset::Tables, CollectionBudget::upper_limits());
     assert!(large.validate().is_ok());
     let recipe = select(&large).unwrap();
-    assert_eq!(bounded_request(&large, &recipe).budget, large.budget);
+    assert_eq!(bounded_request(&large, recipe).budget, large.budget);
     let strict = request(
         SnapshotDataset::Tables,
         CollectionBudget {
@@ -104,5 +104,5 @@ fn file_recipe_envelopes_preserve_valid_large_callers_and_every_stricter_limit()
         },
     );
     assert!(strict.validate().is_ok());
-    assert_eq!(bounded_request(&strict, &recipe).budget, strict.budget);
+    assert_eq!(bounded_request(&strict, recipe).budget, strict.budget);
 }

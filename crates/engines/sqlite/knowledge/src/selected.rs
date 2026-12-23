@@ -15,12 +15,11 @@ use culprit_protocol::{
 
 use crate::{
     catalog::{
-        self, ColumnRow, ForeignKeyRow, IndexRow, SEQUENCES, SchemaRow, SequenceRow, Stat1Row, column_row, field,
-        foreign_key_row, index_row, schema_row, value,
+        self, SEQUENCES, SequenceRow, Stat1Row, column_row, field, foreign_key_row, index_row, schema_row, value,
     },
     file::{CLOCK_SQL, FileHealth, FilePragma, JournalMode, PragmaRow, PragmaValue},
     invalid,
-    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, SEQUENCE_SOURCE, STAT_SOURCE},
+    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, ReadRows, SEQUENCE_SOURCE, STAT_SOURCE},
     scan::{self, scalar},
     session::{NativeRow, Session},
 };
@@ -241,49 +240,46 @@ pub fn extract_single_wal_health<'a>(
     Ok(health)
 }
 
-/// Admission to a registered selected dataset. Scan-only declarations cannot be captured here.
-pub struct SelectedRead {
-    declaration: &'static reads::Read,
-}
-
-impl SelectedRead {
-    pub fn new(dataset: FileDataset) -> Result<Self> {
-        let declaration = reads::selected_read(dataset).ok_or_else(invalid)?;
-        Ok(Self { declaration })
-    }
-
-    pub fn source(&self) -> &'static str {
-        self.declaration.source
-    }
-
+impl reads::Read {
     pub fn capture(
-        &self,
+        &'static self,
         reader: &mut impl Session,
         database: &DatabaseIdentity,
         budget: &CollectionBudget,
         wal_bytes: impl FnOnce() -> Result<Counter>,
     ) -> Result<Selection> {
         budget.validate()?;
-        let dataset = self.declaration.dataset;
         let from = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
         let mut rows = Vec::new();
-        let sampled = match dataset {
-            FileDataset::Settings | FileDataset::Operational => settings(reader, wal_bytes, dataset, &mut rows)?,
+        let sampled = match self.dataset {
+            FileDataset::Settings => {
+                let pragmas = settings(reader)?;
+                rows.extend(pragmas.iter().cloned().map(SelectedRow::Setting));
+                ReadRows::Settings(Some(pragmas))
+            }
+            FileDataset::Operational => {
+                ReadRows::Operational(Some(vec![health(&settings(reader)?, wal_bytes, &mut rows)?]))
+            }
             FileDataset::Statistics => ReadRows::Statistics(statistics(reader, &mut rows)?),
             FileDataset::Sequences => ReadRows::Sequences(sequences(reader, &mut rows)?),
-            _ => schema(reader, self.declaration, budget, &mut rows)?,
+            FileDataset::Tables
+            | FileDataset::Indexes
+            | FileDataset::Columns
+            | FileDataset::ForeignKeys
+            | FileDataset::Objects
+            | FileDataset::Triggers => schema(reader, self, budget, &mut rows)?,
         };
         let until = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
         let applicable =
-            sampled.validate(FileObservation { database, start: from.as_str(), until: until.as_str(), budget })?;
-        let source = self.source();
+            sampled.validate(&FileObservation { database, start: from.as_str(), until: until.as_str(), budget })?;
+        let source = self.source;
         let scope = if applicable {
             culprit_protocol::SnapshotScope::complete(source)
         } else {
             culprit_protocol::SnapshotScope::NotApplicable { source: source.into() }
         };
         Ok(Selection {
-            header: SelectedHeader { database: database.clone(), read: self.declaration, observed_from: from },
+            header: SelectedHeader { database: database.clone(), read: self, observed_from: from },
             until,
             rows,
             scope,
@@ -318,20 +314,7 @@ fn definition(
     }
 }
 
-enum ReadRows {
-    Settings(Vec<PragmaRow>),
-    Operational(FileHealth),
-    Tables(Vec<SchemaRow>),
-    Indexes(Vec<IndexRow>),
-    Columns(Vec<ColumnRow>),
-    ForeignKeys(Vec<ForeignKeyRow>),
-    Objects(Vec<SchemaRow>),
-    Triggers(Vec<SchemaRow>),
-    Statistics(Option<Vec<Stat1Row>>),
-    Sequences(Option<Vec<SequenceRow>>),
-}
-
-struct FileObservation<'a> {
+pub(crate) struct FileObservation<'a> {
     database: &'a DatabaseIdentity,
     start: &'a str,
     until: &'a str,
@@ -339,7 +322,7 @@ struct FileObservation<'a> {
 }
 
 impl FileObservation<'_> {
-    fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<()> {
+    pub(crate) fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<()> {
         let source = E::READ.source_id()?;
         let observed_from = UtcInstant::parse(self.start)?;
         let observed_until = UtcInstant::parse(self.until)?;
@@ -381,47 +364,15 @@ impl FileObservation<'_> {
     }
 }
 
-impl ReadRows {
-    fn validate(self, observation: FileObservation<'_>) -> Result<bool> {
-        match self {
-            Self::Settings(rows) => observation.validate::<reads::Settings>(Some(rows))?,
-            Self::Operational(row) => observation.validate::<reads::Operational>(Some(vec![row]))?,
-            Self::Tables(rows) => observation.validate::<reads::Tables>(Some(rows))?,
-            Self::Indexes(rows) => observation.validate::<reads::Indexes>(Some(rows))?,
-            Self::Columns(rows) => observation.validate::<reads::Columns>(Some(rows))?,
-            Self::ForeignKeys(rows) => observation.validate::<reads::ForeignKeys>(Some(rows))?,
-            Self::Objects(rows) => observation.validate::<reads::Objects>(Some(rows))?,
-            Self::Triggers(rows) => observation.validate::<reads::Triggers>(Some(rows))?,
-            Self::Statistics(rows) => {
-                let applicable = rows.is_some();
-                observation.validate::<reads::Statistics>(rows)?;
-                return Ok(applicable);
-            }
-            Self::Sequences(rows) => {
-                let applicable = rows.is_some();
-                observation.validate::<reads::Sequences>(rows)?;
-                return Ok(applicable);
-            }
-        }
-        Ok(true)
-    }
+fn settings(reader: &mut impl Session) -> Result<Vec<PragmaRow>> {
+    FilePragma::ALL.into_iter().map(|pragma| Ok(PragmaRow { pragma, raw: scan::pragma(reader, pragma)? })).collect()
 }
 
-fn settings(
-    reader: &mut impl Session,
+fn health(
+    rows: &[PragmaRow],
     wal_bytes: impl FnOnce() -> Result<Counter>,
-    dataset: FileDataset,
     out: &mut Vec<SelectedRow>,
-) -> Result<ReadRows> {
-    let rows = FilePragma::ALL
-        .into_iter()
-        .map(|pragma| Ok(PragmaRow { pragma, raw: scan::pragma(reader, pragma)? }))
-        .collect::<Result<Vec<_>>>()?;
-    if dataset == FileDataset::Settings {
-        out.extend(rows.iter().cloned().map(SelectedRow::Setting));
-        return Ok(ReadRows::Settings(rows));
-    }
-
+) -> Result<FileHealth> {
     let pragma_value = |key| rows.iter().find(|row| row.pragma == key).ok_or_else(invalid)?.value();
     let PragmaValue::JournalMode(journal_mode) = pragma_value(FilePragma::JournalMode)? else { return Err(invalid()) };
     let count = |key| match pragma_value(key)? {
@@ -450,7 +401,7 @@ fn settings(
             vec![gauge("wal-file-bytes", bytes, CounterUnit::Bytes, "wal-file", "bytes")],
         ));
     }
-    Ok(ReadRows::Operational(health))
+    Ok(health)
 }
 fn schema(
     reader: &mut impl Session,
@@ -459,8 +410,7 @@ fn schema(
     out: &mut Vec<SelectedRow>,
 ) -> Result<ReadRows> {
     let dataset = read.dataset;
-    let statements = read.statements();
-    let statement = statements.first().ok_or_else(invalid)?;
+    let statement = read.sql.first().ok_or_else(invalid)?;
     let objects = reader.query(statement, &[])?;
     let mut schema_rows = Vec::new();
     let mut index_rows = Vec::new();
@@ -585,12 +535,12 @@ fn schema(
         }
     }
     Ok(match dataset {
-        FileDataset::Tables => ReadRows::Tables(schema_rows),
-        FileDataset::Objects => ReadRows::Objects(schema_rows),
-        FileDataset::Triggers => ReadRows::Triggers(schema_rows),
-        FileDataset::Indexes => ReadRows::Indexes(index_rows),
-        FileDataset::Columns => ReadRows::Columns(column_rows),
-        FileDataset::ForeignKeys => ReadRows::ForeignKeys(foreign_keys),
+        FileDataset::Tables => ReadRows::Tables(Some(schema_rows)),
+        FileDataset::Objects => ReadRows::Objects(Some(schema_rows)),
+        FileDataset::Triggers => ReadRows::Triggers(Some(schema_rows)),
+        FileDataset::Indexes => ReadRows::Indexes(Some(index_rows)),
+        FileDataset::Columns => ReadRows::Columns(Some(column_rows)),
+        FileDataset::ForeignKeys => ReadRows::ForeignKeys(Some(foreign_keys)),
         _ => return Err(invalid()),
     })
 }

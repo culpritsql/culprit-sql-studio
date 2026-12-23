@@ -11,7 +11,7 @@ use culprit_model::{
 use crate::{
     catalog::{ObjectKind, SequenceRow, Stat1Row},
     invalid, label,
-    reads::{FileDataset, FileRecipe},
+    reads::{FileDataset, Read},
     retained_catalog::RecordedRow,
     selected::accepts_counter_set,
 };
@@ -101,17 +101,18 @@ pub(crate) fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
     Ok(SequenceRow { table: point.identity.id.clone(), last_rowid })
 }
 
-impl<Native: PartialEq> FileRecipe<Native> {
-    pub fn catalog_section<'a>(
+impl Read {
+    pub fn catalog_section<'a, Native: PartialEq>(
         &self,
         database: &DatabaseIdentity,
         snapshot: Option<&culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<Native>>>,
         records: impl Iterator<Item = Option<CatalogRecord<'a>>>,
         read_complete: bool,
     ) -> Result<Option<GenericSection>> {
-        let Some(section) = CatalogSection::read(self.read.dataset, records)? else { return Ok(None) };
-        let snapshot =
-            snapshot.filter(|snapshot| snapshot.dataset == self.dataset && snapshot.is_valid()).ok_or_else(invalid)?;
+        let Some(section) = CatalogSection::read(self.dataset, records)? else { return Ok(None) };
+        let snapshot = snapshot
+            .filter(|snapshot| snapshot.dataset == self.dataset.recorded() && snapshot.is_valid())
+            .ok_or_else(invalid)?;
         let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
         self.require_file(database, &coverage.source)?;
         section.finish(database, &snapshot.observed_until, coverage, read_complete).map(Some)

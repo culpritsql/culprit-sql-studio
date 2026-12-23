@@ -1,7 +1,7 @@
 //! Interpretation and budgets for a main database file. Opening and retaining file handles stays with the provider.
 
 use culprit_model::{
-    Counter, EngineOwners, Result, UtcInstant,
+    Counter, EngineOwners, Result,
     i18n::{Message, MessageValue},
     message,
 };
@@ -16,20 +16,30 @@ pub const DBSTAT_PROBE: &str = "/* culprit */ SELECT 1 FROM dbstat LIMIT 0";
 pub const DBSTAT: &str = "/* culprit */ SELECT name, sum(pgsize),
     sum(CASE WHEN pagetype = 'leaf' THEN ncell ELSE 0 END),
     sum(CASE WHEN pagetype <> 'overflow' THEN ncell ELSE 0 END) FROM dbstat GROUP BY name";
-/// Explicitly requested only, with the same file deadline and interruption handling as other large reads.
-pub const INTEGRITY: &str = "/* culprit */ PRAGMA main.quick_check(1)";
-pub(crate) const WHOLE_FILE_TIMEOUT_MS: u32 = 3_000;
+const WHOLE_FILE_TIMEOUT_MS: u32 = 3_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum FilePragma {
-    JournalMode,
-    AutoVacuum,
-    PageSize,
-    PageCount,
-    FreelistCount,
-    Encoding,
+macro_rules! file_pragmas {
+    ($($pragma:ident = $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+        #[serde(rename_all = "kebab-case")]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+        pub enum FilePragma { $($pragma),+ }
+
+        impl FilePragma {
+            const NAMES: [&'static str; [$($name),+].len()] = [$($name),+];
+            pub const ALL: [Self; Self::NAMES.len()] = [$(Self::$pragma),+];
+            pub const SQL: [&'static str; Self::NAMES.len()] = [$(concat!("/* culprit */ PRAGMA main.", $name)),+];
+        }
+    };
+}
+
+file_pragmas! {
+    JournalMode = "journal_mode",
+    AutoVacuum = "auto_vacuum",
+    PageSize = "page_size",
+    PageCount = "page_count",
+    FreelistCount = "freelist_count",
+    Encoding = "encoding",
 }
 
 pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
@@ -37,18 +47,12 @@ pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
 }
 
 impl FilePragma {
-    pub const ALL: [Self; 6] =
-        [Self::JournalMode, Self::AutoVacuum, Self::PageSize, Self::PageCount, Self::FreelistCount, Self::Encoding];
-
     pub const fn name(self) -> &'static str {
-        match self {
-            Self::JournalMode => "journal_mode",
-            Self::AutoVacuum => "auto_vacuum",
-            Self::PageSize => "page_size",
-            Self::PageCount => "page_count",
-            Self::FreelistCount => "freelist_count",
-            Self::Encoding => "encoding",
-        }
+        Self::NAMES[self as usize]
+    }
+
+    pub const fn sql(self) -> &'static str {
+        Self::SQL[self as usize]
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -68,10 +72,6 @@ impl FilePragma {
             scope: "file".into(),
         };
         Ok((setting, measured))
-    }
-
-    pub fn sql(self) -> String {
-        format!("/* culprit */ PRAGMA main.{}", self.name())
     }
 
     pub fn parse(self, value: &str) -> Result<PragmaValue> {
@@ -192,41 +192,6 @@ pub fn full_file_budget_ms(
         });
     }
     Ok(timeout)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum IntegrityRow {
-    Passed,
-    ProblemsReported,
-}
-impl IntegrityRow {
-    /// Record the verdict without sharing SQLite's diagnostic line, which can contain object names.
-    pub fn from_native(value: &str) -> Result<Self> {
-        if value.trim().is_empty() {
-            return Err(invalid());
-        }
-        Ok(if value == "ok" { Self::Passed } else { Self::ProblemsReported })
-    }
-}
-
-/// The app's query-log adapter supplies this row after its own target and parser checks.
-/// A file catalog cannot infer it and the exact statement never enters this projection.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct QueryLogRow {
-    pub query_id: String,
-    pub observed_at: UtcInstant,
-    pub calls: Counter,
-    pub elapsed_ms: Option<f64>,
-    pub rows: Option<Counter>,
-}
-impl QueryLogRow {
-    pub fn is_valid(&self) -> bool {
-        crate::label(&self.query_id) && self.elapsed_ms.is_none_or(|ms| ms.is_finite() && ms >= 0.0)
-    }
 }
 
 pub const LIVE_PLAN_RELATIONS_SQL: &str = "/* culprit */ SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";

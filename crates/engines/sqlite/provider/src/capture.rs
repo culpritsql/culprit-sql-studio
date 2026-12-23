@@ -9,7 +9,7 @@ use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourceShutdown};
 use culprit_read::{NativePagedCapture, ReadBatch};
 use culprit_sqlite_knowledge::{
-    reads::FileDataset,
+    reads::Read,
     selected::{SelectedHeader, SelectedRow},
 };
 
@@ -39,8 +39,8 @@ enum CapturePhase {
 }
 
 impl CaptureReader {
-    pub(crate) fn new(reader: FileReader, dataset: FileDataset, budget: &CollectionBudget) -> Result<Self> {
-        let read = FileExecution::new(dataset, budget)?;
+    pub(crate) fn new(reader: FileReader, read: &'static Read, budget: &CollectionBudget) -> Result<Self> {
+        let read = FileExecution::new(read, budget)?;
         Ok(Self { reader, accounting: FileAccounting::new(read.query_limit()), phase: CapturePhase::Ready(read) })
     }
 
@@ -111,3 +111,6 @@ impl NativePagedCapture for CaptureReader {
         self.reader.shutdown()
     }
 }
+
+#[cfg(test)]
+mod tests;

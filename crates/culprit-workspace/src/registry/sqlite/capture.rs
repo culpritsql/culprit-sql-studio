@@ -11,9 +11,9 @@ impl TelemetryProvider for SqliteBinding {
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         let request = input.require_ordinary()?;
         request.validate()?;
-        let recipe = recipes::select(request)?;
-        let request = recipes::bounded_request(request, &recipe);
-        let native = self.0.capture_reader(recipe.read.dataset, &request.budget)?;
+        let read = recipes::select(request)?;
+        let request = recipes::bounded_request(request, read);
+        let native = self.0.capture_reader(read, &request.budget)?;
         Ok(Box::new(SnapshotSource::new(native, SelectedPageBinding, &request)?))
     }
 }

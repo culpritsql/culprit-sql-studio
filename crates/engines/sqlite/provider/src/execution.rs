@@ -8,10 +8,7 @@ use crate::{
 };
 use culprit_model::{Counter, Result};
 use culprit_protocol::CollectionBudget;
-use culprit_sqlite_knowledge::{
-    reads::FileDataset,
-    selected::{SelectedRead, Selection},
-};
+use culprit_sqlite_knowledge::{reads::Read, selected::Selection};
 use rusqlite::Connection;
 use std::{path::Path, time::Duration};
 
@@ -22,7 +19,7 @@ fn metadata_timeout_ms(caller: &CollectionBudget) -> u32 {
 }
 
 pub(crate) struct FileExecution {
-    read: SelectedRead,
+    read: &'static Read,
     native_budget: CollectionBudget,
 }
 
@@ -32,9 +29,8 @@ pub(crate) struct Captured {
 }
 
 impl FileExecution {
-    pub(crate) fn new(dataset: FileDataset, caller: &CollectionBudget) -> Result<Self> {
+    pub(crate) fn new(read: &'static Read, caller: &CollectionBudget) -> Result<Self> {
         caller.validate()?;
-        let read = SelectedRead::new(dataset)?;
         let native_budget = CollectionBudget { statement_timeout_ms: metadata_timeout_ms(caller), ..caller.clone() };
         Ok(Self { read, native_budget })
     }
@@ -85,9 +81,9 @@ impl FileExecution {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileDataset, FileExecution, metadata_timeout_ms};
+    use super::{FileExecution, metadata_timeout_ms};
     use culprit_protocol::CollectionBudget;
-    use culprit_sqlite_knowledge::reads;
+    use culprit_sqlite_knowledge::reads::FileDataset;
 
     #[test]
     fn native_metadata_reads_are_capped_by_the_file_policy_and_both_caller_deadlines() {
@@ -97,21 +93,19 @@ mod tests {
         assert_eq!(metadata_timeout_ms(&budget), 25);
         budget.total_timeout_ms = 10;
         assert_eq!(metadata_timeout_ms(&budget), 10);
-        assert!(FileExecution::new(FileDataset::Tables, &budget).is_err());
+        assert!(FileExecution::new(FileDataset::Tables.read(), &budget).is_err());
     }
 
     #[test]
     fn selected_capture_keeps_native_clock_rows_separate_from_the_publication_limit() {
         let budget = CollectionBudget::default();
-        let selected = FileExecution::new(FileDataset::Operational, &budget).unwrap();
-        let read = reads::selected_read(FileDataset::Operational).unwrap();
-        assert_eq!(selected.read.source(), read.source);
+        let read = FileDataset::Operational.read();
+        let selected = FileExecution::new(read, &budget).unwrap();
         let publication = read.publication_budget(&selected.native_budget).unwrap();
         assert_eq!(publication.max_snapshot_rows, 1);
         assert_eq!(selected.native_budget.max_snapshot_rows, budget.max_snapshot_rows);
         assert_eq!(selected.native_budget.statement_timeout_ms, publication.statement_timeout_ms);
         assert_eq!(selected.native_budget.total_bytes, budget.total_bytes);
-        assert!(FileExecution::new(FileDataset::Integrity, &budget).is_err());
     }
 
     #[test]
@@ -124,14 +118,13 @@ mod tests {
             total_timeout_ms: 33,
             ..CollectionBudget::default()
         };
-        let request = FileExecution::new(FileDataset::Settings, &caller).unwrap();
+        let request = FileExecution::new(FileDataset::Settings.read(), &caller).unwrap();
         assert_eq!(request.native_budget, caller);
-        let publication =
-            reads::selected_read(FileDataset::Settings).unwrap().publication_budget(&request.native_budget).unwrap();
+        let publication = FileDataset::Settings.read().publication_budget(&request.native_budget).unwrap();
         assert_eq!(publication, CollectionBudget { max_snapshot_rows: 6, page_rows: 6, ..caller.clone() });
 
         let wider = CollectionBudget { statement_timeout_ms: 500, total_timeout_ms: 750, ..caller };
-        let wide = FileExecution::new(FileDataset::Tables, &wider).unwrap();
+        let wide = FileExecution::new(FileDataset::Tables.read(), &wider).unwrap();
         assert_eq!(wide.native_budget, CollectionBudget { statement_timeout_ms: 250, ..wider });
     }
 }
