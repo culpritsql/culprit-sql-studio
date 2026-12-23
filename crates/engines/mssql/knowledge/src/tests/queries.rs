@@ -1,13 +1,13 @@
 use culprit_check_kit::{
-    Scan,
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
     test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
 };
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, NativeQueryIdentity, ResetMarker, Severity, SnapshotBase, WorkloadKind,
-    catalog::IndexStat,
+    DatabaseIdentity, Fix, MeasurementScope, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity, SnapshotBase,
+    WorkloadKind,
+    catalog::{IndexStat, MissingIndex},
     finding::Finding,
     plan::{DefinitionPayload, PlanNode},
     resources::{Signal, SignalUnit, signal_id},
@@ -21,6 +21,7 @@ use super::healthy;
 use crate::{
     facts::snapshot::SnapshotSample,
     last_actual_plans::LastActualPlans,
+    optimizer_index_check::OptimizerIndexes,
     optimizer_requests::observations::OptimizerInputs,
     pressure_checks::compilations,
     query_store::compilation::{
@@ -147,7 +148,8 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
     }
 
     fn remedy(&self, _: IndexShape<'_>, _: &[&QueryStat], _: &AnalysisPolicies) -> IndexFix {
-        unreachable!("no new index is advised")
+        let fix = Fix { summary: "Add the index".into(), sql: None, cost: None };
+        IndexFix { fix, widens: None, rebuilt_row: None }
     }
 
     fn new_index_cost(&self, _: &str, _: &str) -> Option<String> {
@@ -226,6 +228,34 @@ fn variant(id: &str, executions: f64, mean_time_ms: f64) -> PlanVariant {
     }
 }
 
+/// In ten days, SQL Server's optimizer wanted an index on a table of `rows` this often, to save `percent` of the cost.
+fn requested_index(rows: f64, seeks: f64, percent: f64) -> Vec<Finding> {
+    let fixture = healthy()
+        .table("orders", |table| table.rows = Some(rows))
+        .with(|fields| {
+            fields.missing_indexes.push(MissingIndex {
+                schema: "app".into(),
+                table: "orders".into(),
+                equality: vec!["status".into()],
+                inequality: Vec::new(),
+                include: Vec::new(),
+                seeks,
+                scans: 0.0,
+                avg_query_cost: 10.0,
+                avg_impact_pct: percent,
+                last_used: Some(ScanFixture::TAKEN_AT.into()),
+                query_hashes: Vec::new(),
+            });
+        })
+        .admit();
+    findings_prepared(&fixture, |fixture| {
+        let queries = fixture.native_queries::<MssqlPlanFacts>();
+        let inputs = OptimizerInputs::bind(OneIndex(fixture), fixture.origin(), None, None, &queries, fixture.plans());
+        let server = ResolvedServer::open(&fixture.base().fields().server, fixture.engine()).unwrap();
+        run(fixture, &OptimizerIndexes::bind(inputs.unwrap(), server, fixture.policies()))
+    })
+}
+
 /// For the last day, a statement took 10,000 seconds times `slower` with a plan that much slower than the one it
 /// replaced, of the database's `total_ms`.
 fn replaced_plan(slower: f64, total_ms: f64) -> Vec<Finding> {
@@ -256,6 +286,7 @@ fn query_checks_report() {
     assert_reports("compilation-policy:orders", Severity::Low, recompiles(1_000, 1_000.0));
     assert_reports("compile-queue:server", Severity::Low, waiting_to_compile(3.0));
     assert_reports("tuning-advice:forced-failing:42", Severity::Medium, forcing_fails(1_000.0));
+    assert_reports("missing-index:app.orders(status)", Severity::Medium, requested_index(1_000_000.0, 100_000.0, 95.0));
     assert_reports("plan-regression:orders", Severity::High, replaced_plan(10.0, 200_000_000.0));
     assert_reports("last-actual-plans:last-query-plan-stats", Severity::Low, setting_off(true));
 }
@@ -276,6 +307,13 @@ fn query_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(forcing_fails(1.0)), Some(Low));
     assert_eq!(severity(forcing_fails(99.0)), Some(Low));
     assert_eq!(severity(forcing_fails(100.0)), Some(Medium));
+
+    assert_eq!(severity(requested_index(10_000.0, 9.0, 70.0)), None);
+    assert_eq!(severity(requested_index(10_000.0, 10.0, 9.9)), None);
+    assert_eq!(severity(requested_index(10_000.0, 10.0, 10.0)), Some(Low));
+    assert_eq!(severity(requested_index(10_000.0, 9_999.0, 70.0)), Some(Low), "under 1,000 a day");
+    assert_eq!(severity(requested_index(10_000.0, 10_000.0, 69.9)), Some(Low));
+    assert_eq!(severity(requested_index(10_000.0, 10_000.0, 70.0)), Some(Medium));
 
     assert_reports("tuning-advice:forced-scan:42", Low, forced_scan(Some(10_000.0)));
     assert_reports("tuning-advice:forced-plans", Low, forced_scan(Some(10_001.0)));
