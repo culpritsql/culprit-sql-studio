@@ -112,6 +112,7 @@
       "core.io.recorded.maximum_no_growth": "e73c94f420541dc26829062665d0da8421600da10a3e057b17f50f354936cad6",
       "core.io.recorded.maximum_unlimited": "144958d7ba66fbfa1b652c7898aba8cd37b7682c3444a4b2706f9ddfe00a1b33",
       "core.io.replica": "5ef7208a5a626fd0c040c6c9a1752f945d3b192cb237108ec494f0340c7d1e73",
+      "core.redact.section_omitted": "60ae6d6b6d46d557d5ca994a73e137d9c32d7d754bc066dba709646cdf70edbf",
       "core.resource_io.compute_local_ssd.label": "e2e34d798f7df05a9048b309995f645e29d1406626ac270a3bded8193c4f4a7e",
       "core.resource_io.compute_local_ssd.meaning": "19caa6d267586a52971ef32d97098c0c9060a96e7fc8ef9d1657d22174f362a1",
       "core.resource_io.data_files.label": "85d844c19d33bf47265f843bc51cc446fdc5419e5445f87f44bb49a528b878ef",

@@ -1456,6 +1456,7 @@
       "core.redact.plan.index_context": "4451f140b9581ae427809ecd4ce3f234d822a0606ecb0c9bbe197b0e4e92a68c",
       "core.redact.plan.scan_context": "621641ff9be7a6c8cb0a108020a7476e6c8ac19ffb8a71fc29bafcb3c04cf8cc",
       "core.redact.plan.verify_context": "f5e02200eba092a3383a4ef460ca4c2ce24c1f6bf4cf729cb6192c5648dbdc10",
+      "core.redact.section_omitted": "60ae6d6b6d46d557d5ca994a73e137d9c32d7d754bc066dba709646cdf70edbf",
       "core.resource_io.compute_local_ssd.label": "e2e34d798f7df05a9048b309995f645e29d1406626ac270a3bded8193c4f4a7e",
       "core.resource_io.compute_local_ssd.meaning": "19caa6d267586a52971ef32d97098c0c9060a96e7fc8ef9d1657d22174f362a1",
       "core.resource_io.data_files.label": "85d844c19d33bf47265f843bc51cc446fdc5419e5445f87f44bb49a528b878ef",
