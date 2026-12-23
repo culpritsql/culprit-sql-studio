@@ -31,7 +31,6 @@ export function HealthTab(props: HealthTabProps) {
     cleanupReads,
     renderCleanup: (props) => <CleanupEvidence key={`cleanup-evidence:${snapshot.id}`} {...props} />,
     operational: operationalHealthPanels(report),
-    configuredLogRate: extras?.configuredLogRateHealth?.(report),
     instance: extras?.instanceHealth?.({ report, pressure, hasResourceOriginals: hasNativeInstanceResourceOriginals(snapshot) }),
   }} />;
 }

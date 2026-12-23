@@ -13,7 +13,6 @@ import { InstanceResources } from "./InstanceResources";
 import { ManagedInstanceResources } from "./ManagedInstanceResources";
 import { PageServerReads } from "./PageServerReads";
 import { PageWaitTargets } from "./PageWaitTargets";
-import { PoolSettings } from "./PoolSettings";
 import { QueryCompilation } from "./QueryCompilation";
 import { RetainedMemoryFailures } from "./RetainedMemoryFailures";
 import { StorageEvidence } from "./StorageEvidence";
@@ -37,12 +36,6 @@ function NumaNodesRow({ health: s, snapshot }: Row) {
   return <EvidenceOrIssue title={t("view.numa_nodes.title")}
     evidence={s.numaNodes.length > 0 && s.numaNodes.map((nodes, index) => <InstanceResources key={`numa-nodes:${snapshot}:${index}`} report={nodes} />)}
     unexplained={s.numaRecorded ? t("view.numa_nodes.invalid") : null} />;
-}
-
-function PoolSettingsRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("view.pool_settings.title")}
-    evidence={s.poolSettings && <PoolSettings key={`pool-settings:${snapshot}`} report={s.poolSettings} />}
-    unexplained={s.poolSettingsRead ? t("view.pool_settings.invalid") : null} />;
 }
 
 function ManagedInstanceRow({ health: s, snapshot }: Row) {
@@ -131,7 +124,6 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
     "allocation-failures": MemoryFailuresRow,
     "table-memory": TableMemoryRow,
     "numa-nodes": NumaNodesRow,
-    "pool-settings": PoolSettingsRow,
     "managed-instance": ManagedInstanceRow,
   },
   queries: {
@@ -156,8 +148,10 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
 
 /** The sections that are only labels and values follow the rows above. */
 export const MSSQL_SECTIONS: SectionGroups = {
+  configured_log_rates: "storage",
   hyperscale_log_components: "storage",
   memory_clerks: "cpu-memory",
+  pool_settings: "cpu-memory",
   tempdb_metadata_memory: "cpu-memory",
 };
 

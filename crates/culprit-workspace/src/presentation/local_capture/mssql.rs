@@ -1,7 +1,11 @@
 use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, summary};
 use crate::{
     LocalSnapshotAnalysis,
-    presentation::{mask::IdentityMasker, sections::brief_json, waits::wire},
+    presentation::{
+        mask::IdentityMasker,
+        sections::{brief_json, projected},
+        waits::wire,
+    },
 };
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
 use culprit_model::{GenericSection, disclosure::SqlDisclosure};
@@ -97,11 +101,7 @@ pub(super) fn snapshot_with(
             database_properties(report)
         }
         MssqlSnapshotReport::SuspectPages(report) => {
-            let mut section = culprit_model::presentation::section::public_generic(report);
-            if let Some(policy) = policy {
-                crate::presentation::mask::project_generic_section(&mut section, policy, masker);
-            }
-            json!(section)
+            json!(projected(&culprit_model::presentation::section::public_generic(report), policy, masker))
         }
         MssqlSnapshotReport::TableFullText(report) => {
             super::requires_query_grant(policy)?;
@@ -125,7 +125,7 @@ pub(super) fn snapshot_with(
         }
         MssqlSnapshotReport::ConfiguredLogRates(report) => {
             super::requires_query_grant(policy)?;
-            wire::configured_log_rates::value(report)
+            brief_json(report)
         }
         MssqlSnapshotReport::RequestMemory(report) => {
             super::requires_query_grant(policy)?;
@@ -369,7 +369,23 @@ pub(super) fn captured_with(
             super::requires_query_grant(policy)?;
             captured_section("hyperscale_log_components", analysis.report(), analysis.original())
         }
-        MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured_with(&analysis, policy, masker)?,
+        MssqlCapturedAnalysis::PoolSettings(analysis) => {
+            let read = analysis.read();
+            let native = read.description.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            json!({
+                "analysis": "pool_settings",
+                "pool_settings": brief_json(&projected(analysis.report(), policy, masker)),
+                "historical_context": true,
+                "native_rows": native.records,
+                "observed_rows": read.observations.len(),
+                "read_complete": read.read_complete,
+                "native_sources": native.sources,
+                "original_read_bounds": {"from": native.observed_from, "until": native.observed_until},
+                "collected_from": analysis.collected_from(),
+                "collected_until": analysis.collected_until(),
+                "local_verification_bytes": analysis.bytes_read(),
+            })
+        }
         MssqlCapturedAnalysis::WaitCounters(analysis) => {
             super::requires_query_grant(policy)?;
             wire::wait_counters::captured(&analysis)?

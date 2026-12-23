@@ -3167,7 +3167,6 @@ keys = [
   "ui.plans.sample_origin",
   "ui.plans.saved_to",
   "ui.plans.sub_origin",
-  "ui.pool_settings.fields_limited",
   "ui.result_export.row_mismatch",
   "ui.screenshot.copied",
   "ui.source_acquisitions.scope",

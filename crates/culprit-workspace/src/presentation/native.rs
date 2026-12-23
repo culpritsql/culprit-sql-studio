@@ -55,7 +55,6 @@ mod cache_entry_memory;
 pub use cache_entry_memory::cache_entry_memory;
 mod blocking;
 pub use blocking::blocking;
-mod configured_log_rates;
 mod connection_outcomes;
 mod instance_resources;
 pub use instance_resources::instance_resources;
@@ -80,7 +79,6 @@ pub use cdc::cdc;
 pub use database_properties::database_properties;
 mod counter_ratios;
 mod performance_counters;
-pub use configured_log_rates::configured_log_rates;
 pub use performance_counters::{performance_counters, populations as performance_counter_populations};
 mod wait_counters;
 pub use connection_outcomes::connection_outcomes;
@@ -1482,9 +1480,6 @@ mod hyperscale_replication_tests {
         assert!(text.contains("NAMED"));
     }
 }
-
-mod pool_settings;
-pub use pool_settings::pool_settings;
 
 mod managed_instance_resources;
 pub use managed_instance_resources::managed_instance_resources;

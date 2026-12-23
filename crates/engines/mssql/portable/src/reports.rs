@@ -2,7 +2,6 @@
 pub mod admission;
 pub mod backup;
 pub mod cache_memory;
-pub mod capacity;
 pub mod catalog;
 pub mod change_capture;
 pub mod columnstore;

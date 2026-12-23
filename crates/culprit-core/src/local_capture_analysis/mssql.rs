@@ -24,8 +24,7 @@ use culprit_mssql::{
     columnstore_rowgroups::ColumnstoreRowgroupReport, plan_cache::runtime::spills_report::CompletedSpillReport,
 };
 use culprit_mssql::{
-    configured_log_rates::ConfiguredLogRateReport, query_store::compilation::report::CompilationReport,
-    resources::instance::report::InstanceResourceReport,
+    query_store::compilation::report::CompilationReport, resources::instance::report::InstanceResourceReport,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
@@ -33,7 +32,7 @@ use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
 use culprit_evidence::original_projection::state::reports::invalid_receipt;
 
-fn configured_rates(input: OperationalRows<'_>) -> Result<ConfiguredLogRateReport> {
+fn configured_rates(input: OperationalRows<'_>) -> Result<GenericSection> {
     let source = input.selected(ConfiguredLogRateLimits::SOURCE)?;
     let native = ConfiguredLogRateRead::from_rows(input.source, source.into_rows(), input.read_complete)
         .map_err(invalid_receipt)?;
@@ -91,7 +90,7 @@ native_analyses!(
                 Dataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
             ],
         Compilation(CompilationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))],
-        ConfiguredLogRates(ConfiguredLogRateReport) => &[Dataset::Operational];
+        ConfiguredLogRates(GenericSection) => &[Dataset::Operational];
             configured_log_rates(All, configured_rates, admitted = configured_log_rates_in),
         Cdc(CdcReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc))];
             cdc(All, |rows: OperationalRows<'_>| crate::telemetry::cdc_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete), admitted = cdc_in),

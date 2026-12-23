@@ -2248,7 +2248,6 @@
   "ui.plans.welcome.from_queries": "From Queries, any plan opens here, and two plans of the same query open side by side.",
   "ui.plans.welcome.heading": "Paste, drop or open a query plan",
   "ui.plans.welcome.open": "Open a file…",
-  "ui.pool_settings.fields_limited": "Showing {shown} of {available} supplied settings.",
   "ui.population_picker.cached_report_missing": "No saved report is available for this execution group and time window.",
   "ui.population_picker.default": "Overview",
   "ui.population_picker.hint": "Each group keeps its own query history and analysis.",

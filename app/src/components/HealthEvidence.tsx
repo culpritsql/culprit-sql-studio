@@ -38,7 +38,6 @@ export type HealthPresentation = {
   cleanupReads: CleanupRead[];
   renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
   operational?: OperationalHealthPanels;
-  configuredLogRate?: HealthSection;
   instance?: HealthSection;
 };
 
@@ -69,7 +68,6 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
     waitCounters: sectionBody(report, "shared", "wait_counters"),
     waitCountersRead: Boolean(pressure?.wait_counters),
     waitCounterIssue: observationReadIssue(SOURCE_IDS.WAITS, sources),
-    configuredLogRate: presentation.configuredLogRate,
     operational: { report, panels: presentation.operational },
     connectionOutcomes: sectionBody(report, "shared", "connection_outcomes"),
     connectionOutcomesRead: Boolean(snapshot.pressure?.connection_outcomes),
@@ -97,7 +95,6 @@ export function hasSharedEvidence(health: SharedHealth): boolean {
     health.statementWork,
     health.waitCounters,
     health.waitCountersRead,
-    health.configuredLogRate?.hasEvidence,
     health.instance?.hasEvidence,
     health.connectionOutcomes,
     health.connectionOutcomesRead,
@@ -151,10 +148,6 @@ function WaitCountersRow({ health }: Row) {
     unexplained={health.waitCountersRead ? t("view.wait_counters.invalid") : null} />;
 }
 
-function ConfiguredLogRateRow({ health }: Row) {
-  return health.configuredLogRate?.content;
-}
-
 function OperationalRow({ health }: Row) {
   return <OperationalHealth report={health.operational.report} panels={health.operational.panels} />;
 }
@@ -184,7 +177,7 @@ function SourceAcquisitionsRow({ health }: Row) {
 const SHARED_HEALTH: HealthLayout<Row> = {
   "cpu-memory": { "request-memory": RequestMemoryRow, "session-memory": SessionMemoryRow, instance: InstanceRow },
   queries: { runtime: RuntimeRow, "query-waits": QueryWaitsRow, "statement-work": StatementWorkRow, "wait-counters": WaitCountersRow },
-  storage: { "configured-log-rate": ConfiguredLogRateRow, operational: OperationalRow },
+  storage: { operational: OperationalRow },
   connections: { outcomes: ConnectionOutcomesRow },
   failures: { "native-failures": NativeFailuresRow },
   maintenance: { cleanup: CleanupRow },

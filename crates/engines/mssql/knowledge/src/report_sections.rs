@@ -8,6 +8,8 @@ pub const GENERIC: &[&GenericDecl] = &[
     &crate::resources::hyperscale_log_components::SECTION,
     &crate::resources::memory_clerks::report::SECTION,
     &crate::resources::tempdb_metadata_memory::report::SECTION,
+    &crate::resources::pool::settings::report::SECTION,
+    &crate::configured_log_rates::SECTION,
 ];
 
 pub fn counter_ratios(
@@ -21,23 +23,6 @@ pub fn counter_ratios(
             item.source_reason.as_ref(),
         )
     })
-}
-
-pub fn configured_log_rates(
-    item: &crate::configured_log_rates::ConfiguredLogRateReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.current(&crate::ID)?.measured(item.observed_rows).report(
-        crate::configured_log_rates::REPORT_TITLE,
-        &item.title,
-        |sources| {
-            sources.record(
-                crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-                item.source_state,
-                item.source_reason.as_ref(),
-            )
-        },
-    )
 }
 
 pub fn index_configuration<D>(
@@ -222,27 +207,6 @@ pub fn database_properties(
             None,
         )
     })
-}
-
-pub fn pool_settings(
-    item: &crate::resources::pool::settings::report::PoolSettingsReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::pool::settings::report::REPORT_TITLE,
-        &item.title,
-        |sources| {
-            sources.record(
-                item.native_source
-                    .as_ref()
-                    .map_or(crate::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE, |source| {
-                        source.source.as_str()
-                    }),
-                item.source_state,
-                None,
-            )
-        },
-    )
 }
 
 pub fn managed_instance_resources(

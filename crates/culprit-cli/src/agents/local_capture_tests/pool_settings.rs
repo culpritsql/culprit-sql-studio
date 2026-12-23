@@ -22,28 +22,27 @@ async fn actual_local_mcp_pool_analysis_keeps_original_settings_references_scope
         assert_eq!(value["analysis"], "pool_settings");
         assert_eq!(value["historical_context"], true);
         let report = &value["pool_settings"];
-        assert_eq!(report["scope"], "pool");
-        assert_eq!(report["member_database"], "recorded-member");
-        if matches!(
-            case,
-            PoolSettingsCase::SingleDatabase
-                | PoolSettingsCase::MembershipDenied
-                | PoolSettingsCase::MembershipUnavailable
-        ) {
-            assert!(report["pool"].is_null());
+        let values = report["body"]["values"].as_array().unwrap();
+        let cell = |key: &str| values.iter().find(|value| value["key"] == key).map(|value| &value["cell"]);
+        if matches!(case, PoolSettingsCase::Denied | PoolSettingsCase::MissingLayout) {
+            assert_eq!(report["header"]["status"], "unavailable");
+            assert_eq!((cell("member_database"), cell("min_cpu")), (None, None));
         } else {
-            assert_eq!(report["pool"], "recorded-elastic-pool");
-        }
-        for field in report["fields"].as_array().unwrap() {
-            assert_eq!(field["reference"].as_str().unwrap().len(), 64);
+            assert_eq!(cell("member_database").unwrap()["value"], "recorded-member");
+            let pooled = !matches!(
+                case,
+                PoolSettingsCase::SingleDatabase
+                    | PoolSettingsCase::MembershipDenied
+                    | PoolSettingsCase::MembershipUnavailable
+            );
+            assert_eq!(
+                cell("elastic_pool").map(|cell| &cell["value"]),
+                pooled.then_some(&json!("recorded-elastic-pool"))
+            );
         }
         if case == PoolSettingsCase::Exact {
-            assert_eq!(report["fields"][0]["native_value"], "0");
-            assert!(report["fields"][3]["value"].is_null());
-        }
-        if matches!(case, PoolSettingsCase::Denied | PoolSettingsCase::MissingLayout) {
-            assert_eq!(report["source_state"], "unavailable");
-            assert!(report["fields"].as_array().unwrap().is_empty());
+            assert_eq!(cell("min_cpu").unwrap(), &json!({"kind":"number","value":0.0,"unit":"ratio"}));
+            assert_eq!(cell("min_memory").unwrap(), &json!({"kind":"missing"}));
         }
         for private in ["manifest_sha256", "source_scope_id", "logical_database_guid", "physical_database_guid"] {
             assert!(!value.to_string().contains(private), "{private}");

@@ -530,10 +530,10 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingParticipation, PageWaitExplanation,
         PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
     };
+    use culprit_mssql_portable::reports::storage::StorageReport;
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
     };
-    use culprit_mssql_portable::reports::{capacity::PoolSettingsReport, storage::StorageReport};
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::reports::replication_report::ReplicationReport;
     use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
@@ -796,34 +796,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     )));
 
     // Tier 2: host, server, database, pool, object, session identities across report sections.
-    r.put_native_fixture(culprit_core::NativeDetail::PoolSettings(Box::new(PoolSettingsReport {
-        target: Some(CollectionTarget::Database(DatabaseIdentity::server(
-            engine_ids::MSSQL,
-            "canary-pool-db",
-            "canary-pool-host.invalid",
-            1433,
-            None,
-        ))),
-        elastic_pool: None,
-        elastic_pool_error: None,
-        member_database: Some("canary-pool-member-db".into()),
-        logical_server: Some("canary-pool-logical-server.invalid".into()),
-        context: Some(ObservationReadContext::Native {
-            context: Box::new(native_context("canary-pool-ctx.invalid", "canary-pool-ctx-db")),
-        }),
-        native_source: None,
-        source_state: SourceState::Collected,
-        native_rows: 1,
-        observed_rows: 1,
-        read_complete: true,
-        observed_at: Some("2026-10-01T10:00:00Z".into()),
-        title: culprit_model::message!("view.pool_settings.title").into(),
-        summary: "Pool summary".into(),
-        fields: vec![],
-        limitations: vec![],
-        investigation: "Pool investigate".into(),
-        verify: "Pool verify".into(),
-    })));
     r.put_native_fixture(culprit_core::NativeDetail::Storage(Box::new(StorageReport {
         target: CollectionTarget::Database(DatabaseIdentity::server(
             engine_ids::MSSQL,
@@ -1043,11 +1015,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         "canary-compile-scope",
         "CANARY_PAGESRV_SQL",
         "canary-pagesrv-scope",
-        "canary-pool-host.invalid",
-        "canary-pool-db",
-        "canary-pool-member-db",
-        "canary-pool-logical-server.invalid",
-        "canary-pool-ctx.invalid",
         "canary-storage-host.invalid",
         "canary-storage-db",
         "canary-storage-ctx.invalid",

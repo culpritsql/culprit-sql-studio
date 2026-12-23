@@ -28,7 +28,9 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         report.project(|snapshot, _| super::counter_ratios::explain(snapshot), NativeDetail::CounterRatios)
     }),
     slot::CONFIGURED_LOG_RATES.bind(|report| {
-        report.project(|snapshot, _| super::configured_log_rates::explain(snapshot), NativeDetail::ConfiguredLogRates)
+        report.labelled(&culprit_mssql::configured_log_rates::SECTION, |snapshot| {
+            crate::analysis::configured_log_rates::explain_snapshot(snapshot)
+        })
     }),
     slot::HYPERSCALE_LOG_COMPONENTS.bind(|report| {
         report.labelled(&culprit_mssql::resources::hyperscale_log_components::SECTION, |snapshot| {
@@ -65,7 +67,9 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::DATABASE_PROPERTIES
         .bind(|report| report.project(super::database_properties::explain, NativeDetail::DatabaseProperties)),
     slot::POOL_SETTINGS.bind(|report| {
-        report.project(|snapshot, _| super::pool_settings::explain(snapshot), NativeDetail::PoolSettings)
+        report.labelled(&culprit_mssql::resources::pool::settings::report::SECTION, |snapshot| {
+            crate::analysis::pool_settings::explain_snapshot(snapshot)
+        })
     }),
     slot::TABLE_FULL_TEXT.bind(|report| {
         report.project(|snapshot, _| super::table_full_text::explain(snapshot), NativeDetail::TableFullText)

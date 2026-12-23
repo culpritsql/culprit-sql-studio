@@ -12,6 +12,8 @@ use culprit_model::{
 pub enum Reach {
     /// Also in the terminal, in an agent's answer and, masked, in a shared report.
     Published,
+    /// Also in the terminal and in an agent's answer. A shared report leaves it out.
+    Answers,
     /// Nowhere else. A shared report leaves it out.
     Report,
 }

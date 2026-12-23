@@ -60,11 +60,7 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
 
     pub(super) fn configured_log_rates(&mut self) -> Result<()> {
         let analysis = resources::configured_log_rates_in(self.capture, self.roster)?;
-        self.output.emit_section(
-            &analysis.context,
-            || wire::configured_log_rates::value(&analysis.report),
-            || native::configured_log_rates(&analysis.report),
-        )
+        self.output.emit(&analysis, || brief_text(&analysis.report))
     }
 
     pub(super) fn connection_outcomes(&mut self) -> Result<()> {

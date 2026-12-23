@@ -10,7 +10,6 @@ import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import { configuredLogRateHealth } from "./ConfiguredLogRates";
 import {
   cachedRuntime,
   changeCapture,
@@ -21,7 +20,6 @@ import {
   memoryFailures as memoryFailuresRead,
   numaNodes as numaNodesRead,
   pageWaits as pageWaitsRead,
-  poolSettings as poolSettingsReadOf,
   processCpuOriginals,
   queryCompilation,
   storageRead as storageReadOf,
@@ -61,8 +59,6 @@ export function mssqlHealthState(report: Report) {
   const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
   const numaNodes = sectionBody(report, "native", "numa_nodes") ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
-  const poolSettings = sectionBody(report, "native", "pool_settings");
-  const poolSettingsRead = poolSettingsReadOf(report.snapshot);
   const capture = changeCapture(report.snapshot);
   const cdcHistory = changeCaptureHistoryState(sectionBody(report, "native", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
   const changeFeedHistory = changeCaptureHistoryState(sectionBody(report, "native", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
@@ -85,7 +81,6 @@ export function mssqlHealthState(report: Report) {
     compilation, compilationReport, compilationIssue,
     completedSpillRead, completedSpillReport, completedSpillIssue, completedSpillUnexplained,
     numaNodes, numaRecorded,
-    poolSettings, poolSettingsRead,
     cdcHistory, changeFeedHistory,
     indexConfiguration, indexedViews, tableMemory,
     managedInstanceResources, managedInstanceResourcesRead,
@@ -104,7 +99,6 @@ function TransactionContext({ session, transaction }: { session: NativeActivityI
 }
 
 export const health = Object.freeze<HealthReader>({
-  configuredLogRateHealth,
   instanceHealth,
   hasInstanceResourceOriginals: (snapshot: Snapshot) => processCpuOriginals(snapshot).length > 0,
   hasHealthEvidence: (report: Report) => {
@@ -120,7 +114,6 @@ export const health = Object.freeze<HealthReader>({
       s.compilation && s.compilationReport, s.completedSpillRead, s.completedSpillReport,
       s.indexConfiguration.length > 0, s.indexedViews.length > 0, s.tableMemory.length > 0, s.fullTextPopulations.length > 0,
       s.managedInstanceResources, s.managedInstanceResourcesRead,
-      s.poolSettings, s.poolSettingsRead,
       s.pageServerReads, s.pageServerCarrier,
     ].some(Boolean);
   },

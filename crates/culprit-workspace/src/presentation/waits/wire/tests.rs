@@ -1206,14 +1206,14 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
             row
         })
         .collect::<Vec<_>>();
-    data.put_native_fixture(culprit_core::NativeDetail::PoolSettings(Box::new(
+    data.set_generic(vec![
         culprit_core::analysis::pool_settings::explain(culprit_core::analysis::pool_settings::PoolSettingsEvidence {
             source: &pool_ev.0,
             observations: &pool_rows,
             read_complete: true,
         })
         .unwrap(),
-    )));
+    ]);
     let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
@@ -1333,7 +1333,10 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     let response = report_in(&admitted, policy).unwrap();
 
     // Exact measurements survive redaction.
-    assert_eq!(response["pool_settings"]["fields"][0]["native_value"], "0");
+    let pool = response["sections"][0]["body"]["values"].as_array().unwrap();
+    let cell = |key: &str| &pool.iter().find(|value| value["key"] == key).unwrap()["cell"];
+    assert_eq!(cell("min_cpu"), &json!({"kind":"number","value":0.0,"unit":"ratio"}));
+    assert_ne!(cell("member_database")["value"], "recorded-member");
     assert_eq!(response["cleanup"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
     assert_eq!(response["page_waits"]["entries"][0]["task"]["execution_context_id"], 7);
     assert_eq!(response["query_compilation"]["entries"][0]["metrics"][0]["text"], "9007199254740993");

@@ -41,7 +41,6 @@ export const queryCompilation = (snapshot: HasObservations): CompilationSnapshot
 export const cachedRuntime = (snapshot: HasObservations): CachedRuntimeRead | null => firstMssqlOf(snapshot, "cached-runtime");
 export const numaNodes = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "numa-nodes");
 export const processCpuOriginals = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "process-cpu-original");
-export const poolSettings = (snapshot: HasObservations): MssqlPayloadByKind["pool-settings"] | null => firstMssqlOf(snapshot, "pool-settings");
 export const changeCapture = (snapshot: HasObservations): MssqlPayloadByKind["change-capture"] =>
   firstMssqlOf(snapshot, "change-capture") ?? { cdc: [], change_feed: [] };
 export const managedInstanceResources = (snapshot: HasObservations): MssqlPayloadByKind["managed-instance-resources"] | null =>

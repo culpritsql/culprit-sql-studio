@@ -30,6 +30,19 @@ fn brief(section: &GenericSection) -> (GenericSection, usize) {
     (shown, section.body.entries.len())
 }
 
+/// The section as its reader may see it. Without a policy it's the operator who saved the read.
+pub fn projected(
+    section: &GenericSection,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> GenericSection {
+    let mut section = section.clone();
+    if let Some(policy) = policy {
+        project_generic_section(&mut section, policy, masker);
+    }
+    section
+}
+
 /// The same for an agent, with how many entries it left out.
 pub fn brief_json(section: &GenericSection) -> Value {
     let (shown, available) = brief(section);
@@ -55,13 +68,13 @@ pub fn brief_text(section: &GenericSection) -> String {
 impl<'a> ReportSections<'a> {
     /// Prepared scan output already carries the Jobs section qualified by the pipeline.
     pub fn prepared(report: &'a SectionSet) -> Self {
-        Self { generic: report.published().map(Cow::Borrowed).collect(), jobs: report.jobs().map(Cow::Borrowed) }
+        Self { generic: report.answers().map(Cow::Borrowed).collect(), jobs: report.jobs().map(Cow::Borrowed) }
     }
 
     /// Retained reads re-establish Jobs from the admitted original rather than trusting cached rows.
     pub fn retained(report: &ResolvedReport<'a>) -> Result<Self> {
         Ok(Self {
-            generic: report.wire().sections.published().map(Cow::Borrowed).collect(),
+            generic: report.wire().sections.answers().map(Cow::Borrowed).collect(),
             jobs: culprit_core::analysis::jobs::published_section(*report.snapshot())?.map(Cow::Owned),
         })
     }

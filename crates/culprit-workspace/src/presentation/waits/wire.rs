@@ -33,7 +33,6 @@ const RECORDED_QUERY_TEXT: usize = 140;
 const ACTIVITY_QUERY_TEXT: usize = 200;
 
 pub mod completed_spills;
-pub mod configured_log_rates;
 pub mod connection_outcomes;
 pub mod counter_ratios;
 pub mod index_configuration;
@@ -75,7 +74,6 @@ pub fn write_prepared_with(
             PreparedSection::ManagedInstance(view) => {
                 response["managed_instance_resources"] = managed_instance_resources::value(view, policy)
             }
-            PreparedSection::Pool(view) => response["pool_settings"] = pool_settings::value_with(view, policy, masker),
             PreparedSection::Numa(views) => {
                 response["numa_nodes"] = json!(
                     views.iter().map(|view| instance_resources::value_with(view, policy, masker)).collect::<Vec<_>>()
@@ -434,7 +432,6 @@ impl RetainedWaits<'_> {
             .write_json(response)
             .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
         source_acquisitions::attach(response, report, policy, masker);
-        configured_log_rates::attach(response, report);
         instance_resources::attach(response, report, policy, masker);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
             match culprit_core::analysis::replication::explain_bounded(native, true, REPLICATION_ENTRIES) {
@@ -862,8 +859,6 @@ impl<'a> LiveSample<'a> {
 mod tests;
 
 pub mod member_replication;
-
-pub mod pool_settings;
 
 pub mod managed_instance_resources;
 

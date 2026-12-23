@@ -3,7 +3,6 @@ use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use crate::scan::captured::mssql::POOL_SETTINGS;
 use culprit_model::{error::Result, limits::OperationGuard};
-use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalPoolSettings>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
@@ -41,11 +40,6 @@ async fn original_pool_settings_replay_locally_with_common_snapshot_receipts_and
         assert_eq!(result.collected_from(), fixture.manifest.started_at);
         assert_eq!(Some(result.collected_until()), fixture.manifest.finished_at.as_deref());
         assert_eq!(result.read().captured_references().unwrap().len(), rows.len());
-        for field in &result.report().fields {
-            let reference = result.reference(&field.key).unwrap();
-            assert_eq!(reference.stream, TelemetryStream::SettingObservations);
-            assert_eq!(reference.capture, fixture.manifest.capture);
-        }
         assert_eq!(fixture.manifest.source_queries, 0, "controlled corpus is not native/cost qualification");
     }
 }
@@ -131,11 +125,13 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
         analyze(&reader, "local-evidence", &other.manifest.capture.observation_id).await.unwrap().into_read();
     assert!(POOL_SETTINGS.admit(owner, replacement).unwrap().attach(&mut snapshot).is_err());
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
-    assert_eq!(report.sections.pool_settings().unwrap().fields.len(), 6);
+    let section = report.sections.section("pool_settings").unwrap();
+    let names = culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTING_NAMES;
+    assert!(names.iter().all(|name| section.value(name).is_some()));
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     let report = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    let pool = report.sections.pool_settings().unwrap();
-    assert_eq!(pool.source_state, culprit_model::coverage::SourceState::Unavailable);
-    assert!(pool.fields.is_empty() && pool.target.is_none());
+    let pool = report.sections.section("pool_settings").unwrap();
+    assert_eq!(pool.header.status, culprit_model::SectionStatus::Unavailable);
+    assert_eq!(pool.body, Default::default());
 }

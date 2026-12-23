@@ -2,18 +2,18 @@
 use super::super::{EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_evidence::original_projection::state::CapturedRows;
-use culprit_mssql::resources::pool::settings::report::PoolSettingsReport;
+use culprit_model::GenericSection;
 use culprit_protocol::settings::SettingObservation;
 pub fn pool_settings_in(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
-) -> Result<CollectedResourceAnalysis<Box<PoolSettingsReport>>> {
+) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
     roster.require(&capture.source().target.engine())?;
     super::super::admit_selected(capture, roster)?;
     pool_settings(capture)
 }
 
-pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<PoolSettingsReport>>> {
+pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
     let inputs = CapturedRows::<SettingObservation>::sources(capture, SnapshotDataset::Settings)?;
     let mut rows = Vec::new();
     for input in inputs {

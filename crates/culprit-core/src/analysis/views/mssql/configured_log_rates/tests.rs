@@ -1,12 +1,12 @@
-use super::{explain_snapshot, t};
-use culprit_model::DatabaseIdentity;
-use culprit_model::coverage::SourceState;
-use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use super::explain_snapshot;
+use culprit_model::{
+    Counter, DatabaseIdentity, GenericSection, SectionCell, SectionStatus, coverage::StateSourceCoverage, message,
+    time::canonical_time,
+};
 use culprit_mssql::configured_log_rates::explain;
 use culprit_mssql::resources::log_rates::{
     CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead,
 };
-use culprit_mssql_portable::reports::capacity::ConfiguredLogRateScope;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn read() -> ConfiguredLogRateRead {
@@ -34,18 +34,26 @@ fn read() -> ConfiguredLogRateRead {
     }
 }
 
+/// The limits of the workload group, the resource pool and the instance.
+fn limits(report: &GenericSection) -> Vec<Option<String>> {
+    let cells = report.body.entries.iter().map(|entry| entry.value("bytes_per_second").unwrap());
+    cells.map(|cell| (*cell != SectionCell::Missing).then(|| cell.shown())).collect()
+}
+
 #[test]
 fn exact_three_scopes_are_configuration_context_without_inferred_pressure_or_shared_ownership() {
     let report = explain(&read(), true).unwrap();
-    assert_eq!(report.entries.len(), 3);
-    assert_eq!(report.entries[0].bytes_per_second.as_deref(), Some("9007199254740993"));
-    assert!(report.entries[0].metric.text.as_ref().unwrap().contains("9007199254740993"));
-    assert_eq!(report.entries[1].bytes_per_second.as_deref(), Some("0"));
-    assert!(report.entries[2].bytes_per_second.is_none());
-    assert_eq!(report.entries[1].scope, ConfiguredLogRateScope::UserResourcePool);
-    assert_eq!(report.entries[2].scope, ConfiguredLogRateScope::DatabaseEngineInstance);
-    assert!(report.limitations.contains(&t!("view.configured_log_rates.limit.components")));
-    assert!(report.limitations.contains(&t!("view.configured_log_rates.limit.identity")));
+    assert_eq!(limits(&report), [Some("9007199254740993".into()), Some("0".into()), None]);
+    assert_eq!(
+        report.body.entries.iter().map(|entry| entry.title.clone()).collect::<Vec<_>>(),
+        [
+            message!("view.configured_log_rates.scope.workload_group").into(),
+            message!("view.configured_log_rates.scope.resource_pool").into(),
+            message!("view.configured_log_rates.scope.instance").into(),
+        ]
+    );
+    assert!(report.header.limitations.contains(&message!("view.configured_log_rates.limit.components").into()));
+    assert!(report.header.limitations.contains(&message!("view.configured_log_rates.limit.identity").into()));
 }
 
 #[test]
@@ -53,9 +61,9 @@ fn missing_archived_body_unavailable_and_null_values_never_become_healthy_zero()
     let mut missing = read();
     missing.observation = None;
     let report = explain(&missing, false).unwrap();
-    assert_eq!(report.native_rows, 1);
-    assert_eq!(report.observed_rows, 0);
-    assert!(report.entries.is_empty());
+    assert_eq!(report.value("source_rows"), Some(&Counter::new(1).into()));
+    assert_eq!(report.header.observed_rows, Some(0));
+    assert!(report.body.entries.is_empty());
     assert!(explain(&missing, true).is_err());
     missing.source = StateSourceCoverage::unavailable(
         CONFIGURED_LOG_RATES_SOURCE.into(),
@@ -63,14 +71,14 @@ fn missing_archived_body_unavailable_and_null_values_never_become_healthy_zero()
         None,
     );
     let report = explain(&missing, true).unwrap();
-    assert_eq!(report.source_state, SourceState::Unavailable);
-    assert!(report.entries.is_empty());
+    assert_eq!(report.header.status, SectionStatus::Unavailable);
+    assert!(report.body.entries.is_empty());
     let mut unknown = read();
     let point = unknown.observation.as_mut().unwrap();
     point.workload_group_bytes_per_second = None;
     point.resource_pool_bytes_per_second = None;
     let report = explain(&unknown, true).unwrap();
-    assert!(report.entries.iter().all(|entry| entry.bytes_per_second.is_none()));
+    assert_eq!(limits(&report), [None, None, None]);
 }
 
 #[test]
@@ -121,8 +129,8 @@ fn outer_namespace_uses_shared_incarnation_comparison_and_keeps_unknown_display_
     unknown.incarnation = None;
     snapshot.bind_identity(unknown);
     let report = explain_snapshot(&snapshot).unwrap().unwrap();
-    assert_eq!(report.entries[0].bytes_per_second.as_deref(), Some("9007199254740993"));
-    assert!(report.limitations.contains(&t!("view.observations.limit.namespace")));
+    assert_eq!(limits(&report)[0].as_deref(), Some("9007199254740993"));
+    assert!(report.header.limitations.contains(&message!("view.observations.limit.namespace").into()));
 }
 
 #[test]
@@ -130,9 +138,9 @@ fn absent_native_point_clock_is_not_filled_from_read_bounds_or_used_to_discard_a
     let mut read = read();
     read.observation.as_mut().unwrap().observed_at = None;
     let report = explain(&read, true).unwrap();
-    assert!(report.observed_at.is_none());
-    assert_eq!(report.entries[0].bytes_per_second.as_deref(), Some("9007199254740993"));
-    assert!(report.limitations.contains(&t!("view.configured_log_rates.limit.clock")));
+    assert_eq!(report.value("observed_at"), Some(&SectionCell::Missing));
+    assert_eq!(limits(&report)[0].as_deref(), Some("9007199254740993"));
+    assert!(report.header.limitations.contains(&message!("view.configured_log_rates.limit.clock").into()));
     read.context.observed_until = "2019-12-31T12:00:00Z".into();
     assert!(explain(&read, true).is_err(), "missing point time does not erase ordering of the independent read bounds");
 }

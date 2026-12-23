@@ -4,6 +4,7 @@
 //! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
 //! is assigned to it.
 
+use culprit_check_kit::sections::Reach;
 use culprit_model::reports::drift::{Drift, DriftItem};
 use std::collections::BTreeMap;
 
@@ -477,7 +478,7 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
     sections.retain_mut(|section| {
         match section {
             ReportSection::Generic(value) => {
-                if !culprit_core::is_published(value) {
+                if culprit_core::section_reach(value) != Reach::Published {
                     return false;
                 }
                 project_generic_section(value, policy, masker);
@@ -505,7 +506,6 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 NativeDetail::PageServerReads(value) => project_page_server_reads(header, value, policy, masker),
                 NativeDetail::IndexConfiguration(_)
                 | NativeDetail::CounterRatios(_)
-                | NativeDetail::ConfiguredLogRates(_)
                 | NativeDetail::IndexedViews(_)
                 | NativeDetail::NumaNodes(_)
                 | NativeDetail::RuntimeFragments(_)
@@ -520,7 +520,6 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 | NativeDetail::Galera(_)
                 | NativeDetail::FullTextPopulations(_)
                 | NativeDetail::DatabaseProperties(_)
-                | NativeDetail::PoolSettings(_)
                 | NativeDetail::ManagedInstanceResources(_)
                 | NativeDetail::CompletedSpills(_)
                 | NativeDetail::MemoryFailures(_)
@@ -1300,9 +1299,12 @@ mod tests {
     }
 
     #[test]
-    fn a_section_that_stays_in_the_report_reaches_neither_a_terminal_nor_a_shared_report() {
+    fn a_section_goes_no_further_than_its_owner_lets_it() {
         use culprit_model::{SectionProvenance, SourceOutcome, SourceState, UtcInstant};
-        use culprit_mssql::{resources::hyperscale_log_components, suspect_pages};
+        use culprit_mssql::{
+            resources::{hyperscale_log_components, pool::settings::report as pool_settings},
+            suspect_pages,
+        };
 
         let engine = culprit_portable_roster::engine_ids::MSSQL;
         let origin = SectionProvenance {
@@ -1312,13 +1314,13 @@ mod tests {
             taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
         };
         let mut sections = SectionSet::default();
-        for declared in [&hyperscale_log_components::SECTION, &suspect_pages::SECTION] {
+        for declared in [&hyperscale_log_components::SECTION, &pool_settings::SECTION, &suspect_pages::SECTION] {
             let outcome = SourceOutcome { source: declared.source_id(), state: SourceState::Unavailable, reason: None };
             let section = declared.without_read(origin.clone(), &outcome);
             sections.insert(ReportSection::Generic(Box::new(section))).unwrap();
         }
         let shown = crate::presentation::sections::ReportSections::prepared(&sections);
-        assert_eq!(shown.iter().count(), 1);
+        assert_eq!(shown.iter().count(), 2);
         let roster = culprit_portable_roster::builtin_roster();
         let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
         project_sections(&mut sections, policy, &IdentityMasker::unstamped());

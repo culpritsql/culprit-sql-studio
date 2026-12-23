@@ -3,6 +3,7 @@ use super::*;
 use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::{SectionCell, SectionStatus};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::SettingObservations];
@@ -31,32 +32,36 @@ async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and
         )
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
-        assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
-        assert_eq!(analysis.report.target.as_ref(), Some(&source.target));
-        assert_eq!(
-            analysis.report.elastic_pool.is_some(),
-            !matches!(
-                case,
-                PoolSettingsCase::SingleDatabase
-                    | PoolSettingsCase::MembershipDenied
-                    | PoolSettingsCase::MembershipUnavailable
-            )
-        );
-        assert_eq!(analysis.report.member_database.as_deref(), Some("recorded-member"));
+        let coverage = &source.observation.snapshot().unwrap().sources[0];
+        assert_eq!(analysis.report.header.sources[0].state, Some(coverage.state));
+        assert_eq!(analysis.report.header.provenance.database.as_ref(), source.target.database());
         assert_eq!(fixture.recovery_object_reads(), opened);
-        if case == PoolSettingsCase::Exact {
-            assert_eq!(analysis.report.fields[0].native_value.as_deref(), Some("0"));
-            assert_eq!(analysis.report.fields[3].native_value, None);
-        }
         if matches!(case, PoolSettingsCase::Denied | PoolSettingsCase::MissingLayout) {
-            assert!(analysis.report.fields.is_empty());
-            assert_eq!(analysis.report.source_state, culprit_model::coverage::SourceState::Unavailable);
+            assert_eq!(analysis.report.header.status, SectionStatus::Unavailable);
+            assert_eq!(analysis.report.value("member_database"), None);
+            assert_eq!(analysis.report.value("min_cpu"), None);
+        } else {
+            assert_eq!(analysis.report.value("source_rows").unwrap().shown(), coverage.records.to_string());
+            assert_eq!(analysis.report.value("member_database").unwrap().shown(), "recorded-member");
+            assert_eq!(
+                analysis.report.value("elastic_pool").is_some(),
+                !matches!(
+                    case,
+                    PoolSettingsCase::SingleDatabase
+                        | PoolSettingsCase::MembershipDenied
+                        | PoolSettingsCase::MembershipUnavailable
+                )
+            );
+        }
+        if case == PoolSettingsCase::Exact {
+            assert_eq!(analysis.report.value("min_cpu").unwrap().shown(), culprit_model::format::percent(0.0));
+            assert_eq!(analysis.report.value("min_memory"), Some(&SectionCell::Missing));
         }
         let value = serde_json::to_string(&analysis.report).unwrap();
         if matches!(source.target, CollectionTarget::Shared(_)) {
             assert!(!value.contains("11111111-1111-1111-1111-111111111111"));
         }
-        assert!(!value.contains("qualifiers\":{\"logical_database_guid"));
+        assert!(!value.contains("logical_database_guid"));
     }
 }
 #[tokio::test]
@@ -66,12 +71,11 @@ async fn absent_archive_row_keeps_original_pool_population_and_current_point_wit
     fixture.remove_first_row(TelemetryStream::SettingObservations);
     let capture = fixture.read_families(FAMILY).await;
     let report = collected_resources::pool_settings(&capture).unwrap().report;
-    assert_eq!(report.native_rows, 6);
-    assert_eq!(report.observed_rows, 5);
-    assert!(!report.read_complete);
-    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
-    assert!(!report.fields.iter().any(|field| field.key == "min_cpu"));
-    assert_eq!(report.observed_at.as_deref(), Some("2026-11-01T00:00:02Z"));
+    assert_eq!(report.value("source_rows").unwrap().shown(), "6");
+    assert_eq!(report.header.observed_rows, Some(5));
+    assert_eq!(report.header.status, SectionStatus::Partial);
+    assert_eq!(report.value("min_cpu"), None);
+    assert_eq!(report.value("observed_at").unwrap().shown(), "2026-11-01T00:00:02Z");
     assert_eq!(capture.source(), &source);
 }
 #[tokio::test]

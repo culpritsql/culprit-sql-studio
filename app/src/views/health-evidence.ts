@@ -19,7 +19,6 @@ export type HealthReader = {
   hasInstanceResourceOriginals?: (snapshot: Snapshot) => boolean;
   hasHealthEvidence?: (report: Report) => boolean;
   hasHealthReadIssue?: (report: Report) => boolean;
-  configuredLogRateHealth?: (report: Report) => HealthSection;
   instanceHealth?: (props: InstanceHealthProps) => HealthSection;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupRead[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;

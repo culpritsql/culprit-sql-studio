@@ -1,108 +1,120 @@
-//! Configured limits preserve the measured scope and original integer text.
+//! Configured limits keep the scope each one is measured in and the integer the engine reported.
 
-use crate::resources::log_rates::ConfiguredLogRateRead;
-use culprit_model::{Error, Metric, Result, SourceState, format, locate_error, t};
+use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
+use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_model::{
+    Counter, Error, GenericSection, Result, SectionBody, SectionEntry, SectionValue, SourceOutcome, SourceState,
+    UtcInstant, catalog_key,
+    i18n::Message,
+    locate_error, message, t,
+    time::{Comparison, ComparisonReason},
+};
 
-pub use culprit_mssql_portable::reports::capacity::{ConfiguredLogRateEntry, ConfiguredLogRateScope};
-
-pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
-    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.configured_log_rates.title"));
-
-pub type ConfiguredLogRateReport =
-    culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
+pub const SECTION: GenericDecl = GenericDecl {
+    id: "configured_log_rates",
+    source: CONFIGURED_LOG_RATES_SOURCE,
+    title: SectionTitle::new(catalog_key!("view.configured_log_rates.title")),
+    invalid: catalog_key!("view.configured_log_rates.invalid"),
+    fields: &["source_rows", "observed_at", "bytes_per_second"],
+    reach: Reach::Answers,
+};
 
 pub fn explain_for_namespace(
     read: &ConfiguredLogRateRead,
-    comparison: culprit_model::time::Comparison,
-    namespace_limitation: impl FnOnce() -> String,
-) -> Result<ConfiguredLogRateReport> {
-    use culprit_model::time::{Comparison, ComparisonReason};
+    comparison: Comparison,
+    namespace_limitation: impl FnOnce() -> Message,
+) -> Result<GenericSection> {
     match comparison {
         Comparison::Compatible => explain(read, true),
-        Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true).map(|mut report| {
-            report.limitations.push(namespace_limitation());
-            report
+        Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true).map(|mut section| {
+            section.header.limitations.push(namespace_limitation().into());
+            section
         }),
-        _ => Err(locate_error!(Error::invalid(t!("view.configured_log_rates.invalid")))),
+        _ => Err(locate_error!(invalid())),
     }
 }
 
-pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<ConfiguredLogRateReport> {
+pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<GenericSection> {
     if !read.is_valid_read(read_complete) {
-        return Err(locate_error!(Error::invalid(t!("view.configured_log_rates.invalid"))));
+        return Err(locate_error!(invalid()));
     }
     let point = read.observation.as_deref();
     let native_rows = read.source.records;
     let state = read.source.state;
-    let qualified_local_owner = read.context.has_qualified_local_owner();
-    let mut limitations = vec![
-        t!("view.configured_log_rates.limit.configuration"),
-        t!("view.configured_log_rates.limit.components"),
-        t!("view.configured_log_rates.limit.scopes"),
-        t!("view.configured_log_rates.limit.history"),
+    let identified =
+        read.context.has_qualified_local_owner() && point.is_none_or(|point| point.workload_group_id.is_some());
+    let partial = !read_complete || point.is_none() && native_rows != 0 || state == SourceState::Partial;
+    let limitations = [
+        Some(message!("view.configured_log_rates.limit.configuration")),
+        Some(message!("view.configured_log_rates.limit.components")),
+        Some(message!("view.configured_log_rates.limit.scopes")),
+        Some(message!("view.configured_log_rates.limit.history")),
+        (!identified).then(|| message!("view.configured_log_rates.limit.identity")),
+        point
+            .is_some_and(|point| point.observed_at.is_none())
+            .then(|| message!("view.configured_log_rates.limit.clock")),
+        partial.then(|| message!("view.configured_log_rates.limit.partial")),
     ];
-    if point.is_some_and(|point| point.workload_group_id.is_none()) || !qualified_local_owner {
-        limitations.push(t!("view.configured_log_rates.limit.identity"));
+    let outcome = SourceOutcome {
+        source: SECTION.source_id(),
+        state,
+        reason: (state == SourceState::Unavailable).then(|| message!("view.configured_log_rates.unavailable").into()),
+    };
+    let mut values = vec![SectionValue::new(
+        "source_rows",
+        message!("ui.replication.native_rows"),
+        Counter::new(native_rows.into()),
+    )];
+    let mut entries = Vec::new();
+    if let Some(point) = point {
+        let observed_at = point.observed_at.as_deref().map(UtcInstant::parse).transpose()?;
+        values.push(SectionValue::new("observed_at", message!("view.storage.field.observed_at"), observed_at));
+        entries = vec![
+            entry(
+                message!("view.configured_log_rates.scope.workload_group"),
+                message!("view.configured_log_rates.meaning.workload_group"),
+                point.workload_group_bytes_per_second.as_deref(),
+            )?,
+            entry(
+                message!("view.configured_log_rates.scope.resource_pool"),
+                message!("view.configured_log_rates.meaning.resource_pool"),
+                point.resource_pool_bytes_per_second.as_deref(),
+            )?,
+            entry(
+                message!("view.configured_log_rates.scope.instance"),
+                message!("view.configured_log_rates.meaning.instance"),
+                point.instance_bytes_per_second.as_deref(),
+            )?,
+        ];
     }
-    if point.is_some_and(|point| point.observed_at.is_none()) {
-        limitations.push(t!("view.configured_log_rates.limit.clock"));
-    }
-    if !read_complete || point.is_none() && native_rows != 0 || state == SourceState::Partial {
-        limitations.push(t!("view.configured_log_rates.limit.partial"));
-    }
-    let entries = point
-        .map(|point| {
-            vec![
-                entry(ConfiguredLogRateScope::UserWorkloadGroup, point.workload_group_bytes_per_second.as_deref()),
-                entry(ConfiguredLogRateScope::UserResourcePool, point.resource_pool_bytes_per_second.as_deref()),
-                entry(ConfiguredLogRateScope::DatabaseEngineInstance, point.instance_bytes_per_second.as_deref()),
-            ]
-        })
-        .unwrap_or_default();
+    let summary = if point.is_some() {
+        message!("view.configured_log_rates.summary.observed")
+    } else {
+        message!("view.configured_log_rates.summary.unavailable")
+    };
+    let mut section = SECTION.section(
+        read.context.section_origin()?,
+        &outcome,
+        Some(point.is_some().into()),
+        limitations.into_iter().flatten().map(Into::into).collect(),
+        SectionBody { summary: Some(summary.into()), values, entries, ..Default::default() },
+    );
+    let (from, until) = read.context.read_times()?;
+    read_between(&mut section, from, until);
+    Ok(section)
+}
 
-    Ok(ConfiguredLogRateReport {
-        context: read.context.clone(),
-        source_state: state,
-        read_complete,
-        native_rows,
-        observed_rows: u32::from(point.is_some()),
-        observed_at: point.and_then(|point| point.observed_at.clone()),
-        workload_group_id: point.and_then(|point| point.workload_group_id.clone()),
-        title: REPORT_TITLE.display(),
-        summary: if point.is_some() {
-            t!("view.configured_log_rates.summary.observed")
-        } else {
-            t!("view.configured_log_rates.summary.unavailable")
-        },
-        source_reason: (state == SourceState::Unavailable)
-            .then(|| culprit_model::message!("view.configured_log_rates.unavailable").into()),
-        limitations,
-        entries,
+fn entry(scope: Message, meaning: Message, limit: Option<&str>) -> Result<SectionEntry> {
+    let limit = limit.map(Counter::parse).transpose()?;
+    Ok(SectionEntry {
+        title: scope.into(),
+        explanation: meaning.into(),
+        values: vec![SectionValue::new("bytes_per_second", message!("view.configured_log_rates.metric.limit"), limit)],
+        investigation: Vec::new(),
+        verification: Vec::new(),
     })
 }
 
-fn entry(scope: ConfiguredLogRateScope, value: Option<&str>) -> ConfiguredLogRateEntry {
-    let (title, explanation) = match scope {
-        ConfiguredLogRateScope::UserWorkloadGroup => (
-            t!("view.configured_log_rates.scope.workload_group"),
-            t!("view.configured_log_rates.meaning.workload_group"),
-        ),
-        ConfiguredLogRateScope::UserResourcePool => {
-            (t!("view.configured_log_rates.scope.resource_pool"), t!("view.configured_log_rates.meaning.resource_pool"))
-        }
-        ConfiguredLogRateScope::DatabaseEngineInstance => {
-            (t!("view.configured_log_rates.scope.instance"), t!("view.configured_log_rates.meaning.instance"))
-        }
-    };
-    let display = value
-        .map(|value| t!("view.configured_log_rates.rate", value = format::digits(value.to_owned())))
-        .unwrap_or_else(|| t!("view.configured_log_rates.unknown"));
-    ConfiguredLogRateEntry {
-        scope,
-        bytes_per_second: value.map(str::to_owned),
-        title,
-        explanation,
-        metric: Metric::text(t!("view.configured_log_rates.metric.limit"), display)
-            .keyed("view.configured_log_rates.metric.limit"),
-    }
+fn invalid() -> Error {
+    Error::invalid(t!("view.configured_log_rates.invalid"))
 }

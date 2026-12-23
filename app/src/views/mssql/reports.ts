@@ -17,11 +17,9 @@ export type QueryWaitFragmentReport = NativeBody<"query_wait_fragments">;
 export type StorageReport = NativeBody<"storage">;
 export type TableMemoryReport = NativeBody<"table_memory">[number];
 
-export type ConfiguredLogRateReport = NativeBody<"configured_log_rates">;
 export type InstanceResourceReport = NativeBody<"instance_resources">;
 export type NumaNodeReport = NonNullable<InstanceResourceReport["numa_nodes"]>;
 export type PerformanceCounterReport = NativeBody<"performance_counters">[number];
-export type PoolSettingsReport = NativeBody<"pool_settings">;
 
 export type CompilationReport = NativeBody<"query_compilation">;
 export type QueryStoreStatementExplanation = NonNullable<CompilationReport["entries"][number]["statement"]>;

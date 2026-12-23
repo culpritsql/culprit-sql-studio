@@ -86,13 +86,14 @@ impl ReportSection {
     }
 }
 
-/// Whether its owner lets a labelled section leave the report. One that no owner declares, such as a plug-in's, may.
-pub fn is_published(section: &GenericSection) -> bool {
+/// How far its owner lets a labelled section go. One that no owner declares, such as a plug-in's, may go anywhere.
+pub fn section_reach(section: &GenericSection) -> Reach {
     crate::engines::native_spec_for_id(&section.header.provenance.engine)
         .sections()
         .generic_sections()
         .iter()
-        .all(|declared| declared.id != section.header.id || declared.reach == Reach::Published)
+        .find(|declared| declared.id == section.header.id)
+        .map_or(Reach::Published, |declared| declared.reach)
 }
 
 impl SnapshotDraft {
@@ -132,8 +133,8 @@ impl SectionSet {
     }
 
     /// The labelled sections that a terminal and an agent's answer show too.
-    pub fn published(&self) -> impl Iterator<Item = &GenericSection> {
-        self.generic().filter(|section| is_published(section))
+    pub fn answers(&self) -> impl Iterator<Item = &GenericSection> {
+        self.generic().filter(|section| section_reach(section) != Reach::Report)
     }
 
     pub fn jobs(&self) -> Option<&JobsSection<JobEntryRow>> {
@@ -275,7 +276,6 @@ details! {
 details! {
     Native, NativeDetail {
         counter_ratios => CounterRatios(Box<culprit_mssql_portable::reports::performance::CounterRatioReport>) via sql_server,
-        configured_log_rates => ConfiguredLogRates(Box<culprit_mssql::configured_log_rates::ConfiguredLogRateReport>) via sql_server,
         index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>) via sql_server,
         indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>) via sql_server,
         numa_nodes => NumaNodes(Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
@@ -291,7 +291,6 @@ details! {
         galera => Galera(Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>) via mysql,
         full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>) via sql_server,
         database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>) via sql_server,
-        pool_settings => PoolSettings(Box<culprit_mssql::resources::pool::settings::report::PoolSettingsReport>) via sql_server,
         managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,

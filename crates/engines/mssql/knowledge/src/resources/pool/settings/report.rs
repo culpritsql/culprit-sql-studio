@@ -1,128 +1,137 @@
 //! Informational current native pool configuration, independent of demand, historical samples and member SLOs.
-use culprit_model::{Error, Result, SourceState, StateSourceCoverage, format, i18n::Message, locate_error, message, t};
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
+use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_model::{
+    Counter, Error, GenericSection, Result, SectionBody, SectionCell, SectionValue, SensitiveKind, SourceOutcome,
+    SourceState, StateSourceCoverage, Unit, UtcInstant, catalog_key,
+    i18n::{Message, MessageValue},
+    locate_error, message,
+};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use super::PoolSettingsRows;
 use culprit_protocol::settings::SettingObservation;
 
-pub use culprit_mssql_portable::reports::capacity::PoolSettingField;
-
-pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
-    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.pool_settings.title"));
-
-pub type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSettingsReport<
-    culprit_protocol::CollectionTarget,
-    culprit_protocol::ObservationReadContext,
->;
+pub const SECTION: GenericDecl = GenericDecl {
+    id: "pool_settings",
+    source: super::MSSQL_POOL_SETTINGS_SOURCE,
+    title: SectionTitle::new(catalog_key!("view.pool_settings.title")),
+    invalid: catalog_key!("view.pool_settings.invalid"),
+    fields: &[
+        "source_rows",
+        "member_database",
+        "elastic_pool",
+        "logical_server",
+        "observed_at",
+        "min_cpu",
+        "max_cpu",
+        "cap_cpu",
+        "min_memory",
+        "max_memory",
+        "pool_max_io",
+    ],
+    reach: Reach::Answers,
+};
 
 pub fn explain_read(
-    target: CollectionTarget,
-    context: NativeReadContext,
-    source: StateSourceCoverage,
+    context: &NativeReadContext,
+    source: &StateSourceCoverage,
     observations: PoolSettingsRows<'_>,
-) -> Result<PoolSettingsReport> {
+) -> Result<GenericSection> {
     let PoolSettingsRows { membership, rows, read_complete } = observations;
-    let mut report = unavailable(&message!("view.pool_settings.unavailable"));
-    report.target = Some(target);
-    report.elastic_pool = membership.elastic_pool.clone();
-    report.elastic_pool_error = membership.elastic_pool_error;
-    report.member_database = Some(membership.database.database.clone());
-    report.logical_server = Some(membership.member.id.clone());
-    report.context = Some(ObservationReadContext::Native { context: Box::new(context) });
-    report.source_state = if !read_complete && source.records > 0 { SourceState::Partial } else { source.state };
-    report.native_rows = source.records;
-    report.native_source = Some(source);
-    report.observed_rows = rows.iter().flatten().count() as u32;
-    report.read_complete = read_complete;
-    report.observed_at = membership.point.as_ref().map(|point| point.observed_at.clone());
-    report.limitations = limitations();
-    if membership.point.is_none() {
-        return Ok(report);
-    }
-    report.summary = if read_complete {
-        if membership.elastic_pool_error.is_some() {
-            t!("view.pool_settings.summary.membership_unavailable")
-        } else if membership.elastic_pool.is_none() {
-            t!("view.pool_settings.summary.unpooled")
-        } else {
-            t!("view.pool_settings.summary")
-        }
-    } else {
-        t!(
+    let observed_rows = rows.iter().flatten().count() as u32;
+    let summary = if membership.point.is_none() {
+        message!("view.pool_settings.unavailable")
+    } else if !read_complete {
+        message!(
             "view.pool_settings.summary.partial",
-            observed = format::digits(report.observed_rows.to_string()),
-            native = format::digits(report.native_rows.to_string())
+            observed = MessageValue::Digits(observed_rows.to_string()),
+            native = MessageValue::Digits(source.records.to_string())
         )
+    } else if membership.elastic_pool_error.is_some() {
+        message!("view.pool_settings.summary.membership_unavailable")
+    } else if membership.elastic_pool.is_none() {
+        message!("view.pool_settings.summary.unpooled")
+    } else {
+        message!("view.pool_settings.summary")
     };
+    let observed_at = membership.point.as_ref().map(|point| UtcInstant::parse(&point.observed_at)).transpose()?;
+    let mut values = vec![
+        SectionValue::new("source_rows", message!("ui.replication.native_rows"), Counter::new(source.records.into())),
+        SectionValue::new(
+            "member_database",
+            message!("view.pool_settings.database"),
+            SectionCell::private(SensitiveKind::DatabaseName, &membership.database.database),
+        ),
+        SectionValue::new(
+            "logical_server",
+            message!("view.pool_settings.logical_server"),
+            SectionCell::private(SensitiveKind::HostEndpoint, &membership.member.id),
+        ),
+        SectionValue::new("observed_at", message!("view.pool_settings.native_clock"), observed_at),
+    ];
+    if let Some(pool) = &membership.elastic_pool {
+        values.push(SectionValue::new(
+            "elastic_pool",
+            message!("view.pool_settings.pool"),
+            SectionCell::private(SensitiveKind::NativeIdentity, &pool.native.id),
+        ));
+    }
+    let mut prose = Vec::new();
     for row in rows.into_iter().flatten() {
-        report.fields.push(field(row)?);
+        let (label, meaning) = wording(&row.name)?;
+        values.push(SectionValue::new(row.name.clone(), label, cell(row)?));
+        prose.push(meaning.into());
     }
-    Ok(report)
-}
-
-pub fn unavailable(reason: &Message) -> PoolSettingsReport {
-    PoolSettingsReport {
-        target: None,
-        elastic_pool: None,
-        elastic_pool_error: None,
-        member_database: None,
-        logical_server: None,
-        context: None,
-        native_source: None,
-        source_state: SourceState::Unavailable,
-        native_rows: 0,
-        observed_rows: 0,
-        read_complete: false,
-        observed_at: None,
-        title: REPORT_TITLE.display(),
-        summary: reason.render(),
-        fields: vec![],
-        limitations: limitations(),
-        investigation: t!("view.pool_settings.investigate"),
-        verify: t!("view.pool_settings.verify"),
-    }
-}
-
-fn limitations() -> Vec<String> {
-    vec![
-        t!("view.pool_settings.limit.scope"),
-        t!("view.pool_settings.limit.meaning"),
-        t!("view.pool_settings.limit.membership"),
-        t!("view.pool_settings.limit.clock"),
-    ]
-}
-
-fn field(row: &SettingObservation) -> Result<PoolSettingField> {
-    let (label, explanation) = match row.name.as_str() {
-        "min_cpu" => (t!("view.pool_settings.field.min_cpu"), t!("view.pool_settings.meaning.min_cpu")),
-        "max_cpu" => (t!("view.pool_settings.field.max_cpu"), t!("view.pool_settings.meaning.max_cpu")),
-        "cap_cpu" => (t!("view.pool_settings.field.cap_cpu"), t!("view.pool_settings.meaning.cap_cpu")),
-        "min_memory" => (t!("view.pool_settings.field.min_memory"), t!("view.pool_settings.meaning.min_memory")),
-        "max_memory" => (t!("view.pool_settings.field.max_memory"), t!("view.pool_settings.meaning.max_memory")),
-        "pool_max_io" => (t!("view.pool_settings.field.pool_max_io"), t!("view.pool_settings.meaning.pool_max_io")),
-        _ => return Err(locate_error!(invalid())),
+    prose.extend([message!("view.pool_settings.investigate").into(), message!("view.pool_settings.verify").into()]);
+    let outcome = SourceOutcome {
+        source: SECTION.source_id(),
+        state: if !read_complete && source.records > 0 { SourceState::Partial } else { source.state },
+        reason: None,
     };
-    let value = row
-        .value
-        .as_deref()
-        .map(|value| {
-            if row.name == "pool_max_io" {
-                Ok(t!("view.pool_settings.iops", value = format::digits(value.to_owned())))
-            } else {
-                value
-                    .parse::<u32>()
-                    .map(|value| format::percent_value(f64::from(value)))
-                    .map_err(|_| locate_error!(invalid()))
-            }
-        })
-        .transpose()?;
-    Ok(PoolSettingField {
-        key: row.name.clone(),
-        label,
-        native_value: row.value.clone(),
-        unit: row.unit.clone().ok_or_else(|| locate_error!(invalid()))?,
-        value,
-        explanation,
+    let limitations = [
+        message!("view.pool_settings.limit.scope"),
+        message!("view.pool_settings.limit.meaning"),
+        message!("view.pool_settings.limit.membership"),
+        message!("view.pool_settings.limit.clock"),
+    ];
+    let mut section = SECTION.section(
+        context.section_origin()?,
+        &outcome,
+        Some(observed_rows),
+        limitations.into_iter().map(Into::into).collect(),
+        SectionBody { summary: Some(summary.into()), values, prose, ..Default::default() },
+    );
+    let (from, until) = context.read_times()?;
+    read_between(&mut section, from, until);
+    Ok(section)
+}
+
+fn wording(name: &str) -> Result<(Message, Message)> {
+    Ok(match name {
+        "min_cpu" => (message!("view.pool_settings.field.min_cpu"), message!("view.pool_settings.meaning.min_cpu")),
+        "max_cpu" => (message!("view.pool_settings.field.max_cpu"), message!("view.pool_settings.meaning.max_cpu")),
+        "cap_cpu" => (message!("view.pool_settings.field.cap_cpu"), message!("view.pool_settings.meaning.cap_cpu")),
+        "min_memory" => {
+            (message!("view.pool_settings.field.min_memory"), message!("view.pool_settings.meaning.min_memory"))
+        }
+        "max_memory" => {
+            (message!("view.pool_settings.field.max_memory"), message!("view.pool_settings.meaning.max_memory"))
+        }
+        "pool_max_io" => {
+            (message!("view.pool_settings.field.pool_max_io"), message!("view.pool_settings.meaning.pool_max_io"))
+        }
+        _ => return Err(locate_error!(invalid())),
+    })
+}
+
+/// The I/O limit is a number of operations. The other five are percentages from 0 to 100.
+fn cell(row: &SettingObservation) -> Result<SectionCell> {
+    let Some(value) = row.value.as_deref() else { return Ok(SectionCell::Missing) };
+    let number = value.parse::<u32>().map_err(|_| locate_error!(invalid()))?;
+    Ok(if row.name == "pool_max_io" {
+        Counter::new(number.into()).into()
+    } else {
+        SectionCell::Number { value: f64::from(number) / 100.0, unit: Unit::Ratio }
     })
 }
 
@@ -141,8 +150,8 @@ mod tests {
         query_store::options::OptionNature,
     };
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceKind};
-    use culprit_model::{ErrorCode, SharedResourceIdentity};
-    use culprit_protocol::SourcePartition;
+    use culprit_model::{ErrorCode, SectionStatus, SharedResourceIdentity, t};
+    use culprit_protocol::{CollectionTarget, SourcePartition};
 
     fn membership(
         elastic_pool: Option<SharedResourceIdentity>,
@@ -171,9 +180,8 @@ mod tests {
             namespace: NativeIdentity::new("recorded-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("recorded-pool"),
         };
-        let target = CollectionTarget::Shared(pool.clone());
         let ctx = NativeReadContext {
-            target: target.clone(),
+            target: CollectionTarget::Shared(pool.clone()),
             partition: SourcePartition::Target,
             observed_from: "2020-01-01T00:00:01Z".into(),
             observed_until: "2020-01-01T00:00:03Z".into(),
@@ -205,29 +213,24 @@ mod tests {
         changed.unit = Some("ms".into());
         assert!(original.checked_rows([&changed], false).is_none());
         let coverage = StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), inputs.len() as u32);
-        let partial =
-            explain_read(target.clone(), ctx.clone(), coverage.clone(), original.checked_rows(subset, false).unwrap())
-                .unwrap();
-        assert_eq!(partial.source_state, SourceState::Partial);
-        assert_eq!(partial.fields.len(), 2);
-        assert_eq!(partial.fields[0].value, Some(format::percent_value(10.0)));
-        assert_eq!(partial.fields[1].value, Some(t!("view.pool_settings.iops", value = format::digits("500".into()))));
+        let summary = |section: &GenericSection| section.body.summary.as_ref().map(|text| text.text().to_owned());
+        let partial = explain_read(&ctx, &coverage, original.checked_rows(subset, false).unwrap()).unwrap();
+        assert_eq!(partial.header.status, SectionStatus::Partial);
+        assert_eq!(partial.value("min_cpu").unwrap().shown(), culprit_model::format::percent(0.1));
+        assert_eq!(partial.value("pool_max_io"), Some(&Counter::new(500).into()));
+        assert_eq!(partial.value("max_cpu"), None);
 
-        let unpooled = explain_read(
-            target.clone(),
-            ctx.clone(),
-            coverage,
-            membership(None, point).checked_rows(&inputs, true).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(unpooled.summary, t!("view.pool_settings.summary.unpooled"));
+        let unpooled =
+            explain_read(&ctx, &coverage, membership(None, point).checked_rows(&inputs, true).unwrap()).unwrap();
+        assert_eq!(summary(&unpooled), Some(t!("view.pool_settings.summary.unpooled").to_string()));
 
         let missing_cov =
             StateSourceCoverage::unavailable(MSSQL_POOL_SETTINGS_SOURCE.into(), ErrorCode::Unsupported, None);
         let no_point =
-            explain_read(target, ctx, missing_cov, membership(Some(pool), None).checked_rows([], true).unwrap())
-                .unwrap();
-        assert_eq!(no_point.summary, t!("view.pool_settings.unavailable"));
-        assert!(no_point.fields.is_empty());
+            explain_read(&ctx, &missing_cov, membership(Some(pool), None).checked_rows([], true).unwrap()).unwrap();
+        assert_eq!(no_point.header.status, SectionStatus::Unavailable);
+        assert_eq!(summary(&no_point), Some(t!("view.pool_settings.unavailable").to_string()));
+        let kept = no_point.body.values.iter().map(|value| value.key.as_str()).collect::<Vec<_>>();
+        assert_eq!(kept, ["observed_from", "observed_until"]);
     }
 }
