@@ -87,69 +87,6 @@ pub(super) fn oversized_grant_input<'a>(cx: &Cx<'a>) -> Option<GrantInput<'a>> {
 }
 
 const MIN_LOOKUP_LOGICAL_READS: f64 = MANY_RUNS;
-const MIN_READ_REDUCTION: f64 = MANY_RUNS;
-const MIN_READ_FACTOR: f64 = 2.0;
-
-pub struct LookupReadComparison {
-    pub reused_node: u32,
-    pub scan_node: u32,
-    pub executions: f64,
-    pub lookup_reads: f64,
-    pub scan_reads: f64,
-    pub compiled_runtime_equal: bool,
-}
-
-/// Compare independent operator counters without adding inclusive plan reads or inferring equal elapsed cost.
-pub fn lookup_read_comparison(
-    reused: &PortablePlan,
-    counterpart: &PortablePlan,
-    policy: &'static PlanPolicy,
-) -> Option<LookupReadComparison> {
-    if reused.engine != crate::ID
-        || counterpart.engine != crate::ID
-        || *policy.id != crate::ID
-        || counterpart.kind != PlanKind::Actual
-    {
-        return None;
-    }
-    let reused_context = Cx::new(reused, policy);
-    let mut lookups = reused_context.nodes.iter().filter_map(|node| LookupWork::from_plan(&reused_context, node));
-    let lookup = lookups.next()?;
-    if lookups.next().is_some() {
-        return None;
-    }
-    let counterpart_context = Cx::new(counterpart, policy);
-    let mut accesses = counterpart_context
-        .nodes
-        .iter()
-        .filter(|node| matches!(node.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup));
-    let scan = accesses.next()?;
-    if accesses.next().is_some()
-        || scan.kind != NodeKind::Scan
-        || !scan.children.is_empty()
-        || scan.names.relation != lookup.lookup.names.relation
-        || scan.names.alias != lookup.lookup.names.alias
-        || scan.facts().parallel_operator != Some(false)
-        || scan.facts().estimated_rows_without_goal.is_some()
-        || serial_executions(scan) != Some(1.0)
-        || scan.act_rows != Some(lookup.actual)
-        || !non_repeating_ancestors(&counterpart_context, scan)
-    {
-        return None;
-    }
-    let scan_reads = scan.runtime.as_ref()?.logical_reads.filter(|reads| exact_count(*reads))?;
-    if lookup.logical_reads - scan_reads < MIN_READ_REDUCTION || lookup.logical_reads < MIN_READ_FACTOR * scan_reads {
-        return None;
-    }
-    Some(LookupReadComparison {
-        reused_node: lookup.lookup.id,
-        scan_node: scan.id,
-        executions: lookup.executions,
-        lookup_reads: lookup.logical_reads,
-        scan_reads,
-        compiled_runtime_equal: lookup.parameter.integer_values_equal?,
-    })
-}
 
 pub(super) struct LookupWork<'a> {
     pub(super) parameter: &'a PlanParameter,

@@ -61,9 +61,9 @@ pub const STATISTICS_MAINTENANCE_OPERATION: &str = "UPDATE STATISTICS";
 pub const SYNTHETIC_COLUMN_PREFIXES: &[&str] = &["Expr"];
 
 pub use rules::{
-    ADVICE_DOWNGRADE_RULES, ConversionEffect, ConversionEvidence, LookupReadComparison, MismatchAdvice, MssqlPlanRule,
-    StaleIndexStatistics, conversion_evidence, current_conversions, lookup_read_comparison, mismatch_fix,
-    original_indexed_view_input, stale_index_statistics, stale_index_statistics_detail,
+    ADVICE_DOWNGRADE_RULES, ConversionEffect, ConversionEvidence, MismatchAdvice, MssqlPlanRule, StaleIndexStatistics,
+    conversion_evidence, current_conversions, mismatch_fix, original_indexed_view_input, stale_index_statistics,
+    stale_index_statistics_detail,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use rules::{RetainedParameterMechanism, retained_parameter_mechanism};
