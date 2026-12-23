@@ -284,7 +284,7 @@ impl CurrentRequestWork {
             last_request_age_ms: None,
             open_transactions: None,
             transaction_age_ms: None,
-            elapsed_ms: Some((work.elapsed_us.get() / 1000).to_string()),
+            elapsed_ms: Some(Counter::new(work.elapsed_us.get() / 1000)),
             session_counters: ActivityCounters::default(),
             request_counters: Some(ActivityCounters {
                 resources: Some(Box::new(RequestResourceCounters {

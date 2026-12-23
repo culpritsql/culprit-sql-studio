@@ -90,7 +90,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         class: None,
         identified_resources: vec![],
         native_type: Some(output_type.into()),
-        elapsed_ms: if pg { None } else { Some("37".into()) },
+        elapsed_ms: (!pg).then_some(culprit_model::Counter::new(37)),
         owners: vec![],
         resources: None,
     });
@@ -119,7 +119,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         class: None,
         identified_resources: vec![],
         native_type: Some(if pg { "Lock: relation" } else { "LCK_M_X" }.into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![identity.clone()],
         resources: None,
     });
@@ -166,8 +166,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         actor: Some(owner.key.clone()),
         statement: owner.statement_identity.clone(),
         native_wait: Some(output_type.into()),
-        wait_ms: owner.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
-        current_requests: Some("1".into()),
+        wait_ms: owner.wait.as_ref().and_then(|wait| wait.elapsed_ms),
+        current_requests: Some(culprit_model::Counter::new(1)),
         complete_request_population: true,
     };
     if matches!(case, OutputBlockingCaseFixture::OtherWait | OutputBlockingCaseFixture::UnrelatedOutput) {
@@ -175,7 +175,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         owner.wait.as_mut().unwrap().native_type = context.native_wait.clone();
     }
     if case == OutputBlockingCaseFixture::Mars {
-        context.current_requests = Some("2".into());
+        context.current_requests = Some(culprit_model::Counter::new(2));
         context.actor = None;
         context.statement = None;
         context.native_wait = None;

@@ -85,7 +85,7 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             actor: actor.key.clone(),
             statement: actor.statement_identity.clone(),
             native_wait,
-            wait_ms: actor.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
+            wait_ms: actor.wait.as_ref().and_then(|wait| wait.elapsed_ms).map(String::from),
             stage,
             inputs: vec![],
             facts: vec![],

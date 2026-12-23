@@ -52,7 +52,7 @@ fn fixture_from(
         class: None,
         identified_resources: vec![],
         native_type: Some("Lock: relation".into()),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1000)),
         owners: vec![],
         resources: None,
     });
@@ -370,11 +370,11 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
     let (_, result, _) = fixture(true);
     let mut source = frames::source(1);
     source.partition = result.focus.partition;
-    for duration in [None, Some("40000")] {
+    for duration in [None, Some(culprit_model::Counter::new(40_000))] {
         let mut row = result.focus.original.clone();
-        row.elapsed_ms = Some("40000".into());
+        row.elapsed_ms = Some(culprit_model::Counter::new(40_000));
         row.blocking_status = ActivityBlockingStatus::Unknown;
-        row.wait.as_mut().unwrap().elapsed_ms = duration.map(str::to_owned);
+        row.wait.as_mut().unwrap().elapsed_ms = duration;
         let refs = frames::references(&source, std::slice::from_ref(&row));
         let update = observe_diagnostic_activity(
             &source,

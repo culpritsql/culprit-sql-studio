@@ -23,7 +23,7 @@ fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
 #[test]
 fn quiet_and_short_wait_baselines_do_not_require_an_incident_policy_or_condition() {
     let mut ordinary = tests::request("1");
-    ordinary.elapsed_ms = Some("10".into());
+    ordinary.elapsed_ms = Some(culprit_model::Counter::new(10));
     assert!(ordinary.conditions(&ActivityPolicy::default()).is_empty());
     assert!(ActivityEvidence::validate(&[ordinary]).is_ok());
     assert!(description(1, true).is_valid());

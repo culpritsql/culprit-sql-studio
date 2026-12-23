@@ -605,7 +605,7 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
                 if changed == "parent" {
                     focus.participant_mut().parent.row_ordinal += 1;
                 } else {
-                    focus.participant_mut().original.elapsed_ms = Some("2".into());
+                    focus.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(2));
                 }
             }
         }
@@ -691,7 +691,7 @@ fn initial_owner_metadata_rejects_wrong_selection_subject_or_a_contradictory_nat
             }
             _ => {
                 let mut result = completed_result(&scenario);
-                result.focus.participant_mut().original.elapsed_ms = Some("2".into());
+                result.focus.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(2));
                 assert!(result.is_valid(), "the other native result is structurally valid but is not this request");
                 manifest.description = Some(result_source(result));
             }

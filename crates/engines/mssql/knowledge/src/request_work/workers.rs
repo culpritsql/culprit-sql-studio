@@ -441,7 +441,7 @@ mod tests {
                 state: "running".into(),
                 database: Some("shop".into()),
                 command: Some("SELECT".into()),
-                elapsed_ms: Some("100".into()),
+                elapsed_ms: Some(Counter::new(100)),
                 waiting_on_lock: Some(false),
                 wait: None,
                 query_hash: None,

@@ -1451,7 +1451,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some("100000".into()),
+        elapsed_ms: Some(Counter::new(100_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters { cpu_ms: Some(Counter::new(0)), ..ActivityCounters::default() }),
@@ -1484,7 +1484,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
         row.scope = ActivityScopeBasis::SessionDatabase;
         row.state = "active".into();
         row.command = None;
-        row.elapsed_ms = Some((100_000 + step * 60_000).to_string());
+        row.elapsed_ms = Some(Counter::new(100_000 + step as u64 * 60_000));
         row.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
             &row.key.session.id,
             &row.key.session.generation,
@@ -1500,7 +1500,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
         row.blocking_status = ActivityBlockingStatus::Unknown;
         row.state = "suspended".into();
         row.waiting_on_lock = Some(true);
-        row.elapsed_ms = Some("40000".into());
+        row.elapsed_ms = Some(Counter::new(40_000));
         row.wait = Some(ActivityWait {
             class: None,
             native_type: Some("LCK_M_X".into()),
@@ -1948,7 +1948,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
         panic!("the incident must reference its original native activity")
     };
     assert_eq!(row.waiting_on_lock, Some(true));
-    assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
+    assert_eq!(row.elapsed_ms, Some(Counter::new(40_000)));
     let wait = row.wait.as_ref().unwrap();
     assert_eq!(wait.native_type.as_deref(), Some("LCK_M_X"));
     assert!(wait.elapsed_ms.is_none() && wait.owners.is_empty() && wait.resources.is_none());

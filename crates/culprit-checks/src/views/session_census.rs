@@ -159,22 +159,22 @@ impl<Native> Participant<'_, Native> {
             Field::number(
                 "login_age_ms",
                 t!("view.session_census.field.login_age"),
-                context.and_then(|value| value.login_age_ms.as_deref()),
+                context.and_then(|value| value.login_age_ms).map(String::from).as_deref(),
             ),
             Field::number(
                 "last_start_age_ms",
                 t!("view.session_census.field.last_start_age"),
-                point.last_request_age_ms,
+                point.last_request_age_ms.map(String::from).as_deref(),
             ),
             Field::number(
                 "last_end_age_ms",
                 t!("view.session_census.field.last_end_age"),
-                context.and_then(|value| value.last_request_end_age_ms.as_deref()),
+                context.and_then(|value| value.last_request_end_age_ms).map(String::from).as_deref(),
             ),
             Field::number(
                 "current_elapsed_ms",
                 t!("view.session_census.field.current_elapsed"),
-                point.elapsed_ms.filter(|_| point.key.request.is_some()),
+                point.elapsed_ms.filter(|_| point.key.request.is_some()).map(String::from).as_deref(),
             ),
             Field::number(
                 "open_transactions",

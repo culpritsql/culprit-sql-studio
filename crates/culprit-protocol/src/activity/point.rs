@@ -2,7 +2,7 @@
 
 use super::selection::ActivityTiming;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, StatementMaintenance,
+    ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload},
 };
@@ -53,11 +53,11 @@ pub struct ActivityPoint<Session, Lock> {
     pub database: Option<String>,
     pub command: Option<String>,
     /// Age of the previous request start, separate from current request execution time.
-    pub last_request_age_ms: Option<String>,
+    pub last_request_age_ms: Option<Counter>,
     /// None means the metadata source did not measure transaction state.
     pub open_transactions: Option<u32>,
-    pub elapsed_ms: Option<String>,
-    pub transaction_age_ms: Option<String>,
+    pub elapsed_ms: Option<Counter>,
+    pub transaction_age_ms: Option<Counter>,
     /// These are running totals for different native lifetimes. Never add them or infer a rate from one poll.
     pub session_counters: ActivityCounters,
     pub request_counters: Option<ActivityCounters>,
@@ -131,11 +131,11 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             state: &self.state,
             database: self.database.as_deref(),
             command: self.command.as_deref(),
-            last_request_age_ms: self.last_request_age_ms.as_deref(),
-            transaction_age_ms: self.transaction_age_ms.as_deref(),
+            last_request_age_ms: self.last_request_age_ms,
+            transaction_age_ms: self.transaction_age_ms,
             session_counters: &self.session_counters,
             request_counters: self.request_counters.as_ref(),
-            elapsed_ms: self.elapsed_ms.as_deref(),
+            elapsed_ms: self.elapsed_ms,
             query_hash: self.query_hash.as_deref(),
             statement_identity: self.statement_identity.as_ref(),
             client: self.client.as_ref(),
@@ -156,15 +156,15 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             self.statement_maintenance = None;
         }
     }
-    pub fn timing(&self) -> ActivityTiming<'_> {
+    pub fn timing(&self) -> ActivityTiming {
         ActivityTiming {
             scope: self.scope,
             blocking_status: self.blocking_status,
             idle: self.idle,
             open_transactions: self.open_transactions,
-            elapsed_ms: self.elapsed_ms.as_deref(),
+            elapsed_ms: self.elapsed_ms,
             waiting_on_lock: self.waiting_on_lock,
-            wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref()),
+            wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms),
         }
     }
     pub fn blocking_uncertain(&self, policy: &crate::collector_fleet::ActivityPolicy) -> bool {
@@ -241,11 +241,11 @@ pub struct ActivityIdentity<'a> {
     pub state: &'a str,
     pub database: Option<&'a str>,
     pub command: Option<&'a str>,
-    pub last_request_age_ms: Option<&'a str>,
-    pub transaction_age_ms: Option<&'a str>,
+    pub last_request_age_ms: Option<Counter>,
+    pub transaction_age_ms: Option<Counter>,
     pub session_counters: &'a ActivityCounters,
     pub request_counters: Option<&'a ActivityCounters>,
-    pub elapsed_ms: Option<&'a str>,
+    pub elapsed_ms: Option<Counter>,
     pub query_hash: Option<&'a str>,
     pub statement_identity: Option<&'a NativeIdentity>,
     pub client: Option<&'a ActivityClient>,
@@ -259,24 +259,14 @@ impl ActivityIdentity<'_> {
             && valid_activity_label(self.state)
             && self.database.is_none_or(|value| !value.is_empty() && value.len() <= 512)
             && self.command.is_none_or(valid_activity_label)
-            && self.last_request_age_ms.is_none_or(valid_activity_counter)
-            && self.transaction_age_ms.is_none_or(valid_activity_counter)
             && self.session_counters.is_valid()
             && self.request_counters.is_none_or(ActivityCounters::is_valid)
             && (self.request_counters.is_some() == self.key.request.is_some())
-            && self.elapsed_ms.is_none_or(valid_activity_counter)
             && self.query_hash.is_none_or(valid_activity_label)
             && self.statement_identity.is_none_or(|identity| self.key.request.is_some() && identity.is_valid())
             && self.client.is_none_or(ActivityClient::is_valid)
             && self.statement.is_valid()
     }
-}
-
-pub fn valid_activity_counter(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok()
 }
 
 #[cfg(test)]

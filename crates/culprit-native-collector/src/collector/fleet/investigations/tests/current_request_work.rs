@@ -67,7 +67,7 @@ fn activity() -> Frame {
     row.command = Some("SELECT".into());
     row.waiting_on_lock = None;
     row.blocking_status = ActivityBlockingStatus::Known;
-    row.elapsed_ms = Some("120000".into());
+    row.elapsed_ms = Some(Counter::new(120_000));
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     row.statement_identity =
         row.key.request.as_ref().and_then(|request| {

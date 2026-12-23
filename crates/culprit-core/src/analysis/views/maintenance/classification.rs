@@ -30,7 +30,7 @@ fn current_for_grammar(sql: &str, grammar: &culprit_model::dialect::grammar::Gra
         state: "running".into(),
         database: Some("db".into()),
         command: None,
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1000)),
         last_request_age_ms: None,
         open_transactions: None,
         transaction_age_ms: None,

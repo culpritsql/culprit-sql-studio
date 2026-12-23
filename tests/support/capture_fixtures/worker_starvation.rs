@@ -52,7 +52,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
         class: Some(ActivityWaitClass::WorkerQueue),
         identified_resources: vec![],
         native_type: Some("THREADPOOL".into()),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(Counter::new(1000)),
         owners: vec![],
         resources: None,
     });
@@ -189,7 +189,7 @@ pub fn worker_starvation_result(
         class: Some(ActivityWaitClass::WorkerQueue),
         identified_resources: vec![],
         native_type: Some("THREADPOOL".into()),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(Counter::new(1000)),
         owners: vec![],
         resources: None,
     });
@@ -204,7 +204,7 @@ pub fn worker_starvation_result(
         class: None,
         identified_resources: vec![],
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some("5000".into()),
+        elapsed_ms: Some(Counter::new(5000)),
         owners: vec![ActivityWaitOwner::Session {
             id: "63".into(),
             generation: Some(parallel.observation.key.session.generation.clone()),

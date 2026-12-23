@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 
 use super::graph::Graph;
-use culprit_model::{Digest, Result, error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_model::{Counter, Digest, Result, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_protocol::{
     NativeReadContext, Session, SessionStatementContext,
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner},
@@ -64,8 +64,8 @@ fn owner_keys(edges: &[(ActivityWaitOwner, ActivityWaitOwner)]) -> Result<BTreeM
     Ok(keys)
 }
 
-fn number(value: &Option<String>) -> Option<f64> {
-    value.as_deref()?.parse().ok()
+fn number(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
 fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Session {
     Session {
@@ -83,11 +83,11 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
         state: row.state.clone(),
         command: row.command.clone(),
         wait: row.wait.as_ref().and_then(|wait| wait.native_type.clone()),
-        wait_ms: row.wait.as_ref().and_then(|wait| number(&wait.elapsed_ms)),
+        wait_ms: row.wait.as_ref().and_then(|wait| number(wait.elapsed_ms)),
         wait_resources: None,
         blocked_by: None,
-        elapsed_ms: number(&row.elapsed_ms),
-        transaction_ms: number(&row.transaction_age_ms),
+        elapsed_ms: number(row.elapsed_ms),
+        transaction_ms: number(row.transaction_age_ms),
         cpu_ms: None,
         reads: None,
         sql: match &row.statement {

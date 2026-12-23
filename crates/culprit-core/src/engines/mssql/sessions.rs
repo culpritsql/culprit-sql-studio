@@ -67,11 +67,7 @@ impl NativeCensus for Mssql {
                         },
                         native.elapsed_ms.as_deref(),
                     ),
-                    recent: Some(native.recent_session(
-                        context.last_request_end_age_ms.as_deref(),
-                        client,
-                        &row.session_counters,
-                    )),
+                    recent: Some(native.recent_session(context.last_request_end_age_ms, client, &row.session_counters)),
                 })
             },
             Some(RecentPolicy {

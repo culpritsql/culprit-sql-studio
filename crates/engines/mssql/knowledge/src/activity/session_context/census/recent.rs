@@ -1,6 +1,6 @@
 //! A recent client is a consistent session across all MARS rows. Its request connections are separate observations.
 use super::{Field, MssqlIdleSessionConnection, MssqlSessionContext, t};
-use culprit_model::plan::ActivityClient;
+use culprit_model::{Counter, plan::ActivityClient};
 use culprit_protocol::activity::ActivityCounters;
 use culprit_protocol::reports::session_census_report::RecentClientDisposition;
 use std::collections::BTreeSet;
@@ -16,18 +16,18 @@ pub struct RecentSession<'a> {
 
 #[derive(PartialEq, Eq)]
 struct ClientDetails<'a> {
-    last_end_age_ms: Option<&'a str>,
+    last_end_age_ms: Option<Counter>,
     application: Option<&'a str>,
     login: Option<&'a str>,
     protocol: Option<&'a str>,
-    physical_reads: Option<culprit_model::Counter>,
+    physical_reads: Option<Counter>,
     idle_connection: Option<&'a MssqlIdleSessionConnection>,
 }
 
 impl MssqlSessionContext {
     pub fn recent_session<'a>(
         &'a self,
-        last_end_age_ms: Option<&'a str>,
+        last_end_age_ms: Option<Counter>,
         client: Option<&'a ActivityClient>,
         counters: &'a ActivityCounters,
     ) -> RecentSession<'a> {
@@ -60,8 +60,8 @@ impl<'a> RecentSession<'a> {
         if program.is_some_and(excluded_label) {
             return RecentClientDisposition::Excluded;
         }
-        match self.client.last_end_age_ms.and_then(|age| age.parse::<u64>().ok()) {
-            Some(age) if age >= u64::from(COMPLETION_WINDOW_MS) => RecentClientDisposition::OutsideWindow,
+        match self.client.last_end_age_ms {
+            Some(age) if age.get() >= u64::from(COMPLETION_WINDOW_MS) => RecentClientDisposition::OutsideWindow,
             Some(_) if program.is_some() => RecentClientDisposition::Recent,
             _ => RecentClientDisposition::Unknown,
         }

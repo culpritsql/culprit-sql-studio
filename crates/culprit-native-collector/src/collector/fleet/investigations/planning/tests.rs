@@ -34,7 +34,7 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     let TelemetryRecord::Activity(row) = &mut record else { panic!("original native Activity point") };
     row.waiting_on_lock = Some(true);
     row.blocking_status = ActivityBlockingStatus::Unknown;
-    row.elapsed_ms = Some("40000".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(40_000));
     let wait = row.wait.as_mut().unwrap();
     wait.class = None;
     wait.identified_resources.clear();

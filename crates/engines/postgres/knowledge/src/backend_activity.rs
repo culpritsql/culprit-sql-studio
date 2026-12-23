@@ -187,8 +187,8 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
             .facts
             .as_ref()
             .and_then(|facts| facts.wait.as_ref())
-            .and_then(|wait| wait.elapsed_ms.as_ref())
-            .and_then(|value| value.parse().ok()),
+            .and_then(|wait| wait.elapsed_ms)
+            .map(|value| value.get() as f64),
         blocked_by: record
             .facts
             .as_ref()

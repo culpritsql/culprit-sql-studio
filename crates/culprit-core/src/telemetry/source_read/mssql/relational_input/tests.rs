@@ -101,7 +101,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     actor.wait = None;
     actor.idle = false;
     actor.state = "running".into();
-    actor.elapsed_ms = Some("120000".into());
+    actor.elapsed_ms = Some(Counter::new(120_000));
     let basis_source = CollectionDescription {
         target: context.target.clone(),
         partition: context.partition.clone(),

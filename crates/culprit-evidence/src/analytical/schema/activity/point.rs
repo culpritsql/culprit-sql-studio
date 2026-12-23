@@ -50,7 +50,7 @@ impl Activity {
             request_physical_reads: cell(&counters.and_then(|sample| sample.physical_reads))?,
             request_writes: cell(&counters.and_then(|sample| sample.writes))?,
             wait_type: cell(&wait.and_then(|sample| sample.native_type.as_deref()))?,
-            wait_elapsed_ms: cell(&wait.and_then(|sample| sample.elapsed_ms.as_deref()))?,
+            wait_elapsed_ms: cell(&wait.and_then(|sample| sample.elapsed_ms))?,
             wait_resources: cell(&wait.map(|sample| &sample.identified_resources))?,
             wait_owners: cell(&wait.map(|sample| &sample.owners))?,
             query_hash: cell(&row.query_hash)?,

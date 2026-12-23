@@ -91,9 +91,9 @@ async fn the_same_focused_reader_retains_native_session_output_and_one_request_w
     let point = blocking_session_point(&capture.frame.rows);
     let [owner] = point.owners.as_slice() else { panic!() };
     assert!(owner.complete_request_population);
-    assert_eq!(owner.current_requests.as_deref(), Some("1"));
+    assert_eq!(owner.current_requests, Some(culprit_model::Counter::new(1)));
     assert_eq!(owner.native_wait.as_deref(), Some("ASYNC_NETWORK_IO"));
-    assert_eq!(owner.wait_ms.as_deref(), Some("37"));
+    assert_eq!(owner.wait_ms, Some(culprit_model::Counter::new(37)));
     assert!(owner.actor.is_some());
     assert!(owner.statement.is_some());
 }
@@ -109,7 +109,7 @@ async fn null_or_multiple_native_requests_keep_session_blocking_without_output_r
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let point = blocking_session_point(&capture.frame.rows);
         let [owner] = point.owners.as_slice() else { panic!() };
-        assert_eq!(owner.current_requests, count.map(|value| value.to_string()));
+        assert_eq!(owner.current_requests, count.and_then(culprit_model::Counter::from_i64));
         assert!(owner.actor.is_none());
         assert!(owner.native_wait.is_none());
         assert!(owner.wait_ms.is_none());

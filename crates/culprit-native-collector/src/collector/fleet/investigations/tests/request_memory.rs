@@ -102,7 +102,7 @@ async fn fixture() -> Harness {
     frame.epoch = activity.source.partition.native_epoch().map(str::to_owned);
     frame.database_writable = Some(true);
     let TelemetryRecord::Activity(row) = &mut activity.records[0] else { panic!() };
-    row.elapsed_ms = Some("1".into());
+    row.elapsed_ms = Some(Counter::new(1));
     row.waiting_on_lock = None;
     row.blocking_status = ActivityBlockingStatus::Unknown;
     let wait = row.wait.as_mut().unwrap();

@@ -671,7 +671,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let mut fixture = commit_pipeline_fixture(Case::Postgres18);
         {
             let TelemetryRecord::Activity(actor) = &mut fixture.originals[0].records[0] else { panic!() };
-            actor.elapsed_ms = Some("100000".into());
+            actor.elapsed_ms = Some(culprit_model::Counter::new(100_000));
             actor.wait.as_mut().unwrap().native_type = Some(native_wait.into());
         }
         let seq_base = 1_191_000 + (idx as u64) * 10;

@@ -1,5 +1,5 @@
 //! The session generation determines whether a maintenance request can be related to a lock wait.
-use culprit_model::{MaintenanceKind, Metric, NativeActivityIdentity, SourceState, format, key, t};
+use culprit_model::{Counter, MaintenanceKind, Metric, NativeActivityIdentity, SourceState, format, key, t};
 use culprit_protocol::activity::ActivityFrameEvidence;
 use culprit_protocol::activity::{ActivityCounters, ActivityFrameEntry, ActivityLock, ActivityPoint, ActivitySession};
 use culprit_protocol::maintenance::{
@@ -225,7 +225,7 @@ fn render<'a, S: ActivitySession, L: ActivityLock, Source>(
         issues,
         title: t!("view.maintenance.entry.title", kind = kind_label(kind), session = key.session.id.as_str()),
         explanation: details.join(" "),
-        metrics: metrics(row.elapsed_ms.as_deref(), row.request_counters.as_ref()),
+        metrics: metrics(row.elapsed_ms, row.request_counters.as_ref()),
         investigation: match direction {
             MaintenanceDirection::BlockingSession => t!("view.maintenance.investigate.blocking"),
             MaintenanceDirection::Both => t!("view.maintenance.investigate.both"),
@@ -255,12 +255,12 @@ fn kind_label(kind: MaintenanceKind) -> String {
     }
 }
 
-fn metrics(elapsed_ms: Option<&str>, counters: Option<&ActivityCounters>) -> Vec<Metric> {
+fn metrics(elapsed_ms: Option<Counter>, counters: Option<&ActivityCounters>) -> Vec<Metric> {
     let mut metrics = Vec::new();
     if let Some(elapsed) = elapsed_ms {
         metrics.push(Metric::said_text(
             key!("view.maintenance.metric.elapsed"),
-            t!("view.maintenance.metric.milliseconds", count = format::digits(elapsed.to_owned())),
+            t!("view.maintenance.metric.milliseconds", count = format::digits(elapsed.into())),
         ));
     }
     if let Some(counters) = counters {

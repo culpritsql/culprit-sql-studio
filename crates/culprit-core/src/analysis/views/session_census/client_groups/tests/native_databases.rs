@@ -94,11 +94,12 @@ fn native_backend_database_and_utc_start_group_without_reusing_request_time_or_m
         ..Default::default()
     });
     read.observations[0].session_context.as_deref_mut().unwrap().lifecycle = SessionLifecycle::Running;
-    read.observations[0].session_context.as_deref_mut().unwrap().login_age_ms = Some("600000".into());
+    read.observations[0].session_context.as_deref_mut().unwrap().login_age_ms =
+        Some(culprit_model::Counter::new(600_000));
     let mut peer = read.observations[0].clone();
     peer.key.session.id = "99".into();
     peer.key.session.generation = "2020-01-01T11:55:00.000001Z".into();
-    peer.session_context.as_deref_mut().unwrap().login_age_ms = Some("300000".into());
+    peer.session_context.as_deref_mut().unwrap().login_age_ms = Some(culprit_model::Counter::new(300_000));
     let original = read.observations[0].clone();
     let analysis = report(&with_rows(read, vec![original, peer]));
     let group = &analysis.client_groups.entries[0];

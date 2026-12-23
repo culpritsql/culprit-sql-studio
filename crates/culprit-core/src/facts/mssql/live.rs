@@ -91,7 +91,7 @@ mod tests {
                 state: "running".into(),
                 database: Some("shop".into()),
                 command: Some("SELECT".into()),
-                elapsed_ms: Some("500".into()),
+                elapsed_ms: Some(culprit_model::Counter::new(500)),
                 waiting_on_lock: Some(false),
                 wait: None,
                 query_hash: None,

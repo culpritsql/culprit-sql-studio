@@ -162,7 +162,7 @@ async fn short_positive_waits_share_page_lookups_without_claiming_a_holder_or_fe
         assert!(row.statement_identity.is_some());
         assert!(row.plan_identity.is_some());
         assert_eq!(row.request.client.as_ref().unwrap().application.as_deref(), Some("app"));
-        assert_eq!(row.request.elapsed_ms.as_deref(), Some("1"));
+        assert_eq!(row.request.elapsed_ms, Some(culprit_model::Counter::new(1)));
     }
     assert_eq!(capture.snapshot.observations[0].resource.kind, WaitResourceKind::MemoryPage);
     assert_eq!(capture.snapshot.observations[1].resource.kind, WaitResourceKind::PageIo);

@@ -119,7 +119,7 @@ impl MssqlObjectLockBlocker {
             && (self.waiting_status.is_none()
                 || self.waiting_mode.is_some() && self.context.has_single_current_request())
             && self.context.complete_request_population
-            && matches!(self.context.current_requests.as_deref(), Some("0" | "1"))
+            && self.context.current_requests.is_some_and(|count| count.get() <= 1)
             && self.context.actor.as_ref().is_some_and(|actor| {
                 if actor.request.is_none() {
                     actor.transaction.as_deref() == self.owner_id.as_deref() && actor.transaction.is_some()
@@ -150,7 +150,7 @@ pub struct MssqlObjectLockPoint {
     pub waiter: ActivityKey,
     pub waiter_matches: bool,
     pub waiter_settled: bool,
-    pub waiter_current_requests: Option<String>,
+    pub waiter_current_requests: Option<culprit_model::Counter>,
     pub waiter_complete_request_population: bool,
     pub waiter_transaction: Option<MssqlLockTransaction>,
     pub resource: Option<MssqlObjectLockResource>,
@@ -228,7 +228,7 @@ impl MssqlObjectLockPoint {
             && key.is_valid()
             && key.request.is_some()
             && ObservationBounds::new(&self.observed_at, &self.settled_at).is_some()
-            && self.waiter_current_requests.as_deref().is_none_or(|requests| count(requests, false))
+            && self.waiter_current_requests.is_none_or(|requests| requests.as_i64().is_some())
             && (!self.waiter_complete_request_population || self.waiter_current_requests.is_some())
             && self.waiter_transaction.as_ref().is_none_or(MssqlLockTransaction::is_valid)
             && self.resource.as_ref().is_none_or(MssqlObjectLockResource::is_valid)
@@ -268,7 +268,7 @@ impl MssqlObjectLockPoint {
             || self.resource.as_ref().is_none_or(|resource| resource.created_without_offset.is_none())
             || self.requested_status.as_deref() != Some("WAIT")
             || !self.waiter_complete_request_population
-            || self.waiter_current_requests.as_deref() != Some("1")
+            || self.waiter_current_requests != Some(culprit_model::Counter::new(1))
             || self
                 .waiter
                 .request

@@ -262,7 +262,7 @@ async fn evaluate_arm(
     actor.command = None;
     actor.blocking_status = ActivityBlockingStatus::Unknown;
     actor.waiting_on_lock = None;
-    actor.elapsed_ms = Some("65000".into());
+    actor.elapsed_ms = Some(culprit_model::Counter::new(65_000));
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = Some(ActivityCounters::default());
     actor.wait = Some(ActivityWait {

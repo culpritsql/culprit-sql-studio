@@ -462,7 +462,7 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
                 else {
                     panic!()
                 };
-                result.focus.participant_mut().original.elapsed_ms = Some("2".into());
+                result.focus.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(2));
             }
             _ => changed_intent.episode_id = digest(b"unrelated-episode"),
         }

@@ -270,7 +270,7 @@ fn output_reservation_mechanism_and_drain_advice_keep_their_existing_owner() {
     rows[1].request.as_mut().unwrap().wait = Some(ActivityWait {
         class: None,
         native_type: Some("ASYNC_NETWORK_IO".into()),
-        elapsed_ms: Some("3000".into()),
+        elapsed_ms: Some(Counter::new(3000)),
         owners: vec![],
         identified_resources: vec![],
         resources: None,

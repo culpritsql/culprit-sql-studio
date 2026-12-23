@@ -101,7 +101,7 @@ fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObser
     });
     actor.blocking_status = ActivityBlockingStatus::Unknown;
     actor.waiting_on_lock = None;
-    actor.elapsed_ms = Some("1000".into());
+    actor.elapsed_ms = Some(Counter::new(1000));
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = Some(ActivityCounters::default());
     actor.session_context = Some(Box::new(ActivitySessionContext {

@@ -29,7 +29,7 @@ fn current_actor() -> ActivityObservation {
         });
     row.wait = None;
     row.state = "executing".into();
-    row.elapsed_ms = Some("120000".into());
+    row.elapsed_ms = Some(Counter::new(120_000));
     row
 }
 
@@ -306,7 +306,7 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         );
     }
     let mut ordinary = actor();
-    ordinary.elapsed_ms = Some("120000".into());
+    ordinary.elapsed_ms = Some(Counter::new(120_000));
     ordinary.wait = None;
     let unsupported = frame(1, vec![ordinary], true);
     let update = observe(&unsupported, None);

@@ -1,13 +1,13 @@
 use super::*;
 
-fn session<'a>(application: Option<&'a str>, last_end_age_ms: Option<&'a str>) -> RecentSession<'a> {
+fn session<'a>(application: Option<&'a str>, last_end_age_ms: Option<u64>) -> RecentSession<'a> {
     RecentSession {
         client: ClientDetails {
-            last_end_age_ms,
+            last_end_age_ms: last_end_age_ms.map(Counter::new),
             application,
             login: Some("reported-login"),
             protocol: Some("42"),
-            physical_reads: Some(culprit_model::Counter::new(200)),
+            physical_reads: Some(Counter::new(200)),
             idle_connection: None,
         },
         request_connections: Vec::new(),
@@ -19,24 +19,23 @@ fn management_tool_labels_match_prefixes_only() {
     assert!(excluded_label("MICROSOFT SQL SERVER MANAGEMENT STUDIO - Query"));
     assert!(!excluded_label("customer-SqlServerExtension"));
     assert_eq!(session(Some("AzData"), None).disposition(), RecentClientDisposition::Excluded);
-    assert_eq!(session(Some("client-AzData"), Some("0")).disposition(), RecentClientDisposition::Recent);
+    assert_eq!(session(Some("client-AzData"), Some(0)).disposition(), RecentClientDisposition::Recent);
 }
 
 #[test]
 fn completion_window_is_exclusive_and_needs_a_client_label_for_inclusion() {
     let program = Some("client");
-    assert_eq!(session(program, Some("3599999")).disposition(), RecentClientDisposition::Recent);
-    assert_eq!(session(program, Some("3600000")).disposition(), RecentClientDisposition::OutsideWindow);
-    assert_eq!(session(None, Some("3600000")).disposition(), RecentClientDisposition::OutsideWindow);
-    assert_eq!(session(None, Some("1")).disposition(), RecentClientDisposition::Unknown);
+    assert_eq!(session(program, Some(3_599_999)).disposition(), RecentClientDisposition::Recent);
+    assert_eq!(session(program, Some(3_600_000)).disposition(), RecentClientDisposition::OutsideWindow);
+    assert_eq!(session(None, Some(3_600_000)).disposition(), RecentClientDisposition::OutsideWindow);
+    assert_eq!(session(None, Some(1)).disposition(), RecentClientDisposition::Unknown);
     assert_eq!(session(program, None).disposition(), RecentClientDisposition::Unknown);
-    assert_eq!(session(program, Some("-1")).disposition(), RecentClientDisposition::Unknown);
 }
 
 #[test]
 fn mars_requires_the_same_session_facts_and_counts_distinct_request_tokens_only_once() {
     let request = |connection: &'static str| {
-        let mut next = session(Some("client"), Some("0"));
+        let mut next = session(Some("client"), Some(0));
         next.request_connections.push(connection);
         next
     };

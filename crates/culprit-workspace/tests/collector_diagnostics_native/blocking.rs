@@ -51,7 +51,7 @@ fn original(qualified: bool) -> Frame {
     waiter.command = None;
     waiter.state = "active".into();
     waiter.statement_identity = Some(NativeIdentity::new("controlled-native-pg-statement"));
-    waiter.elapsed_ms = Some("40000".into());
+    waiter.elapsed_ms = Some(culprit_model::Counter::new(40_000));
     waiter.session_counters = ActivityCounters::default();
     waiter.request_counters = Some(ActivityCounters::default());
     waiter.blocking_status = ActivityBlockingStatus::Unknown;
@@ -109,7 +109,7 @@ async fn focus(harness: &Harness, captured: &CaptureIdentity) -> ActivityRequest
 fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
     let mut waiter = focus.original.clone();
     waiter.blocking_status = ActivityBlockingStatus::Known;
-    waiter.elapsed_ms = Some("50000".into());
+    waiter.elapsed_ms = Some(culprit_model::Counter::new(50_000));
     let mut owner = waiter.clone();
     owner.key.session.id = "43".into();
     owner.key.request = None;
@@ -117,7 +117,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
     owner.idle = true;
     owner.state = "idle in transaction".into();
     owner.open_transactions = Some(1);
-    owner.transaction_age_ms = Some("120000".into());
+    owner.transaction_age_ms = Some(culprit_model::Counter::new(120_000));
     owner.statement_identity = None;
     owner.request_counters = None;
     owner.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

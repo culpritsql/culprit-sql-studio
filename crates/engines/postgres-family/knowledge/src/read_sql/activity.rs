@@ -2,7 +2,7 @@
 
 use super::{iso_micros, statements::NativeStatementText};
 use culprit_model::{
-    Result,
+    Counter, Result,
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
     plan::digest,
     time::canonical_time,
@@ -34,8 +34,8 @@ pub struct ActivityRow {
     pub wait: Option<String>,
     pub waiting_on_lock: Option<bool>,
     pub query_id: Option<String>,
-    pub elapsed_ms: Option<String>,
-    pub transaction_ms: Option<String>,
+    pub elapsed_ms: Option<Counter>,
+    pub transaction_ms: Option<Counter>,
     pub open_transaction: bool,
 }
 
@@ -99,11 +99,8 @@ fn required<'a>(row: &'a impl NativeRow, field: &str) -> Result<&'a str> {
     row.value(field).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid)
 }
 
-pub fn optional_counter(row: &impl NativeRow, name: &str) -> Result<Option<String>> {
-    row.value(name)
-        .flatten()
-        .map(|raw| raw.parse::<u64>().map(|value| value.to_string()).map_err(|_| invalid()))
-        .transpose()
+pub fn optional_counter(row: &impl NativeRow, name: &str) -> Result<Option<Counter>> {
+    row.value(name).flatten().map(|raw| raw.parse().map(Counter::new).map_err(|_| invalid())).transpose()
 }
 
 pub fn waiting_on_lock(row: &impl NativeRow) -> Option<bool> {

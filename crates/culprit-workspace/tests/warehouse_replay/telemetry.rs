@@ -45,8 +45,8 @@ async fn activity_window_counts_one_session_for_two_concurrent_requests_but_keep
     let (source, mut rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let mut second = rows[0].activity_observation().unwrap().clone();
     second.key.request.as_mut().unwrap().id = "1".into();
-    second.elapsed_ms = Some("5".into());
-    second.wait.as_mut().unwrap().elapsed_ms = Some(u64::MAX.to_string());
+    second.elapsed_ms = Some(culprit_model::Counter::new(5));
+    second.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(u64::MAX));
     rows[1] = second.into();
     let capture = read_capture(source, rows, 970_010, &[EvidenceFamily::ActivityObservations]).await;
     let roster = culprit_portable_roster::builtin_roster();

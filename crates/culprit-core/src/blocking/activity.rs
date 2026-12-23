@@ -32,7 +32,7 @@ mod tests {
             identified_resources: vec![],
             resources: None,
             native_type: Some("LCK_M_X".into()),
-            elapsed_ms: Some("3000".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(3000)),
             owners: vec![ActivityWaitOwner::Session {
                 id: head.key.session.id.clone(),
                 generation: Some(head.key.session.generation.clone()),

@@ -38,7 +38,7 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
     let mut actor = request("42");
     actor.scope = ActivityScopeBasis::InstanceMember;
     actor.database = Some("observed-other-database".into());
-    actor.elapsed_ms = Some("120000".into());
+    actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     actor.statement_identity = Some(
         NativeIdentity::new("AB".repeat(64))
             .qualified("native_object", "sys.dm_exec_requests.sql_handle")

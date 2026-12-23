@@ -41,11 +41,11 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let (mut baseline_source, mut records) = activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(mut observation) = records.remove(0) else { unreachable!() };
     observation.waiting_on_lock = None;
-    observation.elapsed_ms = Some("1".into());
+    observation.elapsed_ms = Some(culprit_model::Counter::new(1));
     observation.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![],
         resources: None,
         identified_resources: vec![ObservedWaitResource {

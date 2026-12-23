@@ -47,7 +47,7 @@ fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     if state == ExecutionGrantState::Granted {
         request.wait = Some(ActivityWait {
             native_type: Some("ASYNC_NETWORK_IO".into()),
-            elapsed_ms: Some("3000".into()),
+            elapsed_ms: Some(Counter::new(3000)),
             class: None,
             owners: vec![],
             identified_resources: vec![],

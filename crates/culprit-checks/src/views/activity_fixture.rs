@@ -1,7 +1,7 @@
 //! One read of the sessions on a small server, for the views that explain it.
 use culprit_check_kit::test_support::profile::{ID, PROFILE};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, DatabaseIdentity, Engine, EngineId,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, DatabaseIdentity, Engine, EngineId,
     EngineOwners, MeasurementScope, NativeActivityIdentity, Profile, Result, SourceContinuity,
     coverage::StateSourceCoverage,
     dialect::StatementMaintenance,
@@ -210,7 +210,7 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         command: None,
         last_request_age_ms: None,
         open_transactions: None,
-        elapsed_ms: Some("5".into()),
+        elapsed_ms: Some(Counter::new(5)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters::default()),
@@ -249,7 +249,7 @@ pub(super) fn waiting(mut point: Point, owners: Vec<ActivityWaitOwner>) -> Point
         class: None,
         identified_resources: Vec::new(),
         native_type: Some("lock".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(Counter::new(1)),
         owners,
         resources: None,
     });

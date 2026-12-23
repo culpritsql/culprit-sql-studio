@@ -26,7 +26,7 @@ fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHolderObservati
         execution_context_id: 2,
         task_address: "0000000000000061".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("9007199254740993".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
         resource: ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("7:1:4144").qualified("source", "sys.dm_os_waiting_tasks.resource_description"),

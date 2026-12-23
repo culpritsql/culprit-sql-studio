@@ -3,7 +3,7 @@ use super::{
     MssqlActivityPoint,
     waits::{CurrentWait, current_waits},
 };
-use culprit_model::{ActivityKey, NativeIdentity, Result, SessionAction, plan::ActivityClient};
+use culprit_model::{ActivityKey, Counter, NativeIdentity, Result, SessionAction, plan::ActivityClient};
 use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
@@ -64,8 +64,8 @@ impl<'a, Lock> LiveSessionInput<'a, Lock> {
             state: &row.state,
             command: row.command.as_deref(),
             waiting_on_lock: row.waiting_on_lock,
-            elapsed_ms: row.elapsed_ms.as_deref(),
-            transaction_age_ms: row.transaction_age_ms.as_deref(),
+            elapsed_ms: row.elapsed_ms,
+            transaction_age_ms: row.transaction_age_ms,
             statement_identity: row.statement_identity.as_ref(),
             has_session_generation_authority: row
                 .has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
@@ -90,8 +90,8 @@ pub struct LiveSessionInput<'a, Lock> {
     pub state: &'a str,
     pub command: Option<&'a str>,
     pub waiting_on_lock: Option<bool>,
-    pub elapsed_ms: Option<&'a str>,
-    pub transaction_age_ms: Option<&'a str>,
+    pub elapsed_ms: Option<Counter>,
+    pub transaction_age_ms: Option<Counter>,
     pub statement_identity: Option<&'a NativeIdentity>,
     pub has_session_generation_authority: bool,
     pub sql: Option<String>,
@@ -139,8 +139,8 @@ impl LiveReading {
                     state: &point.state,
                     command: point.command.as_deref(),
                     waiting_on_lock: point.waiting_on_lock,
-                    elapsed_ms: point.elapsed_ms.as_deref(),
-                    transaction_age_ms: point.transaction_age_ms.as_deref(),
+                    elapsed_ms: point.elapsed_ms,
+                    transaction_age_ms: point.transaction_age_ms,
                     statement_identity: point.statement_identity.as_ref(),
                     has_session_generation_authority: point.has_session_generation_authority(),
                     sql: row.sql.clone(),
@@ -180,8 +180,8 @@ fn terminate_target<Lock>(
     target.is_valid_for(SessionAction::Terminate).then_some(target)
 }
 
-fn number(value: Option<&str>) -> Option<f64> {
-    value.and_then(|value| value.parse().ok())
+fn number(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
 
 fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&NativeReadContext>) -> Session {
@@ -217,13 +217,13 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         command: facts.command.map(str::to_owned),
         waiting_on_lock: facts.waiting_on_lock,
         wait: wait_type,
-        wait_ms: number(wait.and_then(|wait| wait.elapsed_ms.as_deref())),
+        wait_ms: number(wait.and_then(|wait| wait.elapsed_ms)),
         wait_resources: wait.map(|wait| wait.identified_resources.clone()).filter(|resources| !resources.is_empty()),
         blocked_by,
         elapsed_ms: number(facts.elapsed_ms.filter(|_| facts.key.request.is_some())),
         transaction_ms: number(facts.transaction_age_ms),
-        cpu_ms: counters.cpu_ms.map(|value| value.get() as f64),
-        reads: counters.logical_reads.map(|value| value.get() as f64),
+        cpu_ms: number(counters.cpu_ms),
+        reads: number(counters.logical_reads),
         sql: facts.sql.clone(),
         maintenance: facts.maintenance,
     }
@@ -246,7 +246,7 @@ mod tests {
         database: &str,
         app: &str,
         request_id: Option<&str>,
-        elapsed_ms: Option<&str>,
+        elapsed_ms: Option<u64>,
     ) -> MssqlActivityPoint {
         ActivityPoint {
             blocking_status: ActivityBlockingStatus::Known,
@@ -267,7 +267,7 @@ mod tests {
             state: if request_id.is_some() { "running".into() } else { "sleeping".into() },
             database: Some(database.into()),
             command: request_id.map(|_| "SELECT".into()),
-            elapsed_ms: elapsed_ms.map(str::to_owned),
+            elapsed_ms: elapsed_ms.map(Counter::new),
             waiting_on_lock: Some(false),
             wait: None,
             query_hash: None,
@@ -320,16 +320,16 @@ mod tests {
                 },
                 rows: vec![
                     LiveParticipant {
-                        point: point("51", "shop", "Culprit", Some("0"), Some("500")),
+                        point: point("51", "shop", "Culprit", Some("0"), Some(500)),
                         sql: Some("SELECT 1".into()),
                     },
                     LiveParticipant {
-                        point: point("52", "other_db", "worker", Some("0"), Some("900")),
+                        point: point("52", "other_db", "worker", Some("0"), Some(900)),
                         sql: Some("SELECT 2".into()),
                     },
-                    LiveParticipant { point: point("53", "shop", "", None, Some("100")), sql: Some("SELECT 3".into()) },
+                    LiveParticipant { point: point("53", "shop", "", None, Some(100)), sql: Some("SELECT 3".into()) },
                     LiveParticipant {
-                        point: point("54", "shop", "worker", Some("0"), Some("250")),
+                        point: point("54", "shop", "worker", Some("0"), Some(250)),
                         sql: Some("SELECT 4".into()),
                     },
                 ],

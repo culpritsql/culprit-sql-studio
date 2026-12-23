@@ -30,7 +30,7 @@ pub use tasks::MssqlPageTaskWait;
 pub trait PageWaitRequest: RequestObservation {
     fn is_idle(&self) -> bool;
     fn native_wait_type(&self) -> Option<&str>;
-    fn native_wait_elapsed_ms(&self) -> Option<&str>;
+    fn native_wait_elapsed_ms(&self) -> Option<Counter>;
     fn observed_wait_resources(&self) -> &[ObservedWaitResource];
 }
 
@@ -43,8 +43,8 @@ impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::a
     fn native_wait_type(&self) -> Option<&str> {
         self.wait.as_ref().and_then(|wait| wait.native_type.as_deref())
     }
-    fn native_wait_elapsed_ms(&self) -> Option<&str> {
-        self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
+    fn native_wait_elapsed_ms(&self) -> Option<Counter> {
+        self.wait.as_ref().and_then(|wait| wait.elapsed_ms)
     }
     fn observed_wait_resources(&self) -> &[ObservedWaitResource] {
         self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
@@ -488,7 +488,7 @@ pub struct PageWaitObservation<Request> {
 /// Borrowed native inputs for explanation and validation, without replacing the original coordinator context.
 pub struct PageWaitObservedWait<'a> {
     pub native_type: Option<&'a str>,
-    pub elapsed_ms: Option<&'a str>,
+    pub elapsed_ms: Option<Counter>,
     pub resource: &'a ObservedWaitResource,
 }
 
@@ -544,7 +544,7 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
         match &self.task_wait {
             Some(task) => PageWaitObservedWait {
                 native_type: Some(&task.wait_type),
-                elapsed_ms: task.wait_duration_ms.as_deref(),
+                elapsed_ms: task.wait_duration_ms,
                 resource: &task.resource,
             },
             None => PageWaitObservedWait {

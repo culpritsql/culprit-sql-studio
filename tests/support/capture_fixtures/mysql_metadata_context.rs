@@ -259,7 +259,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
     actor.state = if idle { "Sleep" } else { "Waiting for table metadata lock" }.into();
     actor.command = Some(if idle { "Sleep" } else { "Query" }.into());
     actor.waiting_on_lock = (!idle).then_some(true);
-    actor.elapsed_ms = (!idle).then(|| "40000".into());
+    actor.elapsed_ms = (!idle).then_some(culprit_model::Counter::new(40_000));
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = (!idle).then(ActivityCounters::default);
     actor.session_context = Some(Box::new(ActivitySessionContext {
@@ -283,7 +283,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
     actor.wait = (!idle).then(|| ActivityWait {
         class: None,
         native_type: Some("Waiting for table metadata lock".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![],
         resources: None,
         identified_resources: vec![],

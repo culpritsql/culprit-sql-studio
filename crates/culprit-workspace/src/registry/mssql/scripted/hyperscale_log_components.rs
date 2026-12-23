@@ -146,7 +146,7 @@ fn log_rate_request() -> CollectionRequest {
         class: Some(ActivityWaitClass::LogRateGovernance),
         native_type: Some("LOG_RATE_GOVERNOR".into()),
         identified_resources: vec![],
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(Counter::new(1)),
         owners: vec![],
         resources: None,
     });

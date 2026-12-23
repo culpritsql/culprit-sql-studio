@@ -4,6 +4,7 @@ use crate::{
     relation_locks::{PostgresLockBlocker, PostgresLockPoint, focused_locks_query},
     secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag},
 };
+use culprit_model::Counter;
 use culprit_protocol::{
     MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeBlockingOwnerContext,
 };
@@ -105,7 +106,7 @@ pub(super) async fn read<R: QueryRead>(
                         statement: original.statement_identity.clone(),
                         native_wait,
                         wait_ms: None,
-                        current_requests: Some(if owner.active { "1" } else { "0" }.into()),
+                        current_requests: Some(Counter::new(owner.active.into())),
                         complete_request_population: owner.single_backend,
                     })
                 })

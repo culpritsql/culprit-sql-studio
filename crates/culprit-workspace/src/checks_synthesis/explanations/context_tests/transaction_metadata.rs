@@ -543,7 +543,7 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         actor.wait = Some(ActivityWait {
             class: None,
             native_type: Some(native_wait.into()),
-            elapsed_ms: Some("65000".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(65_000)),
             owners: vec![],
             resources: None,
             identified_resources: vec![],

@@ -57,7 +57,7 @@ fn focused_source() -> CollectionDescription {
         class: None,
         identified_resources: vec![resource.clone()],
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![],
         resources: None,
     });

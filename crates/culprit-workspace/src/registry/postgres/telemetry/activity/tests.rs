@@ -182,7 +182,7 @@ async fn metadata_baseline_keeps_short_waits_and_ordinary_backends_before_any_op
         && !sql.contains("pg_locks")
         && !sql.contains("a.query ELSE")));
     let TelemetryRecord::Activity(row) = &capture.records[0] else { panic!() };
-    assert_eq!(row.elapsed_ms.as_deref(), Some("100"));
+    assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(100)));
     assert_eq!(row.wait.as_ref().unwrap().native_type.as_deref(), Some("Lock: transactionid"));
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert_eq!(row.blocking_status, ActivityBlockingStatus::Unknown);
@@ -198,7 +198,7 @@ async fn a_native_lock_point_at_forty_seconds_needs_neither_an_owner_walk_nor_an
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let TelemetryRecord::Activity(row) = &capture.records[0] else { panic!() };
     assert_eq!(row.waiting_on_lock, Some(true));
-    assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
+    assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(40_000)));
     assert!(row.wait.as_ref().unwrap().elapsed_ms.is_none());
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert_eq!(row.blocking_status, ActivityBlockingStatus::Unknown);

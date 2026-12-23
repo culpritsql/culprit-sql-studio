@@ -39,7 +39,7 @@ fn focus() -> ActivityWaitFocus {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
         identified_resources: vec![resource.clone()],
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![],
         resources: None,
     });
@@ -773,7 +773,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         execution_context_id: 1,
         task_address: "0000000000000001".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("1".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(1)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

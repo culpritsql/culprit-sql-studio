@@ -107,7 +107,7 @@ async fn retained_parent_for_route(
     observation.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         identified_resources: vec![resource.clone()],
         owners: vec![],
         resources: None,
@@ -213,7 +213,7 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
     for changed in ["original", "native-clock", "receipt"] {
         let mut forged = focus.clone();
         match changed {
-            "original" => forged.participant_mut().original.elapsed_ms = Some("123".into()),
+            "original" => forged.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(123)),
             "native-clock" => forged.participant_mut().original_observed_at = "2020-01-01T12:00:00.000100001Z".into(),
             "receipt" => forged.participant_mut().parent.payload_sha256 = digest(b"a different native payload"),
             _ => unreachable!(),

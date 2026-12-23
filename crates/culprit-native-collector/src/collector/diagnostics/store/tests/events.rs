@@ -325,7 +325,8 @@ fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is
     };
 
     let mut altered = harness.admitted();
-    altered.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some("90001".into());
+    altered.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms =
+        Some(culprit_model::Counter::new(90_001));
     harness.reject(revision(altered));
 
     // The compact history cannot name every intermediate observation. A structurally plausible

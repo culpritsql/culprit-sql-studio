@@ -23,11 +23,6 @@ pub const fn actor_running(has_request: bool, idle: bool) -> Option<bool> {
     }
 }
 
-/// Parse a native PostgreSQL actor elapsed-millisecond text counter when present and numeric.
-pub fn actor_elapsed_ms(elapsed_ms: Option<&str>) -> Option<f64> {
-    elapsed_ms.and_then(|value| value.parse().ok())
-}
-
 /// Project a maintenance progress point into `(phase_label, phase_fraction, phase_basis)`.
 pub fn maintenance_phase(
     point: &PostgresMaintenanceProgressObservation,
@@ -47,7 +42,7 @@ pub enum CapturedPostgresPhase<'a, Work> {
     CurrentWork { point: Option<(&'a str, &'a PostgresCopyProgress)>, snapshot: Box<Work> },
 }
 
-pub type PostgresProgressActor = (bool, bool, String, Option<String>, Option<String>, Option<String>);
+pub type PostgresProgressActor = (bool, bool, String, Option<String>, Option<Counter>, Option<String>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_query_progress<Plan, Work, Page>(
@@ -59,11 +54,11 @@ pub fn build_query_progress<Plan, Work, Page>(
 ) -> culprit_protocol::query_progress::QueryProgress<Plan, Work, Page> {
     let mut progress = culprit_protocol::query_progress::QueryProgress::unobserved(session, crate::ID, observed_until);
     progress.request_key = request_key;
-    if let Some((has_request, idle, state, sql, elapsed_raw, wait)) = actor_info {
+    if let Some((has_request, idle, state, sql, elapsed, wait)) = actor_info {
         progress.running = actor_running(has_request, idle);
         progress.state = Some(state);
         progress.statement = sql;
-        progress.elapsed_ms = actor_elapsed_ms(elapsed_raw.as_deref());
+        progress.elapsed_ms = elapsed.map(|value| value.get() as f64);
         progress.wait = wait;
     }
     match phase_input {
@@ -167,15 +162,11 @@ mod tests {
     }
 
     #[test]
-    fn actor_running_and_elapsed_ms_reflect_request_idle_and_numeric_bounds() {
+    fn a_request_or_an_explicit_idle_state_says_whether_the_actor_runs() {
         assert_eq!(actor_running(true, false), Some(true));
         assert_eq!(actor_running(true, true), Some(true));
         assert_eq!(actor_running(false, true), Some(false));
         assert_eq!(actor_running(false, false), None);
-
-        assert_eq!(actor_elapsed_ms(Some("42.5")), Some(42.5));
-        assert_eq!(actor_elapsed_ms(Some("not-a-number")), None);
-        assert_eq!(actor_elapsed_ms(None), None);
     }
 
     #[test]

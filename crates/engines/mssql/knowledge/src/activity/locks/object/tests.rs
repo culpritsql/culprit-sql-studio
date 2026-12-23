@@ -19,7 +19,7 @@ fn point() -> MssqlObjectLockPoint {
         waiter: key("42", false),
         waiter_matches: true,
         waiter_settled: true,
-        waiter_current_requests: Some("1".into()),
+        waiter_current_requests: Some(culprit_model::Counter::new(1)),
         waiter_complete_request_population: true,
         waiter_transaction: Some(MssqlLockTransaction {
             id: "100".into(),
@@ -58,7 +58,7 @@ fn point() -> MssqlObjectLockPoint {
                 statement: Some(NativeIdentity::new("original-statement")),
                 native_wait: None,
                 wait_ms: None,
-                current_requests: Some("1".into()),
+                current_requests: Some(culprit_model::Counter::new(1)),
                 complete_request_population: true,
             },
             transaction: Some(MssqlLockTransaction {
@@ -118,13 +118,13 @@ fn changed_epoch_actor_transaction_pointer_visibility_mars_conversion_or_unknown
             10 => point.blockers[0].owner_guid = Some("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".into()),
             11 => point.blockers[0].granted_modes.push(MssqlObjectLockMode::from_native("UnknownNativeMode")),
             12 => point.resource.as_mut().unwrap().created_without_offset = None,
-            _ => point.waiter_current_requests = Some("2".into()),
+            _ => point.waiter_current_requests = Some(culprit_model::Counter::new(2)),
         }
         assert_eq!(point.edge(&point.blockers[0]), NativeRelationLockEdge::Unknown, "{fault}");
     }
     let mut idle = point();
     idle.blockers[0].context.actor = Some(key("43", true));
-    idle.blockers[0].context.current_requests = Some("0".into());
+    idle.blockers[0].context.current_requests = Some(culprit_model::Counter::new(0));
     idle.blockers[0].context.statement = None;
     idle.blockers[0].waiting_mode = None;
     idle.blockers[0].waiting_status = None;

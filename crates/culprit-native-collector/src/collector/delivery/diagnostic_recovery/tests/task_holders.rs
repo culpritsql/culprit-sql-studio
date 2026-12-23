@@ -48,7 +48,7 @@ impl ManualArchive {
         let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
         if long_running {
             let TelemetryRecord::Activity(actor) = &mut fixture.activity_rows[0] else { panic!() };
-            actor.elapsed_ms = Some("120000".into());
+            actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
             actor.key.session.generation = "2020-01-01T11:58:00.0000000".into();
             actor.key.request.as_mut().unwrap().generation = "2020-01-01T11:58:01.0000000".into();
             actor.statement_identity = Some(

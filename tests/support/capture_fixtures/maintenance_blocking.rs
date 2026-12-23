@@ -178,7 +178,7 @@ pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (Collec
     let lock_wait = |owner: &ActivityObservation| ActivityWait {
         class: None,
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(Counter::new(40_000)),
         owners: vec![ActivityWaitOwner::Session {
             id: owner.key.session.id.clone(),
             generation: Some(owner.key.session.generation.clone()),

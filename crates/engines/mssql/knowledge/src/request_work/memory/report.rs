@@ -657,7 +657,7 @@ mod tests {
                 command: Some("SELECT".into()),
                 last_request_age_ms: None,
                 open_transactions: Some(0),
-                elapsed_ms: Some("100".into()),
+                elapsed_ms: Some(culprit_model::Counter::new(100)),
                 transaction_age_ms: None,
                 session_counters: ActivityCounters::default(),
                 request_counters: Some(ActivityCounters::default()),

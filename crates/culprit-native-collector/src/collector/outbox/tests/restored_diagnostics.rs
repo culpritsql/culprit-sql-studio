@@ -212,12 +212,12 @@ async fn volume_loss_preserves_uncertain_signal_without_freshening_last_positive
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut outbox) = super::eviction::remote_box(root.path()).await;
     let mut row = observation();
-    row.elapsed_ms = Some("45000".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(45_000));
     row.wait = Some(ActivityWait {
         class: None,
         identified_resources: vec![],
         native_type: Some("native-lock".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         resources: None,
         owners: vec![ActivityWaitOwner::Transaction {
             native_id: "transaction-2".into(),

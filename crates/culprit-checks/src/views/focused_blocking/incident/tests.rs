@@ -23,7 +23,7 @@ use culprit_protocol::{
 const AT: &str = "2026-10-11T12:00:00Z";
 
 /// Requests that wait for a session whose client hasn't read its result yet.
-fn unread(waiters: &[&str], status: OutputBlockingStatus, waited: Option<&str>) -> OutputBlockingReport<()> {
+fn unread(waiters: &[&str], status: OutputBlockingStatus, waited: Option<u64>) -> OutputBlockingReport<()> {
     let case = |waiter: &&str| OutputBlockingCase {
         key: format!("output-{waiter}"),
         observed_at: AT.into(),
@@ -33,7 +33,7 @@ fn unread(waiters: &[&str], status: OutputBlockingStatus, waited: Option<&str>) 
             actor: None,
             statement: None,
             native_wait: None,
-            wait_ms: waited.map(Into::into),
+            wait_ms: waited.map(culprit_model::Counter::new),
             current_requests: None,
             complete_request_population: false,
         },
@@ -94,7 +94,7 @@ fn a_report_on_unread_output_says_what_wasnt_seen() {
         let has = |text: String| said.iter().any(|limit| limit.to_string() == text);
         (has(t!("view.output_blocking.limit.absence")), has(t!("view.output_blocking.limit.duration")))
     };
-    assert_eq!(limits(&["1"], OutputBlockingStatus::Observed, Some("5")), (false, false));
+    assert_eq!(limits(&["1"], OutputBlockingStatus::Observed, Some(5)), (false, false));
     assert_eq!(limits(&["1"], OutputBlockingStatus::Observed, None), (false, true));
     assert_eq!(limits(&[], OutputBlockingStatus::NotEstablished, None), (true, false));
     assert_eq!(limits(&[], OutputBlockingStatus::Unavailable, None), (true, false));

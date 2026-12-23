@@ -3,8 +3,9 @@ use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::locks::MssqlBlockingSessionPoint;
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_counter, optional_text};
+use crate::row::{integer, invalid_data, optional_count, optional_counter, optional_text};
 use crate::sql_time::native_time;
+use culprit_model::Counter;
 use culprit_protocol::activity::NativeBlockingOwnerContext;
 pub const MAX_COHORT_SESSIONS: usize = MAX_BLOCKING_LOOKUPS as usize + 1;
 
@@ -87,18 +88,18 @@ fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBloc
         crate::row::Val::Int(0) | crate::row::Val::Bool(false) | crate::row::Val::Null => false,
         _ => return Err(invalid_data()),
     };
-    let count = optional_counter(row, "output_owner_current_requests")?;
+    let count = optional_count(row, "output_owner_current_requests")?;
     let mut point = NativeBlockingOwnerContext {
         owner,
         actor: None,
         statement: None,
         native_wait: None,
         wait_ms: None,
-        current_requests: count.clone(),
+        current_requests: count,
         complete_request_population: visible && count.is_some(),
     };
     if visible
-        && count.as_deref() == Some("1")
+        && count == Some(Counter::new(1))
         && let Some(session) = point.owner.session()
     {
         let id = optional_counter(row, "output_owner_request_id")?;
@@ -113,7 +114,7 @@ fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBloc
                 .as_ref()
                 .map(RequestLocator::identity);
             point.native_wait = optional_text(row, "output_owner_wait_type")?;
-            point.wait_ms = optional_counter(row, "output_owner_wait_ms")?;
+            point.wait_ms = optional_count(row, "output_owner_wait_ms")?;
         }
     }
     if !point.is_valid() {

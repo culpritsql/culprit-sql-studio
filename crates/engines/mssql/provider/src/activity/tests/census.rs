@@ -72,7 +72,7 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     let native = context.native.as_deref().unwrap();
     assert!(native.tds_protocol_version.is_none() && native.request_connection_id.is_none());
     assert_eq!(native.elapsed_ms.as_deref(), Some("123456"));
-    assert_ne!(native.elapsed_ms, context.login_age_ms);
+    assert_ne!(native.elapsed_ms, context.login_age_ms.map(String::from));
     assert!(reader.session().calls[0].sql.contains("s.total_elapsed_time AS session_elapsed_ms"));
     assert_eq!(native.session_database_id.as_deref(), Some("7"));
     assert_eq!(native.session_database_name.as_deref(), Some("shop"));
@@ -449,7 +449,7 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert_eq!(row.facts.open_transactions, Some(0));
     assert!(row.facts.wait.is_none());
     let context = row.facts.session_context.as_deref().unwrap();
-    assert_eq!(context.last_request_end_age_ms.as_deref(), Some("60000"));
+    assert_eq!(context.last_request_end_age_ms, Some(culprit_model::Counter::new(60_000)));
     assert_eq!(row.facts.session_counters.physical_reads, Some(culprit_model::Counter::new(100)));
     assert_eq!(row.facts.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(reader.session().calls[0].limit, 501);

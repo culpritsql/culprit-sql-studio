@@ -354,11 +354,11 @@ fn participant() -> ActivityObservation {
             .unwrap()
             .grammar(),
     ));
-    row.elapsed_ms = Some("10".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(10));
     row.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         identified_resources: vec![ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("7:1:4144").qualified("source", "native-wait-resource"),
@@ -502,11 +502,11 @@ async fn a_delayed_middle_parent_is_authenticated_after_a_newer_baseline_without
     assert_eq!(harness.work(1).await, 1);
     let first_focus = harness.focus(&first).await;
     let mut row = participant();
-    row.elapsed_ms = Some("20".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(20));
     let middle = harness.capture(baseline(10, vec![row.clone()])).await;
     assert_eq!(harness.work(1).await, 1);
     let focus = harness.focus(&middle).await;
-    row.elapsed_ms = Some("30".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(30));
     let latest = harness.capture(baseline(20, vec![row])).await;
     assert_eq!(harness.work(1).await, 1);
     let latest_focus = harness.focus(&latest).await;

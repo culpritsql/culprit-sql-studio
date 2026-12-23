@@ -19,7 +19,7 @@ fn task_observation() -> PageWaitObservation {
         execution_context_id: 3,
         task_address: "00000000ABCDEF01".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("9007199254740993".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
         resource: resource.clone(),
         resource_address: Some("0000000000000000".into()),
         blocking_task_address: Some("00000000DEADBEEF".into()),
@@ -30,7 +30,7 @@ fn task_observation() -> PageWaitObservation {
     row.request.wait = Some(ActivityWait {
         class: None,
         native_type: Some("CXCONSUMER".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![],
         resources: None,
         identified_resources: vec![],
@@ -44,7 +44,7 @@ fn native_task_waits_keep_parallel_resource_duration_and_raw_owner_separate_from
     assert!(row.is_valid());
     let native = row.observed_wait();
     assert_eq!(native.native_type, Some("PAGELATCH_EX"));
-    assert_eq!(native.elapsed_ms, Some("9007199254740993"));
+    assert_eq!(native.elapsed_ms, Some(culprit_model::Counter::new(9007199254740993)));
     assert_eq!(native.resource, &row.resource);
     assert_eq!(row.request.wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
     assert!(row.request.wait.as_ref().unwrap().owners.is_empty());
@@ -60,7 +60,7 @@ fn task_keys_distinguish_parallel_waiters_without_turning_time_counters_or_owner
     let key = row.key().unwrap();
     let mut updated = row.clone();
     let task = updated.task_wait.as_mut().unwrap();
-    task.wait_duration_ms = Some("0".into());
+    task.wait_duration_ms = Some(culprit_model::Counter::new(0));
     task.blocking_session_id = Some(74);
     task.blocking_task_address = None;
     updated.after_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.75Z".into();
@@ -91,7 +91,7 @@ fn task_tuple_clock_resource_and_native_address_must_bind_to_the_original_point(
             "resource" => task.resource.native.id = "5:1:43".into(),
             "kind" => task.resource.kind = WaitResourceKind::PageIo,
             "address" => task.task_address = "0000000000000000".into(),
-            "duration" => task.wait_duration_ms = Some("9223372036854775808".into()),
+            "duration" => task.wait_duration_ms = Some(culprit_model::Counter::new(9_223_372_036_854_775_808)),
             _ => {
                 task.resource.native.qualifiers.clear();
             }

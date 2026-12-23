@@ -4,22 +4,22 @@ use super::{
     BlockingObservation, all_observed,
 };
 use crate::collector_fleet::ActivityPolicy;
-use culprit_model::{ActivityKey, ActivityScopeBasis, Result};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Measured activity and source visibility. Generation authority belongs to
 /// the caller's index, independently of these counters and waiting flags.
-pub struct ActivityTiming<'a> {
+pub struct ActivityTiming {
     pub scope: ActivityScopeBasis,
     pub blocking_status: ActivityBlockingStatus,
     pub idle: bool,
     pub open_transactions: Option<u32>,
-    pub elapsed_ms: Option<&'a str>,
+    pub elapsed_ms: Option<Counter>,
     pub waiting_on_lock: Option<bool>,
-    pub wait_elapsed_ms: Option<&'a str>,
+    pub wait_elapsed_ms: Option<Counter>,
 }
 
-impl ActivityTiming<'_> {
+impl ActivityTiming {
     fn scope_allows_diagnosis(&self, instance_member: bool) -> bool {
         match self.scope {
             ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference => false,
@@ -66,8 +66,8 @@ impl ActivityTiming<'_> {
     }
 }
 
-fn reached(elapsed: Option<&str>, threshold: u32) -> bool {
-    elapsed.and_then(|value| value.parse::<u64>().ok()).is_some_and(|value| value >= u64::from(threshold))
+fn reached(elapsed: Option<Counter>, threshold: u32) -> bool {
+    elapsed.is_some_and(|value| value.get() >= u64::from(threshold))
 }
 
 pub struct ActivitySelection {
@@ -84,7 +84,7 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
         &self,
         policy: &ActivityPolicy,
         instance_member: bool,
-        timing: impl Fn(&'a Row) -> ActivityTiming<'a>,
+        timing: impl Fn(&'a Row) -> ActivityTiming,
     ) -> Result<ActivitySelection> {
         policy.validate()?;
         let mut conditions = BTreeMap::new();

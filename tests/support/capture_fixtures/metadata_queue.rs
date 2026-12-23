@@ -85,7 +85,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
         class: None,
         identified_resources: vec![],
         native_type: Some("Lock: relation".into()),
-        elapsed_ms: Some("5000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(5000)),
         owners: vec![owner(&holder.key)],
         resources: None,
     });

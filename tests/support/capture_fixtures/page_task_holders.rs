@@ -246,7 +246,7 @@ fn original_task(page: &PageWaitObservation) -> MssqlPageTaskWait {
         request_id: page.request.key.request.as_ref().unwrap().id.parse().unwrap(),
         execution_context_id: 2,
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("9007199254740993".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
         resource: culprit_model::wait_resources::ObservedWaitResource {
             kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: page.resource.native.clone().qualified("source", "sys.dm_os_waiting_tasks.resource_description"),

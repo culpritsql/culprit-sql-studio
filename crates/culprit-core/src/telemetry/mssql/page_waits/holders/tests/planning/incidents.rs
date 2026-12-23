@@ -281,7 +281,7 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
         assert!(!episode.matches_page_task_holder_focus(&other), "{field}");
     }
     let mut tampered = Scenario::new();
-    tampered.page.task_wait.as_mut().unwrap().wait_duration_ms = Some("1001".into());
+    tampered.page.task_wait.as_mut().unwrap().wait_duration_ms = Some(culprit_model::Counter::new(1001));
     assert!(observe(&tampered, Some(&update.checkpoint)).is_err());
 }
 

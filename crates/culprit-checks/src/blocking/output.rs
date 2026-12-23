@@ -1,6 +1,6 @@
 //! A recorded dependency can establish a same-point output wait only with one matching native request.
 use culprit_model::{
-    ActivityKey, Digest, Result,
+    ActivityKey, Counter, Digest, Result,
     blocking::{OutputBlockingIssue, OutputBlockingStatus},
     error_detail::CollectionStop,
     waits::WaitMechanism,
@@ -76,8 +76,8 @@ fn qualify<S: ActivitySession, L: OutputLock>(
         issues.insert(OutputBlockingIssue::UnknownRequestPopulation);
         return Ok(None);
     }
-    if owner.current_requests.as_deref() != Some("1") {
-        if owner.current_requests.as_deref() != Some("0") {
+    if owner.current_requests != Some(Counter::new(1)) {
+        if owner.current_requests != Some(Counter::new(0)) {
             issues.insert(OutputBlockingIssue::MultipleCurrentRequests);
         }
         return Ok(None);
@@ -162,7 +162,7 @@ mod tests {
     use super::output_blocking;
     use crate::blocking::made_up_engine::{Point, index, request, session_owner, waits_on};
     use culprit_model::{
-        ActivityKey, NativeIdentity,
+        ActivityKey, Counter, NativeIdentity,
         blocking::{OutputBlockingIssue as Issue, OutputBlockingStatus as Status},
     };
     use culprit_protocol::{
@@ -225,7 +225,7 @@ mod tests {
             statement: owner.statement_identity.clone(),
             native_wait: Some("SENDING_RESULTS".into()),
             wait_ms: None,
-            current_requests: Some("1".into()),
+            current_requests: Some(Counter::new(1)),
             complete_request_population: true,
         };
         let mut waiter = request("42");
@@ -319,8 +319,8 @@ mod tests {
         let cases: [(&str, Change, &[Issue]); 8] = [
             ("population not complete", |o| o.complete_request_population = false, &[Issue::UnknownRequestPopulation]),
             ("requests not counted", |o| o.current_requests = None, &[Issue::UnknownRequestPopulation]),
-            ("no request", |o| o.current_requests = Some("0".into()), &[]),
-            ("two requests", |o| o.current_requests = Some("2".into()), &[Issue::MultipleCurrentRequests]),
+            ("no request", |o| o.current_requests = Some(Counter::new(0)), &[]),
+            ("two requests", |o| o.current_requests = Some(Counter::new(2)), &[Issue::MultipleCurrentRequests]),
             ("no statement", |o| o.statement = None, &[Issue::UnqualifiedStatement]),
             ("another statement", |o| o.statement = Some(NativeIdentity::new("later")), &[Issue::PointChanged]),
             ("unknown wait", |o| o.native_wait = None, &[Issue::UnknownNativeWait]),

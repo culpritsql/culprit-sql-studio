@@ -80,10 +80,10 @@ fn a_delayed_middle_parent_keeps_its_own_clock_and_counters_after_a_newer_baseli
     let first = frame(1, vec![actor()], true);
     let initial = observe(&first, None);
     let mut row = actor();
-    row.elapsed_ms = Some("2".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(2));
     let middle = frame(2, vec![row.clone()], true);
     let second = observe(&middle, Some(&initial.checkpoint));
-    row.elapsed_ms = Some("3".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(3));
     row.request_counters.as_mut().unwrap().logical_reads = Some(culprit_model::Counter::new(99));
     let latest = frame(3, vec![row], true);
     let third = observe(&latest, Some(&second.checkpoint));
@@ -95,7 +95,7 @@ fn a_delayed_middle_parent_keeps_its_own_clock_and_counters_after_a_newer_baseli
     let focus = ready(episode, &middle);
     assert_eq!(focus.participant().parent, middle.2[0].0);
     assert_eq!(focus.participant().original_observed_at, "2020-01-01T00:02:00Z");
-    assert_eq!(focus.participant().original.elapsed_ms.as_deref(), Some("2"));
+    assert_eq!(focus.participant().original.elapsed_ms, Some(culprit_model::Counter::new(2)));
     assert!(focus.participant().original.request_counters.as_ref().unwrap().logical_reads.is_none());
     assert_eq!(episode.latest, latest.2[0].0);
 }
@@ -233,7 +233,7 @@ fn a_modified_native_payload_cannot_use_the_original_receipt_even_with_the_same_
     let observed = observe(&baseline, None);
     let episode = &observed.checkpoint.episodes[0];
     let mut changed = baseline.2[0].1.clone();
-    changed.elapsed_ms = Some("999".into());
+    changed.elapsed_ms = Some(culprit_model::Counter::new(999));
     assert!(episode.plan_page_wait_focus(&baseline.0, &changed, &baseline.2[0].0).is_err());
     let mut receipt = baseline.2[0].0.clone();
     receipt.payload_sha256 = digest(b"another-native-payload");

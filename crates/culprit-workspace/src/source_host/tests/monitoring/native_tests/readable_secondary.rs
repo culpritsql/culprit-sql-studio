@@ -142,7 +142,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     );
     let original=baseline.rows.iter().find(|row| matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session == fixture.reader_identity)).unwrap();
     let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
-    assert!(victim.elapsed_ms.as_deref().unwrap().parse::<u64>().unwrap() >= 60_000);
+    assert!(victim.elapsed_ms.unwrap().get() >= 60_000);
     let (observation, point) = selected
         .rows
         .iter()

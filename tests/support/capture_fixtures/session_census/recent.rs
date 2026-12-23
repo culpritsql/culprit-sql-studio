@@ -56,10 +56,10 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
             .map(|(i, age)| {
                 let mut row = session(&first, i as u32);
                 row.key.session.generation = "2020-01-01T10:00:00.0000000".into();
-                row.last_request_age_ms = Some("3601000".into());
+                row.last_request_age_ms = Some(culprit_model::Counter::new(3_601_000));
                 let session_context = row.session_context.as_deref_mut().unwrap();
-                session_context.login_age_ms = Some("7200000".into());
-                session_context.last_request_end_age_ms = Some(age.to_string());
+                session_context.login_age_ms = Some(culprit_model::Counter::new(7_200_000));
+                session_context.last_request_end_age_ms = Some(culprit_model::Counter::new(age));
                 let native = context(&mut row);
                 native.times.login_without_offset = "2020-01-01T10:00:00.0000000".into();
                 native.elapsed_ms = Some("7200000".into());

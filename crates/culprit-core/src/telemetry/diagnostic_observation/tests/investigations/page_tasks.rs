@@ -40,7 +40,7 @@ impl PopulationCase {
         first.key.request.as_mut().unwrap().generation = "2020-01-01T00:00:01".into();
         first.statement_identity = known.then(native_statement);
         first.wait = None;
-        first.elapsed_ms = Some("120000".into());
+        first.elapsed_ms = Some(culprit_model::Counter::new(120_000));
         let mut second = first.clone();
         second.key.session.id = "52".into();
         let (mut source, parent, _) = frame(1, vec![first.clone(), second.clone()], true);

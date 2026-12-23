@@ -59,12 +59,12 @@ pub fn output_grant_original() -> OutputGrantOriginal {
     let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.coverage.source = source.source.clone();
     let TelemetryRecord::Activity(mut actor) = old.baseline_record.record else { unreachable!() };
-    actor.elapsed_ms = Some("1".into());
+    actor.elapsed_ms = Some(Counter::new(1));
     actor.waiting_on_lock = Some(false);
     let wait = actor.wait.as_mut().unwrap();
     wait.class = None;
     wait.native_type = Some("ASYNC_NETWORK_IO".into());
-    wait.elapsed_ms = Some("27".into());
+    wait.elapsed_ms = Some(Counter::new(27));
     wait.resources = None;
     let original = ExportedRecord::new_in(
         &source,
@@ -131,7 +131,7 @@ pub fn output_grant_result(
         "SELECT payload FROM orders WHERE token='output-private-canary'",
         roster.require(&focus.target.engine()).unwrap().grammar(),
     );
-    actor.wait.as_mut().unwrap().elapsed_ms = Some("31".into());
+    actor.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(31));
     if case == OutputGrantCase::OtherWait {
         actor.wait.as_mut().unwrap().native_type = Some("SOS_SCHEDULER_YIELD".into());
     }

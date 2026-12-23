@@ -223,7 +223,7 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
     let idle_owner = point.blockers.iter().find(|owner| owner.native_pid == "43").unwrap();
     let context = idle_owner.output_context.as_ref().unwrap();
     assert_eq!(context.actor.as_ref(), Some(&observations[1].key));
-    assert_eq!(context.current_requests.as_deref(), Some("0"));
+    assert_eq!(context.current_requests, Some(culprit_model::Counter::new(0)));
     assert!(context.native_wait.is_none(), "a native NULL wait does not become client-output pressure");
     assert!(observations[1].idle && observations[1].statement_identity.is_none());
     assert!(

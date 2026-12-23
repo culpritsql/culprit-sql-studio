@@ -53,7 +53,7 @@ pub(in crate::analysis::views) fn current_for_grammar(
         command: None,
         last_request_age_ms: None,
         open_transactions: None,
-        elapsed_ms: Some("9007199254740993".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
         transaction_age_ms: None,
         session_counters: ActivityCounters { cpu_ms: Some(culprit_model::Counter::new(999)), ..Default::default() },
         request_counters: Some(ActivityCounters { cpu_ms: Some(culprit_model::Counter::new(0)), ..Default::default() }),
@@ -74,7 +74,7 @@ pub(in crate::analysis::views) fn waiting(
     row.wait = Some(ActivityWait {
         class: None,
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![ActivityWaitOwner::Session {
             id: owner.key.session.id.clone(),
             generation: Some(owner.key.session.generation.clone()),

@@ -27,7 +27,7 @@ pub(crate) fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHold
         execution_context_id: 2,
         task_address: "0000000000000042".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("1000".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(1000)),
         resource,
         resource_address: Some("0000000000000044".into()),
         blocking_task_address: Some("0000000000000043".into()),

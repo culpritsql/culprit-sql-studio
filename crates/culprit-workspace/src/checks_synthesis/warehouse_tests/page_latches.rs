@@ -1043,11 +1043,11 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         obs.session_counters = ActivityCounters::default();
         obs.request_counters = Some(ActivityCounters::default());
         obs.database = Some("db".into());
-        obs.elapsed_ms = Some("65000".into());
+        obs.elapsed_ms = Some(culprit_model::Counter::new(65_000));
         obs.wait = Some(ActivityWait {
             class: None,
             native_type: Some(wait_type.into()),
-            elapsed_ms: Some("65000".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(65_000)),
             owners: vec![],
             resources: None,
             identified_resources: vec![],

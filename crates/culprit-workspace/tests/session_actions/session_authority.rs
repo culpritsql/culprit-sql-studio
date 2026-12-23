@@ -35,7 +35,7 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
         class: None,
         native_type: Some("native-lock".into()),
         identified_resources: vec![],
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![ActivityWaitOwner::Session {
             id: head.key.session.id.clone(),
             generation: Some(head.key.session.generation.clone()),

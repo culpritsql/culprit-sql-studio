@@ -5,7 +5,9 @@ use crate::request_work::{
     memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint},
     participant::MssqlRequestFocus,
 };
-use culprit_model::{Result, SourceState, StateSourceCoverage, engine_access::EngineAccess, waits::WaitMechanism};
+use culprit_model::{
+    Counter, Result, SourceState, StateSourceCoverage, engine_access::EngineAccess, waits::WaitMechanism,
+};
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionReport;
 use culprit_protocol::derived_diagnosis::{
     CachedStatementEvidence, DerivedIncidentQuery, explanation::IncidentExplanation,
@@ -34,9 +36,9 @@ pub struct OutputGrantRetentionAnswer {
     pub peers: Vec<DiagnosticEvidenceRef>,
     /// Native current-wait duration at the original and later point. No start time or continuity is inferred.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub original_wait_ms: Option<String>,
+    pub original_wait_ms: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub observed_output_wait_ms: Option<String>,
+    pub observed_output_wait_ms: Option<Counter>,
 }
 type Reservation<N, L> = ExecutionGrantObservation<RequestPoint<N, L>>;
 type Grant<'a, N, L> = RecordedGrant<'a, RequestPoint<N, L>>;
@@ -81,8 +83,8 @@ impl OutputGrantRetentionAnswer {
             source_state,
             subject: subject.map(|index| grants[index].0.clone()),
             peers,
-            original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
-            observed_output_wait_ms: output_wait_ms(subject_wait).map(str::to_owned),
+            original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms),
+            observed_output_wait_ms: output_wait_ms(subject_wait),
         };
         answer.is_valid().then_some(answer).ok_or_else(invalid)
     }
@@ -147,8 +149,8 @@ impl OutputGrantRetentionAnswer {
             memory,
             subject.map(ExecutionGrantObservation::key).transpose()?,
             complete,
-            self.original_wait_ms.as_deref(),
-            self.observed_output_wait_ms.as_deref(),
+            self.original_wait_ms,
+            self.observed_output_wait_ms,
         ))
     }
 
@@ -170,8 +172,7 @@ impl OutputGrantRetentionAnswer {
     ) -> bool {
         request.output_memory_wait().is_some()
             && request.matches_original_capture(&self.basis, &self.basis_context)
-            && request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
-                == self.original_wait_ms.as_deref()
+            && request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms) == self.original_wait_ms
     }
 
     pub fn is_valid(&self) -> bool {
@@ -186,10 +187,6 @@ impl OutputGrantRetentionAnswer {
                 records,
                 [self.subject.as_slice(), self.peers.as_slice()],
             ) == Some(records)
-            && [&self.original_wait_ms, &self.observed_output_wait_ms]
-                .into_iter()
-                .flatten()
-                .all(|value| value.parse::<u64>().is_ok_and(|count| count.to_string() == *value))
             && match self.source_state {
                 SourceState::Collected => self.subject.is_some(),
                 SourceState::Partial => true,
@@ -201,15 +198,14 @@ impl OutputGrantRetentionAnswer {
     }
 
     fn matches_subject_wait<Native>(&self, wait: Option<&ActivityWait<Native>>) -> bool {
-        self.observed_output_wait_ms.as_deref() == output_wait_ms(wait)
+        self.observed_output_wait_ms == output_wait_ms(wait)
     }
 }
 
-fn output_wait_ms<Native>(wait: Option<&ActivityWait<Native>>) -> Option<&str> {
+fn output_wait_ms<Native>(wait: Option<&ActivityWait<Native>>) -> Option<Counter> {
     wait.filter(|wait| {
         wait.native_type.as_deref().and_then(crate::activity::waits::mechanism)
             == Some(WaitMechanism::ClientResultOutput)
     })?
     .elapsed_ms
-    .as_deref()
 }

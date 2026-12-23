@@ -1,7 +1,7 @@
 //! What a census counts in one read of the sessions, and what it says the read left out.
 use super::super::{MAX_CENSUS_PRESENTED_ROWS, Participant, client_groups, explain};
 use crate::views::activity_fixture::{Point, Source, frame, quiet, request, running, source};
-use culprit_model::{SourceState, t};
+use culprit_model::{Counter, SourceState, t};
 use culprit_protocol::{ActivityPopulation, reports::session_census_report::SessionCensusReport};
 
 fn participant(point: &Point) -> Participant<'_, impl Sized> {
@@ -36,7 +36,7 @@ fn sessions_and_their_requests_are_counted_apart() {
         fields.iter().find(|field| field.key == "current_elapsed_ms").unwrap().value.clone()
     };
     assert_eq!(elapsed(&report, 0).as_deref(), Some("5"));
-    let leftover = Point { elapsed_ms: Some("5".into()), ..quiet("2") };
+    let leftover = Point { elapsed_ms: Some(Counter::new(5)), ..quiet("2") };
     assert_eq!(elapsed(&census(&[leftover]), 0), None, "a session without a request has no current run");
 }
 

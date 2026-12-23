@@ -18,7 +18,7 @@ pub(crate) fn native_session_context(row: &mut ActivityObservation, state: &str,
     let login_established = MssqlSessionContext::login_is_established(login, lifecycle);
     row.session_context = Some(Box::new(ActivitySessionContext {
         lifecycle,
-        login_age_ms: login_established.then(|| "0".into()),
+        login_age_ms: login_established.then_some(Counter::new(0)),
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
@@ -84,7 +84,7 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some("100000".into()),
+        elapsed_ms: Some(Counter::new(100_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters {
@@ -133,17 +133,17 @@ fn idle(id: &str) -> ActivityObservation {
     row.open_transactions = Some(1);
     row.request_counters = None;
     row.elapsed_ms = None;
-    row.transaction_age_ms = Some("300000".into());
+    row.transaction_age_ms = Some(Counter::new(300_000));
     row
 }
 fn blocked(row: &mut ActivityObservation, owners: Vec<ActivityWaitOwner>) {
-    row.elapsed_ms = Some("1000".into());
+    row.elapsed_ms = Some(Counter::new(1000));
     row.wait = Some(ActivityWait {
         class: None,
         identified_resources: vec![],
         resources: None,
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(Counter::new(40_000)),
         owners,
     });
 }
@@ -154,7 +154,7 @@ fn owner(id: &str) -> ActivityWaitOwner {
 #[test]
 fn healthy_sessions_are_not_retained_and_idle_transactions_need_real_blocking_evidence() {
     let mut healthy = request("1");
-    healthy.elapsed_ms = Some("100".into());
+    healthy.elapsed_ms = Some(Counter::new(100));
     let evidence = ActivityEvidence::select_for_engine(
         &[healthy, idle("2")],
         &ActivityPolicy::default(),
@@ -248,7 +248,7 @@ fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the
 #[test]
 fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_threshold_blocking() {
     let mut row = request("1");
-    row.elapsed_ms = Some("40000".into());
+    row.elapsed_ms = Some(Counter::new(40_000));
     row.blocking_status = ActivityBlockingStatus::Unknown;
     row.waiting_on_lock = Some(true);
     row.wait = Some(ActivityWait {
@@ -263,11 +263,11 @@ fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_thres
     assert!(
         row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL).is_empty()
     );
-    row.wait.as_mut().unwrap().elapsed_ms = Some("29999".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(29_999));
     assert!(
         row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL).is_empty()
     );
-    row.wait.as_mut().unwrap().elapsed_ms = Some("30000".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(30_000));
     assert_eq!(
         row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL),
         [ActivityCondition::Blocked]
@@ -287,7 +287,7 @@ fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_thres
 #[test]
 fn request_age_never_supplies_wait_duration_and_unknown_lock_measurements_stay_uncertain() {
     let mut row = request("1");
-    row.elapsed_ms = Some("40000".into());
+    row.elapsed_ms = Some(Counter::new(40_000));
     row.blocking_status = ActivityBlockingStatus::Unknown;
     row.wait = Some(ActivityWait {
         class: None,
@@ -300,9 +300,9 @@ fn request_age_never_supplies_wait_duration_and_unknown_lock_measurements_stay_u
     let policy = ActivityPolicy::default();
     assert!(row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty());
     assert!(row.blocking_uncertain(&policy));
-    row.wait.as_mut().unwrap().elapsed_ms = Some("1".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(1));
     assert!(row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty());
-    row.wait.as_mut().unwrap().elapsed_ms = Some("30000".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(30_000));
     assert_eq!(
         row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL),
         [ActivityCondition::Blocked]

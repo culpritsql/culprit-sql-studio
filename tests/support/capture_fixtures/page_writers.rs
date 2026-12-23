@@ -107,7 +107,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
     };
     let mut page = page.as_ref().clone();
     page.request.statement_identity = page.statement_identity.clone();
-    page.request.elapsed_ms = Some("1000".into());
+    page.request.elapsed_ms = Some(culprit_model::Counter::new(1000));
     if case == PageWriterCase::ReportedBlockingSession {
         page.request.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
             id: "73".into(),
@@ -280,7 +280,7 @@ fn original_activity(
         });
         row.command = Some(if index == 0 && case != PageWriterCase::ReadOnly { "INSERT" } else { "SELECT" }.into());
         row.state = "running".into();
-        row.elapsed_ms = Some("1".into());
+        row.elapsed_ms = Some(culprit_model::Counter::new(1));
         row.wait = None;
         row.waiting_on_lock = Some(false);
         row.statement_identity = Some(

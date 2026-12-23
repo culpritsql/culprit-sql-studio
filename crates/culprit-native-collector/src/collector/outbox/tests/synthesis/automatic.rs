@@ -323,7 +323,7 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
         let TelemetryRecord::Activity(observation) = &mut rows[0] else { panic!("activity") };
         observation.wait = None;
         observation.waiting_on_lock = Some(false);
-        observation.elapsed_ms = Some("120000".into());
+        observation.elapsed_ms = Some(culprit_model::Counter::new(120_000));
         let native = captured_fixture(&mut outbox, source, rows).await;
         let native_ref = original(&root, &native);
         assert!(matches!(turn(&outbox, &worker).await, SynthesisTurn::Committed { .. }));

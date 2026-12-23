@@ -12,7 +12,7 @@ fn options() -> ReadOptions {
 fn is_sustained_blocked(point: &MssqlActivityPoint, blocker_id: &str) -> bool {
     point.wait.as_ref().is_some_and(|wait| {
         wait.owners.iter().any(|owner| owner.is_blocker() && owner.session().is_some_and(|s| s.id == blocker_id))
-            && wait.elapsed_ms.as_deref().and_then(|value| value.parse::<u64>().ok()).is_some_and(|ms| ms >= 1000)
+            && wait.elapsed_ms.is_some_and(|ms| ms.get() >= 1000)
     })
 }
 
@@ -92,7 +92,7 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
     let key = native_waiter.facts.key.clone();
     let cpu = native_waiter.facts.request_counters.as_ref().unwrap().cpu_ms;
     assert!(!key.session.generation.ends_with('Z'));
-    let blocker_age = blocker_record.facts.transaction_age_ms.as_ref().unwrap().parse::<u64>().unwrap();
+    let blocker_age = blocker_record.facts.transaction_age_ms.unwrap().get();
     assert!(blocker_age < 60_000, "native local time was incorrectly interpreted as UTC");
     assert_eq!(reader.enrich(&mut frame, &keys, false, 16 * 1024).await.unwrap(), ActivityDetailStatus::Collected);
     let native_waiter = frame.records.iter().find(|record| record.facts.key.session.id == waiter_id).unwrap();

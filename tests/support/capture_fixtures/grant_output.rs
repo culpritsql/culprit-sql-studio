@@ -62,7 +62,7 @@ pub fn output_wait_grant_evidence() -> (CollectionDescription, Vec<TelemetryReco
                 }
                 .into(),
             ),
-            elapsed_ms: Some("3000".into()),
+            elapsed_ms: Some(Counter::new(3000)),
             owners: vec![],
             identified_resources: vec![],
             resources: None,

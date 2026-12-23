@@ -27,7 +27,7 @@ async fn parallel_task_waiters_are_preserved_while_their_coordinator_waits_elsew
         assert_eq!(row.request.wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
         assert!(row.request.wait.as_ref().unwrap().identified_resources.is_empty());
         assert_eq!(row.observed_wait().native_type, Some("PAGELATCH_EX"));
-        assert_eq!(row.observed_wait().elapsed_ms, Some("9007199254740993"));
+        assert_eq!(row.observed_wait().elapsed_ms, Some(culprit_model::Counter::new(9007199254740993)));
         assert_eq!(row.task_wait.as_ref().unwrap().blocking_session_id, Some(-4));
         assert_eq!(row.task_wait.as_ref().unwrap().blocking_task_address.as_deref(), Some("00000000AAAA0001"));
         assert_eq!(row.before_check.as_ref().unwrap().wait, PageWaitRelation::OriginalObserved);
@@ -70,7 +70,10 @@ async fn a_reused_or_ended_task_tuple_withholds_sql_association_but_retains_its_
         let page = &capture.snapshot.observations[0];
         assert_eq!(page.after_check.as_ref().unwrap().wait, relation);
         assert_eq!(page.task_wait.as_ref().unwrap().resource.native.id, "7:1:4144");
-        assert_eq!(page.task_wait.as_ref().unwrap().wait_duration_ms.as_deref(), Some("9007199254740993"));
+        assert_eq!(
+            page.task_wait.as_ref().unwrap().wait_duration_ms,
+            Some(culprit_model::Counter::new(9_007_199_254_740_993))
+        );
         assert!(page.target.is_some(), "current page mapping is independent of an ended task");
         assert!(page.statement_identity.is_none());
         assert!(page.plan_identity.is_none());

@@ -17,8 +17,8 @@ pub(super) fn apply(read: &mut ActivityCensusRead, case: SessionCensusCase) {
     let mut other = first.clone();
     other.key.session.id = "56".into();
     other.key.session.generation = "2020-01-01T11:55:00.0000000".into();
-    other.session_context.as_deref_mut().unwrap().login_age_ms = Some("300000".into());
-    other.session_context.as_deref_mut().unwrap().last_request_end_age_ms = Some("2000".into());
+    other.session_context.as_deref_mut().unwrap().login_age_ms = Some(culprit_model::Counter::new(300_000));
+    other.session_context.as_deref_mut().unwrap().last_request_end_age_ms = Some(culprit_model::Counter::new(2000));
     other.client.as_mut().unwrap().user = Some("another-shared-login".into());
     other.session_counters.logical_reads = Some(culprit_model::Counter::new(7));
     other.session_counters.writes = Some(culprit_model::Counter::new(3));

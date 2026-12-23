@@ -104,7 +104,7 @@ pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
         command: None,
         last_request_age_ms: None,
         open_transactions: None,
-        elapsed_ms: Some("4000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(4000)),
         transaction_age_ms: None,
         session_counters: Default::default(),
         request_counters: Some(Default::default()),
@@ -141,7 +141,7 @@ pub(super) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOw
         class: None,
         identified_resources: vec![],
         native_type: Some("ROW_LOCK".into()),
-        elapsed_ms: Some("3000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(3000)),
         owners,
         resources: None,
     });

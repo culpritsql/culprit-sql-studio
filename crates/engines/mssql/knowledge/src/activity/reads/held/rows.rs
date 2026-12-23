@@ -62,7 +62,7 @@ fn record_using(
             ),
             resources: None,
             native_type,
-            elapsed_ms: measured(row, "wait_ms")?,
+            elapsed_ms: optional_count(row, "wait_ms")?,
             owners: owner.into_iter().collect(),
         })
     } else {
@@ -97,7 +97,7 @@ fn record_using(
         open_transactions: optional_counter(row, "open_transaction_count")?
             .map(|value| value.parse::<u32>().map_err(|_| invalid_data()))
             .transpose()?,
-        elapsed_ms: measured(row, "elapsed_ms")?,
+        elapsed_ms: optional_count(row, "elapsed_ms")?,
         transaction_age_ms: age(row, "transaction_start")?,
         session_counters: counters(row, "session")?,
         request_counters: if request.is_some() { Some(request_counters(row)?) } else { None },

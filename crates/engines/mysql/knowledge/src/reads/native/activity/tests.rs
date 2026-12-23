@@ -15,7 +15,7 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
         assert_eq!(frame.observations.len(), 2);
         assert!(frame.coverage.complete_scope);
         let active = &frame.observations[0];
-        assert_eq!(active.elapsed_ms.as_deref(), Some("10"));
+        assert_eq!(active.elapsed_ms, Some(culprit_model::Counter::new(10)));
         assert!(active.statement_identity.is_some());
         assert!(active.open_transactions.is_none());
         assert_eq!(active.blocking_status, ActivityBlockingStatus::Unknown);
@@ -71,8 +71,8 @@ fn a_forty_second_metadata_lock_point_survives_without_owner_or_sql_investigatio
         let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
         let row = frame.observations.into_iter().next().unwrap();
         assert_eq!(row.waiting_on_lock, Some(true));
-        assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
-        assert_eq!(row.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("40000"));
+        assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(40_000)));
+        assert_eq!(row.wait.as_ref().unwrap().elapsed_ms, Some(culprit_model::Counter::new(40_000)));
         assert_eq!(row.wait.as_ref().unwrap().native_type.as_deref(), Some("Waiting for table metadata lock"));
         let wait = row.wait.as_ref().unwrap();
         assert!(wait.owners.is_empty() && wait.resources.is_none() && wait.identified_resources.is_empty());

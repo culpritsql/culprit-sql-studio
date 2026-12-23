@@ -165,7 +165,7 @@ fn current_request(mut row: ActivityObservation, id: &str, connection: &str) -> 
     row.scope = ActivityScopeBasis::RequestDatabase;
     row.state = "running".into();
     row.command = Some("SELECT".into());
-    row.elapsed_ms = Some("10".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(10));
     row.request_counters =
         Some(ActivityCounters { cpu_ms: Some(culprit_model::Counter::new(0)), ..Default::default() });
     let context = row.session_context.as_deref_mut().unwrap();

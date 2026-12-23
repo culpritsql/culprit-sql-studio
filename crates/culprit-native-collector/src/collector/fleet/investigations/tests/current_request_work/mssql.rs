@@ -32,7 +32,7 @@ fn original_activity() -> Frame {
         }),
     };
     let mut original = focus.original.clone();
-    original.elapsed_ms = Some("120000".into());
+    original.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     original.state = "running".into();
     original.idle = false;
     Frame { source, records: vec![TelemetryRecord::Activity(Box::new(original))] }

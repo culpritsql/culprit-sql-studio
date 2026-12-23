@@ -65,7 +65,7 @@ fn observation() -> PageWaitObservation {
     request.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1000)),
         owners: vec![ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch }],
         resources: None,
         identified_resources: vec![resource.clone()],
@@ -382,7 +382,7 @@ fn counter_progress_and_page_lsn_changes_do_not_replace_the_native_wait_row_iden
     let mut value = observation();
     let original = value.key().unwrap();
     value.request.request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(9_007_199_254_740_993));
-    value.request.wait.as_mut().unwrap().elapsed_ms = Some("2000".into());
+    value.request.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(2000));
     value.target.as_mut().unwrap().header.lsn = Some("00000002:00000030:0002".into());
     value.observed_until = "2026-11-13T10:00:00.850000Z".into();
     assert!(value.is_valid());
@@ -417,7 +417,7 @@ fn capture_validation_rejects_outside_bounds_source_changes_and_duplicate_native
     assert!(!value.is_valid());
     let mut value = snapshot();
     let mut progressed = value.observations[0].clone();
-    progressed.request.elapsed_ms = Some("200000".into());
+    progressed.request.elapsed_ms = Some(culprit_model::Counter::new(200_000));
     value.observations.push(progressed);
     assert!(!value.is_valid(), "counter progress cannot create a second row with the same wait identity");
 }

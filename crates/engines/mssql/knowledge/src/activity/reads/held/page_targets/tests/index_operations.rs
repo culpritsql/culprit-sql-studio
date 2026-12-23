@@ -44,7 +44,7 @@ async fn same_index_participants_and_pages_share_one_exact_counter_read_and_keep
         assert_eq!(partition_id.as_deref(), Some("9007199254740993"));
         assert_eq!(counters.reset, ResetMarker::Unknown);
         assert_eq!(observed_at, "2020-01-01T06:00:00.000000000Z");
-        assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("1"));
+        assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms, Some(Counter::new(1)));
     }
     let sql = &native.session().calls[POINT].sql;
     assert_eq!(sql.matches("sys.dm_db_index_operational_stats(").count(), 1);
@@ -67,7 +67,7 @@ async fn ended_or_replaced_requests_do_not_erase_independently_mapped_index_poin
             point(row),
             PageIndexOperations::Observed { relation: PageIndexOperationRelation::CheckedTarget, .. }
         ));
-        assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("1"));
+        assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms, Some(Counter::new(1)));
         if column == "checked_begin" {
             assert!(row.statement_identity.is_none());
         }

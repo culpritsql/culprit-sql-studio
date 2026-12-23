@@ -102,7 +102,7 @@ pub fn commit_pipeline_interval_fixture(case: CommitPipelineIntervalCase) -> Com
     let mut fixture =
         other_provider(if pg18 { CommitPipelineCase::Postgres18 } else { CommitPipelineCase::Postgres17 });
     let TelemetryRecord::Activity(actor) = &mut fixture.originals[0].records[0] else { unreachable!() };
-    actor.elapsed_ms = Some("100000".into());
+    actor.elapsed_ms = Some(culprit_model::Counter::new(100_000));
     if let Some(wait) = &mut actor.wait {
         wait.class = None;
         wait.resources = None;

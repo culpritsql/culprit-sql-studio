@@ -46,7 +46,7 @@ pub use session_progress::SessionProgressContext;
 mod wait;
 pub use wait::{ActivityLock, ActivityWait};
 mod point;
-pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, SingleEngineSession, valid_activity_counter};
+pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, SingleEngineSession};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]

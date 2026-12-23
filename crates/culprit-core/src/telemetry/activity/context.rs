@@ -13,7 +13,7 @@ fn chain(length: usize) -> Vec<ActivityObservation> {
                 row.wait = Some(ActivityWait {
                     class: None,
                     native_type: Some("LCK_M_X".into()),
-                    elapsed_ms: Some("1".into()),
+                    elapsed_ms: Some(culprit_model::Counter::new(1)),
                     owners: vec![ActivityWaitOwner::Session {
                         id: (index + 2).to_string(),
                         generation: Some(row.key.session.generation.clone()),

@@ -233,22 +233,26 @@ mod tests {
             blocking_status: ActivityBlockingStatus::Unknown,
             idle: false,
             open_transactions: None,
-            elapsed_ms: Some("60000"),
+            elapsed_ms: Some(culprit_model::Counter::new(60_000)),
             waiting_on_lock: Some(true),
             wait_elapsed_ms,
         };
         let policy = ActivityPolicy { running_after_ms: 60_000, blocked_after_ms: 30_000 };
-        let refused =
-            ActivityIndex::new([&row]).unwrap().select_activity(&policy, true, |_| timing(Some("30000"))).unwrap();
+        let refused = ActivityIndex::new([&row])
+            .unwrap()
+            .select_activity(&policy, true, |_| timing(Some(culprit_model::Counter::new(30_000))))
+            .unwrap();
         assert!(refused.conditions.is_empty());
         assert!(refused.uncertain.contains(&row.key));
         row.established = true;
         let index = ActivityIndex::new([&row]).unwrap();
-        let outside = index.select_activity(&policy, false, |_| timing(Some("30000"))).unwrap();
+        let outside =
+            index.select_activity(&policy, false, |_| timing(Some(culprit_model::Counter::new(30_000)))).unwrap();
         assert!(outside.keys.is_empty());
         let unknown_wait = index.select_activity(&policy, true, |_| timing(None)).unwrap();
         assert_eq!(unknown_wait.conditions[&row.key], [ActivityCondition::LongRunning]);
-        let measured = index.select_activity(&policy, true, |_| timing(Some("30000"))).unwrap();
+        let measured =
+            index.select_activity(&policy, true, |_| timing(Some(culprit_model::Counter::new(30_000)))).unwrap();
         assert_eq!(measured.conditions[&row.key], [ActivityCondition::LongRunning, ActivityCondition::Blocked]);
     }
 

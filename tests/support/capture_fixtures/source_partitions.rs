@@ -133,7 +133,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
                 row.request_counters = None;
                 row.statement_identity = None;
                 row.elapsed_ms = None;
-                row.transaction_age_ms = Some("1".into());
+                row.transaction_age_ms = Some(Counter::new(1));
                 TelemetryRecord::from(row)
             })
             .collect();

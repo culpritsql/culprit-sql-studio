@@ -1,6 +1,6 @@
 //! Pure wording and limitation rules for client-output-wait memory-grant retention.
 use culprit_model::i18n::ReportText;
-use culprit_model::{i18n::MessageValue, message};
+use culprit_model::{Counter, i18n::MessageValue, message};
 
 use culprit_model::reports::memory_participants::{MemoryParticipantMechanism, MemoryParticipantsReport};
 use culprit_mssql_portable::reports::memory::{OutputGrantRetentionReport, OutputGrantRetentionStatus};
@@ -10,8 +10,8 @@ pub(crate) fn render(
     memory: MemoryParticipantsReport,
     subject_key: Option<String>,
     read_complete: bool,
-    original_wait_ms: Option<&str>,
-    observed_output_wait_ms: Option<&str>,
+    original_wait_ms: Option<Counter>,
+    observed_output_wait_ms: Option<Counter>,
 ) -> OutputGrantRetentionReport {
     let entry = subject_key.as_ref().and_then(|key| memory.entries.iter().find(|entry| &entry.observation_key == key));
     let observed_output_wait_ms = entry.and(observed_output_wait_ms);
@@ -48,13 +48,13 @@ pub(crate) fn render(
     if let Some(value) = original_wait_ms {
         limitations.push(ReportText::from(message!(
             "view.output_grant_retention.original_wait",
-            value = MessageValue::Digits(value.to_owned())
+            value = MessageValue::Digits(value.into())
         )));
     }
     if let Some(value) = observed_output_wait_ms {
         limitations.push(ReportText::from(message!(
             "view.output_grant_retention.observed_wait",
-            value = MessageValue::Digits(value.to_owned())
+            value = MessageValue::Digits(value.into())
         )));
     }
     if original_wait_ms.is_none() || observed_output_wait_ms.is_none() {
@@ -111,10 +111,10 @@ mod tests {
     fn only_the_selected_reservation_can_supply_the_wait_explanation() {
         let report = reservation_report();
         let expected = report.entries[0].clone();
-        let absent = render(report.clone(), None, false, Some("150"), None);
+        let absent = render(report.clone(), None, false, Some(Counter::new(150)), None);
         assert_eq!(absent.status, OutputGrantRetentionStatus::ContextUnavailable);
         assert_eq!(absent.summary, t!("view.output_grant_retention.not_established"));
-        let selected = render(report, Some("peer".into()), true, Some("150"), Some("200"));
+        let selected = render(report, Some("peer".into()), true, Some(Counter::new(150)), Some(Counter::new(200)));
         assert_eq!(selected.status, OutputGrantRetentionStatus::Observed);
         assert_eq!(selected.summary, expected.explanation);
         assert_eq!(selected.investigation, expected.investigation);
@@ -125,8 +125,9 @@ mod tests {
 
     #[test]
     fn an_unopened_subject_cannot_publish_the_saved_followup_wait_duration() {
-        let expected = render(reservation_report(), None, false, Some("150"), None);
-        let reopened = render(reservation_report(), None, false, Some("150"), Some("9007199254740993"));
+        let expected = render(reservation_report(), None, false, Some(Counter::new(150)), None);
+        let reopened =
+            render(reservation_report(), None, false, Some(Counter::new(150)), Some(Counter::new(9007199254740993)));
         assert_eq!(reopened.limitations, expected.limitations);
         assert!(
             reopened
@@ -139,7 +140,7 @@ mod tests {
 
     #[test]
     fn includes_absence_and_missing_duration_limitations_when_not_observed() {
-        let out = render(reservation_report(), Some("subject".into()), false, Some("150"), None);
+        let out = render(reservation_report(), Some("subject".into()), false, Some(Counter::new(150)), None);
         assert_eq!(out.status, OutputGrantRetentionStatus::NotEstablished);
         assert_eq!(out.summary, t!("view.output_grant_retention.not_established"));
         assert!(out.limitations.iter().any(|text| text == &t!("view.output_grant_retention.limit.read")));

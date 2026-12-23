@@ -91,13 +91,13 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     header.coverage = StateSourceCoverage::collected(source.source.clone(), 2);
     let TelemetryRecord::Activity(mut victim) = fixture.baseline_record.record else { unreachable!() };
     victim.database = Some(database.clone());
-    victim.elapsed_ms = Some("100000".into());
+    victim.elapsed_ms = Some(Counter::new(100_000));
     victim.blocking_status = ActivityBlockingStatus::Known;
     victim.waiting_on_lock = Some(false);
     victim.wait = Some(ActivityWait {
         class: None,
         native_type: Some("WRITELOG".into()),
-        elapsed_ms: Some("37".into()),
+        elapsed_ms: Some(Counter::new(37)),
         owners: vec![],
         resources: None,
         identified_resources: vec![],

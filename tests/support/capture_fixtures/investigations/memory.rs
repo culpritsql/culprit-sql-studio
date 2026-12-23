@@ -54,7 +54,7 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
     frame.coverage.source = fixture.baseline_source.source.clone();
     let TelemetryRecord::Activity(mut original) = fixture.baseline_record.record.clone() else { unreachable!() };
     original.blocking_status = ActivityBlockingStatus::Unknown;
-    original.elapsed_ms = Some("1".into());
+    original.elapsed_ms = Some(Counter::new(1));
     original.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_memory_original_column FROM dbo.private_memory_original_table WHERE id=9264",
         roster.require(&fixture.baseline_source.target.engine()).unwrap().grammar(),

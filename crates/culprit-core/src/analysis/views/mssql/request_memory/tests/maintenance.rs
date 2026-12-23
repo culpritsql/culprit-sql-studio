@@ -294,7 +294,7 @@ fn an_observed_output_wait_keeps_its_existing_mechanism_and_advice_without_a_sec
     rows[1].request.as_mut().unwrap().wait = Some(ActivityWait {
         class: None,
         native_type: Some("ASYNC_NETWORK_IO".into()),
-        elapsed_ms: Some("3000".into()),
+        elapsed_ms: Some(Counter::new(3000)),
         owners: vec![],
         identified_resources: vec![],
         resources: None,

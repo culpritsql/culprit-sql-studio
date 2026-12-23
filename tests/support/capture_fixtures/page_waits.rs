@@ -339,7 +339,7 @@ fn task_wait_cases() -> Vec<(Vec<TelemetryRecord>, culprit_model::SourceState)> 
     let task = second.task_wait.as_mut().unwrap();
     task.execution_context_id = 2;
     task.task_address = "0000000000001002".into();
-    task.wait_duration_ms = Some("0".into());
+    task.wait_duration_ms = Some(Counter::new(0));
     let mut io = parallel_observation("71", WaitResourceKind::PageIo, 55, 3);
     io.request.wait = None;
     let parallel = vec![record(first), record(second), record(io)];
@@ -398,7 +398,7 @@ fn parallel_observation(session: &str, kind: WaitResourceKind, page: u32, contex
             WaitResourceKind::DataLock => unreachable!(),
         }
         .into(),
-        wait_duration_ms: Some("250".into()),
+        wait_duration_ms: Some(Counter::new(250)),
         resource: row.resource.clone(),
         resource_address: Some("0000000000002000".into()),
         blocking_task_address: None,
@@ -408,7 +408,7 @@ fn parallel_observation(session: &str, kind: WaitResourceKind, page: u32, contex
     row.request.wait = Some(ActivityWait {
         class: None,
         native_type: Some("CXCONSUMER".into()),
-        elapsed_ms: Some("17".into()),
+        elapsed_ms: Some(Counter::new(17)),
         owners: vec![],
         resources: None,
         identified_resources: vec![],
@@ -540,7 +540,7 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
             }
             .into(),
         ),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(Counter::new(1000)),
         owners: vec![ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch }],
         resources: None,
     });

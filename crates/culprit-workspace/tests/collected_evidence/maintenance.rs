@@ -40,7 +40,7 @@ fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
     waiter.wait = Some(ActivityWait {
         class: None,
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![ActivityWaitOwner::Session { id: owner.id, generation: Some(owner.generation) }],
         identified_resources: vec![],
         resources: None,

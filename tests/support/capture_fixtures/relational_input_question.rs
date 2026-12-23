@@ -84,7 +84,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     focus.partition = native_source.partition.clone();
     focus.epoch = native_source.partition.native_epoch().unwrap().into();
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
-    focus.original.elapsed_ms = Some("120000".into());
+    focus.original.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     focus.original.statement = retained.statement.payload.clone();
     focus.statement_identity = mssql_request_statement_identity(
         retained.context.identity.sql_handle.strip_prefix("0x").unwrap(),

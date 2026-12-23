@@ -69,7 +69,7 @@ fn actor() -> ActivityObservation {
         command: Some("INSERT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters::default()),
@@ -80,7 +80,7 @@ fn actor() -> ActivityObservation {
                 native: NativeIdentity::new("5:1:99"),
             }],
             native_type: Some("PAGELATCH_EX".into()),
-            elapsed_ms: Some("1".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(1)),
             owners: vec![],
             resources: None,
         }),
@@ -457,14 +457,17 @@ fn a_short_native_page_wait_is_retained_without_claiming_an_owner_or_a_peak() {
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(episode.peak.is_none() && episode.report.is_none());
     assert_eq!(first.focuses.len(), 1);
-    assert_eq!(first.focuses[0].1.page_wait().unwrap().clone().participant.original.elapsed_ms.as_deref(), Some("1"));
+    assert_eq!(
+        first.focuses[0].1.page_wait().unwrap().clone().participant.original.elapsed_ms,
+        Some(culprit_model::Counter::new(1))
+    );
 }
 
 fn lock_wait_actor() -> ActivityObservation {
     let mut row = actor();
     row.waiting_on_lock = Some(true);
     row.blocking_status = ActivityBlockingStatus::Unknown;
-    row.elapsed_ms = Some("40000".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(40_000));
     let wait = row.wait.as_mut().unwrap();
     wait.native_type = Some("native-lock".into());
     wait.identified_resources.clear();
@@ -624,7 +627,7 @@ fn a_visible_actor_with_unknown_lock_details_cannot_resolve_a_prior_blocking_inc
         .unwrap()
         .owners
         .push(ActivityWaitOwner::Session { id: "52".into(), generation: Some("2020-01-01T07:02:00.1533333".into()) });
-    blocked.wait.as_mut().unwrap().elapsed_ms = Some("120000".into());
+    blocked.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(120_000));
     let first = observe(&frame(1, vec![blocked.clone()], true), None);
     assert!(first.checkpoint.episodes.iter().any(|episode| matches!(
         episode.signal,
@@ -714,9 +717,9 @@ fn a_different_native_row_cannot_borrow_an_authenticated_receipt() {
 fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() {
     let mut running = actor();
     running.wait = None;
-    running.elapsed_ms = Some("90000".into());
+    running.elapsed_ms = Some(culprit_model::Counter::new(90_000));
     let first = observe(&frame(1, vec![running.clone()], true), None);
-    running.elapsed_ms = Some("120000".into());
+    running.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     let later = frame(2, vec![running], true);
     let rows = later
         .2
@@ -932,7 +935,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     let first = observe(&frame(1, vec![actor()], true), None);
     let focus = first.focuses[0].1.page_wait().unwrap().clone();
     let mut request = focus.participant().original.clone();
-    request.elapsed_ms = Some("121000".into());
+    request.elapsed_ms = Some(culprit_model::Counter::new(121_000));
     request.session_counters.logical_reads = Some(culprit_model::Counter::new(99));
     let page = PageWaitObservation {
         task_wait: None,
@@ -968,7 +971,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
     assert_eq!(episode.first, first.checkpoint.episodes[0].first);
-    assert_eq!(focus.participant().original.elapsed_ms.as_deref(), Some("1"));
+    assert_eq!(focus.participant().original.elapsed_ms, Some(culprit_model::Counter::new(1)));
     assert_eq!(episode.report.as_ref().unwrap().evidence(), &focused.2[0].0);
     let mut substituted = focused.2[0].1.clone();
     substituted.request.statement_identity = Some(NativeIdentity::new("different-statement"));

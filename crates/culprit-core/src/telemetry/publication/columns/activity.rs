@@ -43,7 +43,7 @@ fn empty_wait_details_differ_from_an_absent_wait_and_absent_request_counters() {
         class: None,
         identified_resources: vec![],
         native_type: Some("IO".into()),
-        elapsed_ms: Some("0".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(0)),
         owners: vec![],
         resources: None,
     });

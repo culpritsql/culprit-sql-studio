@@ -698,8 +698,8 @@ async fn bound_output_blocking_retains_single_request_proof_and_withholds_null_m
     let proof = output_blocking(&frame).unwrap();
     assert_eq!(proof.status, OutputBlockingStatus::Observed);
     let [case] = proof.cases.as_slice() else { panic!() };
-    assert_eq!(case.owner.current_requests.as_deref(), Some("1"));
-    assert_eq!(case.owner.wait_ms.as_deref(), Some("37"));
+    assert_eq!(case.owner.current_requests, Some(culprit_model::Counter::new(1)));
+    assert_eq!(case.owner.wait_ms, Some(culprit_model::Counter::new(37)));
     assert!(matches!(case.dependency, OutputBlockingDependency::NativeSession));
 
     for count in [None, Some(2)] {

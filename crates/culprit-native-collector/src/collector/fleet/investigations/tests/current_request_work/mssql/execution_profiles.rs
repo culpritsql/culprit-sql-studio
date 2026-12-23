@@ -175,13 +175,13 @@ async fn source_failure_or_cancellation_retains_original_without_successful_prof
 async fn a_recent_fast_original_with_parallel_wait_context_creates_no_question_or_native_followup() {
     let (source, mut records) = current_execution_profile_basis();
     let TelemetryRecord::Activity(actor) = &mut records[0] else { panic!() };
-    actor.elapsed_ms = Some("100".into());
+    actor.elapsed_ms = Some(culprit_model::Counter::new(100));
     actor.state = "running".into();
     actor.idle = false;
     actor.waiting_on_lock = Some(false);
     actor.open_transactions = Some(0);
     actor.transaction_age_ms = None;
-    actor.wait.as_mut().unwrap().elapsed_ms = Some("1".into());
+    actor.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(1));
     let mut runtime = Runtime::from_fixture(fixture_for(Frame { source, records }).await).await;
     let calls = runtime.native_calls();
     assert!(!runtime.enroll().await);

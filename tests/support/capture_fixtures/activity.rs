@@ -35,7 +35,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: None,
-        elapsed_ms: Some("9007199254740993".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
         transaction_age_ms: None,
         session_counters: ActivityCounters {
             cpu_ms: Some(culprit_model::Counter::new(11)),
@@ -52,7 +52,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             identified_resources: vec![],
             resources: None,
             native_type: Some("LCK_M_X".into()),
-            elapsed_ms: Some("40000".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(40_000)),
             owners: vec![ActivityWaitOwner::Session { id: "62".into(), generation: None }],
         }),
         query_hash: None,
@@ -95,7 +95,7 @@ pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
     let mut page = first.clone();
     page.key.session.id = "63".into();
     page.open_transactions = Some(0);
-    page.elapsed_ms = Some("1".into());
+    page.elapsed_ms = Some(culprit_model::Counter::new(1));
     page.statement_identity = None;
     page.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     page.blocking_status = ActivityBlockingStatus::Unknown;
@@ -121,7 +121,7 @@ pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
     idle.state = "idle".into();
     idle.open_transactions = Some(1);
     idle.elapsed_ms = None;
-    idle.transaction_age_ms = Some("18446744073709551615".into());
+    idle.transaction_age_ms = Some(culprit_model::Counter::new(18_446_744_073_709_551_615));
     idle.request_counters = None;
     idle.wait = None;
     idle.statement_identity = None;
@@ -202,7 +202,7 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
     owner.command = None;
     owner.elapsed_ms = None;
     owner.open_transactions = Some(1);
-    owner.transaction_age_ms = Some("40000".into());
+    owner.transaction_age_ms = Some(culprit_model::Counter::new(40_000));
     owner.request_counters = None;
     owner.waiting_on_lock = Some(false);
     owner.wait = None;

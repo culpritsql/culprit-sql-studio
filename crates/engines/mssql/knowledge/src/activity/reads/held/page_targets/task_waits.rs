@@ -3,7 +3,7 @@
 use super::*;
 use crate::activity::reads::held::{ActivityRecord, NativeStatement};
 use crate::row::{NativeRow, Val};
-use crate::row::{optional_counter, optional_signed_integer, optional_text};
+use crate::row::{optional_count, optional_signed_integer, optional_text};
 use culprit_model::ActivityKey;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -91,7 +91,7 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
         request_id: number("task_request_id")?,
         execution_context_id: number("task_execution_context_id")?,
         wait_type,
-        wait_duration_ms: optional_counter(row, "task_wait_duration_ms")?,
+        wait_duration_ms: optional_count(row, "task_wait_duration_ms")?,
         resource,
         resource_address: optional_text(row, "task_resource_address")?,
         blocking_task_address: optional_text(row, "task_blocking_address")?,

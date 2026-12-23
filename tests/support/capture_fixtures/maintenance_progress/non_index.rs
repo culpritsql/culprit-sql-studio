@@ -208,7 +208,7 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
     actor.wait = None;
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = Some(ActivityCounters::default());
-    actor.elapsed_ms = Some("1000".into());
+    actor.elapsed_ms = Some(Counter::new(1000));
     actor.statement_identity = Some(NativeIdentity::new(format!("native-maintenance-{name}")));
     assert!(actor.is_valid(), "the native request retains an explicit unknown-counter container");
     let recovery = Recovery::capture(

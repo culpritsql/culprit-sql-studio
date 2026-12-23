@@ -73,11 +73,7 @@ impl Closure {
             if row.row.text("wait_event_type").as_deref() == Some("Lock")
                 && row.facts.as_ref().is_some_and(|facts| {
                     facts.scope != ActivityScopeBasis::OtherDatabase
-                        && facts
-                            .elapsed_ms
-                            .as_deref()
-                            .and_then(|age| age.parse::<u64>().ok())
-                            .is_some_and(|age| age >= options.minimum_request_age_ms.into())
+                        && facts.elapsed_ms.is_some_and(|age| age.get() >= options.minimum_request_age_ms.into())
                 })
             {
                 pending.insert(index);

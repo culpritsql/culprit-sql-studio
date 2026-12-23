@@ -131,7 +131,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
         }
         Mars => {
             let context = &mut affected.blockers[0].context;
-            context.current_requests = Some("2".into());
+            context.current_requests = Some(culprit_model::Counter::new(2));
             context.actor = None;
             context.statement = None;
             context.native_wait = None;
@@ -326,7 +326,7 @@ pub(crate) fn point(
         waiter: waiter.key.clone(),
         waiter_matches: true,
         waiter_settled: true,
-        waiter_current_requests: Some("1".into()),
+        waiter_current_requests: Some(culprit_model::Counter::new(1)),
         waiter_complete_request_population: true,
         waiter_transaction: Some(transaction(&id)),
         resource: Some(MssqlObjectLockResource {
@@ -358,7 +358,7 @@ pub(crate) fn point(
                 statement: blocker.statement_identity.clone(),
                 native_wait: blocker.wait.as_ref().and_then(|wait| wait.native_type.clone()),
                 wait_ms: None,
-                current_requests: Some(if blocker.key.request.is_some() { "1" } else { "0" }.into()),
+                current_requests: Some(culprit_model::Counter::new(blocker.key.request.is_some().into())),
                 complete_request_population: true,
             },
             transaction: Some(transaction(&blocker_id)),

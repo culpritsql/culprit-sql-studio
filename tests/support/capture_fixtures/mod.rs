@@ -394,7 +394,7 @@ pub fn activity_sample() -> ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some("120000".into()),
+        elapsed_ms: Some(Counter::new(120_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters::default()),

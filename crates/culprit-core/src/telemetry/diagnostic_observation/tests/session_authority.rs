@@ -65,7 +65,7 @@ fn canonical_saved_idle_transaction_rows_do_not_create_generation_authority_or_d
         let mut waiter = lock_wait_actor();
         waiter.blocking_status = ActivityBlockingStatus::Known;
         waiter.key.session.id = "52".into();
-        waiter.wait.as_mut().unwrap().elapsed_ms = Some("40000".into());
+        waiter.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(40_000));
         waiter.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
             id: head.key.session.id.clone(),
             generation: Some(head.key.session.generation.clone()),

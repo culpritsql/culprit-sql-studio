@@ -511,7 +511,7 @@ fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObser
         execution_context_id: 1,
         task_address: "00000000000000AB".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("0".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(0)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

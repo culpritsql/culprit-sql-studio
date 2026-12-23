@@ -84,7 +84,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         class: None,
         identified_resources: vec![],
         native_type: Some("Lock: relation".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![],
         resources: None,
     });
@@ -132,7 +132,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         owner.key.transaction = Some("2020-01-01T11:57:00Z".into());
         owner.idle = true;
         owner.state = "idle in transaction".into();
-        owner.transaction_age_ms = Some("180000".into());
+        owner.transaction_age_ms = Some(culprit_model::Counter::new(180_000));
         owner.open_transactions = Some(1);
         owner.request_counters = None;
         owner.statement_identity = None;
@@ -277,7 +277,7 @@ fn participant(id: &str, sql: &str) -> ActivityObservation {
     row.state = "active".into();
     row.statement_identity = Some(NativeIdentity::new(format!("native-pg-statement-{id}")));
     row.client = None;
-    row.elapsed_ms = Some("60000".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(60_000));
     row.session_counters = ActivityCounters::default();
     row.request_counters = Some(ActivityCounters::default());
     row

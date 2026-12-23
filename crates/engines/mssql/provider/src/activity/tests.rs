@@ -156,7 +156,7 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     assert_eq!(row.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(row.database, session.point.database);
     assert_eq!(row.command, session.point.command);
-    assert_eq!(row.transaction_age_ms.as_deref(), Some("90000"));
+    assert_eq!(row.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
     assert!(row.statement_identity.is_some());
     assert_eq!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     assert!(!format!("{:?}", frame.rows).contains("private-activity-canary"));
@@ -197,7 +197,7 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert_eq!(sleeper.sql.as_deref(), Some(last));
     assert!(sleeper.point.idle && sleeper.point.key.request.is_none());
     assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
-    assert_eq!(sleeper.point.transaction_age_ms.as_deref(), Some("90000"));
+    assert_eq!(sleeper.point.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
     assert_eq!(sleeper.point.session_counters.cpu_ms, Some(culprit_model::Counter::new(1000)));
     assert_eq!(interactive.session().calls[2].sql, sql::details(true, sql::QueryPolicy::Activity));
     let mut exporting = baseline_reader(rows);
@@ -206,8 +206,8 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert!(sleeper.idle && sleeper.key.request.is_none());
     assert_eq!(sleeper.open_transactions, Some(1));
     assert_eq!(sleeper.elapsed_ms, None);
-    assert_eq!(sleeper.transaction_age_ms.as_deref(), Some("90000"));
-    assert_eq!(sleeper.last_request_age_ms.as_deref(), Some("300000"));
+    assert_eq!(sleeper.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
+    assert_eq!(sleeper.last_request_age_ms, Some(culprit_model::Counter::new(300_000)));
     assert_eq!(sleeper.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     assert!(sleeper.statement_identity.is_none());
     assert!(!format!("{:?}", frame.rows).contains("previous-batch-canary"));
@@ -232,7 +232,7 @@ async fn native_identity_and_age_keep_local_ticks_without_treating_server_time_a
     assert_eq!(frame.context.at, "2020-01-01T06:00:00.000000000Z");
     assert_eq!(row.key.session.generation, "2020-01-01T07:00:00.1533333");
     assert_eq!(row.key.request.as_ref().unwrap().generation, "2020-01-01T07:58:00.3066667");
-    assert_eq!(row.transaction_age_ms.as_deref(), Some("90000"));
+    assert_eq!(row.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
     assert_eq!(row.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     for start in ["2020-01-01T08:00:01", "2020-01-01T08:00:00.0000001"] {
         let input = replace(&metadata(42), &[("transaction_start", Val::Text(start.into()))]);
@@ -575,8 +575,8 @@ async fn a_forty_second_native_lock_wait_is_retained_without_a_visible_owner_or_
     let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
     let row = &frame.rows[0];
     assert_eq!(row.waiting_on_lock, Some(true));
-    assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
-    assert_eq!(row.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("40000"));
+    assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(40_000)));
+    assert_eq!(row.wait.as_ref().unwrap().elapsed_ms, Some(culprit_model::Counter::new(40_000)));
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert!(matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
     assert_eq!(reader.query_count(), 3);

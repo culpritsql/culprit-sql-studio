@@ -1,7 +1,7 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::{ActivitySession, valid_activity_counter};
+use super::ActivitySession;
 use culprit_model::{
-    ActivityKey,
+    ActivityKey, Counter,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -14,8 +14,8 @@ use ts_rs::TS;
 pub struct ActivitySessionContext<Native> {
     pub lifecycle: SessionLifecycle,
     /// Difference of the same-read native sample and login clocks; not current-request duration or a reset epoch.
-    pub login_age_ms: Option<String>,
-    pub last_request_end_age_ms: Option<String>,
+    pub login_age_ms: Option<Counter>,
+    pub last_request_end_age_ms: Option<Counter>,
     pub client_library: Option<String>,
     /// Client-reported process identity; never the database server process or an authenticated application identity.
     pub client_process_id: Option<String>,
@@ -100,9 +100,7 @@ impl<Native: NativeSessionDetails> ActivitySessionContext<Native> {
     }
 
     pub fn is_valid_for(&self, key: &ActivityKey, idle: bool) -> bool {
-        self.login_age_ms.as_deref().is_none_or(valid_activity_counter)
-            && self.last_request_end_age_ms.as_deref().is_none_or(valid_activity_counter)
-            && self.client_process_id.as_deref().is_none_or(valid_activity_label)
+        self.client_process_id.as_deref().is_none_or(valid_activity_label)
             && self.client_library.as_deref().is_none_or(|value| value.len() <= 512)
             && self.native.as_deref().is_none_or(|native| native.is_valid_in(self, key, idle))
     }

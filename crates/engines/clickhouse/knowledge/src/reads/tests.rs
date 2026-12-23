@@ -420,7 +420,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let row = point.clone().into_activity_row::<(), ()>();
     assert_eq!(row.key, point.actor);
     assert_eq!(row.statement_identity.as_ref(), Some(&point.statement_identity));
-    assert_eq!(row.elapsed_ms.as_deref(), Some("45000"));
+    assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(45_000)));
     assert_eq!(row.blocking_status, culprit_protocol::ActivityBlockingStatus::Unknown);
     let counters = row.request_counters.unwrap().resources.unwrap();
     assert_eq!(counters.elapsed_us.get(), 45_000_000);

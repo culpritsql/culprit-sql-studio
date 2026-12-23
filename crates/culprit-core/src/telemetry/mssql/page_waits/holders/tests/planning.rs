@@ -208,7 +208,9 @@ fn present_page_payload_digest_or_receipt_scope_mismatch_is_integrity_failure_ev
     for field in ["counter", "payload", "scope", "ordinal"] {
         let mut scenario = Scenario::new();
         match field {
-            "counter" => scenario.page.task_wait.as_mut().unwrap().wait_duration_ms = Some("1001".into()),
+            "counter" => {
+                scenario.page.task_wait.as_mut().unwrap().wait_duration_ms = Some(culprit_model::Counter::new(1001))
+            }
             "payload" => scenario.page_ref.payload_sha256 = digest(b"not-the-original-page"),
             "scope" => scenario.page_ref.source_scope_id = digest(b"another-scope"),
             _ => scenario.page_ref.row_ordinal = 1,

@@ -186,8 +186,11 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         assert!(
             incident.entry.reasons.iter().any(|reason| reason.contains("locks") && reason.contains("not examined"))
         );
-        assert_eq!(answer.original_wait_ms.as_deref(), Some("27"));
-        assert_eq!(answer.observed_output_wait_ms.as_deref(), (case != Case::UnknownDuration).then_some("31"));
+        assert_eq!(answer.original_wait_ms, Some(Counter::new(27)));
+        assert_eq!(
+            answer.observed_output_wait_ms,
+            (case != Case::UnknownDuration).then_some(culprit_model::Counter::new(31))
+        );
         assert!(output.findings.is_empty(), "a point observation cannot become a network-health finding");
     }
 }
@@ -304,7 +307,7 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     assert!(matched_focus.matches_output_grant_answer(&answer));
     assert!(!matched_focus.matches_output_grant_answer(&changed_original_role));
     let mut edited_duration = answer.clone();
-    edited_duration.observed_output_wait_ms = Some("32".into());
+    edited_duration.observed_output_wait_ms = Some(Counter::new(32));
     assert!(standalone(&matched_focus, &edited_duration, &read).is_err());
     let mut edited = answer.clone();
     edited.result_context.partition = SourcePartition::Target;

@@ -84,7 +84,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                 command: Some(if current { "Query" } else { "Sleep" }.into()),
                 last_request_age_ms: None,
                 open_transactions: None,
-                elapsed_ms: current.then(|| "10".into()),
+                elapsed_ms: current.then_some(culprit_model::Counter::new(10)),
                 transaction_age_ms: None,
                 session_counters: ActivityCounters::default(),
                 request_counters: current.then(ActivityCounters::default),
