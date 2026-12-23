@@ -13,9 +13,9 @@ use std::{
     },
 };
 
+use culprit_check_kit::test_support::{Places, is_blanked, is_measured, places};
 use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
 use culprit_model::{
-    CheckEngines,
     check_evidence::CheckStatus,
     refinement::{RefinementDecision, RefinementOutcome},
 };
@@ -26,49 +26,30 @@ use crate::{Finding, Report, SnapshotDraft};
 /// Few, so the other tests of a run aren't slowed down.
 const THREADS: usize = 4;
 
-/// Checks that report nothing in any demo scan, so nothing here can tell whether they read more than they declare. Add a
-/// scan that one of them reports on and take it off.
-const NEVER_REPORT: [&str; 40] = [
+/// Checks that report nothing in any demo scan and read evidence that their small scans never lose: what only an owner
+/// holds, or a value that every shared row must have. So nothing tells whether they read more than they declare. Add a
+/// demo scan that one of them reports on and take it off.
+const NEVER_REPORT: [&str; 20] = [
     "audit-disabled",
     "backup-retention-short",
-    "checkpoint-pressure",
     "cluster-health",
     "compilation-policy",
-    "compile-pressure",
-    "compile-queue",
-    "connection-churn",
-    "heap-table",
-    "held-cleanup",
     "integrity-check-overdue",
     "internal-retries",
-    "large-rows",
     "log-reuse-blocked",
     "logged-errors",
     "memory-grant",
-    "memory-queue",
-    "missing-histogram",
     "multixact-age",
-    "network-wait",
     "operational-errors",
-    "over-indexed",
-    "overlapping-index",
-    "parallel-worker-shortfall",
     "parameter-sensitive",
     "password-auth-enabled",
     "public-endpoint",
     "query-family",
-    "repeated-request",
     "sequence-capacity",
-    "slow-storage",
     "sqlite-wal",
     "storage-capacity",
-    "sync-stats-refresh",
     "tuning-advice",
     "unencrypted-connections",
-    "unstable-query",
-    "unused-index",
-    "worker-pressure",
-    "xid-age",
 ];
 
 /// A check that keeps quiet about what another finding already explains. It decides that before refinement, so no merge
@@ -153,39 +134,6 @@ fn analyze(scan: Value) -> Option<Report> {
     Some(crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap())
 }
 
-/// Every place in the scan, by a path that is the same for all rows of a list and all operators of a plan.
-type Places = BTreeMap<String, Vec<String>>;
-
-fn find(value: &Value, at: &str, path: &str, places: &mut Places) {
-    match value {
-        Value::Null => return,
-        Value::Object(fields) => {
-            for (name, value) in fields {
-                let at = format!("{at}/{}", name.replace('~', "~0").replace('/', "~1"));
-                find(value, &at, &format!("{path}.{name}"), places);
-            }
-        }
-        Value::Array(rows) => {
-            let path = path.strip_suffix(".children").map_or_else(|| format!("{path}[]"), str::to_owned);
-            for (index, row) in rows.iter().enumerate() {
-                find(row, &format!("{at}/{index}"), &path, places);
-            }
-        }
-        _ => {}
-    }
-    places.entry(path.to_owned()).or_default().push(at.to_owned());
-}
-
-fn is_measured(path: &str, value: &Value) -> bool {
-    let of_a_plan = path.contains(".plan.") || path.ends_with(".plan");
-    match value {
-        Value::Null => false,
-        Value::Number(_) | Value::Bool(_) => true,
-        Value::String(text) => text.len() >= 20 && text.as_bytes()[10] == b'T' && text.ends_with('Z'),
-        Value::Object(_) | Value::Array(_) => !path.is_empty() && !of_a_plan,
-    }
-}
-
 enum Loss {
     Value(String),
     /// Half of the rows are missing: the even ones or the odd ones.
@@ -235,9 +183,7 @@ impl Demo {
         if let Some(snapshot) = scan.get_mut("snapshot") {
             scan = snapshot.take();
         }
-        let mut places = Places::new();
-        find(&scan, "", "", &mut places);
-        Some(Self { name: name.to_owned(), report: analyze(scan.clone()).unwrap(), scan, places })
+        Some(Self { name: name.to_owned(), report: analyze(scan.clone()).unwrap(), places: places(&scan), scan })
     }
 
     fn losses(&self) -> Vec<Loss> {
@@ -458,10 +404,10 @@ fn every_source_a_demo_reads_has_its_rows_placed() {
 
 #[test]
 fn the_checks_that_never_report_are_known() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let mut silent: BTreeSet<String> = crate::analysis::all()
-        .iter()
-        .map(|check| check.info_in(CheckEngines::Admitted(&roster)).id.to_string())
+    let mut silent: BTreeSet<String> = super::builtins()
+        .map(|check| check.declaration())
+        .filter(|declaration| !is_blanked(declaration.requires))
+        .map(|declaration| declaration.id.to_string())
         .collect();
     for demo in Demo::all() {
         let merged = demo.report.refinement.iter().map(|decision| decision.finding.as_str());
