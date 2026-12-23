@@ -9,6 +9,7 @@ import { type FleetChip, filterFleetRows, groupFleetRows } from "../../lib/archi
 import { count } from "../../lib/format";
 import { useHotkeys } from "../../lib/hotkeys";
 import { t } from "../../lib/i18n";
+import { ArchiveGaps } from "./ArchiveGaps";
 
 const text = (value: string) => nativeTextPreview(value, 256);
 
@@ -155,6 +156,8 @@ export function ArchiveFleet({
           {text(note)}
         </p>
       ))}
+
+      {report.gaps.length > 0 && <ArchiveGaps gaps={report.gaps} partial={null} />}
 
       {visible.length === 0 ? (
         <p className="muted">{t("ui.archives.fleet.empty")}</p>

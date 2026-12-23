@@ -7636,6 +7636,7 @@
   "ui.archives.no_incidents": "No authenticated incidents were returned for this bounded search; this does not establish that no incident occurred.",
   "ui.archives.no_resources": "No authenticated database observations were returned for this bounded page.",
   "ui.archives.none": "No telemetry archives are saved on this device.",
+  "ui.archives.not_visible_yet": "Some collected data is not visible in the warehouse yet. Refresh later to see it.",
   "ui.archives.original_bounds": "Original acquisition: {from}–{until}.",
   "ui.archives.original_scope": "Original database, member and epoch scopes remain independent; labels establish no ownership.",
   "ui.archives.partial": "Some candidates or evidence were not selected or could not be authenticated. Missing evidence is unknown, not healthy.",
