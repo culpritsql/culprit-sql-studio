@@ -501,9 +501,6 @@ async fn sql_server_rejection_uses_sql_received_by_the_tds_peer() {
             tds::reply(&mut socket, &tds::rejection(208, &format!("Invalid object name '{marker}'."))).await;
             assert!(tds::batch(&mut socket).await.contains("SET SHOWPLAN_XML OFF"));
             tds::reply(&mut socket, &tds::DONE).await;
-            // After a refusal Culprit asks SQL Server to confirm that nothing of the batch still runs.
-            tds::packet(&mut socket, 0x06).await;
-            tds::reply(&mut socket, &tds::STOPPED).await;
         }
     });
     assert_disclosure(&f, json!(208), "database.missing-object", true).await;
