@@ -6,7 +6,6 @@ use futures_util::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio_postgres::SimpleQueryMessage;
 
-const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) enum ReadDispatch {
     Simple,
     Array(ArrayParameter),
@@ -107,26 +106,25 @@ impl ReadTask {
             }
         };
         retention.discard();
+        let mut error = reason.error();
         let confirmed = if !progress.started.load(Ordering::Acquire) {
             true
         } else {
-            // CancelRequest has no acknowledgement. Only ReadyForQuery on this exact response proves shutdown.
-            tokio::time::timeout(CANCELLATION_ACK_TIMEOUT, async {
-                let token = self.client.cancel_token();
-                let cancel = self.connector.cancel(&token);
-                tokio::pin!(cancel);
-                tokio::select! {
-                    _ = &mut query => (),
-                    _ = &mut cancel => { let _ = (&mut query).await; }
+            match self.connector.stop(&self.client).until_answered(&mut query).await {
+                // Only ReadyForQuery on this exact response proves shutdown.
+                Ok(_) => progress.counters.drained.load(Ordering::Acquire),
+                Err(unanswered) => {
+                    if !unanswered.delivered {
+                        error = culprit_model::locate_error!(error, "pgwire.stop.not_delivered");
+                    }
+                    false
                 }
-                progress.counters.drained.load(Ordering::Acquire)
-            })
-            .await
-            .unwrap_or(false)
+            }
         };
         let outcome = ReadTaskOutcome { unconfirmed: !confirmed, ..ReadTaskOutcome::stopped(reason) };
         TaskResult {
-            result: Err(if confirmed { reason.error() } else { CollectionStop::CancellationUnconfirmed.error() }.into()),
+            // The session turns it into an unconfirmed stop when nobody confirmed it.
+            result: Err(error.into()),
             confirmed,
             interrupted: true,
             outcome,

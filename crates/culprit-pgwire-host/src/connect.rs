@@ -26,7 +26,6 @@ use culprit_pgwire::{
     ObservedSession, Outcome, SettledClient, WireClient,
     tls::{TlsFailure, Verification},
 };
-#[cfg(any(test, feature = "native-test-support"))]
 use tokio_postgres::Client;
 use tokio_postgres::config::SslMode;
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -239,10 +238,16 @@ impl Connector {
         Ok((config, endpoint))
     }
 
-    pub async fn cancel(&self, token: &tokio_postgres::CancelToken) -> Result<()> {
+    /// The stop for whatever this session runs.
+    pub(crate) fn stop(&self, client: &Client) -> culprit_pgwire::StopRequest {
         if let Some(observer) = &self.observation {
             observer.untracked_cancellation();
         }
+        culprit_pgwire::StopRequest { token: client.cancel_token(), tls: self.tls.clone() }
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub async fn cancel(&self, token: &tokio_postgres::CancelToken) -> Result<()> {
         culprit_pgwire::cancel(token, self.tls.clone()).await.map_err(map_error)
     }
 

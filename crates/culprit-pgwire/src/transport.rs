@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
@@ -42,6 +42,7 @@ pub async fn connect(
     Ok(ObservedSession { client: WireClient { raw, suffix }, notices, connection, fence, stop })
 }
 
+/// Send one request to stop. It has no answer, and one that arrives before the statement does is ignored.
 pub async fn cancel(token: &tokio_postgres::CancelToken, tls: MakeRustlsConnect) -> Result<(), tokio_postgres::Error> {
     token.cancel_query(tls).await
 }
@@ -172,22 +173,47 @@ impl WireClient {
 
 /// How often the server is asked to stop what a session runs, until it has.
 const STOP_INTERVAL: Duration = Duration::from_millis(500);
+/// A connection that hangs must leave time to ask once more. A slow TLS handshake still fits.
+const STOP_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
 /// A session whose work was stopped has already had its time to settle.
 const CLOSE_AFTER_STOP: Duration = Duration::from_secs(1);
 
-/// Asks the server to stop whatever a session runs. The request has no answer, and one that arrives before the
-/// statement does is ignored. Only the end of the original session proves that nothing runs.
-struct StopRequest {
-    token: tokio_postgres::CancelToken,
-    tls: MakeRustlsConnect,
+/// Asks the server to stop whatever a session runs. Only the end of the reply it owes, or of the original session,
+/// proves that nothing runs.
+pub struct StopRequest {
+    pub token: tokio_postgres::CancelToken,
+    pub tls: MakeRustlsConnect,
+}
+
+/// The reply didn't end in the time that Culprit waits for a server to confirm a stop.
+pub struct Unanswered {
+    /// The server took at least one of the requests.
+    pub delivered: bool,
 }
 
 impl StopRequest {
-    /// Ask until the caller has its answer.
-    async fn repeat(&self) -> std::convert::Infallible {
+    /// Ask until the caller has its answer. Each request has a connection of its own and starts after the one before
+    /// it has ended, so a server that is already full never gets more than one.
+    async fn repeat(&self, delivered: &AtomicBool) -> std::convert::Infallible {
         loop {
-            let _ = cancel(&self.token, self.tls.clone()).await;
+            let request = cancel(&self.token, self.tls.clone());
+            if let Ok(Ok(())) = tokio::time::timeout(STOP_ATTEMPT_TIMEOUT, request).await {
+                delivered.store(true, Ordering::Relaxed);
+            }
             tokio::time::sleep(STOP_INTERVAL).await;
+        }
+    }
+
+    /// Ask until the reply has ended. From then on nothing more is sent: behind a pooler, a late request can stop a
+    /// statement of somebody else.
+    pub async fn until_answered<T>(&self, reply: impl Future<Output = T>) -> Result<T, Unanswered> {
+        let delivered = AtomicBool::new(false);
+        tokio::select! {
+            biased;
+            reply = tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, reply) => {
+                reply.map_err(|_| Unanswered { delivered: delivered.load(Ordering::Relaxed) })
+            }
+            never = self.repeat(&delivered) => match never {},
         }
     }
 
@@ -198,9 +224,10 @@ impl StopRequest {
         patience: Duration,
         limit: Duration,
     ) -> bool {
+        let delivered = AtomicBool::new(false);
         let asking = async {
             tokio::time::sleep(patience).await;
-            self.repeat().await
+            self.repeat(&delivered).await
         };
         tokio::select! {
             biased;
@@ -256,13 +283,10 @@ impl SettledClient {
             return Outcome { result, stopped: false };
         }
         let (_, stop) = self.open.as_ref().expect("SettledClient used after finish");
-        let result = tokio::select! {
-            reply = tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, &mut work) => match reply {
-                // It may have committed a change, so a statement that finishes now keeps its result.
-                Ok(Ok(value)) => Ok(value),
-                _ => Err(CollectionStop::TimedOut.error()),
-            },
-            never = stop.repeat() => match never {},
+        let result = match stop.until_answered(&mut work).await {
+            // It may have committed a change, so a statement that finishes now keeps its result.
+            Ok(Ok(value)) => Ok(value),
+            _ => Err(CollectionStop::TimedOut.error()),
         };
         Outcome { result, stopped: true }
     }

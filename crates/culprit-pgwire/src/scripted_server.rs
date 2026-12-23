@@ -12,6 +12,7 @@ use tokio::{
 
 const TEXT: u32 = 25;
 const CANCEL_REQUEST: u32 = 80_877_102;
+const TLS_REQUEST: u32 = 80_877_103;
 
 /// How the server treats one statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,14 @@ pub enum Reply {
     LoseAfterRow,
     RunUntilStopped,
     NeverConfirm,
+    /// Runs until stopped, but the first request arrives before the statement does.
+    MissFirstStop,
+    /// Runs until stopped, but the first connection that asks for it gets no answer. Needs `sslmode=prefer`.
+    HangFirstStop,
+    /// The same, but the statement ends while that connection waits.
+    EndDuringFirstStop,
+    /// Closes each connection that asks to stop it. Needs `sslmode=prefer`.
+    RefuseStops,
 }
 
 type Script = dyn Fn(&str) -> Reply + Send + Sync;
@@ -33,7 +42,9 @@ type Script = dyn Fn(&str) -> Reply + Send + Sync;
 struct State {
     /// Statements still running, by the process ID their session was given.
     running: Mutex<BTreeMap<u32, Arc<Notify>>>,
-    stops: Mutex<usize>,
+    /// What the next connection that asks for TLS meets.
+    obstacle: Mutex<Option<Reply>>,
+    stops: Mutex<Vec<&'static str>>,
     log: Mutex<Vec<String>>,
     changed: Notify,
 }
@@ -91,7 +102,12 @@ impl Server {
     }
 
     pub async fn stop_requested(&self) {
-        self.until(|state| *state.stops.lock().unwrap() > 0).await;
+        self.until(|state| !state.stops.lock().unwrap().is_empty()).await;
+    }
+
+    /// What became of each connection that asked to stop a statement.
+    pub fn stops(&self) -> Vec<&'static str> {
+        self.state.stops.lock().unwrap().clone()
     }
 }
 
@@ -126,12 +142,41 @@ impl Session {
         self.send(b'Z', b"I").await
     }
 
-    async fn serve(mut self) -> std::io::Result<()> {
+    async fn startup(&mut self) -> std::io::Result<Vec<u8>> {
         let mut startup = vec![0; self.socket.read_u32().await? as usize - 4];
         self.socket.read_exact(&mut startup).await?;
+        Ok(startup)
+    }
+
+    fn stop(&self, fate: &'static str) {
+        self.state.stops.lock().unwrap().push(fate);
+    }
+
+    async fn serve(mut self) -> std::io::Result<()> {
+        let mut startup = self.startup().await?;
+        if startup == TLS_REQUEST.to_be_bytes() {
+            let obstacle = self.state.obstacle.lock().unwrap().take();
+            match obstacle {
+                Some(held @ (Reply::HangFirstStop | Reply::EndDuringFirstStop)) => {
+                    if held == Reply::EndDuringFirstStop {
+                        self.state.running.lock().unwrap().values().for_each(|statement| statement.notify_one());
+                    }
+                    let _ = self.socket.read_u8().await;
+                    self.stop("left");
+                    return Ok(());
+                }
+                Some(Reply::RefuseStops) => {
+                    *self.state.obstacle.lock().unwrap() = obstacle;
+                    self.stop("refused");
+                    return Ok(());
+                }
+                _ => self.socket.write_all(b"N").await?,
+            }
+            startup = self.startup().await?;
+        }
         let word = |at: usize| u32::from_be_bytes(startup[at..at + 4].try_into().unwrap());
         if word(0) == CANCEL_REQUEST {
-            *self.state.stops.lock().unwrap() += 1;
+            self.stop("asked");
             let running = self.state.running.lock().unwrap().get(&word(4)).cloned();
             if let Some(stop) = running {
                 stop.notify_one();
@@ -204,10 +249,14 @@ impl Session {
             running => {
                 let stop = Arc::new(Notify::new());
                 self.state.running.lock().unwrap().insert(self.id, stop.clone());
+                *self.state.obstacle.lock().unwrap() = Some(running.clone());
                 self.state.changed.notify_waiters();
                 // Like a real server, this one doesn't notice while a statement runs that its client has gone.
                 if running == Reply::NeverConfirm {
                     std::future::pending::<()>().await;
+                }
+                if running == Reply::MissFirstStop {
+                    stop.notified().await;
                 }
                 stop.notified().await;
                 self.state.running.lock().unwrap().remove(&self.id);

@@ -273,11 +273,12 @@ quoting mode, quote identifiers and bound server rows. `Execution::preview_table
 uses the same read-only checks as the editor, and dispatches `Provider::preview` with its own budget (`PREVIEW_TIMEOUT`).
 
 Every engine stops a person's statement when its caller leaves or its limit passes, and waits up to
-`STOP_CONFIRMATION_TIMEOUT` for the server's confirmation. PostgreSQL and YugabyteDB send a cancel request until the
-original session has closed. SQL Server sends Attention. MySQL/MariaDB send KILL QUERY on a control session; a unique
-leading comment guards against server-local IDs behind proxies. SQLite interrupts its connection. ClickHouse stops a
-read-only request at the time limit sent with it. The [interruption suite](../tests/support/interruptions.rs) holds each
-provider to these promises with a scripted server, and the roster's tests fail for an engine that doesn't run it.
+`STOP_CONFIRMATION_TIMEOUT` for the server's confirmation. PostgreSQL and YugabyteDB send a cancel request, one at a
+time, until the reply or the original session has ended. SQL Server sends Attention. MySQL/MariaDB send KILL QUERY on a
+control session; a unique leading comment guards against server-local IDs behind proxies. SQLite interrupts its
+connection. ClickHouse stops a read-only request at the time limit sent with it. The
+[interruption suite](../tests/support/interruptions.rs) holds each provider to these promises with a scripted server,
+and the roster's tests fail for an engine that doesn't run it.
 
 Background reads require the native timeout policy; explicitly requested previews also have client cancellation
 when the server cannot apply an optional timeout. Worker slots include cancellation and bounded disconnects. The client query clock starts after setup. Cancellation requires the original statement's

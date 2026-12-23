@@ -215,18 +215,11 @@ impl ReadSession {
         self
     }
     pub async fn finish<T>(mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
+        let value = culprit_protocol::confirm_shutdown(self.close().await, result)?;
+        if let Some(scope) = &self.application_scope {
+            scope.finish()?;
         }
-        match result {
-            Ok(value) => {
-                if let Some(scope) = &self.application_scope {
-                    scope.finish()?;
-                }
-                Ok(value)
-            }
-            Err(error) => Err(error),
-        }
+        Ok(value)
     }
     fn remaining(&self) -> Result<Duration> {
         let time = self
