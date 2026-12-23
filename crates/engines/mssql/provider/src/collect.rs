@@ -72,12 +72,9 @@ mod tests {
     async fn readable_probe_collects_settings_and_reads_query_store_workload_to_completion() {
         use crate::query_store::window_sql::tests::{layout_row, row as window_row};
         use crate::resources::test_support::{FakeRead, replace};
-        use crate::settings::tests::{
-            options,
-            probe_coverage::{assert_outcome, probe_coverage},
-        };
         use crate::{query_store::Reader, sources, value::Val};
         use culprit_model::{SourceState, snapshot_options::SnapshotOptions};
+        use culprit_mssql_knowledge::catalog::reads::settings::fixture::{assert_outcome, options, probe_coverage};
 
         let options_row = replace(
             &options(),

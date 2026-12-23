@@ -112,7 +112,7 @@ fn malformed_missing_or_wrong_owner_rows_never_become_a_default_or_an_index_wide
 #[test]
 fn heap_partition_configuration_stays_on_the_existing_table_projection_without_index_population_expansion() {
     let heap = replace(
-        &crate::tables::tests::row(),
+        &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
         &[("is_heap", Val::Int(1)), ("configuration_partitions", Val::Text(partitions(0, 2)))],
     );
     let decoded = crate::tables::decode(&heap, &crate::tables::Layout::new(true)).unwrap();
@@ -150,7 +150,7 @@ fn missing_partition_layout_withholds_only_its_companion_not_the_original_index_
 
 #[test]
 fn an_available_empty_companion_keeps_a_non_heap_table_without_accepting_missing_partition_data() {
-    let native = crate::tables::tests::row();
+    let native = culprit_mssql_knowledge::catalog::reads::tables::fixture::row();
     let layout = crate::tables::Layout::new(true);
     let table = crate::tables::decode(&native, &layout).unwrap();
     assert_eq!(table.is_heap, Some(false));

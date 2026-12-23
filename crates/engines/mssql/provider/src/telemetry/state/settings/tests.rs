@@ -41,7 +41,7 @@ fn framed(row: Rec) -> Rec {
 
 fn properties() -> Rec {
     replace(
-        &crate::settings::tests::database(),
+        &culprit_mssql_knowledge::catalog::reads::settings::fixture::database(),
         &[
             ("selected_database_id", Val::Int(7)),
             ("catalog_database_id", Val::Int(7)),
@@ -66,7 +66,12 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:00Z")]),
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:00Z")]),
     ];
-    for row in [properties(), crate::settings::tests::scoped(), server(), crate::settings::tests::options()] {
+    for row in [
+        properties(),
+        culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
+        server(),
+        culprit_mssql_knowledge::catalog::reads::settings::fixture::options(),
+    ] {
         rows.push(Ok(vec![instance_pressure_row()]));
         rows.push(Ok(vec![framed(row)]));
     }
@@ -133,10 +138,15 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     assert_eq!(frame.coverage.len(), 4);
     assert!(frame.coverage.iter().all(|source| source.state == SourceState::Collected));
     let mut baseline = FakeRead::new(
-        [properties(), crate::settings::tests::scoped(), server(), crate::settings::tests::options()]
-            .into_iter()
-            .map(|row| Ok(vec![row]))
-            .collect(),
+        [
+            properties(),
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
+            server(),
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::options(),
+        ]
+        .into_iter()
+        .map(|row| Ok(vec![row]))
+        .collect(),
     );
     let mut expected = Vec::new();
     for kind in crate::settings::Kind::ALL {
@@ -177,7 +187,10 @@ async fn changed_frame_database_name_id_or_role_stops_siblings_even_when_final_a
         ("culprit_settings_updateability", Val::Text("READ_ONLY".into())),
     ] {
         let mut rows = replies();
-        rows[8] = Ok(vec![framed_with(crate::settings::tests::scoped(), replace(&control(), &[(field, value)]))]);
+        rows[8] = Ok(vec![framed_with(
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
+            replace(&control(), &[(field, value)]),
+        )]);
         let mut source = settings_source(rows, &budget());
         assert_eq!(
             CollectionStop::from_error(&source.observe().await.err().unwrap()),
@@ -193,12 +206,12 @@ async fn changed_frame_database_name_id_or_role_stops_siblings_even_when_final_a
 async fn missing_unknown_or_duplicate_frame_withholds_only_that_completed_family_without_control_columns_becoming_settings()
  {
     for rows in [
-        vec![crate::settings::tests::scoped()],
+        vec![culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped()],
         vec![framed_with(
-            crate::settings::tests::scoped(),
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
             replace(&control(), &[("culprit_settings_updateability", Val::Null)]),
         )],
-        vec![framed_with(framed(crate::settings::tests::scoped()), control())],
+        vec![framed_with(framed(culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped()), control())],
         vec![],
     ] {
         let mut responses = replies();
@@ -384,7 +397,7 @@ async fn smaller_query_cap_cannot_skip_the_original_final_authority_check() {
 #[tokio::test]
 async fn a_valid_foreign_database_property_row_cannot_borrow_the_batch_authority() {
     let mut rows = replies();
-    rows[6] = Ok(vec![framed(crate::settings::tests::database())]);
+    rows[6] = Ok(vec![framed(culprit_mssql_knowledge::catalog::reads::settings::fixture::database())]);
     let mut source = settings_source(rows, &budget());
     assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 7);
@@ -413,9 +426,9 @@ async fn an_actual_property_role_cannot_contradict_the_original_batch_role() {
 async fn a_later_catalog_row_cannot_borrow_the_first_rows_native_authority() {
     let mut rows = replies();
     rows[8] = Ok(vec![
-        framed(crate::settings::tests::scoped()),
+        framed(culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped()),
         framed_with(
-            crate::settings::tests::scoped(),
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
             replace(&control(), &[("culprit_settings_database_id", Val::Int(8))]),
         ),
     ]);
@@ -480,8 +493,11 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
         Ok(vec![azure_identity.clone()]),
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:02:00Z")]),
     ];
-    for row in [crate::settings::tests::database(), crate::settings::tests::scoped(), crate::settings::tests::options()]
-    {
+    for row in [
+        culprit_mssql_knowledge::catalog::reads::settings::fixture::database(),
+        culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
+        culprit_mssql_knowledge::catalog::reads::settings::fixture::options(),
+    ] {
         settings_rows.extend([Ok(vec![super::super::tests::pressure(false)]), Ok(vec![row])]);
     }
     settings_rows

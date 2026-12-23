@@ -26,7 +26,6 @@ mod cached_statements;
 mod check_constraints;
 mod collect;
 mod columns;
-mod columnstore_rowgroups;
 mod conn;
 #[cfg(test)]
 mod database_identity;
@@ -35,7 +34,6 @@ mod database_properties;
 pub mod deadlocks;
 mod execution;
 mod failure;
-mod foreign_keys;
 mod full_text_populations;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod grants;
@@ -65,7 +63,6 @@ mod memory_clerks {
     mod native_tests;
 }
 mod native_failures;
-mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use telemetry::LogicalCapture;
 #[cfg(test)]
@@ -89,8 +86,6 @@ mod read;
 mod read_metrics;
 use culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics;
 pub use read_metrics::ReaderWork;
-#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
-mod recorded;
 #[cfg(any(test, feature = "native-test-support"))]
 mod relational_inputs;
 #[cfg(test)]

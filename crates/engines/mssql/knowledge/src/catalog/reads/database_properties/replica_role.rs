@@ -264,3 +264,6 @@ mod tests {
         assert!(!crate::catalog::reads::database_properties::query().contains("d.group_database_idFROM"));
     }
 }
+
+#[cfg(test)]
+mod read_tests;

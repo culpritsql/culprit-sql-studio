@@ -4,6 +4,10 @@ use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCatalogObject {
@@ -61,3 +65,6 @@ impl MssqlCatalogObject {
         Ok(value)
     }
 }
+
+#[cfg(test)]
+mod tests;

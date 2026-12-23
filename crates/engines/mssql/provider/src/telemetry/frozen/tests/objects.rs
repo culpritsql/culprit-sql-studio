@@ -1,11 +1,11 @@
 //! What a server answers about one selected table or index, or about its change capture.
 use super::*;
 use crate::cache_entry_memory::tests::AT;
+use crate::full_text_populations;
 use crate::resources::test_support::replace;
 use crate::telemetry::held::tests::server::{Answer, HOST, PORT, Server};
 use crate::telemetry::state::tests::pressure;
 use crate::value::{Rec, Val};
-use crate::{columnstore_rowgroups, full_text_populations, table_memory};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
@@ -44,7 +44,7 @@ pub(super) async fn answered<D: FrozenRequest>(
 }
 
 pub(in crate::telemetry) async fn columnstore(read: &CaptureRead) -> Vec<Captured> {
-    use columnstore_rowgroups::fixture::{row, selection, target_row};
+    use culprit_mssql_knowledge::columnstore_rowgroups::fixture::{row, selection, target_row};
     let mut captures = Vec::new();
     for server in [Server::Boxed(16), AZURE] {
         let answers: Vec<Answer> = vec![(&[ROWGROUPS], at_the_proof(&row())), (&[TARGET], at_the_proof(&target_row()))];
@@ -54,7 +54,7 @@ pub(in crate::telemetry) async fn columnstore(read: &CaptureRead) -> Vec<Capture
 }
 
 pub(in crate::telemetry) async fn full_text(read: &CaptureRead) -> Vec<Captured> {
-    use full_text_populations::fixture::{row, selection};
+    use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture::{row, selection};
     let mut captures = Vec::new();
     // SQL Server 2022 has a narrower permission for the state.
     for server in [Server::Boxed(15), Server::Boxed(16), AZURE] {
@@ -65,7 +65,7 @@ pub(in crate::telemetry) async fn full_text(read: &CaptureRead) -> Vec<Captured>
 }
 
 pub(in crate::telemetry) async fn table_memory(read: &CaptureRead) -> Vec<Captured> {
-    use table_memory::fixture::{selection, target_row};
+    use culprit_mssql_knowledge::catalog::reads::table_memory::fixture::{selection, target_row};
     let mut captures = Vec::new();
     // A managed instance reports an older version, and with it comes the older permission for the state.
     for server in [Server::ManagedInstance(12), Server::Boxed(16), AZURE] {

@@ -7,11 +7,11 @@ pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix,
 pub mod scripted {
     #[cfg(debug_assertions)]
     pub use crate::activity::page_targets::script_support as page_targets;
-    pub use crate::columnstore_rowgroups::fixture as columnstore;
-    pub use crate::full_text_populations::fixture as full_text;
-    pub use crate::table_memory::fixture as table_memory;
     pub use crate::telemetry::compilation_script as compilation;
     pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog};
+    pub use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture as full_text;
+    pub use culprit_mssql_knowledge::catalog::reads::table_memory::fixture as table_memory;
+    pub use culprit_mssql_knowledge::columnstore_rowgroups::fixture as columnstore;
     use culprit_mssql_knowledge::row::NativeRow;
     pub use culprit_mssql_knowledge::row::replace;
     pub fn pool_member() -> NativeRow {

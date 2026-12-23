@@ -1,5 +1,7 @@
 //! One selected DMV metadata row, never a hash-bucket, allocator or application-row walk.
 pub mod capture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata, TableMemoryCoverage};
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -172,3 +174,6 @@ pub async fn read(
     };
     Ok(Read { selected, point })
 }
+
+#[cfg(test)]
+mod tests;

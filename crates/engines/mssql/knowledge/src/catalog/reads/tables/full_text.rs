@@ -96,3 +96,6 @@ fn native_id(row: &NativeRow, name: &str) -> Result<Option<u32>> {
         .map(|value| u32::try_from(value).ok().filter(|id| *id > 0 && *id <= i32::MAX as u32).ok_or_else(invalid_data))
         .transpose()
 }
+
+#[cfg(test)]
+mod tests;

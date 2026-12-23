@@ -1,11 +1,9 @@
 //! Who may read full-text populations, and what the read may spend.
-use crate::{
-    capture_budgets::{after_setup, bounded},
-    full_text_populations::{StatePermission, tests as fixtures},
-    local_source::Context,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::capture_budgets::{after_setup, bounded};
+use crate::full_text_populations::StatePermission;
+use crate::local_source::Context;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
 use culprit_mssql_knowledge::catalog::reads::full_text_populations::capture::{self, require_owner};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 const EXPECTED_SESSION_SETUP_QUERIES: u32 = 1;
@@ -39,7 +37,15 @@ async fn native_platform_permission_policy_preserves_boxed_managed_instance_and_
         };
         let mut reader = FakeRead::new(data).with_generation(1);
         let context = Context::read(&mut reader, "original.invalid", 1433).await.unwrap();
-        assert_eq!(require_owner(&context, &fixtures::selection()).unwrap(), expected, "edition{edition}/major{major}");
+        assert_eq!(
+            require_owner(
+                &context,
+                &culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture::selection()
+            )
+            .unwrap(),
+            expected,
+            "edition{edition}/major{major}"
+        );
     }
 }
 

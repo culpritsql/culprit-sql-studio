@@ -170,10 +170,13 @@ pub(crate) mod tests {
         assert!(connection_reuse_signals(Some(1000.0), None, false).is_empty());
     }
     fn projected_table() -> ProjectedTable {
-        crate::tables::decode(&crate::tables::tests::row(), &crate::tables::Layout::new(true))
-            .unwrap()
-            .into_table_stat()
-            .unwrap()
+        crate::tables::decode(
+            &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
+            &crate::tables::Layout::new(true),
+        )
+        .unwrap()
+        .into_table_stat()
+        .unwrap()
     }
     #[tokio::test]
     async fn failed_table_detail_reads_preserve_tables_and_report_partial_coverage() {
@@ -208,7 +211,10 @@ pub(crate) mod tests {
         let mut lower = upper.clone();
         lower.row.name = "items".into();
         let mut tables = vec![upper, lower];
-        let mut reader = FakeRead::new(vec![Ok(vec![crate::triggers::tests::row()]), Ok(vec![])]);
+        let mut reader = FakeRead::new(vec![
+            Ok(vec![culprit_mssql_knowledge::catalog::reads::triggers::fixture::row()]),
+            Ok(vec![]),
+        ]);
         let mut coverage = Coverage::default();
         coverage.completed(&sources::TABLES, 2);
         attach_table_metadata(&mut reader, &mut tables, &mut coverage).await;

@@ -119,7 +119,7 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
             native: FakeRead::new(azure_replies(CatalogRead::Statistics))
                 .with_generation(1)
                 .with_binding(approval.guard().clone()),
-            batches: vec![batch(crate::statistics::fixture::row(), true)].into(),
+            batches: vec![batch(culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(), true)].into(),
             starts: 0,
             pause_batches: false,
         };
@@ -249,7 +249,8 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
 
 #[tokio::test]
 async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_errors_and_shutdown() {
-    let foreign = replace(&crate::tables::fixture::row(), &[("database_id", Val::Int(6))]);
+    let foreign =
+        replace(&culprit_mssql_knowledge::catalog::reads::tables::fixture::row(), &[("database_id", Val::Int(6))]);
     let mut scoped = reader(
         Tables,
         FakeRead::new(local_replies::<Tables>(8)).with_generation(1),

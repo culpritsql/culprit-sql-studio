@@ -13,6 +13,8 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, NativeReadContext};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 pub const RUNTIME_FIELDS: &[&str] = &[
     "population_database_id",
@@ -223,3 +225,6 @@ impl Read {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -163,3 +163,6 @@ pub fn query(layout: &Layout, count: usize) -> String {
         .join("\nUNION ALL\n");
     format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{branches}\nOPTION(MAXDOP 1,LOOP JOIN)")
 }
+
+#[cfg(test)]
+mod tests;

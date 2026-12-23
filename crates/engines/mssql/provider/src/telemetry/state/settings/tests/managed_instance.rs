@@ -31,7 +31,10 @@ fn responses(major: u32) -> Vec<ReadResult<Vec<Rec>>> {
         );
     }
     rows[6] = Ok(vec![framed(replace(&properties(), &[("native_engine_edition", Val::Int(EDITION))]))]);
-    rows[12] = Ok(vec![framed(replace(&crate::settings::tests::options(), &[("engine_edition", Val::Int(EDITION))]))]);
+    rows[12] = Ok(vec![framed(replace(
+        &culprit_mssql_knowledge::catalog::reads::settings::fixture::options(),
+        &[("engine_edition", Val::Int(EDITION))],
+    ))]);
     rows
 }
 fn paid_reader(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> FakeRead {
@@ -137,7 +140,7 @@ async fn mi_native_permission_or_null_family_preserves_independent_raw_values_wi
             Err(refusal(ErrorCode::PermissionDenied, 300))
         } else {
             Ok(vec![framed(replace(
-                &crate::settings::tests::scoped(),
+                &culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
                 &[("value_text", Val::Null), ("is_value_default", Val::Null)],
             ))])
         };
@@ -169,7 +172,10 @@ async fn mi_foreign_database_or_changed_role_in_any_catalog_frame_stops_before_s
         ("culprit_settings_updateability", Val::Text("READ_ONLY".into())),
     ] {
         let mut rows = responses(12);
-        rows[8] = Ok(vec![framed_with(crate::settings::tests::scoped(), replace(&control(), &[(field, value)]))]);
+        rows[8] = Ok(vec![framed_with(
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
+            replace(&control(), &[(field, value)]),
+        )]);
         let mut source = source(rows, &budget());
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), 9);

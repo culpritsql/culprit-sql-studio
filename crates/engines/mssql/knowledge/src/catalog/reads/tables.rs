@@ -7,6 +7,8 @@ use crate::row::{
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod full_text;
 pub mod temporal;
 
@@ -97,3 +99,6 @@ pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfigu
 pub fn project(value: MssqlTableSnapshot) -> Result<ProjectedTable> {
     value.into_table_stat().ok_or_else(crate::catalog::visibility::unavailable)
 }
+
+#[cfg(test)]
+mod tests;

@@ -63,7 +63,10 @@ pub(in crate::telemetry) fn clock(metadata: bool, at: &str) -> Rec {
     Rec::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(i64::from(metadata)))])
 }
 pub(super) fn property_clock(metadata: bool, at: &str) -> Rec {
-    replace(&crate::database_properties::tests::row(at), &[("metadata_visibility", Val::Int(i64::from(metadata)))])
+    replace(
+        &culprit_mssql_knowledge::catalog::reads::database_properties::fixture::row(at),
+        &[("metadata_visibility", Val::Int(i64::from(metadata)))],
+    )
 }
 pub(in crate::telemetry) fn pressure(high: bool) -> Rec {
     replace(
@@ -395,7 +398,7 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
 }
 
 pub(in crate::telemetry) fn settings_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
-    use crate::settings::tests::{database, options, scoped};
+    use culprit_mssql_knowledge::catalog::reads::settings::fixture::{database, options, scoped};
     let mut replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -449,7 +452,11 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
         Ok(vec![identity()]),
         Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
     ];
-    for values in [vec![crate::settings::tests::database()], vec![], vec![crate::settings::tests::options()]] {
+    for values in [
+        vec![culprit_mssql_knowledge::catalog::reads::settings::fixture::database()],
+        vec![],
+        vec![culprit_mssql_knowledge::catalog::reads::settings::fixture::options()],
+    ] {
         replies.extend([Ok(vec![pressure(false)]), Ok(values)]);
     }
     replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);

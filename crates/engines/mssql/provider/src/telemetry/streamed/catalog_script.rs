@@ -10,20 +10,20 @@ use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 pub fn row(read: CatalogRead) -> NativeRow {
     match read {
-        CatalogRead::Tables => crate::tables::fixture::row(),
+        CatalogRead::Tables => culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
         CatalogRead::Indexes => crate::indexes::fixture::row(),
         CatalogRead::IndexOperations => culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(),
         CatalogRead::Partitions => crate::partitions::fixture::row(),
         CatalogRead::Columns => crate::columns::fixture::row(),
-        CatalogRead::Statistics => crate::statistics::fixture::row(),
-        CatalogRead::ForeignKeys => crate::foreign_keys::fixture::row(),
+        CatalogRead::Statistics => culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(),
+        CatalogRead::ForeignKeys => culprit_mssql_knowledge::catalog::reads::foreign_keys::fixture::row(),
         CatalogRead::CheckConstraints => crate::check_constraints::fixture::row(),
-        CatalogRead::Objects => crate::recorded::fixture::row(),
-        CatalogRead::Triggers => crate::triggers::fixture::row(),
+        CatalogRead::Objects => culprit_mssql_knowledge::catalog::objects::fixture::row(),
+        CatalogRead::Triggers => culprit_mssql_knowledge::catalog::reads::triggers::fixture::row(),
     }
 }
 pub fn without_full_text(availability: i64) -> NativeRow {
-    crate::tables::fixture::without_full_text(availability)
+    culprit_mssql_knowledge::catalog::reads::tables::fixture::without_full_text(availability)
 }
 pub fn index_operation_layout() -> NativeRow {
     culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])

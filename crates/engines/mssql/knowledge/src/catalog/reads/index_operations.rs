@@ -19,3 +19,6 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<summary:
     let decoded = rows.iter().map(|row| decode(row, &layout)).collect::<Result<Vec<_>>>()?;
     summary::summarize(&decoded)
 }
+
+#[cfg(test)]
+mod tests;
