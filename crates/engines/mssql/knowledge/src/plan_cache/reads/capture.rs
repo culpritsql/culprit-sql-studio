@@ -6,11 +6,11 @@ use crate::{
         PlanInputOrigin,
         cache::{CacheFocus, CacheHeader, CacheRead, CacheRow},
     },
-    row::{NativeRow, invalid_data},
+    row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest},
     sql_parameter::{SqlParameter, limit_parameter},
 };
-use culprit_model::Result;
+use culprit_model::{Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
 use std::convert::Infallible;
 pub mod cached_definitions;
@@ -75,7 +75,8 @@ pub trait CacheRecipe: Send + Sync {
     fn parameters(&self, _: &Self::Layout, limit: usize) -> Result<Vec<SqlParameter>> {
         limit_parameter(limit)
     }
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow>;
+    fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>)
+    -> Result<CacheRow, RowError>;
     fn observe_batch(&self, _: &[NativeRow], _: &mut Self::Layout) -> Result<()> {
         Ok(())
     }
@@ -94,6 +95,7 @@ async fn admit(reader: &mut impl SqlServerSession, owner: &Context) -> Result<()
 struct ObservedCache<L> {
     owner: Context,
     layout: Option<L>,
+    unread_counts: Vec<UnreadCount>,
 }
 pub struct CacheCapture<D: CacheRecipe> {
     recipe: D,
@@ -129,7 +131,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         admit(io, &owner).await?;
         let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.statement)).await?;
-        self.observed = Some(ObservedCache { owner, layout });
+        self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new() });
         Ok(CacheHeader { read: D::READ, context })
     }
 
@@ -145,21 +147,14 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }))
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
-        let ObservedCache { owner, layout } = self.observed.as_mut().ok_or_else(invalid_data)?;
+        let ObservedCache { owner, layout, unread_counts } = self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
         D::AUTHORITY.check_rows(rows, owner)?;
         self.recipe.observe_batch(rows, layout)?;
         let target = owner.activity.database.clone().into();
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
-        rows.iter()
-            .map(|row| {
-                self.recipe.decode(
-                    row,
-                    layout,
-                    PlanInputOrigin::OriginalCapture { target: &target, partition: &partition },
-                )
-            })
-            .collect()
+        let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
+        decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let original = self.original()?;
@@ -188,7 +183,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 source,
                 complete: context.partition.is_qualified() && before.database_wide && after.database_wide,
                 error_code: None,
-                unread_counts: Vec::new(),
+                unread_counts: original.unread_counts.clone(),
             }
         };
         Ok(SnapshotRecheck {

@@ -145,7 +145,7 @@ async fn prove_positive_spills(pool: Arc<Pool>) {
     assert_eq!(integer(after, "execution_count").unwrap(), WORKLOAD_CALLS as i64);
     assert!(expected.total.get() > 0, "the owned workload must establish positive native spills");
     assert!(expected.maximum.get() > 0);
-    let runtime = rows.iter().map(decode).collect::<Result<Vec<_>>>().unwrap();
+    let runtime = rows.iter().map(|row| decode(row).unwrap()).collect::<Vec<_>>();
     let selected = runtime.iter().filter(|row| row.context == context).collect::<Vec<_>>();
     let [selected] = selected.as_slice() else { panic!("producer must preserve exactly one identical native context") };
     assert_eq!(selected.counters.get(&CachedRuntimeMetric::SpilledPages), Some(&expected));

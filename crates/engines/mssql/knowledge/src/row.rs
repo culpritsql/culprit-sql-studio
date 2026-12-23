@@ -96,6 +96,15 @@ pub enum RowError {
     },
     Other(Error),
 }
+impl RowError {
+    /// The same refusal where a missing value would leave the rest of the row without a meaning.
+    pub fn required(self) -> Self {
+        match self {
+            Self::Count { column, .. } => Self::Count { column, optional: false },
+            other => other,
+        }
+    }
+}
 impl From<Error> for RowError {
     fn from(error: Error) -> Self {
         Self::Other(error)

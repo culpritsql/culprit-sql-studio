@@ -1,10 +1,9 @@
 //! One native cache relation and decoder retain original statement-grant observations for scans and telemetry.
 use crate::plan_cache::grants::StatementGrantStatistics;
-use crate::row::NativeRow;
-use crate::row::{count, integer, invalid_data, optional_count, optional_text};
+use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_count, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::Result;
+use culprit_model::{Result, coverage::UnreadCount};
 use culprit_protocol::CollectionStop;
 
 pub const MAX_APPLICATION_ENTRIES: usize = 10_000;
@@ -103,7 +102,7 @@ SELECT {context},o.execution_count,CONVERT(varchar(40),o.last_execution_time,126
     )
 }
 
-pub fn decode(row: &NativeRow, layout: &Layout) -> Result<StatementGrantStatistics> {
+pub fn decode(row: &NativeRow, layout: &Layout) -> Result<StatementGrantStatistics, RowError> {
     let context = crate::plan_cache::reads::cached_statements::context(row)?;
     let measured = context.identity.has_plan_handle();
     let counter = |name| if measured { optional_count(row, name) } else { Ok(None) };
@@ -126,7 +125,7 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<StatementGrantStatisti
         reset: culprit_model::ResetMarker::Unknown,
     };
     if !value.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(value)
 }
@@ -143,10 +142,11 @@ pub fn validate_hashes(hashes: &[String]) -> Result<()> {
     }
     Ok(())
 }
-pub async fn application<R: SqlServerSession>(
-    reader: &mut R,
-    hashes: &[String],
-) -> Result<Option<Vec<StatementGrantStatistics>>> {
+pub struct SelectedGrants {
+    pub entries: Vec<StatementGrantStatistics>,
+    pub unread_counts: Vec<UnreadCount>,
+}
+pub async fn application<R: SqlServerSession>(reader: &mut R, hashes: &[String]) -> Result<Option<SelectedGrants>> {
     validate_hashes(hashes)?;
     let Some(layout) = Layout::read(reader).await? else { return Ok(None) };
     Ok(Some(selected_entries(reader, &layout, hashes).await?))
@@ -156,14 +156,14 @@ async fn selected_entries<R: SqlServerSession>(
     reader: &mut R,
     layout: &Layout,
     hashes: &[String],
-) -> Result<Vec<StatementGrantStatistics>> {
+) -> Result<SelectedGrants> {
     let hashes = hashes
         .iter()
         .map(|hash| format!("0x{}", hash[2..].to_ascii_uppercase()))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let mut entries = Vec::new();
+    let (mut entries, mut unread_counts) = (Vec::new(), Vec::new());
     let mut identities = std::collections::BTreeSet::new();
     for batch in hashes.chunks(MAX_HASH_SELECTORS) {
         let limit = MAX_APPLICATION_ENTRIES - entries.len() + 1;
@@ -174,15 +174,14 @@ async fn selected_entries<R: SqlServerSession>(
         if entries.len() + rows.len() > MAX_APPLICATION_ENTRIES {
             return Err(CollectionStop::RowLimit.error());
         }
-        for row in rows {
-            let entry = decode(&row, layout)?;
+        for entry in decode_rows(&rows, &mut unread_counts, |row| decode(row, layout))? {
             if !identities.insert(entry.context.identity.key()?) {
                 return Err(invalid_data());
             }
             entries.push(entry);
         }
     }
-    Ok(entries)
+    Ok(SelectedGrants { entries, unread_counts })
 }
 
 #[cfg(test)]

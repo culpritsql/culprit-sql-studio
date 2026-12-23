@@ -3,7 +3,7 @@ use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow};
-use crate::row::NativeRow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_parameter::limit_parameter;
@@ -75,10 +75,15 @@ impl CacheRecipe for RetainedPlans {
         }
         Ok(parameters)
     }
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow> {
+    fn decode(
+        &self,
+        row: &NativeRow,
+        layout: &Self::Layout,
+        origin: PlanInputOrigin<'_>,
+    ) -> Result<CacheRow, RowError> {
         let context = crate::plan_cache::reads::cached_statements::context_in(row, layout.engine.grammar())?;
         if layout.selection.as_ref().is_some_and(|selected| !selected.matches_locator(&context)) {
-            return Err(CollectionStop::SourceChanged.error());
+            return Err(CollectionStop::SourceChanged.error().into());
         }
         let admitted = layout.bindings.contains(&context);
         let mut read =

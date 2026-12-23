@@ -71,9 +71,15 @@ impl<R: NativeStreamRead, D: StreamDeclaration> NativePagedCapture for StreamRea
             Stage::Active => self.stage = Stage::Retired,
             _ => return Err(invalid_data()),
         }
-        let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
-        let rows = self.declaration.decode(&batch.rows)?;
-        self.stage = if !batch.complete {
+        // A page whose rows were all left out has nothing to hand over, so the read goes on to the next one.
+        let (rows, native_complete) = loop {
+            let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
+            let rows = self.declaration.decode(&batch.rows)?;
+            if batch.complete || !rows.is_empty() || batch.rows.is_empty() {
+                break (rows, batch.complete);
+            }
+        };
+        self.stage = if !native_complete {
             Stage::Active
         } else if self.declaration.advance() {
             Stage::BetweenStatements

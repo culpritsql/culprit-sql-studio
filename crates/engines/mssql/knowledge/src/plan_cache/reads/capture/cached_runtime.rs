@@ -3,7 +3,7 @@ use crate::plan_cache::reads::cached_runtime;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow};
-use crate::row::NativeRow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
@@ -23,7 +23,7 @@ impl CacheRecipe for CachedRuntime {
     fn query(&self, layout: &Self::Layout) -> String {
         cached_runtime::acquisition_sql(layout)
     }
-    fn decode(&self, row: &NativeRow, _: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow> {
+    fn decode(&self, row: &NativeRow, _: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow, RowError> {
         Ok(CacheRow::Runtime(Box::new(cached_runtime::decode(row)?)))
     }
 }

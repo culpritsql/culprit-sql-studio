@@ -6,8 +6,10 @@ pub async fn from_plan_cache(
     current_types: bool,
     budget: &culprit_protocol::CollectionBudget,
 ) -> culprit_model::Result<WorkloadResult> {
-    let rows = crate::plan_cache::reads::cached_runtime::summary(client).await?;
+    let mut unread_counts = Vec::new();
+    let rows = crate::plan_cache::reads::cached_runtime::summary(client, &mut unread_counts).await?;
     let mut coverage = Coverage::default();
+    coverage.unread_counts(&crate::sources::PLAN_CACHE, &unread_counts);
     if rows.iter().any(|summary| summary.counts.is_none()) {
         coverage.partial(
             &crate::sources::PLAN_CACHE,

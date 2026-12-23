@@ -17,10 +17,13 @@ async fn capture_application<R: SqlServerSession>(
     validate_hashes(hashes)?;
     let capture = identity()?;
     let before = crate::local_source::Context::read(reader, host, port).await?;
-    let rows = application(reader, hashes).await?;
+    let selected = application(reader, hashes).await?;
     let after = before.recheck(reader, host, port).await?;
     let context = before.completed(&after)?;
-    StatementGrantRead::from_selected(capture, context, rows)
+    let (entries, unread_counts) = selected.map(|selected| (selected.entries, selected.unread_counts)).unzip();
+    let mut read = StatementGrantRead::from_selected(capture, context, entries)?;
+    read.coverage = read.coverage.with_unread_counts(unread_counts.unwrap_or_default());
+    Ok(read)
 }
 
 pub async fn collect_from<R: SqlServerSession>(
@@ -68,6 +71,7 @@ pub async fn collect_application(
                 );
             } else {
                 coverage.completed(&crate::sources::GRANTS, snapshot.observations.len());
+                coverage.unread_counts(&crate::sources::GRANTS, &state.unread_counts);
             }
             if state.state == culprit_model::SourceState::Partial {
                 coverage.partial(&crate::sources::GRANTS, culprit_model::message!("provider.mssql.grants.partial"));

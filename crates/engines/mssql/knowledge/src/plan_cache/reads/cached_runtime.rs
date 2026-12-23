@@ -1,9 +1,9 @@
 //! Completed statement-cache work, with the same native database relation used by grants and workload summaries.
 use crate::plan_cache::reads::cached_statements;
 use crate::plan_cache::runtime::{CachedCounterDistribution, CachedRuntimeMetric, CachedStatementRuntime};
-use crate::row::{NativeRow, count, integer, invalid_data, optional_text};
-use culprit_model::Result;
+use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_text};
 use culprit_model::time::canonical_time;
+use culprit_model::{Counter, Result, coverage::UnreadCount};
 use std::collections::BTreeMap;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -61,7 +61,7 @@ fn select_projection(layout: &Layout, projection: cached_statements::acquisition
         database = cached_statements::DATABASE_PREDICATE
     ))
 }
-pub fn decode(row: &NativeRow) -> Result<CachedStatementRuntime> {
+pub fn decode(row: &NativeRow) -> Result<CachedStatementRuntime, RowError> {
     let context = cached_statements::context(row)?;
     let measured = context.identity.has_plan_handle();
     let mut counters = BTreeMap::new();
@@ -83,20 +83,22 @@ pub fn decode(row: &NativeRow) -> Result<CachedStatementRuntime> {
         reset: culprit_model::ResetMarker::Unknown,
     };
     if !value.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(value)
 }
 
-fn distribution(row: &NativeRow, metric: CachedRuntimeMetric) -> Result<Option<CachedCounterDistribution>> {
-    let [total, last, minimum, maximum] =
-        STATISTICS.map(|statistic| crate::row::optional_count(row, &format!("{statistic}_{}", native_suffix(metric))));
+/// The four statistics are one measurement, so a refused one leaves the row out instead of going missing alone.
+fn distribution(row: &NativeRow, metric: CachedRuntimeMetric) -> Result<Option<CachedCounterDistribution>, RowError> {
+    let [total, last, minimum, maximum] = STATISTICS.map(|statistic| {
+        crate::row::optional_count(row, &format!("{statistic}_{}", native_suffix(metric))).map_err(RowError::required)
+    });
     match [total?, last?, minimum?, maximum?] {
         [None, None, None, None] if !metric.is_required() => Ok(None),
         [Some(total), Some(last), Some(minimum), Some(maximum)] => {
             Ok(Some(CachedCounterDistribution { total, last, minimum, maximum }))
         }
-        _ => Err(invalid_data()),
+        _ => Err(invalid_data().into()),
     }
 }
 
@@ -119,15 +121,15 @@ pub struct SummaryCounts {
     pub plans: u32,
 }
 impl Summary {
-    pub fn decode(row: &NativeRow) -> Result<Self> {
+    pub fn decode(row: &NativeRow) -> Result<Self, RowError> {
         let query_hash = crate::row::text(row, "query_hash")?;
         if !cached_statements::valid_hash(&query_hash) {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         let counts = if integer(row, "unqualified_entries")? > 0 {
             None
         } else {
-            let counter = |name| integer(row, name).map(|value| value as u64);
+            let counter = |name| count(row, name).map(Counter::get);
             Some(SummaryCounts {
                 executions: counter("executions")?,
                 duration_us: counter("duration_us")?,
@@ -149,8 +151,11 @@ impl Summary {
         })
     }
 }
-pub async fn summary<R: crate::session::SqlServerSession>(reader: &mut R) -> Result<Vec<Summary>> {
-    crate::session::rows(reader, &summary_sql()).await?.iter().map(Summary::decode).collect()
+pub async fn summary<R: crate::session::SqlServerSession>(
+    reader: &mut R,
+    unread: &mut Vec<UnreadCount>,
+) -> Result<Vec<Summary>> {
+    decode_rows(&crate::session::rows(reader, &summary_sql()).await?, unread, Summary::decode)
 }
 pub fn summary_sql() -> String {
     crate::query_store::sql::cached_workload_summary(

@@ -62,7 +62,7 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
         .expect("the completed zero-grant query is cached");
     assert_eq!(decoded[zero_index].total_grant_kibibytes, Some(Counter::new(0)));
     let hashes = vec![decoded[zero_index].context.query_hash.clone().unwrap()];
-    let selected = application(&mut native, &hashes).await.unwrap().unwrap();
+    let selected = application(&mut native, &hashes).await.unwrap().unwrap().entries;
     // A query hash selects a population, including independently cached monitoring/application incarnations.
     // Assert this original native entry without discarding the other matching observations.
     assert!(selected.iter().all(|entry| entry.context.query_hash.as_ref() == Some(&hashes[0])));
@@ -78,7 +78,7 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
     let sort = &decoded[sort_index];
     assert!(sort.total_grant_kibibytes.unwrap().get() > 0);
     let hashes = vec![sort.context.query_hash.clone().unwrap(), zero.context.query_hash.clone().unwrap()];
-    let selected = application(&mut native, &hashes).await.unwrap().unwrap();
+    let selected = application(&mut native, &hashes).await.unwrap().unwrap().entries;
     assert!(selected.iter().any(|grant| grant.context.identity == sort.context.identity
         && grant.total_grant_kibibytes == sort.total_grant_kibibytes));
     assert!(selected.iter().any(|grant| grant.context.identity == zero.context.identity));
@@ -88,7 +88,7 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
         .await
         .map_err(ReadError::into_error)
         .unwrap();
-    let runtime = runtime_rows.iter().map(crate::cached_runtime::decode).collect::<Result<Vec<_>>>().unwrap();
+    let runtime = runtime_rows.iter().map(|row| crate::cached_runtime::decode(row).unwrap()).collect::<Vec<_>>();
     assert!(runtime.iter().any(|row| row.context.origin == StatementOrigin::CulpritMonitoring));
     let raw_zero = runtime.iter().find(|row| row.context.identity == decoded[zero_index].context.identity).unwrap();
     assert!(raw_zero.measured());

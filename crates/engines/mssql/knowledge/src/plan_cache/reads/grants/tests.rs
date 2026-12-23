@@ -116,7 +116,7 @@ async fn selected_workload_reads_zero_grants_through_the_same_native_decoder_and
         Ok(vec![replace(&row(), &[("total_grant_kb", Val::Int(0)), ("total_used_grant_kb", Val::Int(0))])]),
     ]);
     let selected = vec!["0x0123456789ABCDEF".to_string()];
-    let observations = application(&mut reader, &selected).await.unwrap().unwrap();
+    let observations = application(&mut reader, &selected).await.unwrap().unwrap().entries;
     assert_eq!(observations[0].total_grant_kibibytes, Some(Counter::new(0)));
     assert_eq!(observations[0].total_used_kibibytes, Some(Counter::new(0)));
     assert!(!reader.calls[1].sql.contains(&selected[0]));
@@ -129,13 +129,29 @@ async fn selected_workload_reads_zero_grants_through_the_same_native_decoder_and
 }
 
 #[tokio::test]
+async fn an_entry_without_one_grant_stays_and_one_without_its_executions_is_left_out() {
+    let entry = |generation, column, value| {
+        replace(&row(), &[("plan_generation_num", Val::Int(generation)), (column, Val::Int(value))])
+    };
+    let mut reader = FakeRead::new(vec![
+        Ok(vec![layout_row(true, &COLUMNS)]),
+        Ok(vec![entry(1, "execution_count", 2), entry(2, "max_grant_kb", -1), entry(3, "execution_count", -1)]),
+    ]);
+    let read = application(&mut reader, &["0x0123456789ABCDEF".to_string()]).await.unwrap().unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert!(read.entries[0].max_grant_kibibytes.is_some() && read.entries[1].max_grant_kibibytes.is_none());
+    let gaps = read.unread_counts.iter().map(|gap| (gap.column.as_str(), gap.rows_left_out)).collect::<Vec<_>>();
+    assert_eq!(gaps, [("max_grant_kb", false), ("execution_count", true)]);
+}
+
+#[tokio::test]
 async fn selected_workload_batches_hashes_without_losing_the_tail_or_double_counting_case_variants() {
     let mut hashes = (0..201).map(|n| format!("0x{n:016X}")).collect::<Vec<_>>();
     hashes.extend(["0x00000000000000c8".into(), "0x00000000000000C8".into()]);
     let first = replace(&row(), &[("query_hash", Val::Text(hashes[0].clone()))]);
     let last = replace(&row(), &[("query_hash", Val::Text(hashes[200].clone())), ("plan_generation_num", Val::Int(2))]);
     let mut reader = FakeRead::new(vec![Ok(vec![layout_row(true, &COLUMNS)]), Ok(vec![first]), Ok(vec![last])]);
-    let result = application(&mut reader, &hashes).await.unwrap().unwrap();
+    let result = application(&mut reader, &hashes).await.unwrap().unwrap().entries;
     assert_eq!(result.len(), 2);
     assert!(result.iter().any(|grant| grant.context.query_hash.as_deref() == Some(hashes[200].as_str())));
     assert_eq!(reader.calls.len(), 3);
@@ -174,7 +190,7 @@ async fn partial_native_column_support_remains_readable_for_selected_hashes_with
         )]),
     ]);
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let rows = application(&mut selected, &hashes).await.unwrap().unwrap();
+    let rows = application(&mut selected, &hashes).await.unwrap().unwrap().entries;
     assert_eq!(rows[0].last_grant_kibibytes, Some(Counter::new(12)));
     assert_eq!(rows[0].total_grant_kibibytes, None);
     assert_eq!(selected.calls.len(), 2);
@@ -197,7 +213,7 @@ async fn selected_native_totals_need_no_cache_aggregate_or_ranking() {
     );
     let mut selected = FakeRead::new(vec![Ok(vec![layout_row(true, &columns)]), Ok(vec![native])]);
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let rows = application(&mut selected, &hashes).await.unwrap().unwrap();
+    let rows = application(&mut selected, &hashes).await.unwrap().unwrap().entries;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].total_grant_kibibytes, Some(Counter::new(20)));
     assert_eq!(rows[0].total_used_kibibytes, Some(Counter::new(10)));

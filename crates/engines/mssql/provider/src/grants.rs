@@ -1,7 +1,5 @@
 #[cfg(test)]
 use crate::read::{Parameter, ReadError};
-#[cfg(test)]
-use culprit_model::Result;
 pub(crate) use culprit_mssql_knowledge::plan_cache::reads::grants::*;
 #[cfg(test)]
 use culprit_mssql_knowledge::scan::areas::grants::{collect_application, collect_from};
