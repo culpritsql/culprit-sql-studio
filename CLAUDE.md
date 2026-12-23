@@ -40,17 +40,20 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
 
 - Put shared rules in `culprit-checks` and engine-specific rules with their Knowledge owner. A
   `culprit_check_kit::CheckDecl` names applicability, evidence and output roles and supplies localized
-  `CheckText` on demand. Register the owner's declaration directly with `check!` and add it to the
-  area's ordered list. Identity and eligibility must remain stable when the locale changes. Decide typed cases from an
-  admitted `Scan`, set the verdict, then word the findings through `Wording`. Give each finding a stable ID, a
+  `CheckText` on demand. Name the check in its owner's `check_list.rs`, register the owner's declaration directly
+  with `check!`, and give the name a row in Core's `check_table!`; without the row Core doesn't compile. If only some
+  engines have the evidence, declare the check `OptIn` and list it in those engines' `analysis_policy.rs`. Identity and
+  eligibility must remain stable when the locale changes. Decide typed cases from an admitted `Scan`, set the verdict,
+  then word the findings through `Wording`. Give each finding a stable ID, a
   human title, a plain-language summary, a safe fix and a way to verify it. For a report section, declare
   its sources and public fields with the owner, apply the Check Kit declaration on live and retained
   inputs, then render the typed result in each front door.
 - Core's native pipeline prepares evidence, composes sections, detects and refines findings, ranks and
   summarizes, then annotates plans. Declare refinement, advisor and dashboard roles as typed facts. Keep
   cross-finding rules in refinement. Synthesis builds portable report parts from authenticated evidence.
-- A portable plugin implements `culprit_check_kit::Check`. Pass `culprit_checks::analyze` an admitted scan,
-  its roster and the ordered check list. The first registration of each ID owns its slot. A native plugin for
+- A portable plugin implements `culprit_check_kit::Check` and names its checks in a `check_list!` of its own. Pass
+  `culprit_checks::analyze` an admitted scan, its roster and the ordered checks. The first registration of each ID owns
+  its slot. A native plugin for
   `Workspace::with_check` implements `culprit_core::Check`. See the [native plugin test](crates/culprit-workspace/tests/check_analysis/plugin.rs).
 - Apply the [evidence rules](docs/ARCHITECTURE.md#the-evidence-rules-what-keeps-a-finding-from-being-a-false-flag)
   through Check Kit's `evidence::rate_per_day`, `settings::counter_rate_per_day` and `settings::setting_change`.
