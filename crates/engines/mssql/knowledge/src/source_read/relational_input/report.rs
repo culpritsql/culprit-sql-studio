@@ -63,3 +63,6 @@ impl RelationalInputGap {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -197,6 +197,15 @@ mod tests {
     use crate::authority::fixture;
 
     #[test]
+    fn only_a_reused_execution_profile_speaks_of_a_reused_profile() {
+        let speaks = |question: &&MssqlQuestion| history_reuse(**question).is_some();
+        assert_eq!(
+            MssqlQuestion::ALL.iter().filter(speaks).collect::<Vec<_>>(),
+            [&MssqlQuestion::CurrentExecutionProfile]
+        );
+    }
+
+    #[test]
     fn only_the_original_shared_worker_member_and_epoch_match() {
         let (mut original, _) = fixture::local();
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &original.partition else {
