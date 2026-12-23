@@ -96,6 +96,8 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
             Some(ms) => t!("cli.blocking.waits", duration = format::duration(ms)),
             None => t!("cli.blocking.waiting"),
         },
+        // Its name says all there is to know: no session holds it.
+        (_, None) if node.transaction.is_some() => String::new(),
         (_, None) => t!("cli.blocking.not_visible"),
     };
     let lock = node.waits_for.clone().unwrap_or_default();
@@ -110,7 +112,8 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
     let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
     let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
     let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
-    format!("{prefix}{}  {}  {}", out.bold(&node.session), detail, out.dim(&sql))
+    let name = node.transaction.as_ref().unwrap_or(&node.session);
+    format!("{prefix}{}  {}  {}", out.bold(name), detail, out.dim(&sql))
 }
 
 fn print_node(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) {
@@ -257,7 +260,7 @@ mod tests {
         deadlock::{Deadlock, DeadlockReport},
         t,
     };
-    use culprit_protocol::ActivityWaitOwner;
+    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 
     use super::*;
 
@@ -387,6 +390,37 @@ mod tests {
             Some("SELECT original_head"),
             "keep the independent original observation"
         );
+    }
+
+    #[test]
+    fn a_transaction_that_no_session_holds_is_named_above_whoever_waits_for_it() {
+        let mut live = blocking_live(&[]);
+        live.sessions.remove(0);
+        live.sessions[0].blocked_by = Some("0".into());
+        live.sessions[0].wait = Some("Lock: transactionid".into());
+        let lock = culprit_core::LockWait {
+            session: "10".into(),
+            mode: Some("RowExclusiveLock".into()),
+            resource: Some("relation".into()),
+            object: Some("shop.orders".into()),
+            index: None,
+            native: None,
+        };
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        live.blocking = culprit_core::blocking::analyze_in(
+            engine.spec(),
+            &live.sessions,
+            &[lock],
+            &[ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared }],
+        );
+        let tree = &live.blocking.as_ref().unwrap().chains[0].tree;
+        let out = Out::new(Format::Json);
+        assert_eq!(node_line(tree, &out, test_policy(), 0).trim_end(), "  Prepared transaction");
+        let waiter = &tree.children[0];
+        let line = node_line(waiter, &out, test_policy(), 1);
+        assert!(line.starts_with("   └─ 10  waits 5.0 s · "), "{line}");
+        assert!(line.contains(waiter.waits_for.as_deref().unwrap()) && line.contains("shop.orders"), "{line}");
     }
 
     #[test]
