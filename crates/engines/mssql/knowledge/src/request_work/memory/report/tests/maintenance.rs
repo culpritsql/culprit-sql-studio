@@ -1,41 +1,36 @@
-use super::{associated, context, observation};
-use crate::analysis::views::request_memory::RequestMemoryEvidence;
-use crate::telemetry::*;
-use culprit_model::Counter;
-use culprit_model::coverage::{SourceOutcome, SourceState};
-use culprit_model::reports::memory_participants::{
-    MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
+//! An index rebuild that holds memory others wait for.
+use crate::{
+    activity::MssqlActivityPoint,
+    request_work::memory::{
+        ExecutionGrantResourceObservation, ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
+        report::RequestMemoryEvidence,
+    },
+    test_support::request_memory::{access, associated, context, instance_context, observation},
 };
-use culprit_model::t;
 use culprit_model::{
-    identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
+    Counter, NativeIdentity, SourceOutcome, SourceState,
+    identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
+    reports::memory_participants::{
+        MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
+    },
+    t,
 };
-use culprit_mssql::request_work::memory::{
-    ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
+use culprit_mssql_portable::{PROFILE, reports::admission::GrantStatementRelationship};
+use culprit_protocol::{
+    SourcePartition,
+    activity::{ActivitySessionContext, ActivityWait},
 };
-use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_protocol::{NativeReadContext, SourcePartition};
 
 const REBUILD: &str = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
 
-fn native_context() -> NativeReadContext {
-    let mut native = context();
-    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut native.partition else { panic!() };
-    member.kind = SharedResourceKind::Instance;
-    native
-}
-
-fn set_mssql_statement(request: &mut ActivityObservation, raw: &str) {
-    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-    let owner = roster.require(&engine_id).unwrap();
-    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
+fn set_mssql_statement(request: &mut MssqlActivityPoint, raw: &str) {
+    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, PROFILE.grammar());
     request.statement_maintenance =
-        Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
+        Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, PROFILE.grammar()));
 }
 
-fn rows() -> Vec<ExecutionGrantObservation> {
+fn rows() -> Vec<NativeExecutionGrant> {
     let mut waiter = observation("waiter", ExecutionGrantState::Waiting);
     associated(&mut waiter);
     waiter.granted_kibibytes = None;
@@ -60,23 +55,20 @@ fn rows() -> Vec<ExecutionGrantObservation> {
     rows
 }
 
-fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
-    RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
+fn report(rows: &[NativeExecutionGrant], state: SourceState) -> MemoryParticipantsReport {
+    RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
         .explain_in(
             Some(&SourceOutcome {
                 source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
                 state,
                 reason: None,
             }),
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+            access(),
         )
         .unwrap()
 }
 
-fn entry<'a>(
-    report: &'a MemoryParticipantsReport,
-    row: &ExecutionGrantObservation,
-) -> &'a MemoryParticipantExplanation {
+fn entry<'a>(report: &'a MemoryParticipantsReport, row: &NativeExecutionGrant) -> &'a MemoryParticipantExplanation {
     report.entries.iter().find(|entry| entry.observation_identity == row.identity).unwrap()
 }
 
@@ -179,7 +171,7 @@ fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a
     assert!(!entry(&report, &foreign[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
     assert!(entry(&report, &foreign[1]).explanation.contains(&t!("view.request_memory.maintenance.reserved")));
     for missing in ["member", "epoch", "instance", "resource"] {
-        let mut native = native_context();
+        let mut native = instance_context();
         let mut rows = rows();
         match missing {
             "member" => native.partition = SourcePartition::InstanceLocal { member: None, epoch: Some("epoch".into()) },
@@ -192,7 +184,7 @@ fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a
             _ => unreachable!(),
         }
         let report = RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() }
-            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .explain_in(None, access())
             .unwrap();
         assert!(
             report
@@ -261,8 +253,8 @@ fn native_scope_clock_and_negative_generation_evidence_cannot_be_repaired_by_mai
             _ => unreachable!(),
         }
         assert!(
-            RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
-                .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
+                .explain_in(None, access())
                 .is_err(),
             "{changed}"
         );

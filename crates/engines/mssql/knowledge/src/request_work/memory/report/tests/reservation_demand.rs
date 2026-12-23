@@ -1,22 +1,20 @@
-use super::{associated, context, observation};
-use crate::analysis::views::request_memory::RequestMemoryEvidence;
-use crate::telemetry::*;
-use culprit_model::Counter;
-use culprit_model::coverage::{SourceOutcome, SourceState};
-use culprit_model::identity::{NativeIdentity, SessionLifecycle, SharedResourceKind};
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_model::t;
-use culprit_mssql::request_work::memory::{ExecutionGrantResourceObservation, ExecutionGrantState};
-use culprit_protocol::{NativeReadContext, SourcePartition};
+//! How much of a resource one or several grants hold.
+use crate::{
+    request_work::memory::{
+        ExecutionGrantResourceObservation, ExecutionGrantState, NativeExecutionGrant, report::RequestMemoryEvidence,
+    },
+    test_support::request_memory::{access, associated, instance_context, observation},
+};
+use culprit_model::{
+    Counter, NativeIdentity, SharedResourceKind, SourceOutcome, SourceState, identity::SessionLifecycle,
+    reports::memory_participants::MemoryParticipantsReport, t,
+};
+use culprit_protocol::{
+    SourcePartition,
+    activity::{ActivitySessionContext, ActivityWait},
+};
 
-fn native_context() -> NativeReadContext {
-    let mut context = context();
-    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
-    member.kind = SharedResourceKind::Instance;
-    context
-}
-
-fn rows(amounts: &[u64], total: u64, grantees: u64) -> Vec<ExecutionGrantObservation> {
+fn rows(amounts: &[u64], total: u64, grantees: u64) -> Vec<NativeExecutionGrant> {
     let mut waiter = observation("waiter", ExecutionGrantState::Waiting);
     associated(&mut waiter);
     waiter.granted_kibibytes = None;
@@ -52,9 +50,9 @@ fn outcome(state: SourceState) -> SourceOutcome {
     }
 }
 
-fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
-    RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
-        .explain_in(Some(&outcome(state)), crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+fn report(rows: &[NativeExecutionGrant], state: SourceState) -> MemoryParticipantsReport {
+    RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
+        .explain_in(Some(&outcome(state)), access())
         .unwrap()
 }
 
@@ -203,7 +201,7 @@ fn zero_missing_and_healthy_observations_do_not_become_concurrent_demand_from_hi
 #[test]
 fn unknown_owner_other_resource_or_unqualified_request_cannot_supply_size_context() {
     for missing in ["member", "epoch", "node", "resource", "statement"] {
-        let mut native = native_context();
+        let mut native = instance_context();
         let mut rows = rows(&[12288], 16384, 4);
         match missing {
             "member" => native.partition = SourcePartition::InstanceLocal { member: None, epoch: Some("epoch".into()) },
@@ -219,10 +217,7 @@ fn unknown_owner_other_resource_or_unqualified_request_cannot_supply_size_contex
             _ => unreachable!(),
         }
         let report = RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() }
-            .explain_in(
-                Some(&outcome(SourceState::Partial)),
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-            )
+            .explain_in(Some(&outcome(SourceState::Partial)), access())
             .unwrap();
         assert!(!has_demand(&report), "{missing}");
         assert_eq!(report.entries.len(), 2);
@@ -245,8 +240,8 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
             _ => unreachable!(),
         }
         assert!(
-            RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
-                .explain_in(Some(&source), crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
+                .explain_in(Some(&source), access())
                 .is_err(),
             "{changed}"
         );
@@ -256,8 +251,8 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
 #[test]
 fn unreported_population_and_no_waiter_do_not_create_a_healthy_or_complete_resource_conclusion() {
     let mut rows = rows(&[12288], 16384, 4);
-    let report = RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
-        .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+    let report = RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
+        .explain_in(None, access())
         .unwrap();
     assert!(!has_demand(&report));
     rows.remove(0);
@@ -292,7 +287,7 @@ fn output_reservation_mechanism_and_drain_advice_keep_their_existing_owner() {
 #[test]
 fn an_explicit_negative_same_generation_peer_withdraws_size_context_without_borrowing_its_sql() {
     let mut rows = rows(&[12288], 16384, 4);
-    let mut peer = observation("negative-peer", ExecutionGrantState::Granted);
+    let mut peer: NativeExecutionGrant = observation("negative-peer", ExecutionGrantState::Granted);
     associated(&mut peer);
     let request = peer.request.as_mut().unwrap();
     request.key.session = rows[1].request.as_ref().unwrap().key.session.clone();

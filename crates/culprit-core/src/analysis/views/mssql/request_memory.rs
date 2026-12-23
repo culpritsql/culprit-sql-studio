@@ -3,4 +3,4 @@ pub type RequestMemoryEvidence<'a> =
     culprit_mssql::request_work::memory::report::RequestMemoryEvidence<'a, crate::telemetry::ActivityObservation>;
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

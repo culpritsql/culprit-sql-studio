@@ -1,15 +1,19 @@
-use super::{
-    ActivitySessionContext, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceObservation,
-    checked_context, entry, explain, grammar, measured_zero, source, t,
-};
-use culprit_model::Counter;
+//! The request that was current while its task was read.
+use super::{checked_context, entry, grammar, measured_zero, source};
+use crate::request_work::task_space::{NativeTaskSpace, TaskRequestState, report::explain};
 use culprit_model::{
-    identity::{NativeIdentity, SessionLifecycle},
+    Counter, NativeIdentity, SourceState,
+    identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
+    t,
 };
-use culprit_mssql::request_work::task_space::TaskRequestState;
+use culprit_mssql_portable::{
+    PROFILE,
+    reports::task_space::{TaskAllocationActivity, TaskSpaceExplanation},
+};
+use culprit_protocol::activity::ActivitySessionContext;
 
-fn current() -> TaskSpaceObservation {
+fn current() -> NativeTaskSpace {
     let mut row = measured_zero();
     row.internal_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
     checked_context(&mut row);
@@ -72,7 +76,7 @@ fn available_sql_requires_the_same_original_and_checked_native_statement_token()
     assert!(explain(&[&row], None, grammar()).is_err(), "a current context cannot reattach by session alone");
 }
 
-fn peer(row: &TaskSpaceObservation, lifecycle: SessionLifecycle) -> TaskSpaceObservation {
+fn peer(row: &NativeTaskSpace, lifecycle: SessionLifecycle) -> NativeTaskSpace {
     let mut peer = row.clone();
     peer.task.execution_context_id = "2".into();
     peer.task.request_id = "1".into();
@@ -162,15 +166,10 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
     assert!(encoded.contains("current_task_context"));
     assert!(!encoded.contains("current-secret-canary") && !encoded.contains("9264"));
     let mut other = row.clone();
-    other.request.as_mut().unwrap().statement = {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        culprit_model::plan::DefinitionPayload::sql_with_grammar(
-            "ALTER INDEX ix_orders ON dbo.orders REBUILD",
-            owner.grammar(),
-        )
-    };
+    other.request.as_mut().unwrap().statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
+        "ALTER INDEX ix_orders ON dbo.orders REBUILD",
+        PROFILE.grammar(),
+    );
     let other = entry(&other);
     assert_eq!(other.activity, report.entries[0].activity);
     assert_eq!(other.investigation, report.entries[0].investigation);

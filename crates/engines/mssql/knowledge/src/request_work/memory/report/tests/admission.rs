@@ -1,20 +1,24 @@
-use super::{
-    ActivitySessionContext, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence, Result,
-    SourceOutcome, SourceState, associated, context, coverage, observation, t,
+//! A waiting grant next to the memory its resource has left.
+use super::output_wait::output_wait_holder;
+use crate::{
+    request_work::memory::{
+        ExecutionGrantResourceObservation, ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
+        report::RequestMemoryEvidence,
+    },
+    test_support::request_memory::{access, associated, context, coverage, instance_context, observation},
 };
-use culprit_model::Counter;
 use culprit_model::{
+    Counter, NativeIdentity, Result, SourceOutcome, SourceState,
     error_detail::CollectionStop,
-    identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
+    identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
-};
-use culprit_mssql::request_work::memory::{
-    ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
+    reports::memory_participants::MemoryParticipantsReport,
+    t,
 };
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_protocol::{SourcePartition, activity::ActivitySessionContext};
 
-fn waiter(available: Option<&str>) -> ExecutionGrantObservation {
+fn waiter(available: Option<&str>) -> NativeExecutionGrant {
     let mut row = observation("waiter", ExecutionGrantState::Waiting);
     associated(&mut row);
     row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
@@ -32,26 +36,16 @@ fn waiter(available: Option<&str>) -> ExecutionGrantObservation {
     row
 }
 
-fn admission_context() -> NativeReadContext {
-    let mut native = context();
-    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut native.partition else {
-        panic!("native test owner")
-    };
-    member.kind = SharedResourceKind::Instance;
-    native
-}
-
 fn explain_resource_read(
-    rows: &[&ExecutionGrantObservation],
+    rows: &[&NativeExecutionGrant],
     source: Option<&SourceOutcome>,
 ) -> Result<MemoryParticipantsReport> {
-    RequestMemoryEvidence { context: &admission_context(), observations: rows }
-        .explain_in(source, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+    RequestMemoryEvidence { context: &instance_context(), observations: rows }.explain_in(source, access())
 }
 
 fn entry<'a>(
     report: &'a MemoryParticipantsReport,
-    row: &ExecutionGrantObservation,
+    row: &NativeExecutionGrant,
 ) -> &'a culprit_model::reports::memory_participants::MemoryParticipantExplanation {
     report.entries.iter().find(|entry| entry.observation_identity == row.identity).unwrap()
 }
@@ -173,7 +167,7 @@ fn partial_or_unknown_populations_keep_a_positive_resource_condition_and_withhol
 #[test]
 fn resource_values_cannot_repair_missing_owner_statement_or_request_authority() {
     for missing in ["member", "epoch", "statement", "request"] {
-        let mut native = admission_context();
+        let mut native = instance_context();
         let mut row = waiter(Some("0"));
         match missing {
             "member" => native.partition = SourcePartition::InstanceLocal { member: None, epoch: Some("epoch".into()) },
@@ -188,9 +182,8 @@ fn resource_values_cannot_repair_missing_owner_statement_or_request_authority() 
             _ => unreachable!(),
         }
         let rows = [&row];
-        let report = RequestMemoryEvidence { context: &native, observations: &rows }
-            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
+        let report =
+            RequestMemoryEvidence { context: &native, observations: &rows }.explain_in(None, access()).unwrap();
         assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")), "{missing}");
         assert!(report.entries[0].qualified_request.is_none());
         assert!(row.resource_observation.is_some(), "native positives are retained");
@@ -238,7 +231,7 @@ fn negative_mars_peers_withdraw_the_relation_only_for_their_observed_session_gen
 #[test]
 fn independent_resource_samples_and_existing_output_reservations_keep_their_own_mechanisms() {
     let row = waiter(Some("0"));
-    let mut holder = super::output_wait::output_wait_holder("holder");
+    let mut holder = output_wait_holder("holder");
     holder.resource = row.resource.clone();
     holder.resource_observation = Some(ExecutionGrantResourceObservation {
         available_kibibytes: Some("2048".into()),
@@ -264,9 +257,7 @@ fn tenant_node_scope_and_zero_identifiers_do_not_upgrade_a_shared_resource_obser
     row.resource = Some(NativeIdentity::new("0").qualified("resource_semaphore_id", "0"));
     let native = context();
     let rows = [&row];
-    let report = RequestMemoryEvidence { context: &native, observations: &rows }
-        .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-        .unwrap();
+    let report = RequestMemoryEvidence { context: &native, observations: &rows }.explain_in(None, access()).unwrap();
     assert!(report.entries[0].qualified_request.is_some(), "original request context is preserved");
     assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
     assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.resource.unqualified")));

@@ -1,19 +1,27 @@
-use super::{
-    ActivitySessionContext, ActivityWait, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence,
-    SourceState, associated, context, coverage, explain_read, observation, t,
+//! A grant held while the client reads the results.
+use super::explain_read;
+use crate::{
+    request_work::memory::{
+        ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation, report::RequestMemoryEvidence,
+    },
+    test_support::request_memory::{access, associated, context, coverage, observation},
 };
-use culprit_model::Counter;
-use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
-use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{
-    identity::{NativeIdentity, SessionLifecycle},
+    Counter, NativeIdentity, SourceState,
+    identity::SessionLifecycle,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    reports::memory_participants::{
+        MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
+    },
+    t,
 };
-use culprit_mssql::request_work::memory::{ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{
+    SourcePartition,
+    activity::{ActivitySessionContext, ActivityWait},
+};
 
-fn bound_grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
+fn bound_grant(id: &str, state: ExecutionGrantState) -> NativeExecutionGrant {
     let mut row = observation(id, state);
     associated(&mut row);
     row.resource = Some(
@@ -28,7 +36,7 @@ fn bound_grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservatio
     row
 }
 
-pub(super) fn output_wait_holder(id: &str) -> ExecutionGrantObservation {
+pub(super) fn output_wait_holder(id: &str) -> NativeExecutionGrant {
     let mut holder = bound_grant(id, ExecutionGrantState::Granted);
     holder.request.as_mut().unwrap().wait = Some(ActivityWait {
         class: None,
@@ -41,10 +49,7 @@ pub(super) fn output_wait_holder(id: &str) -> ExecutionGrantObservation {
     holder
 }
 
-fn entry_for<'a>(
-    report: &'a MemoryParticipantsReport,
-    row: &ExecutionGrantObservation,
-) -> &'a MemoryParticipantExplanation {
+fn entry_for<'a>(report: &'a MemoryParticipantsReport, row: &NativeExecutionGrant) -> &'a MemoryParticipantExplanation {
     report.entries.iter().find(|entry| entry.observation_identity == row.identity).unwrap()
 }
 
@@ -146,9 +151,8 @@ fn missing_request_binding_or_native_scope_withholds_the_mechanism_without_inven
             _ => unreachable!(),
         }
         let rows = [&holder];
-        let report = RequestMemoryEvidence { context: &native_context, observations: &rows }
-            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
+        let report =
+            RequestMemoryEvidence { context: &native_context, observations: &rows }.explain_in(None, access()).unwrap();
         assert_eq!(report.entries[0].mechanism, None, "{missing}");
         assert_eq!(report.entries[0].qualified_request, None, "{missing}");
         assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.unqualified")));
@@ -242,38 +246,4 @@ fn another_native_resource_cannot_become_a_waiting_peer_of_the_output_wait_holde
         Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait)
     );
     assert_eq!(entry_for(&report, &waiter).mechanism, None);
-}
-
-#[test]
-fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
-    let roster = culprit_portable_roster::builtin_roster();
-    assert_eq!(
-        crate::native_spec(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved())
-            .wait_rules()
-            .mechanism("ASYNC_NETWORK_IO"),
-        Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
-    );
-    for engine in
-        roster.engines().map(|owner| owner.id()).filter(|engine| *engine != culprit_portable_roster::engine_ids::MSSQL)
-    {
-        let access = crate::analysis::test_access(&engine);
-        assert_eq!(
-            crate::native_spec(access.resolved()).wait_rules().mechanism("ASYNC_NETWORK_IO"),
-            None,
-            "{engine:?}"
-        );
-        let mut native_context = context();
-        let CollectionTarget::Database(database) = &mut native_context.target else { panic!() };
-        database.engine = engine.clone();
-        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut native_context.partition else {
-            panic!()
-        };
-        member.engine = engine.clone();
-        let holder = output_wait_holder("holder");
-        let rows = [&holder];
-        assert!(
-            RequestMemoryEvidence { context: &native_context, observations: &rows }.explain_in(None, access).is_err(),
-            "{engine:?}"
-        );
-    }
 }

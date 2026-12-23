@@ -1035,8 +1035,8 @@ mod tests {
         use culprit_protocol::{NativeReadContext, SourcePartition};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut grant = crate::analysis::views::request_memory::tests::observation("61", ExecutionGrantState::Granted);
-        crate::analysis::views::request_memory::tests::associated(&mut grant);
+        let mut grant = culprit_mssql::test_support::request_memory::observation("61", ExecutionGrantState::Granted);
+        culprit_mssql::test_support::request_memory::associated(&mut grant);
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
         snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
             context: NativeReadContext {

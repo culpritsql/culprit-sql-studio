@@ -1,23 +1,29 @@
-use crate::telemetry::*;
-use culprit_model::Counter;
-use culprit_model::coverage::{SourceOutcome, SourceState};
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::t;
-use culprit_mssql::request_work::task_space::report::explain;
-use culprit_mssql::request_work::{
-    memory::ExecutionGrantState,
-    task_space::{TaskRequestCheck, TaskRequestState},
+//! What the report of tempdb allocations says, and what it withholds.
+use crate::{
+    activity::MssqlActivityPoint,
+    request_work::{
+        memory::ExecutionGrantState,
+        task_space::{NativeTaskSpace, TaskRequestCheck, TaskRequestState, TaskSpaceObservation, report::explain},
+    },
+    test_support::request_memory,
 };
-use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
-use culprit_mssql_portable::reports::task_space::{TaskAllocationActivity, TaskSpaceExplanation};
+use culprit_model::{
+    Counter, GrammarProfile, SourceId, SourceOutcome, SourceState,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    t,
+};
+use culprit_mssql_portable::{
+    PROFILE,
+    reports::task_space::{TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity},
+};
 mod request_context;
 
-fn grammar() -> &'static culprit_model::dialect::GrammarProfile {
-    crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).grammar()
+fn grammar() -> &'static GrammarProfile {
+    PROFILE.grammar()
 }
 
-fn observation() -> TaskSpaceObservation {
-    TaskSpaceObservation {
+fn observation() -> NativeTaskSpace {
+    NativeTaskSpace {
         source: "native-task-space".into(),
         observed_at: "2026-11-13T10:00:00.2Z".into(),
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
@@ -58,8 +64,8 @@ fn task_explanation_references_original_rows_without_net_footprint_timing_or_all
     assert_eq!(row.internal_allocated_pages, None);
 }
 
-fn measured_zero() -> TaskSpaceObservation {
-    TaskSpaceObservation {
+fn measured_zero() -> NativeTaskSpace {
+    NativeTaskSpace {
         user_allocated_pages: Some(Counter::new(0)),
         user_deallocated_pages: Some(Counter::new(0)),
         internal_allocated_pages: Some(Counter::new(0)),
@@ -68,7 +74,7 @@ fn measured_zero() -> TaskSpaceObservation {
     }
 }
 
-fn entry(row: &TaskSpaceObservation) -> TaskSpaceExplanation {
+fn entry(row: &NativeTaskSpace) -> TaskSpaceExplanation {
     explain(&[row], Some(&source(SourceState::Partial)), grammar()).unwrap().entries.remove(0)
 }
 
@@ -132,19 +138,14 @@ fn measured_zero_missing_and_positive_partial_counters_never_invent_a_healthy_or
     assert_eq!(entry(&row).activity, TaskAllocationActivity::Unknown);
 }
 
-fn checked_context(row: &mut TaskSpaceObservation) {
-    let mut grant = crate::analysis::views::request_memory::tests::observation("61", ExecutionGrantState::Granted);
-    crate::analysis::views::request_memory::tests::associated(&mut grant);
+fn checked_context(row: &mut NativeTaskSpace) {
+    let mut grant = request_memory::observation::<MssqlActivityPoint>("61", ExecutionGrantState::Granted);
+    request_memory::associated(&mut grant);
     let mut request = grant.request.unwrap();
-    request.statement = {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        culprit_model::plan::DefinitionPayload::sql_with_grammar(
-            "SELECT unrelated_context FROM dbo.orders",
-            owner.grammar(),
-        )
-    };
+    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
+        "SELECT unrelated_context FROM dbo.orders",
+        PROFILE.grammar(),
+    );
     row.task.session_id = request.key.session.id.clone();
     row.statement_identity = request.statement_identity.clone();
     row.request = Some(request);
@@ -167,15 +168,10 @@ fn checked_or_changed_current_sql_never_selects_the_allocating_mechanism_or_a_ma
         matches!(&checked.current_request.as_ref().unwrap().statement, DefinitionPayload::Available { text, .. } if text.contains("unrelated_context"))
     );
 
-    row.request.as_mut().unwrap().statement = {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        culprit_model::plan::DefinitionPayload::sql_with_grammar(
-            "ALTER INDEX ix_orders ON dbo.orders REBUILD",
-            owner.grammar(),
-        )
-    };
+    row.request.as_mut().unwrap().statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
+        "ALTER INDEX ix_orders ON dbo.orders REBUILD",
+        PROFILE.grammar(),
+    );
     let maintenance = entry(&row);
     assert_eq!(maintenance.activity, checked.activity);
     assert_eq!(maintenance.investigation, checked.investigation);
@@ -206,14 +202,14 @@ fn reused_task_tuple_cannot_borrow_request_generation_or_become_two_independent_
 
 #[test]
 fn empty_unknown_and_unavailable_reads_remain_distinct_from_absent_tempdb_work() {
-    let empty = explain::<ActivityObservation>(&[], Some(&source(SourceState::Empty)), grammar()).unwrap();
+    let empty = explain::<MssqlActivityPoint>(&[], Some(&source(SourceState::Empty)), grammar()).unwrap();
     assert!(empty.summary.contains("bounded read"));
-    let unavailable = explain::<ActivityObservation>(&[], Some(&source(SourceState::Unavailable)), grammar()).unwrap();
+    let unavailable = explain::<MssqlActivityPoint>(&[], Some(&source(SourceState::Unavailable)), grammar()).unwrap();
     assert_eq!(unavailable.source_state, Some(SourceState::Unavailable));
     assert!(unavailable.limitations.iter().any(|text| text.contains("does not establish absent")));
-    let unknown = explain::<ActivityObservation>(&[], None, grammar()).unwrap();
+    let unknown = explain::<MssqlActivityPoint>(&[], None, grammar()).unwrap();
     assert!(unknown.limitations.iter().any(|text| text.contains("coverage was not established")));
-    assert!(explain::<ActivityObservation>(&[], Some(&source(SourceState::Collected)), grammar()).is_err());
+    assert!(explain::<MssqlActivityPoint>(&[], Some(&source(SourceState::Collected)), grammar()).is_err());
 }
 
 #[test]
@@ -224,4 +220,44 @@ fn duplicate_identity_or_conflicting_source_is_rejected() {
     let mut wrong = row.clone();
     wrong.source = "other-source".into();
     assert!(explain(&[&wrong], Some(&source(SourceState::Collected)), grammar()).is_err());
+}
+
+fn row() -> NativeTaskSpace {
+    TaskSpaceObservation {
+        source: "native-task-space".into(),
+        observed_at: "2026-11-13T10:00:00.2Z".into(),
+        task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
+        native_database_id: "2".into(),
+        bytes_per_page: 8192,
+        user_allocated_pages: Some(Counter::new(10)),
+        user_deallocated_pages: Some(Counter::new(0)),
+        internal_allocated_pages: None,
+        internal_deallocated_pages: Some(Counter::new(5)),
+        request: None,
+        before_check: None,
+        after_check: None,
+        statement_identity: None,
+        plan_identity: None,
+    }
+}
+
+#[test]
+fn classifies_allocation_activity_and_source_limitations() {
+    let obs = row();
+    let outcome = SourceOutcome {
+        source: SourceId::parse("native-task-space").unwrap(),
+        state: SourceState::Collected,
+        reason: None,
+    };
+    let report = explain(&[&obs], Some(&outcome), grammar()).unwrap();
+    assert_eq!(report.entries[0].activity, TaskAllocationActivity::Mixed);
+    assert!(report.limitations.iter().any(|text| text == &t!("view.task_space.limit.incomplete_counters")));
+
+    let mut zero = row();
+    zero.user_allocated_pages = Some(Counter::new(0));
+    zero.internal_allocated_pages = Some(Counter::new(0));
+    zero.internal_deallocated_pages = Some(Counter::new(0));
+    let zero_report = explain(&[&zero], None, grammar()).unwrap();
+    assert_eq!(zero_report.entries[0].activity, TaskAllocationActivity::NoRecordedActivity);
+    assert!(zero_report.limitations.iter().any(|text| text == &t!("view.task_space.limit.source_unknown")));
 }

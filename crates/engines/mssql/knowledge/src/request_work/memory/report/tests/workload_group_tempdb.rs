@@ -1,20 +1,20 @@
-use super::{associated, observation};
-use crate::analysis::views::mssql::request_memory::RequestMemoryEvidence;
-use crate::telemetry::ExecutionGrantObservation;
-use crate::telemetry::*;
-use culprit_model::Counter;
-use culprit_model::coverage::SourceOutcome;
-use culprit_model::coverage::SourceState;
-use culprit_model::identity::NativeIdentity;
-use culprit_model::identity::{SessionLifecycle, SharedResourceKind};
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_model::t;
-use culprit_mssql::request_work::memory::{ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation};
-use culprit_mssql::request_work::memory::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
-use culprit_protocol::NativeReadContext;
-use culprit_protocol::SourcePartition;
+//! What a workload group used and may use of tempdb.
+use crate::{
+    request_work::memory::{
+        ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
+        report::RequestMemoryEvidence,
+        workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation},
+    },
+    test_support::request_memory::{access, associated, instance_context, observation},
+};
+use culprit_model::{
+    Counter, NativeIdentity, SourceOutcome, SourceState, identity::SessionLifecycle,
+    reports::memory_participants::MemoryParticipantsReport, t,
+};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::activity::ActivitySessionContext;
 
-fn row(id: &str) -> ExecutionGrantObservation {
+fn row(id: &str) -> NativeExecutionGrant {
     let mut row = observation(id, ExecutionGrantState::Granted);
     associated(&mut row);
     row.resource = Some(
@@ -38,22 +38,16 @@ fn row(id: &str) -> ExecutionGrantObservation {
     assert!(row.is_valid());
     row
 }
-fn context() -> NativeReadContext {
-    let mut context = super::context();
-    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { unreachable!() };
-    member.kind = SharedResourceKind::Instance;
-    context
-}
-fn report(rows: &[&ExecutionGrantObservation]) -> MemoryParticipantsReport {
-    RequestMemoryEvidence { context: &context(), observations: rows }
+fn report(rows: &[&NativeExecutionGrant]) -> MemoryParticipantsReport {
+    RequestMemoryEvidence { context: &instance_context(), observations: rows }
         .explain_in(
             Some(&SourceOutcome {
-                source: culprit_model::SourceId::parse(crate::source_id::CURRENT_REQUEST_MEMORY)
+                source: culprit_model::SourceId::parse(culprit_model::Source::CURRENT_REQUEST_MEMORY.name)
                     .expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: None,
             }),
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+            access(),
         )
         .unwrap()
 }
@@ -178,7 +172,7 @@ fn an_unavailable_new_feature_keeps_previous_words_and_saved_group_facts_replay_
     assert!(!unavailable_report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.tempdb.limit")));
     assert!(!unavailable_report.entries[0].investigation.contains(&t!("view.request_memory.tempdb.investigation")));
     let observed = row("two");
-    let restored: ExecutionGrantObservation = serde_json::from_slice(&serde_json::to_vec(&observed).unwrap()).unwrap();
+    let restored: NativeExecutionGrant = serde_json::from_slice(&serde_json::to_vec(&observed).unwrap()).unwrap();
     for language in ["en", "es", "fr", "de"] {
         culprit_model::i18n::scope(language, || assert_eq!(report(&[&observed]), report(&[&restored])));
     }

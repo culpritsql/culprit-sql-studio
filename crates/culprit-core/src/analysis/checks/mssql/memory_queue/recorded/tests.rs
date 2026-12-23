@@ -1,5 +1,4 @@
 use crate::analysis::checks::KitCheck;
-use crate::analysis::views::request_memory::tests::{associated, context, observation};
 use crate::telemetry::{ActivitySessionContext, ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::Counter;
@@ -18,6 +17,7 @@ use culprit_model::{
 };
 use culprit_mssql::memory_queue::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS};
 use culprit_mssql::request_work::memory::{ExecutionGrantState, RequestGrantAssociation};
+use culprit_mssql::test_support::request_memory::{associated, context, observation};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
