@@ -160,7 +160,8 @@ async fn requires_its_policy(binding: &MssqlBinding, recipe: &RecipeDescriptor, 
 
     if recipe.purpose == RecipePurpose::Investigation {
         let context = investigation_context(&request);
-        let approval = crate::registry::mssql::builtin_guard(&request, Some(&profile)).unwrap().unwrap();
+        let approval = crate::registry::mssql::activity_approval(&request, Some(&profile)).unwrap().unwrap();
+        let approval = approval.guard();
         approval
             .bind_native(&context, Some(1))
             .unwrap_or_else(|error| panic!("could not bind its original context {context:?}: {error}"));

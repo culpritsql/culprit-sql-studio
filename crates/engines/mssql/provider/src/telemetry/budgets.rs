@@ -1,9 +1,9 @@
 //! SQL Server native acquisition allowances used by the installed recipe catalog.
-use culprit_mssql_knowledge::capture_recipes::{CaptureLimit, NativeRecipe, limits};
+use culprit_mssql_knowledge::capture_recipes::{CaptureLimit, CaptureRead};
 use culprit_protocol::CollectionBudget;
 
 /// Bind the advertised native limits to the cost of the installed driver.
-pub fn declared_budget(recipe: &NativeRecipe) -> CollectionBudget {
+pub fn declared_budget(recipe: &CaptureRead) -> CollectionBudget {
     bind(recipe.limit, &CollectionBudget::upper_limits())
 }
 
@@ -71,10 +71,10 @@ mod tests {
     #[test]
     fn native_and_inclusive_limits_charge_only_the_installed_session_setup() {
         let upper = CollectionBudget::upper_limits();
-        let declared = |id| native::DECLARED.iter().find(|read| read.id == id).unwrap().native();
+        let declared = |id| native::DECLARED.iter().find(|read| read.id == id).unwrap();
         for (recipe, expected_native_queries) in [
-            (native::SYSTEM_HEALTH_DEADLOCKS, 8),
-            (native::DEADLOCK_HISTORY, 12),
+            (declared("mssql.system-health-deadlocks"), 8),
+            (declared("mssql.deadlock-history"), 12),
             (declared("mssql.tables"), 12),
             (declared("mssql.indexes"), 30),
             (declared("mssql.columns"), 30),
@@ -83,7 +83,7 @@ mod tests {
             (declared("mssql.hyperscale-log-components"), 10),
             (declared("mssql.pool-operational"), 21),
         ] {
-            let advertised = declared_budget(&recipe);
+            let advertised = declared_budget(recipe);
             assert_eq!(
                 advertised.max_queries,
                 expected_native_queries + ReadSession::SESSION_SETUP_QUERIES,
@@ -97,14 +97,15 @@ mod tests {
         }
         let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
         assert_eq!(bounded(source.id, &upper), source.budget);
-        let history = declared_budget(&native::QUERY_HISTORY);
+        let query_history = declared("mssql.query-history");
+        let history = declared_budget(query_history);
         assert_eq!(history.max_queries, 128);
         assert_eq!(history.statement_timeout_ms, 1_500);
         assert_eq!(history.total_timeout_ms, 15_000);
         assert_eq!(history.page_bytes, 8 * 1024 * 1024);
         let tighter = CollectionBudget { total_timeout_ms: 10_000, page_bytes: 1024 * 1024, ..history.clone() };
-        assert_eq!(bind(native::QUERY_HISTORY.limit, &tighter), tighter);
+        assert_eq!(bind(query_history.limit, &tighter), tighter);
         assert_eq!(history.total_bytes, 64 * 1024 * 1024);
-        assert_eq!(bind(native::QUERY_HISTORY.limit, &history), history);
+        assert_eq!(bind(query_history.limit, &history), history);
     }
 }

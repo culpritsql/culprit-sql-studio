@@ -5,7 +5,10 @@ use crate::{
     capture_budgets::bounded,
     local_source,
     resources::test_support::FakeRead,
-    telemetry::{frozen::tests as frozen, streamed::tests::declared as streamed},
+    telemetry::{
+        frozen::tests as frozen, history_tests::declared as history, resources::declared as resources,
+        streamed::tests::declared as streamed,
+    },
 };
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
@@ -13,7 +16,7 @@ use culprit_mssql_knowledge::{
         pages::{HolderRequest, WriterRequest},
         resources::{GrantRequest, TaskSpaceRequest},
     },
-    capture_recipes::{self, DECLARED, GuardedRead},
+    capture_recipes::{self, DECLARED},
     request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
 };
 use culprit_protocol::{SourcePartition, recipes::RecipeSubject, request_work::RequestOrigin};
@@ -128,6 +131,10 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
         Reader::Census => held(read, async |server| vec![census::script(read, server, shared).await]).await,
         Reader::Cleanup => frozen::cleanup(read).await,
+        Reader::Deadlocks => history::deadlocks(read, shared).await,
+        Reader::ManagedInstanceHistory => resources::managed_instance(read).await,
+        Reader::QueryHistory => history::query_store(read).await,
+        Reader::ResourceHistory => resources::resources(read, shared).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Catalog(kind) => streamed::catalog(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
@@ -188,7 +195,7 @@ const REPORTS_BY_PLATFORM: &str = "mssql.replication";
 async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
     let mut wrong = Vec::new();
     for read in DECLARED {
-        let declared = GuardedRead::Declared(&read.sql).templates(&budget(read)).unwrap();
+        let declared = read.sql.templates(&budget(read)).unwrap();
         let mut sent = Vec::new();
         // The panic's own message says what the script lacks.
         let Ok(captures) = AssertUnwindSafe(run(read)).catch_unwind().await else {

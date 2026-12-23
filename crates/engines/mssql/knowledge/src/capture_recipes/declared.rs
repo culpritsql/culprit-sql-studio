@@ -2,8 +2,8 @@
 //!
 //! The provider's budget and SQL templates and Workspace's registration come from the row, so no other list names the
 //! recipe. The rows have no names of their own, so none can be written and left out.
+use super::CaptureLimit;
 use super::limits;
-use super::{CaptureLimit, GuardedRead, NativeRecipe};
 use crate::activity::blocking;
 use crate::activity::reads::held::telemetry::{participants, recovery, statements};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
@@ -36,9 +36,10 @@ use crate::resources::hyperscale_log_components;
 use crate::resources::numa_nodes::{MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE};
 use crate::resources::pool;
 use crate::resources::processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE};
+use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::resources::reads::numa_nodes;
 use crate::safety::streams;
-use crate::safety::{Admission, DeclaredSql, Owner, activity, snapshot};
+use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
@@ -87,6 +88,10 @@ pub enum Selects {
     CurrentRequestWork,
     Focused(MssqlFocusedRecipeKind),
     Question(MssqlQuestion),
+    /// What a server retained over a window.
+    QueryHistory,
+    ResourceHistory,
+    DeadlockHistory,
 }
 
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
@@ -107,8 +112,10 @@ pub enum Reader {
     Counters,
     CurrentExecutionProfile,
     CurrentRequestWork,
+    Deadlocks,
     FullTextPopulations,
     LocalPoint,
+    ManagedInstanceHistory,
     MissingIndexes,
     NativeFailures,
     Operational,
@@ -117,10 +124,12 @@ pub enum Reader {
     PageWriters,
     PoolSettings,
     Processors,
+    QueryHistory,
     QueryPlan,
     ReadableSecondaryRecovery,
     Replication,
     RequestMemory,
+    ResourceHistory,
     Settings,
     TableMemory,
     TaskSpace,
@@ -128,14 +137,10 @@ pub enum Reader {
 }
 
 impl CaptureRead {
-    pub fn native(&'static self) -> NativeRecipe {
-        NativeRecipe {
-            id: self.id,
-            version: self.version,
-            editions: self.editions,
-            limit: self.limit,
-            guard: if self.builtin_safety { Some(GuardedRead::Declared(&self.sql)) } else { None },
-        }
+    /// Discovery already has a native platform. A collection still needs admission
+    /// on the actual source before any of its evidence can be published.
+    pub fn advertised_on(&self, edition: i64) -> bool {
+        self.editions.is_empty() || self.editions.contains(&edition)
     }
 
     const fn runs_on_shared_resource(&self) -> bool {
@@ -151,6 +156,108 @@ impl CaptureRead {
 }
 
 pub const DECLARED: &[CaptureRead] = &[
+    CaptureRead {
+        id: read_sources::query_store::QUERY_HISTORY_RECIPE.id,
+        version: read_sources::query_store::QUERY_HISTORY_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::QueryHistory,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[read_sources::query_store::QUERY_STORE.id],
+        limit: limits::QUERY_HISTORY,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(history::query_store()),
+        },
+        reader: Reader::QueryHistory,
+    },
+    CaptureRead {
+        id: read_sources::resources::RESOURCE_HISTORY_RECIPE.id,
+        version: read_sources::resources::RESOURCE_HISTORY_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::ResourceHistory,
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[read_sources::resources::RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE],
+        limit: limits::RESOURCE_HISTORY,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureHistory]),
+            statements: |_, _| Ok(history::database_resources()),
+        },
+        reader: Reader::ResourceHistory,
+    },
+    CaptureRead {
+        id: read_sources::resources::MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE.id,
+        version: read_sources::resources::MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::ResourceHistory,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: &[platform::ENGINE_EDITION_MANAGED_INSTANCE],
+        sources: &[read_sources::resources::MANAGED_INSTANCE_RESOURCES.id],
+        limit: limits::MANAGED_INSTANCE,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch]),
+            statements: |_, _| Ok(history::managed_instance()),
+        },
+        reader: Reader::ManagedInstanceHistory,
+    },
+    CaptureRead {
+        id: read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.id,
+        version: read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::ResourceHistory,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[read_sources::resources::POOL_RESOURCES.id],
+        limit: limits::RESOURCE_HISTORY,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::PoolHistory]),
+            statements: |_, _| Ok(history::pool_resources()),
+        },
+        reader: Reader::ResourceHistory,
+    },
+    CaptureRead {
+        id: "mssql.deadlock-history",
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::DeadlockHistory,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[culprit_model::coverage::sources::DEADLOCKS],
+        limit: limits::DATABASE_DEADLOCKS,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureHistory]),
+            statements: |_, _| Ok(history::database_deadlocks()),
+        },
+        reader: Reader::Deadlocks,
+    },
+    CaptureRead {
+        id: "mssql.system-health-deadlocks",
+        version: 3,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::DeadlockHistory,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: platform::INSTANCE_RESOURCE_EDITIONS,
+        sources: &[culprit_model::coverage::sources::DEADLOCKS],
+        limit: limits::SHARED_DEADLOCKS,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch]),
+            statements: |_, _| Ok(history::system_health()),
+        },
+        reader: Reader::Deadlocks,
+    },
     CaptureRead {
         id: "mssql.focused-compiler-admission",
         version: 4,
@@ -1285,8 +1392,12 @@ pub const DECLARED: &[CaptureRead] = &[
 ];
 
 /// The archive's inventory doesn't list these sources, so only the capture itself says whether they were read.
-const OUTSIDE_ARCHIVE: &[&str] =
-    &[MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE, blocking::SOURCE];
+const OUTSIDE_ARCHIVE: &[&str] = &[
+    MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+    MSSQL_AZURE_REPLICA_STATE_SOURCE,
+    blocking::SOURCE,
+    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+];
 
 const fn outside_archive(source: &str) -> bool {
     let mut index = 0;

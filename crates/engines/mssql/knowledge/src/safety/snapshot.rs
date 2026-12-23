@@ -1,16 +1,13 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
 use crate::activity::reads::IdentityDetail;
-use crate::activity::{self, WaitScope};
 use crate::catalog::reads::settings;
 use crate::local_source::{self, Detail};
-use crate::deadlock_history::reads::{database, native, system_health};
 use crate::memory_failures;
 use crate::operations::reads::{
     Kind, log, open_transactions, queues,
     version_store::{self, persistent},
 };
-use crate::plan_cache::reads::{actual, cache_entry_memory, relational_inputs, retained_definitions};
-use crate::query_store::reads::{catalog_sql, costs};
+use crate::plan_cache::reads::{cache_entry_memory, relational_inputs};
 use crate::replication::AvailabilityColumns;
 use crate::resources::{
     performance::{CounterRead, PROFILE, counter_query},
@@ -21,8 +18,6 @@ use crate::resources::{
         schedulers, sql, storage_io, tempdb_metadata_memory as tempdb,
     },
 };
-use culprit_model::Result;
-use culprit_protocol::CollectionBudget;
 
 /// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.
 pub(crate) fn settings() -> Vec<String> {
@@ -54,22 +49,6 @@ fn version_cleanup() -> Vec<String> {
 
 pub(crate) fn memory_failures() -> Vec<String> {
     vec![memory_failures::PLATFORM_SQL.to_owned(), memory_failures::history_sql()]
-}
-
-pub(super) fn deadlock_history() -> Vec<String> {
-    vec![database::CONFIGURATION.to_owned(), database::target_sql(), native::SERVER.to_owned(), native::read_sql(false)]
-}
-
-pub(super) fn system_health() -> Vec<String> {
-    vec![system_health::CONFIGURATION.to_owned(), native::read_sql(false)]
-}
-
-pub(super) fn resource_history() -> Vec<String> {
-    vec![sql::DATABASE.inventory(), sql::DATABASE.windowed()]
-}
-
-pub(super) fn pool_resource_history() -> Vec<String> {
-    vec![pool::pool_identity_query(), sql::POOL.latest(), sql::POOL.inventory(), sql::POOL.windowed()]
 }
 
 pub(crate) fn process_cpu() -> Vec<String> {

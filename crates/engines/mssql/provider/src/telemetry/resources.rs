@@ -91,6 +91,8 @@ impl<R: NativeRead, S: ResourceScope> NativeHistoryCapture for ResourceReader<R,
     }
 }
 #[cfg(test)]
+pub(super) mod declared;
+#[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod pool_tests;

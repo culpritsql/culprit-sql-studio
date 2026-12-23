@@ -44,25 +44,8 @@ use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
-use culprit_read::{FrozenSource, HistorySource, ReaderObservation, ReaderObserver, bind_profiled_source};
-use recipes::Constructor;
+use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
-
-fn builtin_guard(
-    request: &CollectionRequest,
-    admission: Option<&SourceProfileAdmission>,
-) -> Result<Option<culprit_read::NativeProfileGuard>> {
-    admission
-        .map(|admission| {
-            let policy =
-                admission.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-            if !builtin_safety::verify(policy)? {
-                return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-            }
-            admission.open_guard(request)
-        })
-        .transpose()
-}
 
 pub(super) struct MssqlBinding(pub(super) MssqlProvider);
 
@@ -75,44 +58,6 @@ impl MssqlBinding {
         let driver = MssqlProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))
-    }
-
-    fn query_history_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let selection = recipes::history_selection(request)?;
-        let selection = match admission.and_then(SourceProfileAdmission::history_definitions) {
-            Some(index) => selection.with_definitions(index.clone()),
-            None => selection,
-        };
-        let reader = self.0.open_query_history(selection, builtin_guard(request, admission)?)?;
-        Ok(Box::new(HistorySource::new(reader, culprit_core::facts::mssql::QueryStoreHistoryBinding)))
-    }
-
-    fn resource_history_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let selection = recipes::resource_history_selection(request)?;
-        let reader = self.0.open_resource_history(selection, builtin_guard(request, admission)?)?;
-        let binding = culprit_core::facts::mssql::ResourceHistoryBinding::new(request);
-        Ok(Box::new(HistorySource::new(reader, binding)))
-    }
-
-    fn deadlock_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let native = self.0.open_deadlocks(
-            recipes::deadlock_selection(request, admission.is_some())?,
-            activity_approval(request, admission)?,
-            culprit_core::facts::mssql::deadlock_record_size,
-        )?;
-        Ok(Box::new(HistorySource::new(native, culprit_core::facts::mssql::DeadlockHistoryBinding::new(request))))
     }
 }
 
@@ -255,30 +200,6 @@ impl Provider for MssqlBinding {
     }
 }
 
-impl MssqlBinding {
-    /// Every route opens its recipe's reader here. A profile only adds the guard that the reader checks.
-    fn open_recipe(
-        &self,
-        constructor: Constructor,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        match constructor {
-            Constructor::Declared(read) => self.declared_source(read, request, admission),
-            Constructor::QueryHistory => self.query_history_source(request, admission),
-            Constructor::ResourceHistory => self.resource_history_source(request, admission),
-            Constructor::Deadlocks => self.deadlock_source(request, admission),
-            // The readers below can't check a guard, so a profile never reaches them.
-            _ if admission.is_some() => Err(culprit_protocol::CollectionStop::SourceChanged.error()),
-            Constructor::ManagedInstance => {
-                let binding = culprit_core::facts::mssql::prepare_managed_instance_capture(request)?;
-                let reader = self.0.open_managed_instance(recipes::managed_instance_selection(request)?)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-        }
-    }
-}
-
 #[async_trait::async_trait]
 impl TelemetryProvider for MssqlBinding {
     async fn telemetry_resources(
@@ -291,11 +212,11 @@ impl TelemetryProvider for MssqlBinding {
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         match input {
             TelemetryRequest::Ordinary(request) => {
-                let (constructor, bounded) = recipes::ordinary(request)?;
-                self.open_recipe(constructor, &bounded, None)
+                let (read, bounded) = recipes::ordinary(request)?;
+                self.declared_source(read, &bounded, None)
             }
             TelemetryRequest::Profiled { request, profile } => {
-                self.open_recipe(recipes::profiled(request, profile)?, request, Some(profile))
+                self.declared_source(recipes::profiled(request, profile)?, request, Some(profile))
             }
         }
     }

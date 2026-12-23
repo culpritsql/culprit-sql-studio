@@ -1,7 +1,10 @@
 //! Open the native request that answers a declared recipe. The ordinary, built-in and baseline routes all come here.
-use super::{MssqlBinding, activity_approval};
+use super::{MssqlBinding, activity_approval, recipes};
 use crate::SourceProfileAdmission;
-use culprit_core::facts::mssql::{CacheBinding, CaptureBinding, LogicalBinding, prepare_catalog_capture};
+use culprit_core::facts::mssql::{
+    CacheBinding, CaptureBinding, DeadlockHistoryBinding, LogicalBinding, QueryStoreHistoryBinding,
+    ResourceHistoryBinding, deadlock_record_size, prepare_catalog_capture, prepare_managed_instance_capture,
+};
 use culprit_core::read_adapter::PageBinding;
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
@@ -22,7 +25,7 @@ use culprit_mssql_provider::{
 };
 use culprit_protocol::CollectionStop;
 use culprit_protocol::request_work::NativeRequestOrigin;
-use culprit_read::{FrozenSource, SnapshotSource, bind_profiled_source};
+use culprit_read::{FrozenSource, HistorySource, SnapshotSource, bind_profiled_source};
 
 impl MssqlBinding {
     pub(super) fn declared_source(
@@ -52,6 +55,13 @@ impl MssqlBinding {
             Reader::ChangeCapture => self.frozen_source::<MssqlChangeCaptureFamily>(read, request, approval),
             Reader::Cleanup => self.frozen_source::<CleanupRequest>(read, request, approval),
             Reader::ColumnstoreRowgroups => self.frozen_source::<MssqlColumnstoreTarget>(read, request, approval),
+            Reader::Deadlocks => self.deadlock_source(request, approval),
+            Reader::ManagedInstanceHistory => self.managed_instance_source(request),
+            Reader::QueryHistory => {
+                let known = admission.and_then(SourceProfileAdmission::history_definitions);
+                self.query_history_source(request, known, approval)
+            }
+            Reader::ResourceHistory => self.resource_history_source(request, approval),
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, approval),
             Reader::Counters => self.frozen_source::<CounterRead>(read, request, approval),
             Reader::CurrentExecutionProfile => self.held_source::<NativeExecutionFocus>(read, request, approval),
@@ -75,6 +85,46 @@ impl MssqlBinding {
             Reader::TaskSpace => self.held_source::<TaskSpaceRequest>(read, request, approval),
             Reader::WorkerStarvation => self.held_source::<WorkerReadScope>(read, request, approval),
         }
+    }
+
+    fn query_history_source(
+        &self,
+        request: &CollectionRequest,
+        known: Option<&culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
+        approval: Option<ActivityApproval>,
+    ) -> Result<Box<TelemetrySource>> {
+        let mut selection = recipes::history_selection(request)?;
+        if let Some(known) = known {
+            selection = selection.with_definitions(known.clone());
+        }
+        let reader = self.0.open_query_history(selection, approval.map(|approval| approval.guard().clone()))?;
+        Ok(Box::new(HistorySource::new(reader, QueryStoreHistoryBinding)))
+    }
+
+    fn resource_history_source(
+        &self,
+        request: &CollectionRequest,
+        approval: Option<ActivityApproval>,
+    ) -> Result<Box<TelemetrySource>> {
+        let selection = recipes::resource_history_selection(request)?;
+        let reader = self.0.open_resource_history(selection, approval.map(|approval| approval.guard().clone()))?;
+        Ok(Box::new(HistorySource::new(reader, ResourceHistoryBinding::new(request))))
+    }
+
+    fn managed_instance_source(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        let binding = prepare_managed_instance_capture(request)?;
+        let reader = self.0.open_managed_instance(recipes::managed_instance_selection(request)?)?;
+        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
+    }
+
+    fn deadlock_source(
+        &self,
+        request: &CollectionRequest,
+        approval: Option<ActivityApproval>,
+    ) -> Result<Box<TelemetrySource>> {
+        let selection = recipes::deadlock_selection(request, approval.is_some())?;
+        let reader = self.0.open_deadlocks(selection, approval, deadlock_record_size)?;
+        Ok(Box::new(HistorySource::new(reader, DeadlockHistoryBinding::new(request))))
     }
 
     fn held_source<D>(

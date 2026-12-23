@@ -25,7 +25,11 @@ fn reader(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures::Reader<P
     fixtures::bind(FakeRead::new(replies), subject(), CollectionBudget::default(), PoolScope)
 }
 
-fn scheduled_pool(io: FakeRead, active: impl Fn() -> bool + Send + Sync + 'static) -> fixtures::Reader<PoolScope> {
+fn scheduled_pool(
+    io: FakeRead,
+    budget: CollectionBudget,
+    active: impl Fn() -> bool + Send + Sync + 'static,
+) -> fixtures::Reader<PoolScope> {
     let CollectionSubject::Shared { resource } = subject() else { unreachable!() };
     let approval = crate::telemetry::scripted_profile::builtin(
         CollectionTarget::Shared(resource),
@@ -33,8 +37,7 @@ fn scheduled_pool(io: FakeRead, active: impl Fn() -> bool + Send + Sync + 'stati
         None,
         active,
     );
-    let selection = ResourceHistorySelection::new(subject(), fixtures::bounds(), CollectionBudget::default()).unwrap();
-    ResourceReader::new(io.with_generation(1).with_binding(approval.guard().clone()), selection, PoolScope)
+    fixtures::bind(io.with_generation(1).with_binding(approval.guard().clone()), subject(), budget, PoolScope)
 }
 
 fn pressure(cpu: f64) -> Rec {
@@ -42,6 +45,24 @@ fn pressure(cpu: f64) -> Rec {
         &crate::resources::pool::test_support::pressure("2020-01-01T06:02:00Z"),
         &[("avg_instance_cpu_percent", Val::Float(cpu))],
     )
+}
+
+fn pool_replies(anchor: Rec) -> FakeRead {
+    FakeRead::new(vec![
+        edition(),
+        Ok(vec![identity_row()]),
+        Ok(vec![pressure(15.0)]),
+        Ok(vec![inventory_row()]),
+        Ok(vec![identity_row()]),
+        Ok(vec![row("2020-01-01T06:00:15Z"), row("2020-01-01T06:00:30Z")]),
+        Ok(vec![anchor]),
+        Ok(vec![inventory_row()]),
+    ])
+}
+
+/// The approved history of a pool that stays the same.
+pub(super) fn approved(budget: CollectionBudget) -> fixtures::Reader<PoolScope> {
+    scheduled_pool(pool_replies(identity_row()), budget, || true)
 }
 
 #[tokio::test]
@@ -54,7 +75,7 @@ async fn automatic_pool_history_requires_fresh_pool_pressure_before_inventory() 
         ),
     ] {
         let io = FakeRead::new(vec![edition(), Ok(vec![identity_row()]), Ok(vec![sample])]);
-        let mut source = scheduled_pool(io, || true);
+        let mut source = scheduled_pool(io, CollectionBudget::default(), || true);
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), reason);
         assert_eq!(source.query_count(), 3);
         assert!(source.read.session().calls[2].sql.contains("sys.dm_elastic_pool_resource_stats"));
@@ -71,19 +92,10 @@ async fn automatic_history_checks_the_same_pool_anchor_and_live_authority_until_
         } else {
             identity_row()
         };
-        let io = FakeRead::new(vec![
-            edition(),
-            Ok(vec![identity_row()]),
-            Ok(vec![pressure(15.0)]),
-            Ok(vec![inventory_row()]),
-            Ok(vec![identity_row()]),
-            Ok(vec![row("2020-01-01T06:00:15Z"), row("2020-01-01T06:00:30Z")]),
-            Ok(vec![anchor]),
-            Ok(vec![inventory_row()]),
-        ]);
+        let io = pool_replies(anchor);
         let active = Arc::new(AtomicBool::new(true));
         let approved = active.clone();
-        let mut source = scheduled_pool(io, move || approved.load(Ordering::Acquire));
+        let mut source = scheduled_pool(io, CollectionBudget::default(), move || approved.load(Ordering::Acquire));
         source.observe().await.unwrap();
         active.store(!retired, Ordering::Release);
         let page = source.read_page(TelemetryStream::ResourceSamples, None).await;

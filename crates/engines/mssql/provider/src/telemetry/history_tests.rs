@@ -18,6 +18,7 @@ use culprit_protocol::{
 };
 use culprit_read::NativeHistoryCapture;
 mod boxed;
+pub(super) mod declared;
 mod page_server;
 
 pub(super) fn history_reader<R: crate::read::NativeRead>(

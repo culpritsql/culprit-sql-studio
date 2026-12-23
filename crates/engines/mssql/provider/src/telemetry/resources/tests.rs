@@ -22,8 +22,8 @@ fn single_row_pages(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures
     fixtures::database(FakeRead::new(replies), budget)
 }
 
-#[tokio::test]
-async fn builtin_hyperscale_history_checks_database_pressure_and_rechecks_native_generation() {
+/// An approved history of a Hyperscale database, whose connection may change before its last read.
+pub(super) fn approved(budget: CollectionBudget, changed: bool) -> fixtures::Reader {
     let mut database =
         culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("logical-guid".into());
@@ -36,32 +36,30 @@ async fn builtin_hyperscale_history_checks_database_pressure_and_rechecks_native
             ("avg_log_write_percent", Val::Float(5.0)),
         ],
     );
+    let approval = crate::telemetry::scripted_profile::builtin(
+        database.into(),
+        culprit_protocol::SourcePartition::Target,
+        Some(true),
+        || true,
+    );
+    let io = FakeRead::new(vec![
+        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+        Ok(vec![identity()]),
+        Ok(vec![pressure]),
+        Ok(vec![inventory_row()]),
+        Ok(vec![point("2020-01-01T06:00:15Z"), point("2020-01-01T06:00:30Z")]),
+        Ok(vec![identity()]),
+        Ok(vec![inventory_row()]),
+    ])
+    .with_generation(1);
+    let io = if changed { io.change_generation_at(6) } else { io };
+    fixtures::database(io.with_binding(approval.guard().clone()), budget)
+}
+
+#[tokio::test]
+async fn builtin_hyperscale_history_checks_database_pressure_and_rechecks_native_generation() {
     for changed in [false, true] {
-        let approval = crate::telemetry::scripted_profile::builtin(
-            database.clone().into(),
-            culprit_protocol::SourcePartition::Target,
-            Some(true),
-            || true,
-        );
-        let io = FakeRead::new(vec![
-            Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
-            Ok(vec![identity()]),
-            Ok(vec![pressure.clone()]),
-            Ok(vec![inventory_row()]),
-            Ok(vec![point("2020-01-01T06:00:15Z"), point("2020-01-01T06:00:30Z")]),
-            Ok(vec![identity()]),
-            Ok(vec![inventory_row()]),
-        ])
-        .with_generation(1);
-        let io = if changed { io.change_generation_at(6) } else { io };
-        let selection =
-            ResourceHistorySelection::new(CollectionSubject::Database, fixtures::bounds(), CollectionBudget::default())
-                .unwrap();
-        let mut reader = ResourceReader::new(
-            io.with_binding(approval.guard().clone()),
-            selection,
-            DatabaseScope::new("fixture.invalid".into(), 1433),
-        );
+        let mut reader = approved(CollectionBudget::default(), changed);
         reader.observe().await.unwrap();
         let samples = reader.read_page(TelemetryStream::ResourceSamples, None).await.unwrap();
         assert!(matches!(samples, ResourceHistoryPage::Page { records, .. } if records.len() == 2));

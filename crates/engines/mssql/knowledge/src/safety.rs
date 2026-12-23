@@ -1,6 +1,5 @@
 //! SQL templates selected by the installed SQL Server and Azure SQL metadata recipes.
 use crate::activity::reads::IdentityDetail;
-use crate::capture_recipes::GuardedRead;
 use crate::database_identity::{GovernanceProjection, azure_query_detail};
 use crate::local_source::{self, Detail};
 use crate::query_store::reads::catalog_sql;
@@ -8,7 +7,7 @@ use crate::resources::{instance::pressure, pool, reads::sql};
 use culprit_protocol::CollectionBudget;
 
 pub(crate) mod activity;
-mod query_history;
+pub(crate) mod history;
 pub(crate) mod snapshot;
 pub(crate) mod streams;
 
@@ -38,6 +37,8 @@ pub enum Owner {
     /// An instance whose read proves its own times.
     InstanceEpoch,
     AzureDatabase,
+    /// An Azure database whose retained rows carry their own times.
+    AzureHistory,
     /// An Azure database that proves its endpoint, as a read of what another observation selected does.
     AzureEndpoint,
     /// A database of a server or of a managed instance.
@@ -47,6 +48,7 @@ pub enum Owner {
     LocalDatabaseAndLogRates,
     Instance,
     Pool,
+    PoolHistory,
     /// An elastic pool whose own counters are read, so the database that reaches it has to stay in it.
     CurrentPool,
     /// An elastic pool with the process that serves it and every database in it. The proof has its own time.
@@ -83,10 +85,14 @@ impl Owner {
             }
             Self::AzureIdentity => return vec![azure_query_detail(GovernanceProjection::Identity)],
             Self::Pool => vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
+            Self::AzureHistory => {
+                return vec![platform, azure_query_detail(GovernanceProjection::Identity), sql::DATABASE.latest()];
+            }
             Self::AzureEndpoint => {
                 let endpoint = local_source::query(IdentityDetail::AzureDatabase, Detail::Authority);
                 return vec![platform, endpoint, sql::DATABASE.latest()];
             }
+            Self::PoolHistory => return vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
             Self::CurrentPool => vec![platform, pool::current_pool_identity_query(), sql::POOL.latest()],
             Self::PoolProcess => {
                 return vec![
@@ -136,45 +142,12 @@ impl Admission {
     }
 }
 
-impl GuardedRead {
-    /// Resolve static declarations using the live query builders. A failed bound
-    /// calculation prevents registration of the recipe rather than admitting partial inputs.
-    pub fn templates(self, budget: &CollectionBudget) -> culprit_model::Result<Vec<String>> {
-        use GuardedRead::*;
-        let mut statements = self.admission();
-        let body = match self {
-            Declared(sql) => (sql.statements)(sql.admission, budget)?,
-            QueryHistory => query_history::templates(),
-            ResourceHistory => snapshot::resource_history(),
-            PoolResourceHistory => snapshot::pool_resource_history(),
-            DeadlockHistory => snapshot::deadlock_history(),
-            SystemHealthDeadlocks => snapshot::system_health(),
-        };
-        statements.extend(body);
+impl DeclaredSql {
+    /// Resolve the declaration with the live query builders. A failed bound calculation prevents registration of the
+    /// recipe rather than admitting partial inputs.
+    pub fn templates(&self, budget: &CollectionBudget) -> culprit_model::Result<Vec<String>> {
+        let mut statements = self.admission.statements();
+        statements.extend((self.statements)(self.admission, budget)?);
         Ok(statements)
-    }
-
-    fn admission(self) -> Vec<String> {
-        use GuardedRead::*;
-        let detail = match self {
-            Declared(sql) => return sql.admission.statements(),
-            _ => Detail::Authority,
-        };
-        let mut statements = vec![
-            crate::session::CLOCK.to_owned(),
-            crate::instance::IDENTITY.to_owned(),
-            crate::instance::EPOCH.to_owned(),
-            pressure::instance_pressure_sql(),
-            local_source::query(IdentityDetail::Endpoint, detail),
-        ];
-        if !matches!(self, SystemHealthDeadlocks) {
-            statements.push(local_source::query(IdentityDetail::AzureDatabase, detail));
-            statements.extend([
-                catalog_sql::edition(GovernanceProjection::Identity),
-                azure_query_detail(GovernanceProjection::Identity),
-                sql::DATABASE.latest(),
-            ]);
-        }
-        statements
     }
 }

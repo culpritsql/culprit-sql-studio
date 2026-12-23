@@ -1,81 +1,49 @@
 //! The SQL Server catalog installs native declarations with their selectors, subjects and readers.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind};
-use culprit_protocol::{recipes::RecipeSubject, scan_sources::same_id};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::builtin_safety;
 use crate::SourceProfileAdmission;
 use culprit_core::telemetry::*;
-use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{Result, SharedResourceIdentity};
 use culprit_mssql_provider::capture_budgets::declared_budget;
-use culprit_mssql_provider::capture_recipes::{self as native, CaptureRead, DECLARED, NativeRecipe, Selects};
+use culprit_mssql_provider::capture_recipes::{CaptureRead, DECLARED, Selects};
 use culprit_mssql_provider::{DeadlockSelection, HistorySelection, ManagedInstanceSelection, ResourceHistorySelection};
 use culprit_protocol::{CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
-#[derive(Clone, Copy)]
-pub(super) enum Constructor {
-    Declared(&'static CaptureRead),
-    QueryHistory,
-    ResourceHistory,
-    ManagedInstance,
-    Deadlocks,
-}
 
+/// A row of the table with the selector that this host's requests name.
 struct Registration {
-    native: NativeRecipe,
-    purpose: RecipePurpose,
+    read: &'static CaptureRead,
     selector: RecipeSelector,
-    subjects: &'static [RecipeSubject],
-    constructor: Constructor,
 }
 impl Registration {
-    fn declared(read: &'static CaptureRead) -> Self {
-        Self {
-            native: read.native(),
-            purpose: read.purpose,
-            selector: match read.selects {
-                Selects::Dataset(dataset) => {
-                    RecipeSelector::Collection(TelemetryCollection::Snapshot(installed(dataset)))
-                }
-                Selects::Source(dataset, source) => {
-                    RecipeSelector::source(TelemetryCollection::Snapshot(installed(dataset)), source)
-                }
-                Selects::Activity => RecipeSelector::Collection(TelemetryCollection::Activity),
-                Selects::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
-                Selects::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-                Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
-                Selects::Question(question) => SourceReadQuestion::Mssql(question).selector(),
-            },
-            subjects: read.subjects,
-            constructor: Constructor::Declared(read),
-        }
-    }
-    const fn new(native: NativeRecipe, selector: RecipeSelector, constructor: Constructor) -> Self {
-        Self {
-            native,
-            purpose: RecipePurpose::Investigation,
-            selector,
-            subjects: &[RecipeSubject::Database],
-            constructor,
-        }
-    }
-    const fn baseline(mut self) -> Self {
-        self.purpose = RecipePurpose::Baseline;
-        self
-    }
-    const fn shared(mut self, subjects: &'static [RecipeSubject]) -> Self {
-        self.subjects = subjects;
-        self
+    fn new(read: &'static CaptureRead) -> Self {
+        let selector = match read.selects {
+            Selects::QueryHistory => RecipeSelector::Collection(TelemetryCollection::QueryHistory),
+            Selects::ResourceHistory => RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
+            Selects::DeadlockHistory => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+            Selects::Dataset(dataset) => RecipeSelector::Collection(TelemetryCollection::Snapshot(installed(dataset))),
+            Selects::Source(dataset, source) => {
+                RecipeSelector::source(TelemetryCollection::Snapshot(installed(dataset)), source)
+            }
+            Selects::Activity => RecipeSelector::Collection(TelemetryCollection::Activity),
+            Selects::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
+            Selects::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+            Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
+            Selects::Question(question) => SourceReadQuestion::Mssql(question).selector(),
+        };
+        Self { read, selector }
     }
     fn descriptor(&self) -> RecipeDescriptor {
-        let budget = declared_budget(&self.native);
+        let budget = declared_budget(self.read);
         RecipeDescriptor {
-            id: self.native.id.into(),
-            version: self.native.version,
-            purpose: self.purpose,
+            id: self.read.id.into(),
+            version: self.read.version,
+            purpose: self.read.purpose,
             selector: self.selector.clone(),
-            subjects: self.subjects.to_vec(),
-            admission: builtin_safety::policy(&self.native, self.purpose, self.selector.clone(), &budget)
+            subjects: self.read.subjects.to_vec(),
+            admission: builtin_safety::policy(self.read, self.selector.clone(), &budget)
                 .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
                 .unwrap_or(RecipeAdmission::Unqualified),
             budget,
@@ -89,11 +57,11 @@ impl Registration {
         };
         provider_matches
             && self.selector.matches(request)
-            && self.subjects.iter().any(|subject| subject.accepts(&request.subject))
+            && self.read.subjects.iter().any(|subject| subject.accepts(&request.subject))
     }
     fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
         let mut request = request.clone();
-        request.budget = request.budget.intersection(&declared_budget(&self.native));
+        request.budget = request.budget.intersection(&declared_budget(self.read));
         request
     }
 }
@@ -105,68 +73,11 @@ fn installed(dataset: DatasetFields<MssqlDataset>) -> SnapshotDataset {
         .expect("this host installs SQL Server's datasets")
 }
 
-const REGISTRATIONS: &[Registration] = &[
-    Registration::new(
-        native::QUERY_HISTORY,
-        RecipeSelector::Collection(TelemetryCollection::QueryHistory),
-        Constructor::QueryHistory,
-    )
-    .baseline(),
-    Registration::new(
-        native::RESOURCE_HISTORY,
-        RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
-        Constructor::ResourceHistory,
-    )
-    .baseline(),
-    Registration::new(
-        native::MANAGED_INSTANCE_RESOURCE_HISTORY,
-        RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
-        Constructor::ManagedInstance,
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
-    Registration::new(
-        native::POOL_RESOURCE_HISTORY,
-        RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
-        Constructor::ResourceHistory,
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .baseline(),
-    Registration::new(
-        native::DEADLOCK_HISTORY,
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        Constructor::Deadlocks,
-    )
-    .baseline(),
-    Registration::new(
-        native::SYSTEM_HEALTH_DEADLOCKS,
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        Constructor::Deadlocks,
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .baseline(),
-];
-
-/// A row and a hand-written registration can't share an ID, so a recipe that moves to the table leaves this list.
-const _: () = {
-    let mut index = 0;
-    while index < REGISTRATIONS.len() {
-        let mut row = 0;
-        while row < DECLARED.len() {
-            assert!(
-                !same_id(REGISTRATIONS[index].native.id, DECLARED[row].id),
-                "a recipe has both a row in DECLARED and a registration of its own"
-            );
-            row += 1;
-        }
-        index += 1;
-    }
-};
-
-/// Every installed recipe: the ones registered by hand, then one for each row of the table.
+/// Every installed recipe, one for each row of the table.
 fn registrations() -> impl Iterator<Item = &'static Registration> {
     static ROWS: std::sync::LazyLock<Vec<Registration>> =
-        std::sync::LazyLock::new(|| DECLARED.iter().map(Registration::declared).collect());
-    REGISTRATIONS.iter().chain(ROWS.iter())
+        std::sync::LazyLock::new(|| DECLARED.iter().map(Registration::new).collect());
+    ROWS.iter()
 }
 
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
@@ -186,7 +97,8 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
     let subject = CollectionSubject::Shared { resource: resource.clone() };
     let mut collections = Vec::new();
     for registration in registrations() {
-        if registration.subjects.iter().any(|kind| kind.accepts(&subject)) && registration.native.advertised_on(edition)
+        if registration.read.subjects.iter().any(|kind| kind.accepts(&subject))
+            && registration.read.advertised_on(edition)
         {
             let Some(collection) = registration.selector.discoverable_collection() else { continue };
             if !collections.contains(&collection) {
@@ -227,30 +139,30 @@ pub(super) fn history_selection(request: &CollectionRequest) -> Result<HistorySe
 }
 
 /// The recipe that answers a request, and the request within the recipe's budget.
-pub(super) fn ordinary(request: &CollectionRequest) -> Result<(Constructor, CollectionRequest)> {
+pub(super) fn ordinary(request: &CollectionRequest) -> Result<(&'static CaptureRead, CollectionRequest)> {
     request.validate()?;
     let recipe = registrations().find(|recipe| recipe.accepts(request)).ok_or_else(|| {
         culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
     })?;
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
-    Ok((recipe.constructor, bounded))
+    Ok((recipe.read, bounded))
 }
 
 /// The recipe that a profile admits. A built-in policy names it. A measured one, which has no policy, covers a
 /// baseline recipe.
-pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmission) -> Result<Constructor> {
+pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmission) -> Result<&'static CaptureRead> {
     let selector = profile.selector();
     let policy = profile.builtin_policy();
     let purpose = policy.map_or(RecipePurpose::Baseline, |policy| policy.purpose);
     registrations()
         .find(|recipe| {
-            recipe.purpose == purpose
+            recipe.read.purpose == purpose
                 && recipe.selector == selector
-                && policy.is_none_or(|policy| recipe.native.id == policy.recipe_id && recipe.native.guard.is_some())
+                && policy.is_none_or(|policy| recipe.read.id == policy.recipe_id && recipe.read.builtin_safety)
                 && recipe.accepts(request)
         })
-        .map(|recipe| recipe.constructor)
+        .map(|recipe| recipe.read)
         .ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 

@@ -106,6 +106,17 @@ fn native_reader(
     Ok(Reader { io, capture: Capture::new(selection) })
 }
 
+/// What a history over every column sends.
+pub(in crate::telemetry::resources) async fn calls(
+    budget: &CollectionBudget,
+) -> Vec<crate::resources::test_support::Call> {
+    let mut source = native_reader(ObservedRead::new(replies(vec![first()])), default_bounds(), budget).unwrap();
+    source.observe().await.unwrap();
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    source.io.native.buffered.calls
+}
+
 #[tokio::test]
 async fn frozen_frame_keeps_the_original_history_and_one_reader_until_exact_final_verification() {
     let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };

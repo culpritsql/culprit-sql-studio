@@ -44,4 +44,4 @@ impl<R: NativeStreamRead> NativeFrozenCapture for Reader<R> {
     }
 }
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

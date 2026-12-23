@@ -119,7 +119,14 @@ impl Server {
     /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks. An
     /// answer without parts is for what is left.
     pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
-        ScriptedSession { server: self, answers, query_limit: u32::MAX, sent: Vec::new(), stream: Vec::new() }
+        ScriptedSession {
+            server: self,
+            answers,
+            query_limit: u32::MAX,
+            sent: Vec::new(),
+            stream: Vec::new(),
+            approval: None,
+        }
     }
 }
 
@@ -131,6 +138,8 @@ pub(in crate::telemetry) struct ScriptedSession {
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
     stream: Vec<Rec>,
+    /// Some reads look at the load of the server only when they are approved.
+    pub(in crate::telemetry) approval: Option<culprit_read::NativeProfileGuard>,
 }
 
 impl NativeRead for ScriptedSession {}
@@ -148,6 +157,10 @@ impl NativeStreamRead for ScriptedSession {
 
 #[async_trait::async_trait]
 impl SqlServerSession for ScriptedSession {
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.approval.as_ref().map(|approval| approval as _)
+    }
+
     fn engine(&self) -> culprit_model::Engine {
         FakeRead::new(Vec::new()).engine()
     }

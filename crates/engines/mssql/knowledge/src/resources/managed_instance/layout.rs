@@ -86,7 +86,14 @@ pub struct Layout {
 }
 impl Layout {
     pub fn unsupported() -> Self {
-        let status = Availability::Unsupported;
+        Self::with_every_column(Availability::Unsupported)
+    }
+    /// A server that lacks an optional column gets NULL in its place.
+    #[cfg(feature = "native-reads")]
+    pub(crate) fn complete() -> Self {
+        Self::with_every_column(Availability::Available)
+    }
+    fn with_every_column(status: Availability) -> Self {
         Self {
             source_permission: None,
             observer_permission: None,
