@@ -94,3 +94,6 @@ pub fn positive_worker_queue(sample: &NativeCounterSet) -> bool {
         && matches!(value("is_online"), Some(MssqlNativeFieldValue::Observed("1")))
         && matches!(value("work_queue_count"), Some(MssqlNativeFieldValue::Counter(count)) if count > 0)
 }
+
+#[cfg(test)]
+mod tests;

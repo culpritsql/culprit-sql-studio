@@ -1,3 +1,8 @@
+use crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+use crate::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY,
+};
 use culprit_model::{
     native_counters::{
         CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio, NativeCounterSample,
@@ -5,15 +10,10 @@ use culprit_model::{
     },
     runtime_measurement::MeasurementValue,
 };
-use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-use culprit_mssql::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY,
-};
 use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 fn sample() -> NativeCounterSet {
     let mut point = super::common::sample();
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     point.counters = profile
         .detailed_fields
         .iter()
@@ -51,7 +51,7 @@ fn sample() -> NativeCounterSet {
 }
 #[test]
 fn only_exact_total_locks_are_requested_and_average_type_has_its_native_millisecond_numerator() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     let fields = profile
         .detailed_fields
         .iter()
@@ -83,7 +83,7 @@ fn only_exact_total_locks_are_requested_and_average_type_has_its_native_millisec
 }
 #[test]
 fn an_average_declaration_cannot_borrow_a_percentage_base_or_ordinary_database_population() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     for cause in ["base", "instance", "ordinary", "database", "scope"] {
         let mut point = sample();
         match cause {

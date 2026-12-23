@@ -1,16 +1,16 @@
+use crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+use crate::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterInstances,
+};
 use culprit_model::{
     native_counters::{CounterNature, CounterUnit, MAX_NATIVE_COUNTERS, NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
 };
-use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-use culprit_mssql::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterInstances,
-};
 use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 
 fn sample() -> NativeCounterSet {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     let mut sample = super::common::sample();
     sample.ratios.clear();
     sample.counters = profile
@@ -35,7 +35,7 @@ fn sample() -> NativeCounterSet {
 }
 #[test]
 fn detailed_access_descriptors_are_exact_bounded_informational_inputs_with_no_ratio_or_application_projection() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     assert_eq!(
         profile
             .detailed_fields
@@ -82,7 +82,7 @@ fn detailed_access_descriptors_are_exact_bounded_informational_inputs_with_no_ra
 }
 #[test]
 fn detailed_rows_cannot_borrow_ordinary_database_or_resource_governor_authority() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     let sample = sample();
     profile.validate(&sample).unwrap();
     for declared in [
@@ -102,7 +102,7 @@ fn detailed_rows_cannot_borrow_ordinary_database_or_resource_governor_authority(
 }
 #[test]
 fn detailed_type_scope_reset_duplicate_and_missing_counter_population_remain_distinct() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     for cause in ["unknown-type", "scope", "reset", "duplicate", "missing"] {
         let mut changed = sample();
         match cause {

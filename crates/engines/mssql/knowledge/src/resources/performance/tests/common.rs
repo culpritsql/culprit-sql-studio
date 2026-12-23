@@ -1,3 +1,8 @@
+use crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+use crate::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_COMMON_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+};
 use culprit_model::NativeIdentity;
 use culprit_model::{
     native_counters::{
@@ -5,11 +10,6 @@ use culprit_model::{
         NativeCounterSet,
     },
     runtime_measurement::MeasurementValue,
-};
-use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-use culprit_mssql::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_COMMON_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 pub(super) fn sample() -> NativeCounterSet {
     let object = "SQLServer:Buffer Manager";
@@ -54,7 +54,7 @@ pub(super) fn sample() -> NativeCounterSet {
 }
 #[test]
 fn common_roster_is_explicit_opt_in_and_keeps_the_existing_default_and_application_contract() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     assert_eq!(profile.fields.len(), 34);
     assert_eq!(profile.fields.iter().filter(|field| field.application).count(), 6);
     assert_eq!(profile.common_fields.len(), 20);
@@ -76,7 +76,7 @@ fn common_roster_is_explicit_opt_in_and_keeps_the_existing_default_and_applicati
 }
 #[test]
 fn a_common_fraction_cannot_be_borrowed_by_an_ordinary_or_database_profile() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     let original = sample();
     profile.validate(&original).unwrap();
     assert_eq!(original.ratios[0].percent(&original).as_deref(), Some("75.00"));
@@ -92,7 +92,7 @@ fn a_common_fraction_cannot_be_borrowed_by_an_ordinary_or_database_profile() {
 }
 #[test]
 fn same_read_base_scope_clock_and_native_type_are_independent_requirements() {
-    let profile = &culprit_mssql::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     let original = sample();
     for field in ["object", "instance", "scope", "clock", "type", "base"] {
         let mut changed = original.clone();

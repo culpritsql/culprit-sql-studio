@@ -1,5 +1,9 @@
 use super::*;
 
+mod common;
+mod detailed;
+mod locks;
+
 #[test]
 fn counter_queries_keep_default_scope_separate_from_governed_reads() {
     let shared = counter_query(CounterRead::Shared);
