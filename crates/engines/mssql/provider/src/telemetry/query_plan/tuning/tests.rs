@@ -11,6 +11,7 @@ use crate::{
     },
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker, SharedResourceKind, SourceState};
 use culprit_mssql_knowledge::{
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
@@ -91,7 +92,7 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
         .unwrap();
     assert_eq!(forced.plan_scope, QueryStoreScope::Local);
     assert_eq!(forced.forcing.as_deref(), Some("MANUAL"));
-    assert_eq!(forced.failures, "0");
+    assert_eq!(forced.failures, Counter::new(0));
     assert_eq!(forced.reset, ResetMarker::Unknown);
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.query_count(), 19);

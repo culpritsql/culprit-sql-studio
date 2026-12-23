@@ -27,8 +27,8 @@ struct ValidatedCase<'a> {
 enum ValidatedDetail<'a> {
     Automatic(&'a AutomaticTuningOption),
     Recommendation(&'a NativeTuningRecommendation),
-    Forced { native: &'a NativeForcedPlan, failures: u64 },
-    Hint { native: &'a NativeQueryHint, failures: u64 },
+    Forced(&'a NativeForcedPlan),
+    Hint(&'a NativeQueryHint),
 }
 
 pub fn explain<'a>(
@@ -56,8 +56,8 @@ pub fn explain<'a>(
     limitations.extend([message!("view.tuning.limit.execution"), message!("view.tuning.limit.management")]);
     if rows.iter().any(|row| match row.detail {
         ValidatedDetail::Recommendation(value) => !value.script.is_available(),
-        ValidatedDetail::Hint { native, .. } => !native.hint.is_available(),
-        ValidatedDetail::Automatic(_) | ValidatedDetail::Forced { .. } => false,
+        ValidatedDetail::Hint(native) => !native.hint.is_available(),
+        ValidatedDetail::Automatic(_) | ValidatedDetail::Forced(_) => false,
     }) {
         limitations.push(message!("view.tuning.limit.definition"));
     }
@@ -111,14 +111,8 @@ impl<'a> ValidatedCase<'a> {
         let detail = match evidence {
             TuningEvidence::Option(value) => ValidatedDetail::Automatic(value),
             TuningEvidence::Recommendation(value) => ValidatedDetail::Recommendation(value),
-            TuningEvidence::ForcedPlan(native) => ValidatedDetail::Forced {
-                native,
-                failures: native.failures.parse().map_err(|_| locate_error!(invalid()))?,
-            },
-            TuningEvidence::Hint(native) => ValidatedDetail::Hint {
-                native,
-                failures: native.failures.parse().map_err(|_| locate_error!(invalid()))?,
-            },
+            TuningEvidence::ForcedPlan(native) => ValidatedDetail::Forced(native),
+            TuningEvidence::Hint(native) => ValidatedDetail::Hint(native),
         };
         Ok(Self { source, key: evidence.key(), attribution_complete: evidence.attribution_is_complete(), detail })
     }
@@ -162,14 +156,18 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 message!("view.tuning.recommendation.investigation"),
             )
         }
-        ValidatedDetail::Forced { native, failures } => (
+        ValidatedDetail::Forced(native) => (
             Some(native.plan_scope.clone()),
-            if failures > 0 { message!("view.tuning.forced.failures") } else { message!("view.tuning.forced.title") },
+            if native.failures.get() > 0 {
+                message!("view.tuning.forced.failures")
+            } else {
+                message!("view.tuning.forced.title")
+            },
             message!(
                 "view.tuning.forced.explanation",
                 query = &native.query_id,
                 plan = &native.plan_id,
-                count = MessageValue::Digits(native.failures.clone()),
+                count = MessageValue::Digits(native.failures.into()),
                 has_reason = MessageValue::keyword(if native.last_failure_reason.is_some() { "yes" } else { "no" }),
                 reason = native
                     .last_failure_reason
@@ -179,14 +177,18 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
             ),
             message!("view.tuning.configuration.investigation"),
         ),
-        ValidatedDetail::Hint { native, failures } => (
+        ValidatedDetail::Hint(native) => (
             Some(native.scope.clone()),
-            if failures > 0 { message!("view.tuning.hint.failures") } else { message!("view.tuning.hint.title") },
+            if native.failures.get() > 0 {
+                message!("view.tuning.hint.failures")
+            } else {
+                message!("view.tuning.hint.title")
+            },
             message!(
                 "view.tuning.hint.explanation",
                 query = &native.query_id,
                 hint = &native.hint_id,
-                count = MessageValue::Digits(native.failures.clone()),
+                count = MessageValue::Digits(native.failures.into()),
                 has_reason = MessageValue::keyword(if native.last_failure_reason.is_some() { "yes" } else { "no" }),
                 reason = native
                     .last_failure_reason

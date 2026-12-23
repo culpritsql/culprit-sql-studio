@@ -126,6 +126,12 @@ pub(crate) fn optional_count(row: &NativeRow, name: &str) -> Result<Option<culpr
     Ok(optional_integer(row, name)?.map(|value| culprit_model::Counter::new(value as u64)))
 }
 
+/// A count that the server sends as text: a JSON member, or a sum wider than the driver's integers.
+pub(crate) fn optional_text_count(row: &NativeRow, name: &str) -> Result<Option<culprit_model::Counter>> {
+    let value = optional_text(row, name)?;
+    value.map(|value| culprit_model::Counter::from_native_decimal(&value).ok_or_else(invalid_data)).transpose()
+}
+
 /// Whether a native reading is a count. A provider may pad it with zeros, which [`culprit_model::Counter`]'s wire doesn't.
 pub(crate) fn valid_counter(value: &str) -> bool {
     culprit_model::Counter::from_native_decimal(value).is_some()

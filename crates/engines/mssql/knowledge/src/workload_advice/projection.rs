@@ -90,7 +90,7 @@ impl TuningRow {
             TuningRow::ForcedPlan(value) => advice.forced_plans.push(ForcedPlan {
                 query_id: value.query_id,
                 plan_id: value.plan_id,
-                failures: value.failures.parse::<u64>().expect("validated native count") as f64,
+                failures: value.failures.get() as f64,
                 last_failure_reason: meaningful(value.last_failure_reason),
                 last_execution: value.last_execution_at,
                 forcing: meaningful(value.forcing),
@@ -102,7 +102,7 @@ impl TuningRow {
                         hint_id: value.hint_id,
                         scope: value.scope,
                         hint,
-                        failures: value.failures.parse::<u64>().expect("validated native count") as f64,
+                        failures: value.failures.get() as f64,
                         last_failure_reason: meaningful(value.last_failure_reason),
                     });
                 }

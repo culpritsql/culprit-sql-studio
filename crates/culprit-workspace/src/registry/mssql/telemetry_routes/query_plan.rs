@@ -1,6 +1,7 @@
 //! Composed SQL Server Tuning and Plan Cache Summary tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -168,7 +169,7 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
         .unwrap();
     assert_eq!(forced.plan_scope, QueryStoreScope::Local);
     assert_eq!(forced.forcing.as_deref(), Some("MANUAL"));
-    assert_eq!(forced.failures, "0");
+    assert_eq!(forced.failures, Counter::new(0));
     assert_eq!(forced.reset, ResetMarker::Unknown);
     for record in records {
         export_roundtrip(&description, "boxed-tuning", record);

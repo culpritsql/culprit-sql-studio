@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
 use culprit_protocol::SourceShutdown;
 
@@ -94,7 +95,7 @@ async fn bigint_failures_keep_precision_and_null_or_malformed_values_never_becom
     let mut reader = FakeRead::new(vec![Ok(vec![forced_row()])]);
     let facts = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap();
     let TuningRow::ForcedPlan(value) = &facts[0] else { panic!("forced plan") };
-    assert_eq!(value.failures, "9007199254740993");
+    assert_eq!(value.failures, Counter::new(9_007_199_254_740_993));
     assert_eq!(value.reset, culprit_model::ResetMarker::Unknown);
     for invalid in [
         replace(&forced_row(), &[("force_failure_count", Val::Null)]),
@@ -108,7 +109,7 @@ async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projectio
     let mut reader = FakeRead::new(vec![Ok(vec![recommendation_row()])]);
     let facts = read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.unwrap().unwrap();
     let TuningRow::Recommendation(value) = &facts[0] else { panic!("recommendation") };
-    assert_eq!(value.regressed.executions.as_deref(), Some("9007199254740993"));
+    assert_eq!(value.regressed.executions, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(value.regressed.stdev_cpu_us, None);
     assert_eq!(value.valid_since_without_offset.as_deref(), Some("2020-01-01T00:00:00.1533333"));
     assert_eq!(value.valid_since_utc_estimate.as_deref(), Some("2019-12-31T22:00:00.000000000Z"));
@@ -164,7 +165,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     let facts = read_kind(&mut reader, Kind::Hints, &layout(), 3).await.unwrap().unwrap();
     assert_ne!(facts[0].evidence().key(), facts[1].evidence().key());
     let TuningRow::Hint(value) = &facts[0] else { panic!("hint") };
-    assert_eq!(value.failures, "9007199254740993");
+    assert_eq!(value.failures, Counter::new(9_007_199_254_740_993));
     assert_eq!(value.native_source, Some(-1), "unknown native enum codes remain facts");
     assert_eq!(value.scope, QueryStoreScope::ReplicaGroup { id: "1".into() });
     assert!(matches!(&value.hint,DefinitionPayload::Available{text,..} if text==hint));

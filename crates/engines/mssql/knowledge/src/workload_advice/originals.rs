@@ -3,6 +3,7 @@ use super::{AutomaticTuningOption, QueryStoreScope, RecommendedIndex};
 use crate::row::valid_counter;
 use crate::workload_advice::QueryStorePolicy;
 use culprit_model::{
+    Counter,
     ids::valid_evidence_key as valid_key,
     plan::DefinitionPayload,
     time::{canonical_time, valid_local_time, valid_reset},
@@ -14,15 +15,15 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct TuningPlanStatistics {
     pub plan_id: Option<String>,
-    pub executions: Option<String>,
-    pub aborted: Option<String>,
+    pub executions: Option<Counter>,
+    pub aborted: Option<Counter>,
     /// Recommendation-time statistics, not current runtime measurements.
     pub avg_cpu_us: Option<f64>,
     pub stdev_cpu_us: Option<f64>,
 }
 impl TuningPlanStatistics {
     fn is_valid(&self) -> bool {
-        [&self.plan_id, &self.executions, &self.aborted].into_iter().flatten().all(|v| valid_counter(v))
+        self.plan_id.as_deref().is_none_or(valid_counter)
             && [self.avg_cpu_us, self.stdev_cpu_us].into_iter().flatten().all(|v| v.is_finite() && v >= 0.0)
     }
 }
@@ -64,12 +65,7 @@ impl NativeTuningRecommendation {
 
     /// Compare original exact counts, before any display conversion can collapse adjacent values above 2^53.
     pub fn regressed_has_more_aborted_executions(&self) -> bool {
-        self.regressed
-            .aborted
-            .as_deref()
-            .and_then(|value| value.parse::<u64>().ok())
-            .zip(self.recommended.aborted.as_deref().and_then(|value| value.parse::<u64>().ok()))
-            .is_some_and(|(bad, good)| bad > good)
+        self.regressed.aborted.zip(self.recommended.aborted).is_some_and(|(bad, good)| bad > good)
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &culprit_model::GrammarProfile) {
@@ -83,7 +79,7 @@ pub struct NativeForcedPlan {
     pub plan_scope: QueryStoreScope,
     pub query_id: String,
     pub plan_id: String,
-    pub failures: String,
+    pub failures: Counter,
     pub last_failure_reason: Option<String>,
     pub last_execution_at: Option<String>,
     pub forcing: Option<String>,
@@ -97,7 +93,7 @@ pub struct NativeQueryHint {
     pub query_id: String,
     pub scope: QueryStoreScope,
     pub hint: DefinitionPayload,
-    pub failures: String,
+    pub failures: Counter,
     pub last_failure_reason: Option<String>,
     pub native_source: Option<i32>,
     pub native_source_name: Option<String>,
@@ -162,7 +158,8 @@ pub fn valid_tuning_recommendation(v: &NativeTuningRecommendation) -> bool {
 
 pub fn valid_tuning_forced_plan(v: &NativeForcedPlan) -> bool {
     v.plan_scope.is_valid()
-        && [&v.query_id, &v.plan_id, &v.failures].into_iter().all(|v| valid_counter(v))
+        && valid_counter(&v.query_id)
+        && valid_counter(&v.plan_id)
         && optional_tuning_text(&v.last_failure_reason)
         && optional_tuning_text(&v.forcing)
         && tuning_instant(&v.last_execution_at)
@@ -170,7 +167,8 @@ pub fn valid_tuning_forced_plan(v: &NativeForcedPlan) -> bool {
 }
 
 pub fn valid_tuning_query_hint(v: &NativeQueryHint) -> bool {
-    [&v.hint_id, &v.query_id, &v.failures].into_iter().all(|v| valid_counter(v))
+    valid_counter(&v.hint_id)
+        && valid_counter(&v.query_id)
         && v.scope.is_valid()
         && v.hint.is_valid()
         && optional_tuning_text(&v.last_failure_reason)

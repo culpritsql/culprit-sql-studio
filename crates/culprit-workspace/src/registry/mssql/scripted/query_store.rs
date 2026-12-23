@@ -1,6 +1,7 @@
 //! Exercise Query Store tuning, history, and settings captures end to end through `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::{SettingDefaultSource, SettingObservation};
 
@@ -255,7 +256,7 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
             && let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(hint))) = &obs.fact
         {
             assert_eq!(obs.source, TuningSource::Hints.source().name);
-            assert_eq!(hint.failures, "9007199254740993");
+            assert_eq!(hint.failures, Counter::new(9_007_199_254_740_993));
             assert_eq!(hint.native_source, Some(-1));
             assert!(serialized.contains("9007199254740993"));
             hint_keys.push((obs.fact.key(), hint.scope.clone()));

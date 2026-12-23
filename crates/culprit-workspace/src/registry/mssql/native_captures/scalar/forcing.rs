@@ -1,6 +1,7 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::workload_advice::originals::NativeForcedPlan;
 
 use super::*;
@@ -88,7 +89,7 @@ fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeFo
         _ => panic!("the global forcing flag cannot establish a replica-specific forcing location"),
     }
     assert_eq!(native.forcing.as_deref(), Some("MANUAL"));
-    assert_eq!(native.failures, "0");
+    assert_eq!(native.failures, Counter::new(0));
     assert_eq!(native.reset, culprit_model::time::ResetMarker::Unknown);
     native
 }

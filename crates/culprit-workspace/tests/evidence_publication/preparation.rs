@@ -1,5 +1,6 @@
 use culprit_core::telemetry::{publication::project_record, *};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, schema};
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{
     identity::NativeQueryIdentity,
@@ -340,7 +341,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
             &hint_sql,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
-        failures: "9007199254740993".into(),
+        failures: Counter::new(9_007_199_254_740_993),
         last_failure_reason: None,
         native_source: None,
         native_source_name: None,

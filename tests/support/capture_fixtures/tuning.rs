@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_core::source_id;
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -34,7 +35,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
                     plan_scope: scope.clone(),
                     query_id: "3".into(),
                     plan_id: "9".into(),
-                    failures: "9007199254740993".into(),
+                    failures: Counter::new(9_007_199_254_740_993),
                     last_failure_reason: None,
                     last_execution_at: Some("2020-01-01T06:00:00Z".into()),
                     forcing: Some("MANUAL".into()),
@@ -56,15 +57,15 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
                     query_id: Some("3".into()),
                     regressed: TuningPlanStatistics {
                         plan_id: Some("9".into()),
-                        executions: Some("9007199254740993".into()),
+                        executions: Some(Counter::new(9_007_199_254_740_993)),
                         aborted: None,
                         avg_cpu_us: Some(10.5),
                         stdev_cpu_us: None,
                     },
                     recommended: TuningPlanStatistics {
                         plan_id: Some("8".into()),
-                        executions: Some("2".into()),
-                        aborted: Some("0".into()),
+                        executions: Some(Counter::new(2)),
+                        aborted: Some(Counter::new(0)),
                         avg_cpu_us: Some(2.5),
                         stdev_cpu_us: Some(0.0),
                     },
@@ -194,7 +195,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                     culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
                 )) => {
                     value.plan_scope = QueryStoreScope::Local;
-                    value.failures = "0".into();
+                    value.failures = Counter::new(0);
                     value.last_failure_reason = None;
                     value.last_execution_at = None;
                 }
@@ -256,8 +257,8 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     else {
         unreachable!()
     };
-    value.regressed.aborted = Some("9007199254740993".into());
-    value.recommended.aborted = Some("9007199254740992".into());
+    value.regressed.aborted = Some(Counter::new(9_007_199_254_740_993));
+    value.recommended.aborted = Some(Counter::new(9_007_199_254_740_992));
     value.script = DefinitionPayload::sql_with_grammar(
         "EXEC sys.sp_query_store_force_plan @query_id=3, @plan_id=8",
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
@@ -286,7 +287,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                     "OPTION(MAXDOP 1)",
                     roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
                 ),
-                failures: "0".into(),
+                failures: Counter::new(0),
                 last_failure_reason: None,
                 native_source: Some(0),
                 native_source_name: Some("USER".into()),

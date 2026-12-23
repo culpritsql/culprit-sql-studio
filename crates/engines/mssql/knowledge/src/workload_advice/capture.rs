@@ -146,7 +146,7 @@ pub const QUERY_HINTS: Source = Source {
 mod tests {
     use super::*;
     use culprit_model::{
-        ResetMarker,
+        Counter, ResetMarker,
         plan::{DefinitionPayload, PayloadUnavailable},
     };
 
@@ -156,7 +156,7 @@ mod tests {
             query_id: "11".into(),
             scope: QueryStoreScope::Local,
             hint,
-            failures: "0".into(),
+            failures: Counter::new(0),
             last_failure_reason: None,
             native_source: Some(0),
             native_source_name: Some("USER".into()),
@@ -176,15 +176,15 @@ mod tests {
             query_id: Some("11".into()),
             regressed: TuningPlanStatistics {
                 plan_id: Some("100".into()),
-                executions: Some("10".into()),
-                aborted: Some("0".into()),
+                executions: Some(Counter::new(10)),
+                aborted: Some(Counter::new(0)),
                 avg_cpu_us: Some(500.0),
                 stdev_cpu_us: Some(10.0),
             },
             recommended: TuningPlanStatistics {
                 plan_id: Some("99".into()),
-                executions: Some("10".into()),
-                aborted: Some("0".into()),
+                executions: Some(Counter::new(10)),
+                aborted: Some(Counter::new(0)),
                 avg_cpu_us: Some(50.0),
                 stdev_cpu_us: Some(5.0),
             },
@@ -295,7 +295,7 @@ mod tests {
             plan_scope: QueryStoreScope::Local,
             query_id: "11".into(),
             plan_id: "99".into(),
-            failures: "2".into(),
+            failures: Counter::new(2),
             last_failure_reason: Some("NO_PLAN".into()),
             last_execution_at: None,
             forcing: Some("MANUAL".into()),

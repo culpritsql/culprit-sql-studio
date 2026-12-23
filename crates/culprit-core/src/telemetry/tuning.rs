@@ -75,6 +75,7 @@ mod tests {
     };
     use crate::facts::{EngineFact, MssqlFact};
     use crate::telemetry::NativeDataset;
+    use culprit_model::Counter;
 
     fn hint() -> TuningFact {
         let text = "OPTION(USE HINT('private-tuning-canary'))".to_string();
@@ -88,7 +89,7 @@ mod tests {
                 redaction_version: REDACTION_VERSION,
                 recompile_on_execution: None,
             },
-            failures: "9007199254740993".into(),
+            failures: Counter::new(9_007_199_254_740_993),
             last_failure_reason: None,
             native_source: Some(0),
             native_source_name: Some("USER".into()),
@@ -186,7 +187,7 @@ mod tests {
                     plan_scope: scope.clone(),
                     query_id: "3".into(),
                     plan_id: "9".into(),
-                    failures: "9007199254740993".into(),
+                    failures: Counter::new(9_007_199_254_740_993),
                     last_failure_reason: None,
                     last_execution_at: None,
                     forcing: None,
@@ -213,14 +214,13 @@ mod tests {
     }
 
     #[test]
-    fn malformed_counts_and_missing_native_keys_are_rejected() {
-        for field in ["failures", "hint_id", "query_id"] {
+    fn missing_native_keys_are_rejected() {
+        for field in ["hint_id", "query_id"] {
             let mut fact = hint();
             let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))) = &mut fact else {
                 panic!("hint")
             };
             match field {
-                "failures" => value.failures = "-1".into(),
                 "hint_id" => value.hint_id.clear(),
                 _ => value.query_id = "unknown".into(),
             }

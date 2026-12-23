@@ -1,6 +1,7 @@
 use super::Kind;
 use crate::row::{
-    NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_signed_integer, optional_text, text,
+    NativeRow, count, integer, invalid_data, optional_boolean, optional_integer, optional_signed_integer,
+    optional_text, optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -156,7 +157,7 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
             plan_scope: layout.plan_scope(),
             query_id: integer(row, "query_id")?.to_string(),
             plan_id: integer(row, "plan_id")?.to_string(),
-            failures: integer(row, "force_failure_count")?.to_string(),
+            failures: count(row, "force_failure_count")?,
             last_failure_reason: optional_text(row, "last_force_failure_reason_desc")?,
             last_execution_at: instant(row, "last_execution")?,
             forcing: optional_text(row, "forcing")?,
@@ -167,7 +168,7 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
             query_id: integer(row, "query_id")?.to_string(),
             scope: hint_scope(row, layout)?,
             hint: hint_payload(row)?,
-            failures: integer(row, "query_hint_failure_count")?.to_string(),
+            failures: count(row, "query_hint_failure_count")?,
             last_failure_reason: optional_text(row, "last_query_hint_failure_reason_desc")?,
             native_source: optional_signed_integer(row, "native_source")?.map(crate::row::narrow::<i32>).transpose()?,
             native_source_name: optional_text(row, "native_source_name")?,
@@ -198,7 +199,7 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         state: optional_text(row, "state")?,
         state_reason: optional_text(row, "state_reason")?,
         score: optional_integer(row, "score")?.map(crate::row::narrow::<u8>).transpose()?,
-        query_id: json_counter(row, "query_id")?,
+        query_id: optional_text_count(row, "query_id")?.map(String::from),
         regressed: plan_statistics(row, "regressed")?,
         recommended: plan_statistics(row, "recommended")?,
         script: script
@@ -217,15 +218,12 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
 }
 fn plan_statistics(row: &NativeRow, prefix: &str) -> Result<TuningPlanStatistics> {
     Ok(TuningPlanStatistics {
-        plan_id: json_counter(row, &format!("{prefix}_plan_id"))?,
-        executions: json_counter(row, &format!("{prefix}_executions"))?,
-        aborted: json_counter(row, &format!("{prefix}_aborted"))?,
+        plan_id: optional_text_count(row, &format!("{prefix}_plan_id"))?.map(String::from),
+        executions: optional_text_count(row, &format!("{prefix}_executions"))?,
+        aborted: optional_text_count(row, &format!("{prefix}_aborted"))?,
         avg_cpu_us: json_number(row, &format!("{prefix}_cpu"))?,
         stdev_cpu_us: json_number(row, &format!("{prefix}_cpu_stdev"))?,
     })
-}
-fn json_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    optional_text(row, name)?.map(|v| v.parse::<u64>().map(|v| v.to_string()).map_err(|_| invalid_data())).transpose()
 }
 fn json_number(row: &NativeRow, name: &str) -> Result<Option<f64>> {
     optional_text(row, name)?
