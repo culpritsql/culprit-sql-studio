@@ -236,7 +236,7 @@ fn plan_policy_coverage_matrix() {
                 for locale in ["en", "fr"] {
                     i18n::scope(locale, || {
                         assert_eq!(
-                            coverage_note_in(input),
+                            coverage_note_in(input).map(|note| note.to_string()),
                             key.map(|key| i18n::t(key, &[])),
                             "{engine} case {case} {locale}"
                         )
@@ -266,25 +266,30 @@ fn plan_policy_coverage_precedence_matrix() {
                 builtin_analysis_policies(),
             )
             .unwrap()
+            .render()
         } else {
             t!("insight.note.changes_schema")
         };
         let generic =
             if engine == ids::SQLITE { t!("insight.note.generic_sqlite") } else { t!("insight.note.generic") };
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic);
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&generic), "{engine}"));
+        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_deref(), Some(generic.as_str()), "{engine}"));
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated);
         plan.facts_mut().generic_plan_reason = Some("recorded reason".into());
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(1.0));
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&generic), "{engine}"));
+        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_deref(), Some(generic.as_str()), "{engine}"));
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.kind = PlanKind::Actual;
             plan.root.act_rows = None;
         });
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&after_generic), "{engine}"));
+        with_inputs(&plan, |input| {
+            assert_eq!(coverage_note_in(input).as_deref(), Some(after_generic.as_str()), "{engine}")
+        });
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated);
         plan.facts_mut().generic_plan_reason = None;
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&after_generic), "{engine}"));
+        with_inputs(&plan, |input| {
+            assert_eq!(coverage_note_in(input).as_deref(), Some(after_generic.as_str()), "{engine}")
+        });
     }
 }
 

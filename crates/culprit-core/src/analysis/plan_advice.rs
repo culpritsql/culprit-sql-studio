@@ -48,7 +48,7 @@ pub fn annotate_admitted_plans_with_policies(
         if let Some(history) = &mut query.plan_history
             && let Some(plan) = &mut history.captured_plan
         {
-            culprit_checks::plan_advice::present_retained(plan, history.note.text(), PLAN_REGISTRATIONS, |plan| {
+            culprit_checks::plan_advice::present_retained(plan, (&history.note).into(), PLAN_REGISTRATIONS, |plan| {
                 Ok(plans.plan_view(plan).ok().flatten())
             })?;
         }
@@ -58,7 +58,7 @@ pub fn annotate_admitted_plans_with_policies(
 
 pub fn present_retained_plan_in(
     plan: &mut Plan,
-    note: &str,
+    note: culprit_model::i18n::ReportText,
     policy: culprit_model::PlanPolicy,
 ) -> culprit_model::error::Result<()> {
     culprit_checks::plan_advice::present_retained(plan, note, PLAN_REGISTRATIONS, |plan| {

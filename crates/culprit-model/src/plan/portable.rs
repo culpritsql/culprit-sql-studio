@@ -755,7 +755,8 @@ pub struct PlanInsight {
 #[engine_owners(api = crate)]
 pub struct PlanInsights {
     pub items: Vec<PlanInsight>,
-    pub note: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub note: Option<crate::i18n::ReportText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scan_context: Option<bool>,

@@ -18,11 +18,11 @@ pub fn statistics_maintenance_note(
     policy: culprit_model::PlanPolicy,
     statement: &str,
     policies: &AnalysisPolicies,
-) -> Option<String> {
+) -> Option<culprit_model::i18n::Message> {
     policies
         .plan_for_policy(policy)
         .statistics_maintenance_operation(statement)
-        .map(|_| culprit_model::t!("insight.note.statistics_maintenance"))
+        .map(|_| culprit_model::message!("insight.note.statistics_maintenance"))
 }
 
 /// Mark the statement under the admitted owner and the caller’s analysis policy registry.

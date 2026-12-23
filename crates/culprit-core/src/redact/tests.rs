@@ -476,7 +476,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
                         index_hint: None,
                         scan_context: Some(false),
                     }],
-                    note: Some("seen N'PLANTED-insight'".into()),
+                    note: Some(culprit_model::i18n::ReportText::display_only("seen N'PLANTED-insight'")),
                     scan_context: Some(false),
                 });
                 Ok(())

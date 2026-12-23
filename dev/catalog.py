@@ -57,7 +57,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/i18n/recording.rs": ("Message::catalog(key)",),
     # Rules and variants selected from checked catalog_key! literals.
     "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),
-    "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
+    "crates/culprit-plans/src/insights/mod.rs": ("Message::catalog(key)",),
     "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
 }
 def browser_catalog_source_dirs(root, manifest):

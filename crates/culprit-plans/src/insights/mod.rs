@@ -6,7 +6,7 @@
 //! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note_in`] says so in one
 //! sentence instead of pretending there's nothing to find.
 
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, ReportText};
 use culprit_model::{i18n::MessageValue, message};
 use std::collections::HashMap;
 
@@ -73,8 +73,8 @@ const MANY_LOOPS: f64 = 10_000.0;
 const MANY_ROWS: f64 = 10_000.0;
 
 /// The note on a plan that updates optimizer statistics: no query advice applies to it.
-fn statistics_note() -> String {
-    t!("insight.note.statistics_maintenance")
+fn statistics_note() -> ReportText {
+    message!("insight.note.statistics_maintenance").into()
 }
 
 mod input;
@@ -82,12 +82,12 @@ pub use input::PlanInput;
 
 /// Downgrade structural-only plan insights when no matched statement execution metrics exist:
 /// every item's severity drops to [`Severity::Low`], executable `fix_sql` is withheld, and `scan_context` is marked.
-pub fn structural_fallback_insights(mut items: Vec<PlanInsight>, note: String) -> PlanInsights {
+pub fn structural_fallback_insights(mut items: Vec<PlanInsight>, note: Message) -> PlanInsights {
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
     }
-    PlanInsights { scan_context: Some(true), items, note: Some(note) }
+    PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
 }
 
 pub fn annotate_in(view: PlanInput<'_>) -> PlanInsights {
@@ -110,9 +110,11 @@ fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
     let contextual = recorded.scan_context != Some(false);
     if contextual {
         regenerated.scan_context = Some(true);
-        let note = t!("core.redact.plan.scan_context");
-        regenerated.note =
-            Some(regenerated.note.take().map_or_else(|| note.clone(), |existing| format!("{existing} {note}")));
+        let note = message!("core.redact.plan.scan_context");
+        regenerated.note = Some(match regenerated.note.take() {
+            Some(existing) => Message::append_paragraph(existing.into_message(), note).into(),
+            None => note.into(),
+        });
     }
     for insight in &mut regenerated.items {
         let mut restricted = contextual;
@@ -127,9 +129,9 @@ fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
             insight.scan_context = Some(true);
             insight.fix_sql = None;
             if insight.area == InsightArea::Index {
-                insight.fix = culprit_model::message!("core.redact.plan.index_context").into();
+                insight.fix = message!("core.redact.plan.index_context").into();
             }
-            insight.verify = culprit_model::message!("core.redact.plan.verify_context").into();
+            insight.verify = message!("core.redact.plan.verify_context").into();
         }
     }
 }
@@ -140,16 +142,16 @@ fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
-pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
+pub fn coverage_note_in(input: PlanInput<'_>) -> Option<ReportText> {
     let plan = input.wire();
     // A generic plan first needs a representative execution, independent of statement purpose.
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
         let key = input.coverage_wording().generic_override.unwrap_or(catalog_key!("insight.note.generic"));
-        return Some(render_plan_key(key));
+        return Some(plan_key_message(key).into());
     }
     match input.purpose() {
         PlanPurpose::StatisticsMaintenance => return Some(statistics_note()),
-        PlanPurpose::SchemaChange => return Some(t!("insight.note.changes_schema")),
+        PlanPurpose::SchemaChange => return Some(message!("insight.note.changes_schema").into()),
         PlanPurpose::Statement => {}
     }
     let coverage = CoverageInput {
@@ -157,11 +159,11 @@ pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
         flavor: plan.facts().flavor.as_deref(),
         version: plan.facts().server_version.as_deref(),
     };
-    input.coverage_wording().regular_note(coverage).map(render_plan_key)
+    input.coverage_wording().regular_note(coverage).map(|key| plan_key_message(key).into())
 }
 
-pub(crate) fn render_plan_key(key: culprit_model::i18n::CatalogKey<'static>) -> String {
-    culprit_model::i18n::t(key, &[])
+pub(crate) fn plan_key_message(key: culprit_model::i18n::CatalogKey<'static>) -> Message {
+    Message::catalog(key, &[])
 }
 
 fn has_actuals(plan: &Plan) -> bool {

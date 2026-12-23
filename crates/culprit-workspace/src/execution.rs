@@ -16,8 +16,9 @@ use culprit_model::{
     deadlock::DeadlockReport,
     engine_access::EngineAccess,
     error::{Error, ErrorCode, Result},
+    i18n::{Message, MessageValue, ReportText},
     interactive::{ExplainMode, ResultSet},
-    t,
+    message, t,
     workload::{QueryMatch, select_query},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -183,8 +184,8 @@ impl PreparedPlan {
         self.plan.view.as_ref()?.insights.get(index)?.share
     }
 
-    pub fn acquisition_note(&self) -> Option<&str> {
-        self.retained.then(|| self.insights().note.as_deref()).flatten()
+    pub fn acquisition_note(&self) -> Option<&ReportText> {
+        self.insights().note.as_ref().filter(|_| self.retained)
     }
 }
 
@@ -424,7 +425,7 @@ impl Execution<'_> {
             // Exact current statement identity is not a proof of the earlier execution's population or schema.
             culprit_core::analysis::present_retained_plan_in(
                 &mut plan,
-                &t!("engine.execution.retained.actual_independent"),
+                message!("engine.execution.retained.actual_independent").into(),
                 policy,
             )?;
             Ok(PreparedPlan { plan, policy, retained: true })
@@ -565,8 +566,12 @@ impl Execution<'_> {
         #[cfg(all(test, feature = "collector"))]
         CONTEXTUAL_PLAN_ENTERED.set(true);
         if let Some(execution) = &plan.facts.recorded_execution {
-            let note = t!("engine.execution.retained.sample", start = &execution.start, end = &execution.end);
-            culprit_core::analysis::present_retained_plan_in(&mut plan, &note, policy)?;
+            let note = message!(
+                "engine.execution.retained.sample",
+                start = MessageValue::Timestamp(execution.start.clone()),
+                end = MessageValue::Timestamp(execution.end.clone())
+            );
+            culprit_core::analysis::present_retained_plan_in(&mut plan, note.into(), policy)?;
             return Ok((plan, true));
         }
         if let Some(SavedPlanQuery { snapshot, query: q }) = saved {
@@ -575,7 +580,7 @@ impl Execution<'_> {
                     && plan_id.is_some()
                     && h.captured_plan_id.as_deref() == plan_id
             }) {
-                culprit_core::analysis::present_retained_plan_in(&mut plan, history.note.text(), policy)?;
+                culprit_core::analysis::present_retained_plan_in(&mut plan, (&history.note).into(), policy)?;
                 return Ok((plan, true));
             }
             // Catalog context belongs to the selected query; its workload timings belong to an exact plan.
@@ -612,14 +617,16 @@ impl Execution<'_> {
         }
         let items = culprit_core::analysis::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
         let note = if plan.facts().constants_redacted {
-            [
-                t!("engine.execution.retained.independent"),
-                t!("engine.execution.retained.unmeasured"),
-                t!("engine.execution.retained.structural"),
-            ]
-            .join(" ")
+            Message::paragraph(vec![
+                message!("engine.execution.retained.independent"),
+                message!("engine.execution.retained.unmeasured"),
+                message!("engine.execution.retained.structural"),
+            ])
         } else {
-            [t!("engine.execution.retained.no_match"), t!("engine.execution.retained.structural")].join(" ")
+            Message::paragraph(vec![
+                message!("engine.execution.retained.no_match"),
+                message!("engine.execution.retained.structural"),
+            ])
         };
         let fallback = culprit_plans::insights::structural_fallback_insights(items, note);
         plan.edit_portable(|plan| {

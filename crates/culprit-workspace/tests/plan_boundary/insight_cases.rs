@@ -1986,7 +1986,7 @@ fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
         });
         let generic = scope.open(&p).unwrap();
         assert_eq!(generic.purpose(), PlanPurpose::SchemaChange);
-        assert_eq!(coverage_note_in(generic), Some(culprit_model::t!("insight.note.generic")));
+        assert_eq!(coverage_note_in(generic).as_deref(), Some(culprit_model::t!("insight.note.generic").as_str()));
     }
 }
 
@@ -2012,7 +2012,7 @@ fn redacted_schema_changes_keep_their_purpose_when_saved_with_or_without_advice(
             assert_eq!(shared.insights.is_some(), original.insights.is_some());
             if let Some(recorded) = &shared.insights {
                 assert!(recorded.items.is_empty());
-                assert_eq!(recorded.note.as_ref(), Some(&schema_note));
+                assert_eq!(recorded.note.as_deref(), Some(schema_note.as_str()));
             }
             let saved = shared.encode_wire_pretty().unwrap();
             assert!(!saved.contains("private_text"));
@@ -2021,7 +2021,7 @@ fn redacted_schema_changes_keep_their_purpose_when_saved_with_or_without_advice(
             assert_eq!(scope.open(&replay).unwrap().purpose(), PlanPurpose::SchemaChange);
             let advice = replay.insights.as_ref().unwrap();
             assert!(advice.items.is_empty());
-            assert_eq!(advice.note.as_ref(), Some(&schema_note));
+            assert_eq!(advice.note.as_deref(), Some(schema_note.as_str()));
             assert_eq!(culprit_plans::redact_plan_in(&replay, scope).unwrap().statement, shared.statement);
         }
     }
@@ -2554,6 +2554,7 @@ fn said_words() -> String {
             "UPDATE STATISTICS dbo.orders WITH FULLSCAN",
             builtin_analysis_policies()
         )
+        .map(|note| note.render())
     );
     for (column, target) in [
         (Some("customers.email"), Some("nvarchar(256)")),

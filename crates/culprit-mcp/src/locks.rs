@@ -1,9 +1,10 @@
 //! Compact views for the `blocking` and `deadlocks` tools. Database text (statements, names) is returned as data.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use culprit_core::LiveState;
-use culprit_model::{Engine, deadlock::DeadlockReport};
+use culprit_model::{Engine, deadlock::DeadlockReport, i18n::Message};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
 use culprit_workspace::presentation::{
     disclosure::sanitize_relation_identifier,
@@ -24,6 +25,16 @@ pub fn blocking(live: &LiveState, policy: SqlDisclosure) -> culprit_model::error
     let mut answer = records::blocking_listed(live)?;
     records::shorten(&mut answer, policy, SQL_CLIP);
     Ok(answer)
+}
+
+/// A record that keeps the recipe of a sentence beside its text. An engine's own words have none.
+pub(crate) fn sentence<'a>(text: &'a str, recipe: Option<&Message>, policy: SqlDisclosure) -> Cow<'a, str> {
+    if policy.allows_original() {
+        return text.into();
+    }
+    recipe
+        .and_then(|recipe| recipe.shared(policy.grammar()))
+        .map_or_else(|| policy.opaque(text).into(), |shown| shown.render().into())
 }
 
 fn graph_field(raw: &str, policy: SqlDisclosure, public: fn(&str) -> &'static str) -> &str {
@@ -61,8 +72,8 @@ pub fn deadlocks(
                 "at": d.at.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at)),
                 "pattern": d.pattern,
                 "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
-                "headline": policy.opaque(&d.headline),
-                "explanation": policy.opaque(&d.explanation),
+                "headline": sentence(&d.headline, d.messages.headline.as_ref(), policy),
+                "explanation": sentence(&d.explanation, d.messages.explanation.as_ref(), policy),
                 "processes": d.processes.iter().map(|p| json!({
                     "session": masker.mask_opt(policy, SensitiveKind::SessionId, p.session.as_deref()),
                     "victim": p.victim,
@@ -85,8 +96,8 @@ pub fn deadlocks(
                     })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
                 "fixes": fixes.into_iter().map(|(fix, sql)| json!({
-                    "title": policy.opaque(&fix.title),
-                    "detail": policy.opaque(&fix.detail),
+                    "title": sentence(&fix.title, fix.messages.title.as_ref(), policy),
+                    "detail": sentence(&fix.detail, fix.messages.detail.as_ref(), policy),
                     "sql": sql,
                     "finding": fix.finding.as_deref().map(|id| mask_finding_id_str(id, policy, masker, known_findings)),
                     "kind": fix.kind,

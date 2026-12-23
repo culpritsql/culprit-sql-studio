@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use crate::{
     AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, LocalizedText,
     PlanPolicy, SuggestedSql,
+    i18n::ReportText,
     sql::{redact_expression_for_grammar, redact_sql_for_grammar},
 };
 
@@ -255,6 +256,17 @@ impl SqlDisclosure {
         }
         text.source()?.shared(self.grammar()).map(|shown| shown.render())
     }
+
+    /// As [`Self::sentence`], for a report that keeps the recipe of its words only in memory.
+    pub fn report_text(self, text: &ReportText) -> ReportText {
+        if self.allows_original() || text.is_empty() {
+            return text.clone();
+        }
+        match text.source().and_then(|recipe| recipe.shared(self.grammar())) {
+            Some(shown) => shown.into(),
+            None => ReportText::display_only(self.opaque(text)),
+        }
+    }
 }
 
 /// Keep the final analysis, operator identities and measurements from the admitted
@@ -297,12 +309,13 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
     if policy.allows_original() {
         return Ok(());
     }
-    insights.note = insights.note.as_deref().map(|text| policy.opaque(text).into());
+    if let Some(note) = &mut insights.note {
+        *note = policy.report_text(note);
+    }
     for item in &mut insights.items {
-        item.title = crate::i18n::ReportText::display_only(policy.opaque(&item.title));
-        item.detail = crate::i18n::ReportText::display_only(policy.opaque(&item.detail));
-        item.fix = crate::i18n::ReportText::display_only(policy.opaque(&item.fix));
-        item.verify = crate::i18n::ReportText::display_only(policy.opaque(&item.verify));
+        for text in [&mut item.title, &mut item.detail, &mut item.fix, &mut item.verify] {
+            *text = policy.report_text(text);
+        }
         item.fix_sql = item.fix_sql.as_ref().map(|sql| policy.redact_advice(sql)).transpose()?;
         if let Some(hint) = &mut item.index_hint {
             crate::plan::sanitize_plan_index_hint(hint);

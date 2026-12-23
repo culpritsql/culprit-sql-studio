@@ -1208,8 +1208,10 @@ impl CulpritMcp {
                         "taken_at": r.taken_at,
                         "product": r.product.as_deref().map(culprit_model::without_secrets),
                         "opportunities": r.opportunities,
-                        "headline": policy.opaque(&r.headline),
-                        "no_query_history": r.no_workload.as_deref().map(|text| policy.opaque(text)),
+                        "headline": crate::locks::sentence(&r.headline, r.headline_message.as_ref(), policy),
+                        "no_query_history": r.no_workload.as_deref().map(|text| {
+                            crate::locks::sentence(text, r.no_workload_message.as_ref(), policy)
+                        }),
                     })),
                 }))
             })?;

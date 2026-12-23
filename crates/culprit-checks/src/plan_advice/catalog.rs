@@ -12,7 +12,7 @@ use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_model::catalog::ColumnInfo;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::FindingCause;
-use culprit_model::i18n::ReportText;
+use culprit_model::i18n::{Message, ReportText};
 use culprit_model::plan::{NativePlanFacts, PlanNode, PlanRegistration, PortablePlan};
 use culprit_model::{EngineId, EngineOwners, Fix, PortablePlanRule, Severity, message, t};
 use culprit_plans::insights::{InsightArea, PlanInsight, PlanInsights};
@@ -50,7 +50,7 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
         self.policies.plan_for_policy(self.input.policy())
     }
 
-    fn maintenance_note(&self) -> Option<String> {
+    fn maintenance_note(&self) -> Option<Message> {
         crate::plan_catalog::statistics_maintenance_note(self.input.policy(), self.statement.1, self.policies)
     }
 
@@ -63,7 +63,7 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
     /// maintenance statement has its own explanation and cannot propose a fix.
     pub fn report(&self, history: bool, rewrite: impl FnOnce() -> Option<PlanInsight>) -> PlanInsights {
         if let Some(note) = self.maintenance_note() {
-            return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
+            return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note.into()) };
         }
         let mut items = self.original_insights();
         for insight in &mut items {

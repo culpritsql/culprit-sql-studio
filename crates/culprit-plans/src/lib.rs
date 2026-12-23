@@ -419,7 +419,7 @@ fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) ->
 fn unrecognized(text: &str, unsupported_format: Option<culprit_model::i18n::CatalogKey<'static>>) -> Error {
     let prefix = text.trim_start();
     let message = if let Some(key) = unsupported_format {
-        insights::render_plan_key(key)
+        insights::plan_key_message(key).render()
     } else if prefix.starts_with('<') {
         t!("engine.plans.unrecognized.xml")
     } else if prefix.contains("|--") {

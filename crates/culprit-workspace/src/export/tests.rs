@@ -47,8 +47,12 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     )
     .unwrap();
     let policy = crate::fixture_admission::admit_plan(&plan).policy();
-    culprit_core::analysis::present_retained_plan_in(&mut plan, "Independent native plan-cache period", policy)
-        .unwrap();
+    culprit_core::analysis::present_retained_plan_in(
+        &mut plan,
+        culprit_model::i18n::ReportText::display_only("Independent native plan-cache period"),
+        policy,
+    )
+    .unwrap();
     let options = ExportOptions::default();
     let markdown = crate::fixture_admission::fixture_plan_file(
         &plan,
