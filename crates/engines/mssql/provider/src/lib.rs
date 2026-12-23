@@ -146,7 +146,9 @@ mod test_support;
 mod triggers;
 mod value;
 #[cfg(test)]
-mod version_store;
+mod version_store {
+    mod native_tests;
+}
 #[cfg(test)]
 mod words;
 #[cfg(any(test, feature = "native-test-support"))]

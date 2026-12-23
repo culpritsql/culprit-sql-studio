@@ -98,3 +98,8 @@ fn decode(row: &NativeRow) -> Result<MssqlPersistentVersionStore> {
         pages_skipped_for_oldest_aborted_transaction: counter(row, "pvs_off_row_page_skipped_oldest_aborted_xdesid")?,
     })
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

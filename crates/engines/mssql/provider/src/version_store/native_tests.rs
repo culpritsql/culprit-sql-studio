@@ -1,11 +1,12 @@
 //! Native ADR off/on and exact cleanup timestamps on an owned loopback database.
-use super::*;
 use crate::{
     conn::{Pool, SessionKind},
-    read::ReadSession,
+    read::{ReadError, ReadSession},
     test_support::{batch, config},
 };
-use culprit_mssql_knowledge::operations::persistent_versions::off_row_signal;
+use culprit_mssql_knowledge::operations::{
+    persistent_versions::off_row_signal, reads::version_store::persistent::read,
+};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::sync::Arc;
 

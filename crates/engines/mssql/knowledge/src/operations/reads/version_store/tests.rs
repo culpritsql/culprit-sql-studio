@@ -1,13 +1,12 @@
-use super::*;
+use super::{fixture::row, *};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    row::{NativeRow, Val, replace},
+    scan::areas::version_store::application_with,
+    session::{ReadResult, scripted::FakeRead},
 };
-use culprit_protocol::SourceShutdown;
+use culprit_model::{Coverage, native_counters::CounterNature};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
-pub(crate) fn row() -> Rec {
-    Rec::of(&[("native_rows", Val::Int(1)), ("known_rows", Val::Int(1)), ("reserved_space_kb", Val::Int(0))])
-}
 #[tokio::test]
 async fn tempdb_store_keeps_native_integer_kibibytes_and_projects_bytes_only_for_display() {
     let mut reader =
@@ -55,12 +54,12 @@ async fn unknown_meaning_or_scope_cannot_be_projected_as_database_store_bytes() 
     }
 }
 
-fn application_reader(tempdb: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
+fn application_reader(tempdb: ReadResult<Vec<NativeRow>>) -> FakeRead {
     FakeRead::new(vec![
         tempdb,
-        Ok(vec![persistent::tests::layout(3, 16, 1, 1)]),
-        Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
-        Ok(vec![persistent::tests::row()]),
+        Ok(vec![persistent::fixture::layout(3, 16, 1, 1)]),
+        Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
+        Ok(vec![persistent::fixture::row()]),
     ])
 }
 
@@ -140,4 +139,24 @@ async fn canceled_or_unconfirmed_store_reads_publish_no_fresh_raw_facts_or_size_
     assert_eq!(context.tempdb_bytes, None);
     assert_eq!(io.closed, 1);
     assert!(coverage.outcomes().iter().all(|outcome| outcome.state == culprit_model::SourceState::Unavailable));
+}
+
+#[test]
+fn matches_only_exact_mssql_version_store_space_gauge() {
+    let measured = gauge(42);
+    assert!(measured.is_valid());
+    assert_eq!(bytes(&measured), Some(42.0 * 1024.0));
+    assert_eq!(bytes(&gauge(0)), Some(0.0));
+    for other in [
+        NativeCounterSample { scope: MeasurementScope::Server, ..measured.clone() },
+        NativeCounterSample { key: "other".into(), ..measured.clone() },
+        NativeCounterSample { native_object: "other".into(), ..measured.clone() },
+        NativeCounterSample { native_name: "other".into(), ..measured.clone() },
+        NativeCounterSample { native_instance: Some("other".into()), ..measured.clone() },
+        NativeCounterSample { native_type: Some("other".into()), ..measured.clone() },
+        NativeCounterSample { unit: CounterUnit::Bytes, ..measured.clone() },
+        NativeCounterSample { nature: CounterNature::Cumulative, ..measured.clone() },
+    ] {
+        assert_eq!(bytes(&other), None);
+    }
 }

@@ -359,8 +359,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         assert_eq!(queue.scope, MeasurementScope::Database);
         assert!(queue.is_valid());
     }
-    let store = crate::version_store::read(&mut operations).await.unwrap();
-    assert!(crate::version_store::bytes(&store).is_some());
+    let store = culprit_mssql_knowledge::operations::reads::version_store::read(&mut operations).await.unwrap();
+    assert!(culprit_mssql_knowledge::operations::reads::version_store::bytes(&store).is_some());
     assert!(store.is_valid());
     let (replicas, _) =
         crate::replication::read_selected(&mut operations, 3, 100).await.unwrap().into_records(true, None);

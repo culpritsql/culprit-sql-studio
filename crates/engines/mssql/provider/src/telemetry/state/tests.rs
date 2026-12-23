@@ -110,11 +110,14 @@ fn source_with_properties(
             Ok(vec![culprit_mssql_knowledge::operations::reads::queues::fixture::row()]),
         ]);
     }
-    replies.extend([Ok(vec![pressure(false)]), Ok(vec![crate::version_store::tests::row()])]);
+    replies.extend([
+        Ok(vec![pressure(false)]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::fixture::row()]),
+    ]);
     replies.extend([Ok(vec![pressure(false)]), Ok(vec![])]);
     replies.extend([
         Ok(vec![pressure(false)]),
-        Ok(vec![crate::version_store::persistent::tests::layout(5, 12, 1, 1)]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(5, 12, 1, 1)]),
         Ok(vec![Rec::of(&[("adr", Val::Int(0))])]),
     ]);
     replies.extend([Ok(vec![clock(metadata, "2020-01-01T06:02:01Z")]), Ok(vec![final_identity])]);

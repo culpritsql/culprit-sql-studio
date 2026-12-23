@@ -24,12 +24,12 @@ fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![authority()]),
         Ok(vec![crate::open_transactions::tests::row()]),
-        Ok(vec![crate::version_store::tests::row()]),
-        Ok(vec![crate::version_store::persistent::tests::layout(3, 16, 1, 1)]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::fixture::row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(3, 16, 1, 1)]),
         Ok(vec![Rec::of(&[("adr", Val::Int(i64::from(adr)))])]),
     ];
     if adr {
-        replies.push(Ok(vec![crate::version_store::persistent::tests::row()]));
+        replies.push(Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row()]));
     }
     replies.extend([
         Ok(vec![Rec::of(&[
@@ -303,9 +303,11 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
             Ok(vec![azure_primary.clone()]),
             Ok(vec![crate::open_transactions::tests::row()]),
             Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "tempdb version store unavailable"))),
-            Ok(vec![crate::version_store::persistent::tests::layout(5, 12, 1, 1)]),
+            Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(
+                5, 12, 1, 1,
+            )]),
             Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
-            Ok(vec![crate::version_store::persistent::tests::row()]),
+            Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row()]),
             Ok(vec![Rec::of(&[
                 ("observed_at", Val::Text("2020-01-01T06:00:01Z".into())),
                 ("metadata_visibility", Val::Int(1)),
