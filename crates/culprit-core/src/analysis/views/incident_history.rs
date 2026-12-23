@@ -79,6 +79,9 @@ impl ReportedEpisode for DiagnosticEpisode {
             if let SourceReadStageState::Answered { answer } = &stage.state {
                 answer.append_history(&mut details);
             }
+            if stage.state.lacks_permission() {
+                details.extend(stage.focus.question.missing_right());
+            }
             guidance.record_stage(&stage.state, details);
         }
         guidance

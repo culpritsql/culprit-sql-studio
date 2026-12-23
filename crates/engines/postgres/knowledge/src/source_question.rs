@@ -36,6 +36,7 @@ pub const fn definition(question: PostgresQuestion) -> SnapshotQuestion<Postgres
                 source: ReadSource::Fixed(crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.transaction_metadata.title")),
+                missing_right: None,
             },
         },
     }

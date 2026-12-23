@@ -32,6 +32,7 @@ impl MysqlQuestion {
                 source: ReadSource::Selected(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
                 needs_live_episode: true,
                 prompt: None,
+                missing_right: None,
             },
         }
     }

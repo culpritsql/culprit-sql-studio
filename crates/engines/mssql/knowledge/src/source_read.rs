@@ -43,6 +43,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
+                missing_right: None,
             },
         },
         MssqlQuestion::HyperscaleLogComponents => SnapshotQuestion {
@@ -54,6 +55,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
+                missing_right: None,
             },
         },
         MssqlQuestion::TemporarySpaceContributors => SnapshotQuestion {
@@ -65,6 +67,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.tempdb_question.question")),
+                missing_right: None,
             },
         },
         MssqlQuestion::WorkerStarvation => SnapshotQuestion {
@@ -76,6 +79,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Selected(WORKER_QUEUE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.worker_starvation.question")),
+                missing_right: Some(|| message!("view.worker_starvation.missing_right")),
             },
         },
         MssqlQuestion::RelationalInputContext => SnapshotQuestion {
@@ -87,6 +91,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: Some(|| message!("view.relational_input_question.question")),
+                missing_right: None,
             },
         },
         MssqlQuestion::CurrentExecutionProfile => SnapshotQuestion {
@@ -98,6 +103,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Fixed(crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.execution_profile.question")),
+                missing_right: None,
             },
         },
         MssqlQuestion::OutputGrantRetention => SnapshotQuestion {
@@ -109,6 +115,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: None,
+                missing_right: None,
             },
         },
     }

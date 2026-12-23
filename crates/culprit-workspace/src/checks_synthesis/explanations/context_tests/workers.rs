@@ -85,6 +85,29 @@ async fn captured_worker_point(
     (original, episode, focus, result)
 }
 
+#[tokio::test]
+async fn an_incident_names_the_right_that_a_refused_worker_question_lacks() {
+    use culprit_checks::views::incident_history::ReportedEpisode;
+    let (_, episode, focus, _) = captured_worker_point(false, 60, |_| ()).await;
+    let asked = episode
+        .enroll_source_read(focus.clone())
+        .unwrap()
+        .transition_source_read(&focus, SourceReadStageState::Collecting)
+        .unwrap();
+    for (code, named) in
+        [(ErrorCode::PermissionDenied, true), (ErrorCode::AuthFailed, false), (ErrorCode::Timeout, false)]
+    {
+        let issue = DiagnosticAnalysisIssue::SourceUnavailable {
+            code: Some(code),
+            stopped: Some(CollectionStop::SourceUnavailable),
+        };
+        let stopped = asked.transition_source_read(&focus, SourceReadStageState::Stopped { issue }).unwrap();
+        let words: Vec<_> = stopped.native_guidance().read_reasons.iter().map(|reason| reason.render()).collect();
+        assert!(words.contains(&t!("view.worker_starvation.question")));
+        assert_eq!(words.contains(&t!("view.worker_starvation.missing_right")), named, "{code:?}: {words:?}");
+    }
+}
+
 async fn answered(
     shared: bool,
     sequence: u64,

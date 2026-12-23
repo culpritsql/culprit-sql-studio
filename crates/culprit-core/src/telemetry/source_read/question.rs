@@ -95,6 +95,10 @@ impl SourceReadQuestion {
     pub fn recorded_prompt(self) -> Option<Message> {
         self.policy().prompt.map(|render| render())
     }
+
+    pub fn missing_right(self) -> Option<Message> {
+        self.policy().missing_right.map(|render| render())
+    }
     pub(in crate::telemetry) fn accepts_operational(
         self,
         source: &CollectionDescription,
