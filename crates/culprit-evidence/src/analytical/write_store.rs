@@ -36,6 +36,8 @@ pub trait StoreWriteOptions {
 
 /// A configured write target can be inspected before any delivery session is opened.
 pub trait StoreWriteDestination: Send + Sync {
+    /// What an operator calls this kind of warehouse.
+    fn store(&self) -> &'static str;
     fn destination(&self) -> &str;
     fn schema_digest(&self) -> &str;
     /// The pause before accepted rows are looked for, and between two looks. None keeps the delivery host's own.

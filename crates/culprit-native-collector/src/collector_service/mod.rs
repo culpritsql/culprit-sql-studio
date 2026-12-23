@@ -241,6 +241,7 @@ async fn run_configured<H: SourceHost>(
         return Ok(FleetSummary::default());
     };
     let Started { recovery, destination, contract, roster, automatic, mut recovered, mut journals, sources } = started;
+    let store = destination.store();
     let publication = destination::open(
         destination,
         contract,
@@ -249,7 +250,7 @@ async fn run_configured<H: SourceHost>(
         publication_domain(roster),
     )?;
     let outbox = &mut recovered.outbox;
-    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), &journals);
+    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), &journals, store);
     let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
     let health = run.observed.health;
     health.initialized()?;

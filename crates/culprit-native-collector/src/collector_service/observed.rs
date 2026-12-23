@@ -106,15 +106,22 @@ pub(super) struct HealthSources {
     recovery: Arc<ObjectRecoveryStore>,
     archive: DeliveryHealthReader,
     analytical: DeliveryHealthReader,
+    store: &'static str,
 }
 
 impl HealthSources {
-    pub fn new(outbox: OutboxDelivery, recovery: Arc<ObjectRecoveryStore>, journals: &Journals) -> Self {
+    pub fn new(
+        outbox: OutboxDelivery,
+        recovery: Arc<ObjectRecoveryStore>,
+        journals: &Journals,
+        store: &'static str,
+    ) -> Self {
         Self {
             outbox,
             recovery,
             archive: journals.archive.health_reader(),
             analytical: journals.analytical.health_reader(),
+            store,
         }
     }
 
@@ -148,7 +155,7 @@ impl HealthSources {
                 observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
             }
             health.archive_backlog(self.archive.backlog().await?)?;
-            health.backlog(self.analytical.backlog().await?)?;
+            health.backlog(self.store, self.analytical.backlog().await?)?;
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),

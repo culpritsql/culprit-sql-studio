@@ -39,6 +39,9 @@ fn pass(health: &CollectorHealth, minutes: u64) {
             for at in [&mut state.last_attempt, &mut state.room_refused, &mut state.rests_until].into_iter().flatten() {
                 *at -= earlier;
             }
+            for (at, _) in state.undelivered.iter_mut().flat_map(|undelivered| &mut undelivered.earlier) {
+                *at -= earlier;
+            }
             for schedule in state.schedules.values_mut() {
                 let Schedule { last_attempt, restored_due, rests_until, .. } = schedule;
                 for at in [last_attempt, restored_due, rests_until].into_iter().flatten() {
@@ -138,6 +141,48 @@ fn the_archive_is_behind_once_the_oldest_capture_has_waited_ten_minutes() {
     }
     health.with(|state| state.outbox.as_mut().unwrap().updated_at -= MAX_STATUS_AGE + Duration::from_secs(1)).unwrap();
     is(&health, false, &["outbox-unread"], "an old reading says nothing about the archive now");
+}
+
+/// One line about the captures that ADX doesn't have, the oldest for two hours.
+fn undelivered(health: &CollectorHealth, pending: u32, quarantined: u32) -> Option<String> {
+    let oldest_pending_collection_ms = Some(crate::clock::now().timestamp_millis() - 2 * 3_600_000);
+    let backlog = DeliveryBacklog { pending, quarantined, oldest_pending_collection_ms, ..Default::default() };
+    health.backlog("ADX", backlog).unwrap();
+    health.readiness().unwrap().1.into_iter().find(|line| line.starts_with("delivery-behind: "))
+}
+
+#[test]
+fn a_long_outage_of_the_warehouse_is_named_with_the_time_that_its_growth_leaves() {
+    let health = two_pools();
+    health.source_disabled().unwrap();
+    assert_eq!(undelivered(&health, 4_999, 0), None);
+    let line = undelivered(&health, 4_000, 1_000).unwrap();
+    assert!(line.contains("5.0K") && line.contains("20K") && line.contains("waited 2 h"), "{line}");
+    assert!(line.contains("ADX") && line.contains("isn't known yet"), "nobody has seen it grow: {line}");
+    let health = two_pools();
+    health.source_disabled().unwrap();
+    undelivered(&health, 5_000, 0);
+    pass(&health, 30);
+    let line = undelivered(&health, 8_000, 0).unwrap();
+    assert!(line.contains("the last 30 min") && line.contains("in about 2 h."), "3,000 in half an hour: {line}");
+    pass(&health, 5);
+    let line = undelivered(&health, 7_000, 0).unwrap();
+    assert!(line.contains("isn't growing") && !line.contains("about"), "ADX takes them again: {line}");
+    is(&health, true, &["delivery-behind"], "the archive still takes captures");
+}
+
+#[test]
+fn a_full_list_points_at_the_warehouse_beside_the_archive_that_falls_behind() {
+    let health = two_pools();
+    health.source_disabled().unwrap();
+    let mut sample = status(0);
+    (sample.unarchived, sample.oldest_unarchived_ms) = (1, Some(crate::clock::now().timestamp_millis() - 900_000));
+    health.outbox(&sample).unwrap();
+    let line = undelivered(&health, 20_000, 0).unwrap();
+    assert!(line.contains("Check ADX, not the archive.") && !line.contains("about"), "{line}");
+    is(&health, true, &["delivery-behind", "archive-behind"], "the cause comes first");
+    health.backlog("ADX", DeliveryBacklog { quarantined: 20_000, ..Default::default() }).unwrap();
+    is(&health, true, &["delivery-behind", "archive-behind"], "ranges that were set aside fill the list too");
 }
 
 #[test]

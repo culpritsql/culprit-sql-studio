@@ -1188,12 +1188,15 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         })
         .unwrap();
     health
-        .backlog(DeliveryBacklog {
-            quarantine_rules: Default::default(),
-            pending: 2,
-            quarantined: 0,
-            oldest_pending_collection_ms: Some(2_000),
-        })
+        .backlog(
+            "ADX",
+            DeliveryBacklog {
+                quarantine_rules: Default::default(),
+                pending: 2,
+                quarantined: 0,
+                oldest_pending_collection_ms: Some(2_000),
+            },
+        )
         .unwrap();
     health
         .outbox(&OutboxStatus {

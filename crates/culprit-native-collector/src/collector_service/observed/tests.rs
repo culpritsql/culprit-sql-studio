@@ -56,6 +56,7 @@ async fn the_next_look_at_a_full_outbox_names_it_in_the_health_state() {
         recovery: Arc::new(ObjectRecoveryStore::create(archive, contract()).await.unwrap()),
         archive: journal("archive"),
         analytical: journal("analytical"),
+        store: "ADX",
     };
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
     let observed = ObservedReporter { health: &health, delegate: &Told::default() };

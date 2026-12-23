@@ -515,7 +515,7 @@ async fn a_crash_after_quarantine_preserves_status_and_current_health_without_a_
     assert_eq!(backlog.quarantined, 1);
     assert_eq!(backlog.quarantine_rules.by_rule.values().copied().sum::<u32>(), 1);
     let health = crate::collector::health::tests::health();
-    health.backlog(backlog).unwrap();
+    health.backlog("ADX", backlog).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert!(metrics.contains(
         "culprit_collector_quarantined_current{owner=\"delivery\",rule=\"delivery.test.receipt_matches\"} 1\n"

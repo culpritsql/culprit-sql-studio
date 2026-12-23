@@ -5,6 +5,7 @@ mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;
+mod undelivered;
 use crate::service::{GroupWait, WaitReason};
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
@@ -28,6 +29,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+use undelivered::Undelivered;
 
 // The maximum inventory has 32,768 schedules. Each can expose eleven bounded, hashed-label metric lines.
 const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
@@ -58,7 +60,7 @@ struct State {
     archive_silent_since: Option<Instant>,
     stale_input: Option<StaleInput>,
     refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
-    backlog: Option<DeliveryBacklog>,
+    undelivered: Option<Undelivered>,
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
@@ -235,7 +237,7 @@ impl CollectorHealth {
                 archive_silent_since: None,
                 stale_input: None,
                 refused_diagnoses: BTreeMap::new(),
-                backlog: None,
+                undelivered: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
                 last_attempt: None,
@@ -381,8 +383,11 @@ impl CollectorHealth {
             state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
         })
     }
-    pub fn backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
-        self.with(|state| state.backlog = Some(backlog))
+    /// What this warehouse still has to get.
+    pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog) -> Result<()> {
+        self.with(|state| {
+            state.undelivered.get_or_insert_with(|| Undelivered::new(store)).update(backlog, Instant::now());
+        })
     }
     pub fn archive_backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.archive_backlog = Some(backlog))
@@ -496,7 +501,8 @@ impl CollectorHealth {
         }
         writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled))
             .map_err(|_| locate_error!(metric_error()))?;
-        for (owner, backlog) in [("archive", &state.archive_backlog), ("delivery", &state.backlog)] {
+        let undelivered = state.undelivered.as_ref().map(|undelivered| &undelivered.backlog);
+        for (owner, backlog) in [("archive", state.archive_backlog.as_ref()), ("delivery", undelivered)] {
             let Some(backlog) = backlog else { continue };
             writeln!(body, "culprit_collector_{owner}_pending_ranges {}", backlog.pending)
                 .map_err(|_| locate_error!(metric_error()))?;
