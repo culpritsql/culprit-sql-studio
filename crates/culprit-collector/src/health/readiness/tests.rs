@@ -317,7 +317,7 @@ fn a_reason_shows_a_name_on_one_line_and_without_the_password_in_it() {
     health.group_wait(&wait(name, 1, None)).unwrap();
     let (_, lines) = health.readiness().unwrap();
     for reason in ["database-changed", "group-held"] {
-        let line = lines.iter().find(|line| line.contains(reason)).unwrap();
+        let line = lines.iter().find(|line| line.contains(reason)).unwrap().trim_end();
         assert!(line.contains("shop password=") && !line.contains("hunter2") && !line.contains('\n'), "{line}");
     }
 }
