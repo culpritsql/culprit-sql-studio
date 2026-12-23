@@ -3,6 +3,7 @@ use super::config::TargetConfig;
 use crate::collector::analytical::sink::AnalyticalSink;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::recovery::RecoveryStore;
+use crate::collector::delivery::sink::TelemetrySink;
 use crate::collector::delivery::worker::{DeliveryJournals, DeliveryWorker};
 use crate::collector::outbox::OutboxDelivery;
 use culprit_auth::CredentialResolver;
@@ -26,21 +27,31 @@ pub fn delivery_policy(destination: &dyn StoreWriteDestination) -> DeliveryPolic
     }
 }
 
+/// Opens a test's own warehouse, again after each restart.
+#[cfg(any(test, feature = "test-support"))]
+pub type OpenSink = Arc<
+    dyn Fn(Contract, Arc<dyn RecoveryStore<NativeRange>>) -> Result<Box<dyn TelemetrySink<NativeRange>>> + Send + Sync,
+>;
+
 pub(super) struct Publication {
-    sink: AnalyticalSink<NativeRange>,
+    sink: Box<dyn TelemetrySink<NativeRange>>,
     recovery: Arc<dyn RecoveryStore<NativeRange>>,
     contract: Contract,
     policy: DeliveryPolicy,
 }
 
 impl Publication {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delivering_to(self, open: &OpenSink) -> Result<Self> {
+        Ok(Self { sink: open(self.contract.clone(), self.recovery.clone())?, ..self })
+    }
     pub fn worker<'a>(
         &'a self,
         outbox: OutboxDelivery,
         journals: DeliveryJournals<'a>,
         fence: Fence,
     ) -> Result<DeliveryWorker<'a, NativeRange>> {
-        DeliveryWorker::new(outbox, journals, &*self.recovery, &self.sink, fence, self.contract.clone(), self.policy)
+        DeliveryWorker::new(outbox, journals, &*self.recovery, &*self.sink, fence, self.contract.clone(), self.policy)
     }
 }
 
@@ -62,7 +73,7 @@ pub(super) fn open(
         publication,
         culprit_core::evidence::publication_input,
     )?;
-    Ok(Publication { sink, recovery, contract, policy })
+    Ok(Publication { sink: Box::new(sink), recovery, contract, policy })
 }
 
 pub(super) fn configure(

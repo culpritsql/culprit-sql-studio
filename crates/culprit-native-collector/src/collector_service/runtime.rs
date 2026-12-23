@@ -11,6 +11,8 @@ pub struct CollectorRuntime<H: SourceHost> {
     providers: Vec<(culprit_model::EngineId, H::Provider)>,
     pub(super) credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
     synthesizer: Option<Arc<dyn crate::collector::synthesis::Synthesizer>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) sink: Option<destination::OpenSink>,
 }
 impl<H: SourceHost> CollectorRuntime<H> {
     pub fn new(roster: Arc<culprit_model::Roster>) -> Self {
@@ -20,6 +22,8 @@ impl<H: SourceHost> CollectorRuntime<H> {
             providers: vec![],
             credentials: None,
             synthesizer: None,
+            #[cfg(any(test, feature = "test-support"))]
+            sink: None,
         }
     }
 
@@ -32,7 +36,15 @@ impl<H: SourceHost> CollectorRuntime<H> {
             providers: vec![],
             credentials: None,
             synthesizer: None,
+            sink: None,
         }
+    }
+    /// Deliver there instead of to the configured warehouse, which is still opened.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_sink(mut self, sink: destination::OpenSink) -> Self {
+        self.sink = Some(sink);
+        self
     }
     /// Select a trusted provider of the host. Configuration files cannot supply one.
     pub fn with_provider(mut self, engine: culprit_model::EngineId, registration: H::Provider) -> Result<Self> {

@@ -3,13 +3,18 @@
 use super::collection::LocalProfiles;
 use super::*;
 use culprit_collector::clock;
-use culprit_core::evidence::RangeManifest;
+use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
+use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
+use culprit_evidence::delivery::{contract::Contract, receipts::ReceiptPage, recovery::CommittedRange};
 use culprit_model::{ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
+use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
+use culprit_native_collector::collector::delivery::sink::{Publication, Submission, TelemetrySink, VerifiedRange};
+use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use culprit_protocol::{
@@ -19,6 +24,7 @@ use culprit_protocol::{
 use std::{
     collections::BTreeMap,
     ops::Range,
+    path::PathBuf,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64},
@@ -30,6 +36,7 @@ use tokio::time::Instant;
 const ROUND_TRIP: Duration = Duration::from_millis(30);
 /// How long a request waits for a store that doesn't answer.
 const GIVEN_UP: Duration = Duration::from_secs(10);
+const WAREHOUSE_GIVEN_UP: Duration = Duration::from_secs(20);
 
 /// As many requests at once as the transports of both clouds have.
 struct Requests(tokio::sync::Semaphore);
@@ -110,6 +117,84 @@ impl ObjectTransport for Archive {
         self.take().await?;
         tokio::time::sleep(Duration::from_millis(self.upload_ms.load(Ordering::SeqCst))).await;
         self.blobs.put_file(key, path, bytes).await
+    }
+}
+
+/// A warehouse that keeps what it gets, except while it is away.
+#[derive(Clone)]
+pub(super) struct Warehouse {
+    root: PathBuf,
+    away: Arc<AtomicBool>,
+}
+
+impl Warehouse {
+    pub(super) fn at(root: &Path) -> Self {
+        Self { root: root.join("warehouse"), away: Arc::default() }
+    }
+    pub(super) fn answers(&self, answers: bool) {
+        self.away.store(!answers, Ordering::SeqCst);
+    }
+    pub(super) fn sink(&self) -> OpenSink {
+        let warehouse = self.clone();
+        Arc::new(move |contract, recovery| {
+            let known = warehouse.root.exists();
+            let open = if known { FileTelemetrySink::open } else { FileTelemetrySink::create };
+            let kept = open(&warehouse.root, contract, recovery)?;
+            Ok(Box::new(OpenWarehouse { kept, away: warehouse.away.clone() }))
+        })
+    }
+}
+
+struct OpenWarehouse {
+    kept: FileTelemetrySink<NativeRange>,
+    away: Arc<AtomicBool>,
+}
+
+impl OpenWarehouse {
+    async fn answer(&self) -> Result<()> {
+        if self.away.load(Ordering::SeqCst) {
+            tokio::time::sleep(WAREHOUSE_GIVEN_UP).await;
+            return Err(DeliveryProblem::Transport.error());
+        }
+        tokio::time::sleep(ROUND_TRIP).await;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl TelemetrySink<NativeRange> for OpenWarehouse {
+    async fn validate_contract(&self, contract: &Contract) -> Result<()> {
+        self.kept.validate_contract(contract).await
+    }
+    async fn dispatch(
+        &self,
+        range: &CommittedRange<NativeRange>,
+        attempt: &DeliveryAttempt,
+        batch_id: &str,
+    ) -> Result<Submission> {
+        self.answer().await?;
+        self.kept.dispatch(range, attempt, batch_id).await
+    }
+    async fn receipts(
+        &self,
+        range: &CommittedRange<NativeRange>,
+        cursor: Option<&str>,
+        page_rows: u32,
+    ) -> Result<ReceiptPage> {
+        self.answer().await?;
+        self.kept.receipts(range, cursor, page_rows).await
+    }
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
+        self.answer().await?;
+        self.kept.publish(range, attempt).await
+    }
+    async fn publication_visible(
+        &self,
+        publication: &Publication,
+        range: &CommittedRange<NativeRange>,
+    ) -> Result<bool> {
+        self.answer().await?;
+        self.kept.publication_visible(publication, range).await
     }
 }
 
@@ -306,7 +391,7 @@ pub(super) fn runtime(
         .unwrap()
         .with_provider(engine_ids::MSSQL, registration)
         .unwrap()
-        .with_credentials(Arc::new(LocalProfiles::slow_warehouse(Duration::from_secs(20))))
+        .with_credentials(Arc::new(LocalProfiles::slow_warehouse(WAREHOUSE_GIVEN_UP)))
         .unwrap()
 }
 

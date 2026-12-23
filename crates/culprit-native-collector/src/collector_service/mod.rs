@@ -2,6 +2,8 @@
 
 pub mod config;
 mod destination;
+#[cfg(any(test, feature = "test-support"))]
+pub use destination::OpenSink;
 pub use destination::{deployment_assets, installed_store_kinds};
 mod file_feeds;
 mod host;
@@ -249,6 +251,11 @@ async fn run_configured<H: SourceHost>(
         &run.config.state.join("scratch"),
         publication_domain(roster),
     )?;
+    #[cfg(any(test, feature = "test-support"))]
+    let publication = match &runtime.sink {
+        Some(sink) => publication.delivering_to(sink)?,
+        None => publication,
+    };
     let outbox = &mut recovered.outbox;
     let readers = HealthSources::new(outbox.delivery(), recovery.clone(), &journals, store);
     let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;

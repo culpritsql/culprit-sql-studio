@@ -1,11 +1,18 @@
-//! A day of the collector on a paused clock. The login has rights in its database only, the archive and the warehouse
-//! are slow, one pool is full for hours, and the service restarts twice. None of that may need an operator.
+//! Hours of the collector on a paused clock. The login has rights in its database only, one part after the other is
+//! slow or away, and the service restarts in the middle of that. None of it may need an operator.
 
-use super::shard::{self, Accepted, Archive, Reads, schedule};
+use super::shard::{self, Accepted, Archive, Reads, Warehouse, schedule};
 use super::*;
+use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::ErrorCode;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_protocol::{CollectionStatus, HeldCaptures};
-use std::{collections::BTreeMap, net::SocketAddr, ops::Range, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
+    ops::Range,
+    sync::Mutex,
+};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::TcpStream,
@@ -13,12 +20,6 @@ use tokio::{
 };
 
 const HOUR: Duration = Duration::from_secs(3_600);
-const DAY: Duration = Duration::from_secs(24 * 3_600);
-/// The service stops here, in the middle of the slow archive and of the full pool, and starts again at once.
-const RESTARTS: [Duration; 2] = [Duration::from_secs(4 * 3_600 + 600), Duration::from_secs(13 * 3_600)];
-const SLOW_ARCHIVE: Range<u64> = 3..5;
-const NO_ARCHIVE: Range<u64> = 8..9;
-const FULL_POOL: Range<u64> = 11..15;
 
 /// The first is on its own. The other two share a pool.
 const DATABASES: [(&str, &str); 3] = [("quiet", "quiet"), ("first", "pool"), ("second", "pool")];
@@ -32,45 +33,65 @@ const LOOK: Duration = Duration::from_secs(15);
 /// What the queue may hold at any time. An hour without an archive has to fit.
 const MOST_CAPTURES: u32 = 400;
 
-fn hour(day: Instant) -> u64 {
-    day.elapsed().as_secs() / HOUR.as_secs()
+/// How long a test lasts, and the hours in which something goes wrong.
+struct Hours {
+    length: u32,
+    /// The service stops then, and starts again at once.
+    restart: Duration,
+    slow_archive: Range<u64>,
+    no_archive: Range<u64>,
+    full_pool: Range<u64>,
+    no_warehouse: Range<u64>,
 }
 
-/// What a database answers at this time of the day. It is in use or idle.
+const NEVER: Range<u64> = 0..0;
+
+fn hour(start: Instant) -> u64 {
+    start.elapsed().as_secs() / HOUR.as_secs()
+}
+
+/// What a database answers at this time. It is in use or idle.
 fn answer(
     [busy, idle]: &[Reads; 2],
     database: &str,
     request: &CollectionRequest,
-    day: Instant,
+    start: Instant,
+    full_pool: &Range<u64>,
 ) -> Result<Box<TelemetrySource>> {
-    if database != DATABASES[0].0 && FULL_POOL.contains(&hour(day)) {
+    if database != DATABASES[0].0 && full_pool.contains(&hour(start)) {
         return Err(CollectionStop::Pressure.error());
     }
     if request.selection.collection() != TelemetryCollection::Activity {
         return Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "needs a right on the server"));
     }
-    let in_use = day.elapsed().as_secs() % INCIDENT_AGAIN.as_secs() < INCIDENT.as_secs();
+    let in_use = start.elapsed().as_secs() % INCIDENT_AGAIN.as_secs() < INCIDENT.as_secs();
     let reads = if in_use { busy } else { idle };
     reads.answer(database, request)
 }
 
-/// How often a diagnosis was stuck because its history moved, from the health output.
+/// What the health output said.
 #[derive(Debug, Default)]
-struct Stuck {
-    looks: u32,
-    oldest_seconds: u64,
+struct Health {
+    looks: u64,
+    /// How often a diagnosis was stuck because its history moved.
     moved: BTreeMap<String, u32>,
+    oldest_diagnosis_seconds: u64,
+    undelivered: u64,
+    most_undelivered: u64,
 }
 
-impl Stuck {
+impl Health {
     async fn look(&mut self, address: SocketAddr) {
         let Some(metrics) = metrics(address).await else { return };
         self.looks += 1;
         for line in metrics.lines() {
             if let Some(age) = line.strip_prefix("culprit_collector_diagnosis_oldest_pending_age_seconds ") {
-                self.oldest_seconds = self.oldest_seconds.max(age.parse().unwrap());
+                self.oldest_diagnosis_seconds = self.oldest_diagnosis_seconds.max(age.parse().unwrap());
             } else if let Some(moved) = line.strip_prefix("culprit_collector_diagnosis_stale{moved=\"") {
                 *self.moved.entry(moved.split('"').next().unwrap().to_owned()).or_default() += 1;
+            } else if let Some(ranges) = line.strip_prefix("culprit_collector_delivery_pending_ranges ") {
+                self.undelivered = ranges.parse().unwrap();
+                self.most_undelivered = self.most_undelivered.max(self.undelivered);
             }
         }
     }
@@ -91,6 +112,7 @@ struct Diary {
     denied: AtomicUsize,
     pressed: AtomicUsize,
     full: AtomicUsize,
+    unexpected: Mutex<BTreeSet<String>>,
 }
 
 impl ServiceReporter for Diary {
@@ -103,7 +125,7 @@ impl ServiceReporter for Diary {
                 _ = self.pressed.fetch_add(1, Ordering::SeqCst)
             }
             (_, Some(ErrorCode::PermissionDenied)) => _ = self.denied.fetch_add(1, Ordering::SeqCst),
-            other => panic!("nothing else goes wrong on this day: {other:?}"),
+            other => _ = self.unexpected.lock().unwrap().insert(format!("{}: {other:?}", event.connection)),
         }
         Ok(())
     }
@@ -128,6 +150,12 @@ impl Accepted for Diary {
     }
 }
 
+impl Diary {
+    fn longest_gap(&self, database: &str) -> Duration {
+        self.samples.lock().unwrap()[database].windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
+    }
+}
+
 fn day_config(root: &Path) -> CollectorConfig {
     let schedules = [
         schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() }),
@@ -142,51 +170,126 @@ fn day_config(root: &Path) -> CollectorConfig {
     config
 }
 
-/// Run it with `--ignored --nocapture` before a release.
-#[tokio::test(start_paused = true)]
-#[ignore = "takes more than 20 minutes"]
-async fn a_whole_day_with_refused_reads_slow_stores_and_a_full_pool_needs_no_operator() {
+/// What is left after a test's hours.
+struct Lived {
+    start: Instant,
+    length: Duration,
+    diary: Diary,
+    health: Health,
+}
+
+/// The collector runs for these hours. Whatever goes wrong, nothing needs an operator, no read has to wait for room,
+/// the database that nothing holds back is read on time, and the warehouse has everything in the end.
+async fn live(hours: Hours) -> Lived {
     let (root, clock) = (tempfile::tempdir().unwrap(), std::time::Instant::now());
     let config = day_config(root.path());
-    let (day, archive, reads) = (Instant::now(), Archive::default(), [Reads::recorded(), Reads::recorded().idle()]);
-    let runtime = shard::runtime(&archive, move |database, request| answer(&reads, database, request, day));
+    let (start, length, reads) = (Instant::now(), HOUR * hours.length, [Reads::recorded(), Reads::recorded().idle()]);
+    let (archive, warehouse, full_pool) = (Archive::default(), Warehouse::at(root.path()), hours.full_pool);
+    let answers = move |database: &str, request: &_| answer(&reads, database, request, start, &full_pool);
+    let runtime = shard::runtime(&archive, answers).with_sink(warehouse.sink());
     runtime.initialize(&config).await.unwrap();
 
-    let diary = Diary::default();
-    let (mut most, mut stuck) = (0, Stuck::default());
-    for until in [RESTARTS[0], RESTARTS[1], DAY] {
-        let part_of_the_day = async {
-            while day.elapsed() < until {
-                archive.answers(!NO_ARCHIVE.contains(&hour(day)));
-                archive.uploads_take(Duration::from_secs(if SLOW_ARCHIVE.contains(&hour(day)) { 5 } else { 0 }));
+    let (diary, mut most, mut health) = (Diary::default(), 0, Health::default());
+    for until in [hours.restart, length] {
+        let part = async {
+            while start.elapsed() < until {
+                archive.answers(!hours.no_archive.contains(&hour(start)));
+                let slow = hours.slow_archive.contains(&hour(start));
+                archive.uploads_take(Duration::from_secs(if slow { 5 } else { 0 }));
+                warehouse.answers(!hours.no_warehouse.contains(&hour(start)));
                 for _ in 0..20 {
                     tokio::time::sleep(LOOK).await;
-                    stuck.look(config.health_listen).await;
+                    health.look(config.health_listen).await;
                 }
                 let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
-                assert_eq!(queue.held(), HeldCaptures::default(), "after {:?}", day.elapsed());
+                assert_eq!(queue.held(), HeldCaptures::default(), "after {:?}", start.elapsed());
                 most = most.max(queue.captures);
+                let unexpected = diary.unexpected.lock().unwrap();
+                assert!(unexpected.is_empty(), "nothing else goes wrong: {unexpected:#?}");
+                if start.elapsed().as_secs() % HOUR.as_secs() < 300 {
+                    let (captures, ranges) = (queue.captures, health.undelivered);
+                    println!("hour {}: {captures} captures, {ranges} without the warehouse", hour(start));
+                }
             }
         };
-        shard::during(&runtime, &config, &diary, part_of_the_day).await;
+        shard::during(&runtime, &config, &diary, part).await;
+        // Only what the stop cancelled.
+        diary.unexpected.lock().unwrap().clear();
     }
 
-    println!("{most} captures at most, {stuck:?}, {} s", clock.elapsed().as_secs());
-    assert!(stuck.looks > 5_000, "the health output was read {} times", stuck.looks);
+    println!("{most} captures at most, {health:?}, {} s", clock.elapsed().as_secs());
+    let looks = length.as_secs() / LOOK.as_secs();
+    assert!(health.looks * 8 > looks * 7, "the health output was read {} of {looks} times", health.looks);
     assert!(most <= MOST_CAPTURES, "the queue held {most} captures");
     assert_eq!(diary.full.load(Ordering::SeqCst), 0);
-    assert!(diary.denied.load(Ordering::SeqCst) >= 100);
-    assert!(diary.pressed.load(Ordering::SeqCst) >= 10);
+    assert!(diary.denied.load(Ordering::SeqCst) > 0);
     // Whatever is left was made in the last minutes.
     let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
     assert!(queue.captures < 20, "{} captures are left", queue.captures);
+    // Without new samples nothing is on its way any more after a while.
+    let stop = CancellationToken::new();
+    let deliver = runtime.run(&config, SourceMode::DeliveryOnly, &stop, None, &diary);
+    let wait = async {
+        tokio::time::sleep(HOUR / 4).await;
+        stop.cancel();
+    };
+    tokio::join!(deliver, wait).0.unwrap();
+    let adapters = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &runtime).unwrap();
+    let recovery = adapters.open(RecoveryStart::Open).await.unwrap().recovery;
+    let undelivered = recovery.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap().range_ids;
+    assert_eq!(undelivered.len(), 0, "the archive still lists them");
+    let quiet = diary.longest_gap("quiet");
+    assert!(quiet <= LONGEST_GAP, "{quiet:?} without a sample");
+    Lived { start, length, diary, health }
+}
 
-    let samples = diary.samples.lock().unwrap();
-    let longest = |name: &str| samples[name].windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
-    assert!(longest("quiet") <= LONGEST_GAP, "{:?} without a sample", longest("quiet"));
+/// Run these with `--ignored --nocapture` before a release.
+#[tokio::test(start_paused = true)]
+#[ignore = "takes about an hour"]
+async fn a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_everything() {
+    let day = live(Hours {
+        length: 24,
+        restart: HOUR * 3,
+        slow_archive: NEVER,
+        no_archive: NEVER,
+        full_pool: NEVER,
+        no_warehouse: 2..4,
+    })
+    .await;
+    assert!(day.diary.denied.load(Ordering::SeqCst) >= 100);
+    assert!(day.health.most_undelivered >= 500, "{} waited for the warehouse", day.health.most_undelivered);
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "takes more than ten minutes"]
+async fn a_slow_and_then_a_missing_archive_needs_no_operator() {
+    live(Hours {
+        length: 7,
+        restart: HOUR * 2 + Duration::from_secs(600),
+        slow_archive: 1..3,
+        no_archive: 4..5,
+        full_pool: NEVER,
+        no_warehouse: 1..5,
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "takes more than ten minutes"]
+async fn a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back() {
+    let lived = live(Hours {
+        length: 6,
+        restart: HOUR * 3,
+        slow_archive: NEVER,
+        no_archive: NEVER,
+        full_pool: 1..5,
+        no_warehouse: 1..5,
+    })
+    .await;
+    assert!(lived.diary.pressed.load(Ordering::SeqCst) >= 10);
     for name in ["first", "second"] {
-        assert!(longest(name) > HOUR, "the pool was full");
-        let last = samples[name].last().unwrap().duration_since(day);
-        assert!(last > DAY - Duration::from_secs(600), "{name} never came back: {last:?}");
+        assert!(lived.diary.longest_gap(name) > HOUR, "the pool was full");
+        let last = lived.diary.samples.lock().unwrap()[name].last().unwrap().duration_since(lived.start);
+        assert!(last > lived.length - Duration::from_secs(600), "{name} never came back: {last:?}");
     }
 }
