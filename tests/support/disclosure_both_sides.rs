@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const WITHHELD: &[(&str, &str)] = &[
     ("evidence", "the raw scan that the report was made from"),
     ("sections[]", "native detail sections have no masked form"),
+    ("sections[].rows[].metrics[].label", "the jobs section still has a copy of its own that cuts these words"),
+    ("sections[].rows[].metrics[].text", "the jobs section still has a copy of its own that cuts these words"),
     ("snapshot.observations[].key", "an observation that doesn't confirm its key can hold any text there"),
     ("snapshot.observations[].identity*", "an observation that doesn't confirm its identity can hold any text there"),
     ("snapshot.server.missing[].fix*", "a fix can name accounts and hosts"),
@@ -29,6 +31,12 @@ const ADDED: &[(&str, &str)] =
 const MASKED: &[(&str, &str)] = &[
     ("snapshot.server.version", "a build string can name its packager, so only the numbers are shared"),
     ("snapshot.observations[].body.data.fact.data.observation.partition_id", "made from the partition's values"),
+    (
+        "snapshot.observations[].body.data.fact.data.read.observations[].body.data.fact.data.filter.native_sha256",
+        "a digest of SQL with literals, which a guess could confirm",
+    ),
+    ("snapshot.observations[].body.data.fact.data.read.origin.positions[].payload_sha256", "covers that digest"),
+    ("snapshot.observations[].body.data.fact.data.read.origin.shared_copy", "says that such a digest is hidden"),
     // The next two name a table, and lose the server and the database in front of it.
     ("snapshot.notes[].table", "a name of four parts is masked like SQL"),
     ("snapshot.workload.queries[].object_name", "a name of four parts is masked like SQL"),

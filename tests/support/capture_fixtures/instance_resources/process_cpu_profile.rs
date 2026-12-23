@@ -4,9 +4,9 @@ use super::{
 };
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::ProcessCpuIntervalCase;
-use culprit_core::telemetry::{CapturedOperationalRead, ExportedRecord, SnapshotDataset};
+use culprit_core::telemetry::{CapturedOperationalRead, SnapshotDataset};
+use culprit_model::NativeIdentity;
 use culprit_model::native_counters::CounterNature;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity};
 use culprit_model::{
     coverage::StateSourceCoverage,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
@@ -18,8 +18,6 @@ use culprit_mssql::resources::processor::{
     MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn process_cpu_interval_evidence(
@@ -190,45 +188,7 @@ pub fn process_cpu_interval_originals(case: ProcessCpuIntervalCase) -> [Captured
     process_cpu_interval_evidence(case)
         .into_iter()
         .enumerate()
-        .map(|(index, (source, records))| {
-            let capture = CaptureIdentity {
-                observation_id: format!("controlled-cpu-{index}"),
-                revision: Some(CaptureRevision {
-                    outbox_id: "controlled-cpu-outbox".into(),
-                    owner_epoch: "1".into(),
-                    sequence: (index + 1).to_string(),
-                }),
-            };
-            let roster =
-                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-            let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-            let positions = records
-                .iter()
-                .enumerate()
-                .map(|(ordinal, row)| {
-                    CapturedSnapshotPosition::from_export(
-                        &ExportedRecord::new_in(&source, &capture, row.clone(), owner).unwrap(),
-                        ordinal as u32,
-                    )
-                    .unwrap()
-                })
-                .collect();
-            let observations = records
-                .into_iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { panic!() };
-                    row
-                })
-                .collect();
-            let reference = DiagnosticCaptureRef {
-                capture,
-                manifest_sha256: digest(format!("controlled-cpu-manifest-{index}").as_bytes()),
-                source_scope_id: source.captured_range().unwrap().scope_id,
-            };
-            culprit_core::telemetry::VerifiedOperationalRead::captured(source, reference, positions, observations, true)
-                .unwrap()
-                .into_read()
-        })
+        .map(|(index, (source, records))| crate::capture_fixtures::captured_read(source, records, index + 1))
         .collect::<Vec<_>>()
         .try_into()
         .unwrap()

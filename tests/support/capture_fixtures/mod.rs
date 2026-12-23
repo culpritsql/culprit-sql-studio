@@ -142,6 +142,41 @@ pub mod worker_starvation;
 
 pub use culprit_core::telemetry::fixture::{ReadOnlyFixture, Recovery};
 
+/// A read as the collector captured it, for a report that holds it. Tests of the Outbox and the stores check receipts.
+#[allow(dead_code)]
+pub fn captured_read(
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+    sequence: usize,
+) -> CapturedOperationalRead {
+    let capture = CaptureIdentity {
+        observation_id: format!("captured-read-{sequence}"),
+        revision: Some(CaptureRevision {
+            outbox_id: "captured-read-outbox".into(),
+            owner_epoch: "1".into(),
+            sequence: sequence.to_string(),
+        }),
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let positions = (0..).zip(&records).map(|(ordinal, row)| {
+        let row = ExportedRecord::new_in(&source, &capture, row.clone(), owner).unwrap();
+        culprit_protocol::captured_snapshot::CapturedSnapshotPosition::from_export(&row, ordinal).unwrap()
+    });
+    let positions = positions.collect();
+    let observations = records.into_iter().map(|row| match row {
+        TelemetryRecord::Operational(row) => row,
+        _ => panic!("not an operational row"),
+    });
+    let observations = observations.collect();
+    let reference = culprit_protocol::DiagnosticCaptureRef {
+        manifest_sha256: digest(format!("captured-read-manifest-{sequence}").as_bytes()),
+        source_scope_id: source.captured_range().unwrap().scope_id,
+        capture,
+    };
+    VerifiedOperationalRead::captured(source, reference, positions, observations, true).unwrap().into_read()
+}
+
 pub fn assert_memory_participants_capture(
     capture: &culprit_core::evidence::EvidenceCapture,
     source: &CollectionDescription,

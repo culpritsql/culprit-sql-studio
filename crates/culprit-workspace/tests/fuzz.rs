@@ -458,9 +458,15 @@ mod leak {
     use super::disclosure_probe::*;
     use super::disclosure_snapshot::{engines, marked_snapshot, marked_snapshot_with_sql, markup_probe};
     use culprit_core::{
-        ChangeEvent, LiveState, ObservationBody, QueryProgress, SnapshotDraft,
-        facts::{EngineFact, MssqlFact},
-        telemetry::{TaskSpaceSnapshot, TelemetryRecord},
+        ChangeEvent, LiveState, Observation, ObservationBody, QueryProgress, SnapshotDraft,
+        facts::{EngineFact, MssqlFact, PostgresFact},
+        telemetry::{
+            CollectionDescription, TaskSpaceSnapshot, TelemetryRecord,
+            fixture::cases::{
+                CdcCase, FullTextPopulationCase, GaleraCase, GroupReplicationCase, IndexConfigurationCase,
+                IndexedViewsCase, MssqlAgentJobsCase, NumaNodeCase, TableMemoryCase,
+            },
+        },
     };
     use culprit_model::disclosure::SqlDisclosure;
     use culprit_model::plan::export::ExportOptions;
@@ -477,6 +483,7 @@ mod leak {
         resources::{CleanupHolder, TransactionActivity},
         workload::TimelineSource,
     };
+    use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
     use culprit_portable_roster::engine_ids;
     use culprit_postgres_knowledge::retention::{
         CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
@@ -637,6 +644,78 @@ mod leak {
         });
         plant_clients(engine, &mut snapshot);
         snapshot
+    }
+
+    /// Reads that a report holds as a whole. They hold names, clocks and counts, so a shared copy keeps them.
+    fn add_whole_reads(engine: &EngineId, snapshot: &mut SnapshotDraft) {
+        use crate::capture_fixtures::*;
+        use culprit_core::facts::{mssql, mysql};
+        let jobs = |(source, records): (CollectionDescription, Vec<TelemetryRecord>)| {
+            let rows = records.into_iter().map(|row| match row {
+                TelemetryRecord::Operational(row) => row,
+                _ => panic!("not a job"),
+            });
+            Some(EngineFact::jobs_from_source(&source, rows.collect(), true).unwrap())
+        };
+        if engine == &engine_ids::MSSQL {
+            let filtered = |(source, mut rows): (CollectionDescription, Vec<TelemetryRecord>)| {
+                index_configuration::plant_filter(&mut rows, &format!("([Status]=N'{VALUE}')"));
+                (source, rows)
+            };
+            for (sequence, (area, (source, rows))) in [
+                (mssql::TABLE_MEMORY, table_memory::table_memory_evidence(TableMemoryCase::Exact)),
+                (
+                    mssql::FULL_TEXT_POPULATIONS,
+                    full_text_populations::full_text_population_evidence(FullTextPopulationCase::Processing),
+                ),
+                (
+                    mssql::INDEXED_VIEW_ORIGINALS,
+                    filtered(indexed_views::indexed_views_evidence(IndexedViewsCase::Present)),
+                ),
+                (
+                    mssql::INDEX_CONFIGURATIONS,
+                    filtered(index_configuration::index_configuration_evidence(IndexConfigurationCase::Mixed)),
+                ),
+                (mssql::NUMA_NODES, numa_nodes::numa_node_evidence(NumaNodeCase::PartialMemory)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                area.append(snapshot, Box::new(captured_read(source, rows, sequence + 1))).unwrap();
+            }
+            let (source, rows) = cdc::cdc_evidence(CdcCase::ErrorAndProgress);
+            let read = Box::new(captured_read(source, rows, 1));
+            mssql::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read).unwrap();
+            snapshot
+                .set_jobs_fact(jobs(mssql_agent_jobs::mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed)))
+                .unwrap();
+            let cpu = serde_json::from_str(include_str!("../../../fixtures/process-cpu.sample.json")).unwrap();
+            snapshot.pressure.as_mut().unwrap().native.resource_counters.get_or_insert_default().push(cpu);
+        } else if engine == &engine_ids::MYSQL {
+            let (source, rows) = group_replication::group_replication_evidence(GroupReplicationCase::Queued);
+            mysql::GROUP_REPLICATION.append(snapshot, Box::new(captured_read(source, rows, 1))).unwrap();
+            let (source, rows) = galera::galera_evidence(GaleraCase::Queued);
+            mysql::GALERA.append(snapshot, Box::new(captured_read(source, rows, 2))).unwrap();
+            snapshot.set_jobs_fact(jobs(mysql_events::mysql_events_evidence_cases().remove(0))).unwrap();
+        } else if engine == &engine_ids::POSTGRES {
+            let read = serde_json::json!({
+                "settings_context": {"format": "postgres-settings", "version": "180006"},
+                "observations": [{
+                    "source": "pg_settings", "namespace": "pg_catalog.pg_settings", "name": "application_name",
+                    "scope": "session", "nature": "configuration", "value": reported_client(),
+                    "value_in_use": reported_client(), "value_for_secondary": null, "unit": null,
+                    "native_context": "user", "native_source": "client", "pending_restart": false,
+                    "native_is_default": null, "default_value": "", "default_source": "native-value",
+                }],
+                "population_complete": false,
+                "acquisition": {
+                    "state": "unqualified", "before": null, "after": null, "reason": "context-unavailable",
+                },
+            });
+            let read = EngineFact::Postgres(PostgresFact::SettingsRead(serde_json::from_value(read).unwrap()));
+            let read = Observation::database(culprit_model::coverage::sources::SETTINGS, ObservationBody::Engine(read));
+            snapshot.observations.push(read);
+        }
     }
 
     /// A client also reaches a report through the request that a task works for and the session that keeps old rows.
@@ -990,6 +1069,7 @@ mod leak {
             let owner = roster.require(&engine).unwrap();
             let mut snapshot = marked_snapshot(&engine);
             plant_clients(&engine, &mut snapshot);
+            add_whole_reads(&engine, &mut snapshot);
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
             let shared = disclosure::report(&admitted).unwrap();
