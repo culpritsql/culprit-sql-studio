@@ -380,6 +380,7 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
 }
 fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
+        DiagnosticAnalysisIssue::Queued => "queued",
         DiagnosticAnalysisIssue::CostUnqualified => "cost",
         DiagnosticAnalysisIssue::PolicyChanged => "policy",
         DiagnosticAnalysisIssue::MissingNativeIdentity { part } => match part {
@@ -431,5 +432,14 @@ mod tests {
         for (part, sentence) in sentences {
             assert_eq!(issue_message(&DiagnosticAnalysisIssue::MissingNativeIdentity { part }).render(), sentence);
         }
+    }
+
+    #[test]
+    fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
+        assert_eq!(issue_message(&DiagnosticAnalysisIssue::Queued).render(), "The follow-up is waiting for its turn.");
+        assert_eq!(
+            issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).render(),
+            "Required original evidence was unavailable."
+        );
     }
 }

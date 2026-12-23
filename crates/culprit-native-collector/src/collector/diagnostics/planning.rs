@@ -190,9 +190,7 @@ pub(super) fn declared_issue(recipe: Option<&RecipeDescriptor>) -> DiagnosticAna
     match recipe.map(|recipe| &recipe.admission) {
         Some(RecipeAdmission::Unqualified) => DiagnosticAnalysisIssue::CostUnqualified,
         // A source-issued receipt still needs independent artifact authentication and the selected authority.
-        Some(RecipeAdmission::Measured(_) | RecipeAdmission::BuiltinSafety(_)) => {
-            DiagnosticAnalysisIssue::EvidenceUnavailable
-        }
+        Some(RecipeAdmission::Measured(_) | RecipeAdmission::BuiltinSafety(_)) => DiagnosticAnalysisIssue::Queued,
         None => DiagnosticAnalysisIssue::Unsupported,
     }
 }

@@ -125,6 +125,15 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
 }
 
 #[tokio::test]
+async fn an_accepted_lookup_waits_for_its_turn_without_naming_missing_evidence() {
+    let (runtime, parent, _) = original_incident().await;
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).await.unwrap();
+    let episode = page.checkpoints[0].episodes.iter().find(|episode| episode.first == parent).unwrap();
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Deferred);
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::Queued));
+}
+
+#[tokio::test]
 async fn expired_execution_preserves_the_incident_without_repeating_the_lookup() {
     let (mut runtime, parent, _) = original_incident().await;
     runtime.fixture.backend.focus_failure = Some(CollectionStop::RetentionGap);

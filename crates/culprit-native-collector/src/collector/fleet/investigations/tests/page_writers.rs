@@ -206,7 +206,7 @@ async fn mapped() -> Runtime {
         })
         .unwrap();
     assert!(mapped.episode.analysis.needs_work());
-    assert_eq!(mapped.episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    assert_eq!(mapped.episode.issue, Some(DiagnosticAnalysisIssue::Queued));
     runtime.reconcile().await;
     assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
     runtime

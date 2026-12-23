@@ -422,12 +422,19 @@ pub enum MissingIdentity {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum DiagnosticAnalysisIssue {
+    /// Accepted and waiting for its turn. Nothing has been read yet, so no evidence is missing.
+    Queued,
     CostUnqualified,
     PolicyChanged,
-    MissingNativeIdentity { part: MissingIdentity },
+    MissingNativeIdentity {
+        part: MissingIdentity,
+    },
     NativeContextGone,
     SourceChanged,
-    SourceUnavailable { code: Option<ErrorCode>, stopped: Option<CollectionStop> },
+    SourceUnavailable {
+        code: Option<ErrorCode>,
+        stopped: Option<CollectionStop>,
+    },
     BudgetExhausted,
     Unsupported,
     EvidenceUnavailable,
