@@ -170,3 +170,6 @@ pub(crate) mod fixture {
         (context, authority)
     }
 }
+
+#[cfg(test)]
+mod tests;

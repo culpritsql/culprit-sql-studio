@@ -253,3 +253,6 @@ fn field(key: &str, label: String, value: Option<String>) -> StorageField {
 fn number(key: &str, label: String, value: &Option<String>) -> StorageField {
     field(key, label, value.clone().map(format::digits))
 }
+
+#[cfg(test)]
+mod tests;

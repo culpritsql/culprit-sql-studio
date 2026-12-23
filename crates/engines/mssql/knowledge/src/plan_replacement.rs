@@ -108,3 +108,6 @@ pub fn recovery_problem<P, C, R, W>(
     });
     if recovered { None } else { unknown() }
 }
+
+#[cfg(test)]
+mod tests;

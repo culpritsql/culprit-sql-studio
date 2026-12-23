@@ -16,7 +16,6 @@ mod tests {
     use super::{PlanRegression, run};
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::t;
-    use culprit_mssql::plan_replacement::{recovery_problem, replaced_plan};
 
     fn plan_regression_timeline(snapshot: &Snapshot) -> culprit_model::finding::PlanTimelineWording {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
@@ -88,43 +87,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_workload_leaves_plan_recovery_unverified_in_the_requested_language() {
-        let mut snapshot = replaced();
-        snapshot.workload = None;
-        let baseline = culprit_model::reports::digest::PlanBaseline {
-            query: "8".into(),
-            mean_ms: 9.0,
-            observed_until: "2026-10-11T12:13:00Z".into(),
-        };
-        let reason = |language| {
-            culprit_model::i18n::scope(language, || {
-                recovery_problem(&baseline, snapshot.workload.as_ref(), &snapshot.sources).unwrap()
-            })
-        };
-        assert_eq!(
-            reason("en"),
-            "Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline."
-        );
-        assert_ne!(reason("de"), reason("en"));
-    }
-
-    #[test]
-    fn a_replacement_needs_distinct_plan_ids_and_chronological_intervals() {
-        let baseline = replaced();
-        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
-        assert!(replaced_plan(query.workload_plans()).is_some());
-        let mut same = query.clone();
-        same.plans[1].id = same.plans[0].id.clone();
-        assert!(replaced_plan(same.workload_plans()).is_none());
-        for index in 0..query.plans.len() {
-            let mut changed = query.clone();
-            let plan = &mut changed.plans[index];
-            std::mem::swap(&mut plan.first_seen, &mut plan.last_seen);
-            assert!(replaced_plan(changed.workload_plans()).is_none());
-        }
-    }
-
-    #[test]
     fn ambiguous_tables_are_not_proof_a_regressed_plan_read_a_dropped_table() {
         let mut snapshot = replaced();
         let mut alias = snapshot.tables.iter().find(|t| t.name == "orders").unwrap().clone();
@@ -142,20 +104,6 @@ mod tests {
             let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
             assert!(regression.facts.nothing_to_check.is_none());
             snapshot.tables.reverse();
-        }
-    }
-
-    #[test]
-    fn unforced_advice_requires_native_false_for_both_observed_plans() {
-        let baseline = replaced();
-        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
-        assert!(replaced_plan(query.workload_plans()).is_some());
-        for index in 0..query.plans.len() {
-            for unknown_or_forced in [None, Some(true)] {
-                let mut changed = query.clone();
-                changed.plans[index].is_forced = unknown_or_forced;
-                assert!(replaced_plan(changed.workload_plans()).is_none());
-            }
         }
     }
 

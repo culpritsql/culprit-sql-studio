@@ -97,3 +97,6 @@ pub fn words(
 
     words
 }
+
+#[cfg(test)]
+mod tests;
