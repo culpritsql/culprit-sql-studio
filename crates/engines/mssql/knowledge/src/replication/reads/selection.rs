@@ -177,3 +177,6 @@ fn scope_complete(selection: Selection, facts: &[OwnedSample]) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;

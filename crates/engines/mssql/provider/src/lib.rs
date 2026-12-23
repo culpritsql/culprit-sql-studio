@@ -561,6 +561,3 @@ impl MssqlProvider {
         .await
     }
 }
-
-#[cfg(test)]
-mod plan_fixture;

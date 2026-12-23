@@ -1,52 +1,10 @@
+use super::fixture::{configuration, event, read, ring, target, target_xml};
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T07:00:00Z";
-
-pub(crate) fn configuration() -> Rec {
-    Rec::of(&[
-        ("event_session_id", Val::Int(4)),
-        ("event_id", Val::Int(1)),
-        ("target_id", Val::Int(3)),
-        ("session_key", Val::Text("a".repeat(64))),
-        ("created", Val::Text("2020-01-01T05:00:00.1533333".into())),
-        ("memory_kib", Val::Int(1024)),
-        ("maximum_events", Val::Int(256)),
-    ])
-}
-
-pub(crate) fn event(sequence: u64) -> String {
-    format!(
-        r#"<event name="database_xml_deadlock_report" package="sqlserver" timestamp="2020-01-01T06:00:30.1533333Z"><action name="event_sequence" package="package0"><value>{sequence}</value></action><data name="xml_report"><value><deadlock><victim-list><victimProcess id="p1"/></victim-list><process-list><process id="p1" spid="20" loginname="private-user" hostname="private-host"><inputbuf>SELECT N'private-deadlock-canary'</inputbuf></process><process id="p2" spid="21"><inputbuf>SELECT 1</inputbuf></process></process-list><resource-list><keylock id="r1" objectname="dbo.orders"><owner-list><owner id="p2" mode="X"/></owner-list><waiter-list><waiter id="p1" mode="S"/></waiter-list></keylock></resource-list></deadlock></value></data></event>"#
-    )
-}
-
-pub(crate) fn target(events: &[String]) -> Rec {
-    ring(events, events.len() as u64, 0)
-}
-
-pub(crate) fn ring(events: &[String], processed: u64, dropped: u64) -> Rec {
-    let xml = format!(
-        r#"<RingBufferTarget truncated="0" totalEventsProcessed="{processed}" eventCount="{}" droppedCount="{dropped}">{}</RingBufferTarget>"#,
-        events.len(),
-        events.join("")
-    );
-    replace(&target_xml(&xml), &[("execution_count", Val::Int(processed as i64))])
-}
-
-pub(crate) fn target_xml(xml: &str) -> Rec {
-    Rec::of(&[
-        ("target_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
-        ("target_xml", Val::Text(xml.into())),
-        ("execution_count", Val::Int(0)),
-        ("dropped_event_count", Val::Int(0)),
-        ("dropped_buffer_count", Val::Int(0)),
-    ])
-}
 
 async fn capture(io: &mut FakeRead) -> Result<Vec<Event>> {
     read(io, "db", FROM, UNTIL, 257, false).await
@@ -68,13 +26,13 @@ async fn explicit_bounded_session_keeps_fractional_time_and_exact_event_identity
     assert_eq!(
         io.calls[1].parameters,
         [
-            Parameter::Text(SESSION.into()),
-            Parameter::Integer(4),
-            Parameter::Text("a".repeat(64)),
-            Parameter::Integer(MAX_XML_BYTES),
-            Parameter::Text("2020-01-01T05:00:00.1533333".into()),
-            Parameter::Integer(1),
-            Parameter::Integer(3),
+            SqlParameter::Text(SESSION.into()),
+            SqlParameter::Integer(4),
+            SqlParameter::Text("a".repeat(64)),
+            SqlParameter::Integer(MAX_XML_BYTES),
+            SqlParameter::Text("2020-01-01T05:00:00.1533333".into()),
+            SqlParameter::Integer(1),
+            SqlParameter::Integer(3),
         ]
     );
     assert!(io.calls[0].sql.contains("CAST(s.create_time AS datetime2(7))"));
@@ -104,7 +62,7 @@ async fn missing_or_unbounded_session_never_reads_target_data() {
         let mut io = FakeRead::new(vec![Ok(configuration)]);
         assert_eq!(capture(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(io.calls.len(), 1);
-        assert_eq!(io.calls[0].parameters, [Parameter::Text("culprit_deadlocks".into())]);
+        assert_eq!(io.calls[0].parameters, [SqlParameter::Text("culprit_deadlocks".into())]);
         assert!(!io.calls[0].sql.contains("target_data"));
     }
 }
@@ -169,7 +127,7 @@ async fn denied_or_failed_metadata_never_falls_back_to_internal_or_instance_read
 
 #[tokio::test]
 async fn oversized_or_truncated_buffer_cannot_become_complete_empty_evidence() {
-    let oversized = Rec::of(&[("target_bytes", Val::Int(MAX_XML_BYTES + 1)), ("target_xml", Val::Null)]);
+    let oversized = NativeRow::of(&[("target_bytes", Val::Int(MAX_XML_BYTES + 1)), ("target_xml", Val::Null)]);
     let truncated = target_xml(r#"<RingBufferTarget truncated="1" eventCount="0"/>"#);
     for target in [oversized, truncated] {
         let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![target])]);

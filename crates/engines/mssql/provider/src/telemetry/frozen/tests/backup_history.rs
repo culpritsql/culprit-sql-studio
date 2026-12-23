@@ -1,7 +1,5 @@
 //! Recorded backups on each kind of server, from its own schema.
 use super::opening;
-use crate::backup_history::tests as native;
-use crate::backup_history::tests::Trace;
 use crate::instance::test_support::epoch;
 use crate::read::FrozenReader;
 use crate::read::{ReadError, ReadResult};
@@ -9,6 +7,7 @@ use crate::resources::test_support::refusal;
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, SourceState};
+use culprit_mssql_knowledge::backup_history::fixture::Trace;
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::{
@@ -50,32 +49,38 @@ fn admission(edition: i64) -> Rec {
 }
 
 pub(super) fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
-    let mut rows = native::authority_replies(edition, "2020-01-01T06:00:00Z");
+    let mut rows = culprit_mssql_knowledge::backup_history::fixture::authority_replies(edition, "2020-01-01T06:00:00Z");
     rows.extend([
-        Ok(vec![native::metadata_row(edition, "2020-01-01T06:00:00Z")]),
+        Ok(vec![culprit_mssql_knowledge::backup_history::fixture::metadata_row(edition, "2020-01-01T06:00:00Z")]),
         Ok(vec![admission(edition)]),
         Ok(records),
-        Ok(vec![native::metadata_row(edition, "2020-01-01T06:00:01Z")]),
+        Ok(vec![culprit_mssql_knowledge::backup_history::fixture::metadata_row(edition, "2020-01-01T06:00:01Z")]),
     ]);
     if edition == 5 {
-        rows.extend(native::authority_replies(edition, "2020-01-01T06:00:02Z"));
+        rows.extend(culprit_mssql_knowledge::backup_history::fixture::authority_replies(
+            edition,
+            "2020-01-01T06:00:02Z",
+        ));
     } else {
         rows.extend([
-            Ok(vec![native::platform(edition, "2020-01-01T06:00:02Z")]),
+            Ok(vec![culprit_mssql_knowledge::backup_history::fixture::platform(edition, "2020-01-01T06:00:02Z")]),
             Ok(vec![epoch(100)]),
-            Ok(vec![native::local(edition, "2020-01-01T06:00:02Z")]),
+            Ok(vec![culprit_mssql_knowledge::backup_history::fixture::local(edition, "2020-01-01T06:00:02Z")]),
         ]);
     }
-    rows.push(Ok(vec![native::metadata_row(edition, "2020-01-01T06:00:02Z")]));
+    rows.push(Ok(vec![culprit_mssql_knowledge::backup_history::fixture::metadata_row(
+        edition,
+        "2020-01-01T06:00:02Z",
+    )]));
     rows
 }
 
 fn reader(
     rows: Vec<ReadResult<Vec<Rec>>>,
     budget: &CollectionBudget,
-) -> (FrozenReader<native::Reader, Capture>, Arc<Trace>) {
+) -> (FrozenReader<culprit_mssql_knowledge::backup_history::fixture::Reader, Capture>, Arc<Trace>) {
     let bounded = bounded_budget(budget);
-    let mut io = native::reader(rows);
+    let mut io = culprit_mssql_knowledge::backup_history::fixture::reader(rows);
     io.inner = io.inner.with_query_limit(bounded.max_queries);
     let trace = io.trace.clone();
     (FrozenReader::bind(io, declaration(bounded)), trace)
@@ -86,7 +91,14 @@ async fn azure_boxed_and_mi_readers_use_the_original_authority_exact_paid_profil
     let budget = CollectionBudget { page_rows: 1, ..Default::default() };
     for edition in [3, 5, 8] {
         let (mut reader, trace) = reader(
-            replies(edition, vec![if edition == 5 { native::azure_row() } else { native::msdb_row() }]),
+            replies(
+                edition,
+                vec![if edition == 5 {
+                    culprit_mssql_knowledge::backup_history::fixture::azure_row()
+                } else {
+                    culprit_mssql_knowledge::backup_history::fixture::msdb_row()
+                }],
+            ),
             &budget,
         );
         let frame = reader.observe().await.unwrap();
@@ -147,7 +159,7 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
         rows.remove(4).expect("the omitted boxed authority reply must be valid");
         rows.remove(3).expect("the omitted boxed authority reply must be valid");
         for index in [2, 3, 6] {
-            let row = native::metadata_row(
+            let row = culprit_mssql_knowledge::backup_history::fixture::metadata_row(
                 5,
                 if index == 2 {
                     "2020-01-01T06:00:00Z"
@@ -177,14 +189,17 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
 #[tokio::test]
 async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_lookahead() {
     let second = replace(
-        &native::msdb_row(),
+        &culprit_mssql_knowledge::backup_history::fixture::msdb_row(),
         &[
             ("backup_set_id", Val::Int(2)),
             ("backup_set_uuid", Val::Text("60000000-0000-0000-0000-000000000006".into())),
         ],
     );
     let limited = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
-    let (mut reader, _) = reader(replies(3, vec![native::msdb_row(), second.clone()]), &limited);
+    let (mut reader, _) = reader(
+        replies(3, vec![culprit_mssql_knowledge::backup_history::fixture::msdb_row(), second.clone()]),
+        &limited,
+    );
     let frame = reader.observe().await.unwrap();
     assert_eq!(frame.coverage.records, 1);
     assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
@@ -195,7 +210,8 @@ async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_l
         &second,
         &[("database_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into()))],
     );
-    let (mut reader, _) = self::reader(replies(3, vec![native::msdb_row(), foreign]), &limited);
+    let (mut reader, _) =
+        self::reader(replies(3, vec![culprit_mssql_knowledge::backup_history::fixture::msdb_row(), foreign]), &limited);
     assert!(reader.observe().await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -211,7 +227,7 @@ async fn frame_role_or_database_drift_cannot_be_repaired_by_the_same_final_autho
         ("updateability", Val::Null),
     ] {
         let mut rows = replies(3, vec![]);
-        rows[6] = Ok(vec![replace(&native::msdb_row(), &[(field, value)])]);
+        rows[6] = Ok(vec![replace(&culprit_mssql_knowledge::backup_history::fixture::msdb_row(), &[(field, value)])]);
         let (mut reader, trace) = reader(rows, &budget);
         assert!(reader.observe().await.is_err(), "{field}");
         assert_eq!(reader.query_count(), 7);
@@ -223,16 +239,18 @@ async fn frame_role_or_database_drift_cannot_be_repaired_by_the_same_final_autho
 #[tokio::test]
 async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verified_completion() {
     for change in ["guid", "fork", "file", "role", "process", "metadata", "clock", "socket"] {
-        let mut rows = replies(3, vec![native::msdb_row()]);
+        let mut rows = replies(3, vec![culprit_mssql_knowledge::backup_history::fixture::msdb_row()]);
         match change {
             "process" => rows[9] = Ok(vec![epoch(101)]),
             "metadata" => {
                 rows[11] = Ok(vec![replace(
-                    &native::metadata_row(3, "2020-01-01T06:00:02Z"),
+                    &culprit_mssql_knowledge::backup_history::fixture::metadata_row(3, "2020-01-01T06:00:02Z"),
                     &[("layout_available", Val::Int(0))],
                 )])
             }
-            "clock" => rows[10] = Ok(vec![native::local(3, "2019-01-01T06:00:02Z")]),
+            "clock" => {
+                rows[10] = Ok(vec![culprit_mssql_knowledge::backup_history::fixture::local(3, "2019-01-01T06:00:02Z")])
+            }
             "socket" => {}
             _ => {
                 let field = match change {
@@ -242,7 +260,7 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
                     _ => "updateability",
                 };
                 rows[10] = Ok(vec![replace(
-                    &native::local(3, "2020-01-01T06:00:02Z"),
+                    &culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:02Z"),
                     &[(
                         field,
                         Val::Text(
@@ -257,7 +275,7 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
                 )]);
             }
         }
-        let mut io = native::reader(rows);
+        let mut io = culprit_mssql_knowledge::backup_history::fixture::reader(rows);
         if change == "socket" {
             io.change_at = Some(9);
         }
@@ -280,7 +298,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     ] {
         let mut rows = replies(3, vec![]);
         rows[5] = Err(ReadError::Stopped(stopped));
-        let mut io = native::reader(rows);
+        let mut io = culprit_mssql_knowledge::backup_history::fixture::reader(rows);
         io.inner.shutdown = if stopped == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
@@ -296,7 +314,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
         assert_eq!(reader.close().await, shutdown);
     }
     for generation in [None, Some(0)] {
-        let mut io = native::reader(replies(3, vec![]));
+        let mut io = culprit_mssql_knowledge::backup_history::fixture::reader(replies(3, vec![]));
         io.generation = generation;
         let mut reader =
             FrozenReader::bind(io, declaration(CollectionBudget { max_snapshot_rows: MAX_ROWS, ..Default::default() }));
@@ -307,7 +325,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
         assert_eq!(reader.query_count(), 1);
         let _ = reader.close().await;
     }
-    let mut io = native::reader(replies(3, vec![]));
+    let mut io = culprit_mssql_knowledge::backup_history::fixture::reader(replies(3, vec![]));
     io.inner = io.inner.pause_on_query(7);
     let trace = io.trace.clone();
     let mut reader =

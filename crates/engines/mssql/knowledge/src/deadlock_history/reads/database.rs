@@ -10,6 +10,9 @@ use culprit_model::{Error, ErrorCode, Result, t, valid_digest};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const SESSION: &str = "culprit_deadlocks";
 const MAX_MEMORY_KIB: i64 = 1024;
 const MAX_EVENTS: usize = crate::deadlock_history::DATABASE_RING_EVENTS as usize;
@@ -352,3 +355,6 @@ fn decode_with_parser(
     })
     .map_err(|error| ReadFailure { error, parser })
 }
+
+#[cfg(test)]
+mod tests;

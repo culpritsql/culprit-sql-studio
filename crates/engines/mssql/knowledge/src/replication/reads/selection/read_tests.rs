@@ -1,31 +1,14 @@
+use super::fixture::{LOCAL, REMOTE, metadata, owner, read, topology};
 use super::*;
-use crate::read::SqlServerSession;
-use crate::read::{ReadError, ReadResult};
-use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Val;
-use culprit_mssql_knowledge::replication::reads::selection::fixture::{LOCAL, metadata, owner};
-use culprit_protocol::SourceShutdown;
-const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
+use crate::replication::reads::Selection;
+use crate::replication::samples::OwnedSample;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::{FakeRead, refusal};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use culprit_protocol::{CollectionStop, SourceShutdown};
+
 const AT: &str = "2020-01-01T06:00:01Z";
-pub(crate) fn topology(role: u8) -> Rec {
-    Rec::of(&[
-        ("selected_database_id", Val::Int(7)),
-        ("observer_replica_id", Val::Text(LOCAL.into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
-        ("topology_present", Val::Int(1)),
-        ("replica_id", Val::Text(REMOTE.into())),
-        ("replica_server_name", Val::Text("logical-server.fixture.invalid".into())),
-        ("replica_database_name", Val::Text("app".into())),
-        ("is_local", Val::Int(0)),
-        ("replica_role", Val::Int(i64::from(role))),
-        ("native_role", Val::Text("NATIVE ROLE".into())),
-        ("local_database_id", Val::Int(70)),
-        ("parent_replica_id", if role == 1 { Val::Text(LOCAL.into()) } else { Val::Null }),
-    ])
-}
-fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
+fn replies(rows: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(vec![metadata("Hyperscale", AT)]), Ok(rows)]
 }
 #[tokio::test]
@@ -82,7 +65,7 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
     let mut reader = FakeRead::new(replies(vec![empty.clone()]));
     let (part, witness) = read(&mut reader, &owner, 64).await.unwrap();
     assert!(witness.is_some());
-    let selected = super::super::selection::SelectedRead { parts: vec![part] };
+    let selected = crate::replication::reads::selection::SelectedRead { parts: vec![part] };
     let (rows, coverage) = selected.into_records(true, None);
     assert!(rows.is_empty());
     assert_eq!(coverage[0].state, culprit_model::SourceState::Partial);
@@ -94,17 +77,14 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
 async fn native_layout_tier_and_permission_gaps_remain_independent_and_never_fall_back_to_other_queries() {
     let owner = owner().await;
     for case in ["tier", "layout", "permission", "interface"] {
-        let data =
-            match case {
-                "tier" => vec![Ok(vec![metadata("General Purpose", AT)])],
-                "layout" => vec![Ok(vec![replace(&metadata("Hyperscale", AT), &[("supported_columns", Val::Int(7))])])],
-                _ => vec![
-                    Ok(vec![metadata("Hyperscale", AT)]),
-                    Ok(vec![culprit_mssql_knowledge::replication::reads::fixture::unavailable(
-                        if case == "permission" { 229 } else { 208 },
-                    )]),
-                ],
-            };
+        let data = match case {
+            "tier" => vec![Ok(vec![metadata("General Purpose", AT)])],
+            "layout" => vec![Ok(vec![replace(&metadata("Hyperscale", AT), &[("supported_columns", Val::Int(7))])])],
+            _ => vec![
+                Ok(vec![metadata("Hyperscale", AT)]),
+                Ok(vec![crate::replication::reads::fixture::unavailable(if case == "permission" { 229 } else { 208 })]),
+            ],
+        };
         let queries = data.len();
         let mut reader = FakeRead::new(data);
         let (part, witness) = read(&mut reader, &owner, 64).await.unwrap();
@@ -162,7 +142,7 @@ async fn bounded_topology_uses_one_lookahead_and_keeps_a_row_limit_without_compl
     assert!(limited);
     assert!(!complete);
     assert_eq!(reader.calls[1].limit, 65);
-    let (_, coverage) = super::super::selection::SelectedRead {
+    let (_, coverage) = crate::replication::reads::selection::SelectedRead {
         parts: vec![Part::Observed { selection: Selection::Hyperscale, facts, limited, complete }],
     }
     .into_records(true, None);

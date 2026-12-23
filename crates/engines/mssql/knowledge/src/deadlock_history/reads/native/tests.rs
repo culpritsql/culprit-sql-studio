@@ -1,7 +1,9 @@
+use super::fixture::{decode, read};
 use super::*;
-use crate::deadlocks::tests::file_row;
-use crate::plan_fixture::deadlocks::{KEY_LOOKUP_XDL, event};
-use crate::{resources::test_support::FakeRead, value::Val};
+use crate::deadlock_history::reads::fixture::file_row;
+use crate::plan_capture::fixture::{KEY_LOOKUP_XDL, event};
+use crate::row::Val;
+use crate::session::scripted::FakeRead;
 
 #[tokio::test]
 async fn malformed_file_rows_produce_a_position_without_the_graph_xml() {
@@ -38,7 +40,7 @@ fn original_file_xml_revalidation_keeps_its_safe_failure() {
         culprit_mssql_portable::plan::deadlocks::parse_with_time(&prefixed, "system_health", Some(at)).unwrap().len(),
         1
     );
-    let row = crate::resources::test_support::replace(
+    let row = crate::row::replace(
         &file_row(at, &prefixed),
         &[("file_name", Val::Text("/logs/private-file-marker/health.xel".into()))],
     );
@@ -64,7 +66,7 @@ fn native_file_occurrence_identity_preserves_full_clocks_and_original_positions(
     assert_eq!(first.offset, later.offset, "multiple native events can share one file-buffer offset");
     assert_ne!(first.position, later.position);
     assert_ne!(first.graphs[0].id, later.graphs[0].id);
-    let moved = crate::resources::test_support::replace(
+    let moved = crate::row::replace(
         &row,
         &[("file_name", Val::Text("/var/opt/mssql/log/system_health_1_134388425128000000.xel".into()))],
     );
@@ -100,7 +102,7 @@ fn native_row_clock_precedes_identity_and_conflicting_or_invalid_event_clocks_ar
 
 #[test]
 fn same_instant_graphs_with_different_original_positions_have_distinct_replay_stable_occurrence_ids() {
-    use crate::resources::test_support::replace;
+    use crate::row::replace;
     let at = "2026-10-11T12:05:01.1234567Z";
     let xml = event(at);
     let original = file_row(at, &xml);
@@ -148,9 +150,9 @@ fn identical_graphs_inside_one_native_event_have_distinct_deterministic_ordinals
 
 #[tokio::test]
 async fn interactive_report_preserves_the_same_distinct_ids_as_the_shared_native_file_reader() {
-    use crate::resources::test_support::replace;
-    use crate::value::Rec;
-    use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
+    use crate::deadlock_history::reads::system_health::fixture::configuration;
+    use crate::row::NativeRow;
+    use crate::row::replace;
     let at = "2020-01-01T06:00:01.1234567Z";
     let first = file_row(at, &event(at));
     let second = replace(&first, &[("file_offset", Val::Int(1024))]);
@@ -166,14 +168,14 @@ async fn interactive_report_preserves_the_same_distinct_ids_as_the_shared_native
     )
     .await
     .unwrap();
-    let server = Rec::of(&[
+    let server = NativeRow::of(&[
         ("edition", Val::Int(3)),
         ("db", Val::Text("display-only-db".into())),
         ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
     ]);
     let mut interactive =
         FakeRead::new(vec![Ok(vec![server]), Ok(vec![configuration()]), Ok(rows), Ok(vec![configuration()])]);
-    let report = super::super::recent(&mut interactive, 1.0).await.unwrap();
+    let report = crate::deadlock_history::reads::recent(&mut interactive, 1.0).await.unwrap();
     assert_eq!(report.deadlocks.len(), 2);
     let mut expected = direct.iter().flat_map(|event| &event.graphs).map(|graph| graph.id.clone()).collect::<Vec<_>>();
     let mut actual = report.deadlocks.iter().map(|graph| graph.id.clone()).collect::<Vec<_>>();
@@ -189,8 +191,8 @@ async fn interactive_report_preserves_the_same_distinct_ids_as_the_shared_native
 
 #[tokio::test]
 async fn system_health_uses_native_configured_paths_and_rechecks_the_same_owner_without_flushing_views() {
-    use crate::resources::test_support::replace;
-    use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
+    use crate::deadlock_history::reads::system_health::fixture::configuration;
+    use crate::row::replace;
     for (path, pattern) in [
         ("/var/opt/mssql/log/system_health.xel", "/var/opt/mssql/log/system_health_*.xel"),
         (r"C:\SQL logs\health's events.xel", r"C:\SQL logs\health's events_*.xel"),
@@ -213,7 +215,7 @@ async fn system_health_uses_native_configured_paths_and_rechecks_the_same_owner_
                 .is_empty()
             );
             assert_eq!(io.calls.len(), 3);
-            assert!(matches!(&io.calls[1].parameters[3], Parameter::Text(bound) if bound==pattern));
+            assert!(matches!(&io.calls[1].parameters[3], SqlParameter::Text(bound) if bound==pattern));
             assert!(!io.calls[1].sql.contains(path));
             let order = if newest_first { " DESC" } else { " ASC" };
             assert!(io.calls[1].sql.contains(order));
@@ -228,8 +230,8 @@ async fn system_health_uses_native_configured_paths_and_rechecks_the_same_owner_
 
 #[tokio::test]
 async fn unavailable_or_changed_native_file_configuration_never_becomes_successful_empty_history() {
-    use crate::resources::test_support::replace;
-    use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
+    use crate::deadlock_history::reads::system_health::fixture::configuration;
+    use crate::row::replace;
     let mut io = FakeRead::new(vec![Ok(vec![replace(
         &configuration(),
         &[("file_path", Val::Text("system_health.xel".into()))],

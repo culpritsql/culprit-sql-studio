@@ -245,7 +245,7 @@ pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured
 }
 
 pub(in crate::telemetry) async fn backup_history(read: &CaptureRead) -> Vec<Captured> {
-    use crate::backup_history::tests::{azure_row, msdb_row};
+    use culprit_mssql_knowledge::backup_history::fixture::{azure_row, msdb_row};
     let scripts = vec![
         ("a server", CollectionSubject::Database, backup_history::replies(3, vec![msdb_row()])),
         ("Azure SQL Database", CollectionSubject::Database, backup_history::replies(5, vec![azure_row()])),

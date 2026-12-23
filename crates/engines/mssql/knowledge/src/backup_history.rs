@@ -568,3 +568,6 @@ pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackupAge<'_
 pub mod fixture;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;

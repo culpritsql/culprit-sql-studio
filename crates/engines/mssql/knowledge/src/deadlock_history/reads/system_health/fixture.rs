@@ -1,4 +1,7 @@
 use crate::row::{NativeRow, Val};
+use crate::row::{invalid_data, text};
+use culprit_model::Result;
+use std::collections::BTreeMap;
 
 pub fn configuration() -> NativeRow {
     NativeRow::of(&[
@@ -12,4 +15,53 @@ pub fn configuration() -> NativeRow {
         ("max_file_size_mb", Val::Int(5)),
         ("max_rollover_files", Val::Int(4)),
     ])
+}
+
+#[derive(PartialEq, Eq)]
+pub struct TargetOptions {
+    pub filename: String,
+    pub max_file_size: Option<u32>,
+    pub max_rollover_files: Option<u32>,
+}
+
+impl TargetOptions {
+    pub fn from_rows(rows: Vec<crate::row::NativeRow>) -> Result<Self> {
+        let mut fields = BTreeMap::new();
+        for row in rows {
+            if fields.insert(text(&row, "name")?, text(&row, "value")?).is_some() {
+                return Err(invalid_data());
+            }
+        }
+        let filename = fields.remove("filename").ok_or_else(invalid_data)?;
+        let max_file_size =
+            fields.remove("max_file_size").map(|value| value.parse::<u32>()).transpose().map_err(|_| invalid_data())?;
+        let max_rollover_files = fields
+            .remove("max_rollover_files")
+            .map(|value| value.parse::<u32>())
+            .transpose()
+            .map_err(|_| invalid_data())?;
+        if !fields.is_empty() {
+            return Err(invalid_data());
+        }
+        Ok(Self { filename, max_file_size, max_rollover_files })
+    }
+
+    pub fn with_filename(&self, filename: &str) -> String {
+        let mut fields = vec![format!("filename=N'{}'", quote(filename))];
+        if let Some(size) = self.max_file_size {
+            fields.push(format!("max_file_size=({size})"));
+        }
+        if let Some(files) = self.max_rollover_files {
+            fields.push(format!("max_rollover_files=({files})"));
+        }
+        fields.join(",")
+    }
+}
+
+pub fn quote(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
+pub fn field(name: &str, value: &str) -> NativeRow {
+    NativeRow::of(&[("name", Val::Text(name.into())), ("value", Val::Text(value.into()))])
 }

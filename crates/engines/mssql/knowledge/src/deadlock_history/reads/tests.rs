@@ -1,31 +1,21 @@
+use super::fixture::file_row;
 use super::*;
-use crate::{
-    read::ReadResult,
-    resources::test_support::FakeRead,
-    value::{Rec, Val},
-};
+use crate::deadlock_history::reads::database;
+use crate::plan_capture::fixture::event;
+use crate::row::{NativeRow, Val};
+use crate::session::ReadResult;
+use crate::session::scripted::FakeRead;
 
-use crate::plan_fixture::deadlocks::event;
-
-pub(crate) fn file_row(at: &str, xml: &str) -> Rec {
-    Rec::of(&[
-        ("file_name", Val::Text("/var/opt/mssql/log/system_health_0_134388425128000000.xel".into())),
-        ("file_offset", Val::Int(512)),
-        ("at", Val::Text(at.into())),
-        ("event_xml", Val::Text(xml.into())),
-    ])
-}
-
-fn scan_configuration() -> Rec {
-    crate::resources::test_support::replace(
-        &culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration(),
+fn scan_configuration() -> NativeRow {
+    crate::row::replace(
+        &crate::deadlock_history::reads::system_health::fixture::configuration(),
         &[("observed_at", Val::Text("2026-10-11T12:10:00Z".into()))],
     )
 }
 
-fn recent_reader(file_events: ReadResult<Vec<Rec>>, final_configuration: Rec) -> FakeRead {
+fn recent_reader(file_events: ReadResult<Vec<NativeRow>>, final_configuration: NativeRow) -> FakeRead {
     FakeRead::new(vec![
-        Ok(vec![Rec::of(&[
+        Ok(vec![NativeRow::of(&[
             ("edition", Val::Int(3)),
             ("db", Val::Text("shop".into())),
             ("observed_at", Val::Text("2026-10-11T12:10:00Z".into())),
@@ -57,8 +47,8 @@ async fn configured_file_history_keeps_fractional_events_and_unresolved_membersh
 
 #[tokio::test]
 async fn database_scoped_session_owns_report_scope_even_when_graph_database_names_are_missing() {
-    use super::database::tests::{configuration, event, target};
-    let server = Rec::of(&[
+    use crate::deadlock_history::reads::database::fixture::{configuration, event, target};
+    let server = NativeRow::of(&[
         ("edition", Val::Int(5)),
         ("db", Val::Text("shop".into())),
         ("observed_at", Val::Text("2020-01-01T07:00:00Z".into())),
@@ -82,8 +72,8 @@ async fn database_scoped_session_owns_report_scope_even_when_graph_database_name
 
 #[tokio::test]
 async fn database_report_requires_an_active_intact_target_before_showing_empty_recent_history() {
-    use super::database::tests::{configuration, ring, target};
-    let server = Rec::of(&[
+    use crate::deadlock_history::reads::database::fixture::{configuration, ring, target};
+    let server = NativeRow::of(&[
         ("edition", Val::Int(5)),
         ("db", Val::Text("shop".into())),
         ("observed_at", Val::Text("2020-01-01T07:00:00Z".into())),
@@ -104,12 +94,12 @@ async fn database_report_requires_an_active_intact_target_before_showing_empty_r
 
 #[tokio::test]
 async fn unavailable_relative_or_changed_file_configuration_does_not_claim_empty_server_history() {
-    use crate::resources::test_support::replace;
+    use crate::row::replace;
     for configuration in
         [vec![], vec![replace(&scan_configuration(), &[("file_path", Val::Text("system_health.xel".into()))])]]
     {
         let mut io = FakeRead::new(vec![
-            Ok(vec![Rec::of(&[
+            Ok(vec![NativeRow::of(&[
                 ("edition", Val::Int(3)),
                 ("db", Val::Text("shop".into())),
                 ("observed_at", Val::Text("2026-10-11T12:10:00Z".into())),
@@ -130,15 +120,15 @@ async fn unavailable_relative_or_changed_file_configuration_does_not_claim_empty
 
 #[tokio::test]
 async fn recent_deadlock_refusals_show_only_classified_parser_diagnostics() {
-    use crate::resources::test_support::replace;
+    use crate::row::replace;
     let xml = "<RingBufferTarget>\n<private-event-sample></wrong></RingBufferTarget>";
-    let server = Rec::of(&[
+    let server = NativeRow::of(&[
         ("edition", Val::Int(5)),
         ("db", Val::Text("sample".into())),
         ("observed_at", Val::Text("2026-10-11T12:10:00Z".into())),
     ]);
-    let target = database::tests::target_xml(xml);
-    let mut io = FakeRead::new(vec![Ok(vec![server]), Ok(vec![database::tests::configuration()]), Ok(vec![target])]);
+    let target = database::fixture::target_xml(xml);
+    let mut io = FakeRead::new(vec![Ok(vec![server]), Ok(vec![database::fixture::configuration()]), Ok(vec![target])]);
     let report = recent(&mut io, 1.0).await.unwrap();
     assert_eq!(report.scope, None);
     let wire = serde_json::to_string(&report).unwrap();

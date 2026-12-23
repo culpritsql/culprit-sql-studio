@@ -13,6 +13,8 @@ use crate::session::rows as query;
 use crate::session::{ReadError, SqlServerSession};
 pub mod database;
 pub use database::ConfiguredSession as ConfiguredDatabaseSession;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod native;
 pub mod system_health;
 
@@ -143,3 +145,6 @@ fn with_parser_note(recovery: String, failure: Option<culprit_mssql_portable::pl
         None => recovery,
     }
 }
+
+#[cfg(test)]
+mod tests;

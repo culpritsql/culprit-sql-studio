@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::backup_history::tests as backup_fixtures;
 use crate::instance::test_support::{epoch, metadata};
 use crate::operations::native;
 use crate::read::ReadResult;
@@ -21,7 +20,7 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![Rec::of(&[("edition", Val::Int(3))])]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![backup_fixtures::local(3, "2020-01-01T06:00:00Z")]),
+        Ok(vec![culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:00Z")]),
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![instance_pressure_row()]),
         Ok(vec![replace(
@@ -31,7 +30,7 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:01Z")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![backup_fixtures::local(3, "2020-01-01T06:00:02Z")]),
+        Ok(vec![culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:02Z")]),
     ]
 }
 fn source(rows: Vec<ReadResult<Vec<Rec>>>) -> Scripted<LocalPoint> {
@@ -116,7 +115,7 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
         let mut rows = replies();
         if change == "final-generation" {
             rows[10] = Ok(vec![replace(
-                &backup_fixtures::local(3, "2020-01-01T06:00:02Z"),
+                &culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:02Z"),
                 &[("database_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into()))],
             )]);
         } else if change != "socket" {
