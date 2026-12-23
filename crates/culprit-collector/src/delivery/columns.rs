@@ -68,7 +68,7 @@ impl ColumnCheck {
                     error
                 }
                 Ok(Err(error)) => error,
-                Err(_) => locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"),
+                Err(_) => locate_error!(DeliveryProblem::Transport.error(), "delivery.warehouse.columns_deadline"),
             };
             asking.failures = asking.failures.saturating_add(1);
             let delay = retry_delay_ms("columns", asking.failures, policy.retry_delay_ms, &error);

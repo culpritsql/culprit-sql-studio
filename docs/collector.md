@@ -2523,7 +2523,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
-| `columns-missing` | 200 | The warehouse lacks a table or a column that delivery writes, so nothing is sent. The text names them. Reads and the archive go on. Delivery asks again after at most five minutes, so add them and leave the collector running. |
+| `columns-missing` | 200 | The warehouse lacks a table or a column that delivery writes, or the ClickHouse user has no right on that table, so nothing is sent. The text names them. Reads and the archive go on. Delivery asks again after at most five minutes, so add them or grant the right, and leave the collector running. |
 | `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
 | `delivery-set-aside` | 200 | Delivery has given up archived captures, and it doesn't come back to them by itself. The text gives their number and the command that sends them again. |
 | `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
