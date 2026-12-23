@@ -79,7 +79,12 @@ impl OperationalCapture {
                     if rows.len() > self.budget.max_snapshot_rows as usize {
                         return Err(CollectionStop::RowLimit.error());
                     }
-                    self.scopes.push(SnapshotScope::Available { source: source.into(), complete, error_code: None });
+                    self.scopes.push(SnapshotScope::Available {
+                        source: source.into(),
+                        complete,
+                        error_code: None,
+                        unread_counts: Vec::new(),
+                    });
                 }
                 Err(error)
                     if matches!(

@@ -182,6 +182,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 source: D::READ.source().into(),
                 complete,
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+                unread_counts: Vec::new(),
             }],
         })
     }

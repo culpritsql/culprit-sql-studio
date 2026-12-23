@@ -71,6 +71,7 @@ impl InstanceQuery for Galera {
                     complete_scope: false,
                     error_code: if context.metadata.enabled.is_none() { Some(ErrorCode::Unsupported) } else { None },
                     stopped: None,
+                    unread_counts: Vec::new(),
                 },
             ),
             Some(Err(error)) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
@@ -111,5 +112,6 @@ fn unavailable(error: ErrorCode) -> StateSourceCoverage {
         complete_scope: false,
         error_code: Some(error),
         stopped: None,
+        unread_counts: Vec::new(),
     }
 }

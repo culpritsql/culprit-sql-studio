@@ -23,8 +23,9 @@ impl SourceCount {
             SnapshotScope::Unavailable { source, error_code } if self.rows == 0 => {
                 Ok(StateSourceCoverage::unavailable(source, error_code, None))
             }
-            SnapshotScope::Available { source, complete, error_code } => {
-                let mut coverage = StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope);
+            SnapshotScope::Available { source, complete, error_code, unread_counts } => {
+                let mut coverage = StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
+                    .with_unread_counts(unread_counts);
                 coverage.error_code = error_code;
                 Ok(coverage)
             }

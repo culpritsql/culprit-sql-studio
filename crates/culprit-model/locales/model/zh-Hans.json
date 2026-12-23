@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
+      "collection.rows_left_out": "45359875ee819aeba36af202d981acd2e0b9ce658fd9aade2a5974f22657a22b",
+      "collection.unread_count": "08d1ca0741d6816eb465e8ba73349002f4219a04a5fc30e918039aa9aefe7556",
       "common.bytes.b": "c4978d3d6812a025cdcc2650c0cd67979a3ed1389c458bfaffdd97dae5b89ef2",
       "common.bytes.gb": "a9fbfbe138b6eaf7aab43a37141b29fd61c22f183b5aede431ca8c21649fd6bb",
       "common.bytes.kb": "eb23672580f49a86fda65396a22c21656df806bca7115a68d0fa11efaccedf5f",
@@ -125,6 +127,8 @@
     }
   },
   "collection.cancellation_unconfirmed": "SQL 取消未得到确认，因此该语句可能仍在服务器上运行。在您核实其已停止之前，此连接将保持阻止状态。",
+  "collection.rows_left_out": "{rows, plural, other {{source} 中有 # 行的 {column} 是不可能作为计数的数字，因此已省略这些行，该来源不完整。}}",
+  "collection.unread_count": "{rows, plural, other {{source} 中有 # 行的 {column} 是不可能作为计数的数字，因此显示时不含该值。}}",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",

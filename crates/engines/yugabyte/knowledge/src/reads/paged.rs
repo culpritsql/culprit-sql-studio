@@ -192,6 +192,7 @@ impl PageCapture {
                 source: self.recipe.source().into(),
                 complete: reader.notices() == before.notices,
                 error_code: None,
+                unread_counts: Vec::new(),
             }],
         })
     }

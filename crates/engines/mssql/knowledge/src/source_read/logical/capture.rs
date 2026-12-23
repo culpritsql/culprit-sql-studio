@@ -221,6 +221,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 source: self.read.source().into(),
                 complete,
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+                unread_counts: Vec::new(),
             }],
         })
     }

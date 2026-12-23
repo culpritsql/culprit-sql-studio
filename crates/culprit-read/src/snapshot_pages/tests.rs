@@ -48,6 +48,26 @@ fn no_batch_can_overwrite_undelivered_rows_or_extend_a_drained_snapshot() {
 }
 
 #[test]
+fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them() {
+    let mut pages = SnapshotPages::new(&CollectionBudget::default()).unwrap();
+    pages.admit(batch(1, true), decode).unwrap();
+    pages.next_page().unwrap();
+    for rows_left_out in [false, true] {
+        let unread = culprit_model::coverage::UnreadCount { column: "executions".into(), rows: 1, rows_left_out };
+        let scope = SnapshotScope::Available {
+            source: "fixture".into(),
+            complete: true,
+            error_code: None,
+            unread_counts: vec![unread.clone()],
+        };
+        let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
+        assert!(snapshot.is_valid());
+        assert_eq!(snapshot.sources[0].fully_observed(), !rows_left_out);
+        assert_eq!(snapshot.sources[0].unread_counts, [unread]);
+    }
+}
+
+#[test]
 fn malformed_or_over_budget_batches_are_rejected_before_decoding() {
     let budget = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
     let mut pages = SnapshotPages::<String>::new(&budget).unwrap();

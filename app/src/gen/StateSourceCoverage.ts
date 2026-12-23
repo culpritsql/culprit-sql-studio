@@ -2,5 +2,6 @@
 import type { CollectionStop } from "./CollectionStop";
 import type { ErrorCode } from "./ErrorCode";
 import type { SourceState } from "./SourceState";
+import type { UnreadCount } from "./UnreadCount";
 
-export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, stopped: CollectionStop | null, };
+export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, };

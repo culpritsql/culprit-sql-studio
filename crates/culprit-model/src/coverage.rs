@@ -332,6 +332,18 @@ impl Coverage {
         self.notes.push(CollectorNote::recorded(source, message.into()));
     }
 
+    /// Say which counts of `source` weren't read. Rows that are missing because of them make it partial.
+    pub fn unread_counts(&mut self, source: &Source, counts: &[UnreadCount]) {
+        for count in counts {
+            let message = count.message(source.name);
+            if count.rows_left_out {
+                self.partial(source, message);
+            } else {
+                self.note(source.name, message);
+            }
+        }
+    }
+
     /// `source` read part of what it should about one table (`schema.table`): a note about that table, and the
     /// source partial.
     pub fn partial_table(&mut self, source: &Source, table: &str, reason: impl Into<crate::i18n::Message>) {
@@ -487,6 +499,34 @@ pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<Stri
     })
 }
 
+/// A column where the server sent a number that can't be a count: a negative one, or one that is too big.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct UnreadCount {
+    pub column: String,
+    pub rows: u32,
+    /// The source lacks these rows. Otherwise it has them, without this value.
+    pub rows_left_out: bool,
+}
+
+impl UnreadCount {
+    /// Count one more row under its column.
+    pub fn record(counts: &mut Vec<Self>, column: &str, rows_left_out: bool) {
+        match counts.iter_mut().find(|count| count.column == column && count.rows_left_out == rows_left_out) {
+            Some(count) => count.rows = count.rows.saturating_add(1),
+            None => counts.push(Self { column: column.into(), rows: 1, rows_left_out }),
+        }
+    }
+
+    pub fn message(&self, source: &str) -> crate::i18n::Message {
+        if self.rows_left_out {
+            crate::message!("collection.rows_left_out", rows = self.rows, source = source, column = &self.column)
+        } else {
+            crate::message!("collection.unread_count", rows = self.rows, source = source, column = &self.column)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
@@ -496,8 +536,26 @@ pub struct StateSourceCoverage {
     pub complete_scope: bool,
     pub error_code: Option<ErrorCode>,
     pub stopped: Option<CollectionStop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnreadCount>>", optional)]
+    pub unread_counts: Vec<UnreadCount>,
 }
 impl StateSourceCoverage {
+    /// A source without some of its rows can't establish absence.
+    pub fn with_unread_counts(mut self, counts: Vec<UnreadCount>) -> Self {
+        if counts.iter().any(|count| count.rows_left_out) {
+            self.complete_scope = false;
+            self.state = SourceState::Partial;
+        }
+        self.unread_counts = counts;
+        self
+    }
+
+    pub fn unread_counts_message(&self) -> Option<crate::i18n::Message> {
+        let messages = self.unread_counts.iter().map(|count| count.message(&self.source)).collect::<Vec<_>>();
+        (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
+    }
+
     /// A recorded stop is more specific than the generic source error accompanying it.
     pub fn failure_message(
         &self,
@@ -527,6 +585,7 @@ impl StateSourceCoverage {
             complete_scope,
             error_code: None,
             stopped: None,
+            unread_counts: Vec::new(),
         }
     }
     pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
@@ -537,6 +596,7 @@ impl StateSourceCoverage {
             complete_scope: false,
             error_code: Some(error_code),
             stopped,
+            unread_counts: Vec::new(),
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -547,6 +607,7 @@ impl StateSourceCoverage {
             complete_scope: false,
             error_code: None,
             stopped: None,
+            unread_counts: Vec::new(),
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -567,7 +628,20 @@ impl StateSourceCoverage {
             SourceState::Partial => !self.complete_scope,
             SourceState::Unavailable | SourceState::NotApplicable => self.records == 0 && !self.complete_scope,
         };
-        crate::ids::valid_evidence_key(&self.source) && observed && self.records <= 100_000
+        crate::ids::valid_evidence_key(&self.source)
+            && observed
+            && self.records <= 100_000
+            && self.unread_counts_are_valid()
+    }
+
+    fn unread_counts_are_valid(&self) -> bool {
+        let mut seen = std::collections::BTreeSet::new();
+        self.unread_counts.iter().all(|count| {
+            count.rows > 0
+                && !count.column.is_empty()
+                && seen.insert((&count.column, count.rows_left_out))
+                && if count.rows_left_out { self.state == SourceState::Partial } else { count.rows <= self.records }
+        })
     }
 }
 
@@ -594,7 +668,12 @@ pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: 
     if rows > coverage.records as usize {
         return Err(crate::locate_error!(crate::error_detail::DeliveryProblem::Integrity.error()));
     }
-    Ok(coverage.state.recorded_outcome(coverage.source_id()?, read_complete && rows == coverage.records as usize))
+    let mut outcome =
+        coverage.state.recorded_outcome(coverage.source_id()?, read_complete && rows == coverage.records as usize);
+    if outcome.reason.is_none() {
+        outcome.reason = coverage.unread_counts_message().map(crate::LocalizedText::new);
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -617,6 +696,38 @@ mod tests {
         assert_eq!(read_outcome(&point, 0, false).unwrap().state, SourceState::Partial);
         assert_eq!(read_outcome(&denied, 0, false).unwrap().state, SourceState::Unavailable);
         assert!(read_outcome(&empty, 1, true).is_err());
+    }
+
+    #[test]
+    fn an_unread_count_is_named_and_only_missing_rows_make_the_source_partial() {
+        let count = |rows, rows_left_out| UnreadCount { column: "row_count".into(), rows, rows_left_out };
+        let source = StateSourceCoverage::collected("tables".into(), 3);
+        let shown = source.clone().with_unread_counts(vec![count(2, false)]);
+        assert!(shown.fully_observed());
+        let outcome = read_outcome(&shown, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "2 rows of tables had a number in row_count that can't be a count, so they're shown without it."
+        );
+        let left_out = source.clone().with_unread_counts(vec![count(1, true)]);
+        assert!(left_out.is_valid() && !left_out.fully_observed());
+        let outcome = read_outcome(&left_out, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Partial);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "1 row of tables had a number in row_count that can't be a count, so it was left out and the source is incomplete."
+        );
+        let mut collected = left_out.clone();
+        collected.state = SourceState::Collected;
+        collected.complete_scope = true;
+        assert!(!collected.is_valid(), "a source can't be complete without some of its rows");
+        for counts in [vec![count(0, false)], vec![count(4, false)], vec![count(1, false), count(2, false)]] {
+            assert!(!source.clone().with_unread_counts(counts).is_valid());
+        }
+        assert!(source.clone().with_unread_counts(vec![count(1, false), count(4, true)]).is_valid());
+        let saved = serde_json::to_value(&source).unwrap();
+        assert!(saved.get("unread_counts").is_none());
     }
 
     const PRIMARY: Source =

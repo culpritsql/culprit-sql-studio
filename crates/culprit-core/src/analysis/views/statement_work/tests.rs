@@ -304,6 +304,7 @@ fn report_for(
             complete_scope: matches!(state, SourceState::Collected | SourceState::Empty),
             error_code: None,
             stopped: None,
+            unread_counts: Vec::new(),
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

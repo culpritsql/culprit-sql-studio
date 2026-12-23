@@ -200,7 +200,12 @@ impl Recipe {
         {
             SnapshotScope::Unavailable { source, error_code: ErrorCode::Unsupported }
         } else {
-            SnapshotScope::Available { source, complete: self.complete_scope(meta), error_code: None }
+            SnapshotScope::Available {
+                source,
+                complete: self.complete_scope(meta),
+                error_code: None,
+                unread_counts: Vec::new(),
+            }
         }
     }
 }

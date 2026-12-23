@@ -299,6 +299,7 @@ impl PageObservation {
                                 complete: memory_after == native::memory::Access::Available,
                                 error_code: (memory_after != native::memory::Access::Available)
                                     .then_some(ErrorCode::PermissionDenied),
+                                unread_counts: Vec::new(),
                             },
                             native::memory::Access::Restricted => {
                                 SnapshotScope::Unavailable { source, error_code: ErrorCode::PermissionDenied }
@@ -316,6 +317,7 @@ impl PageObservation {
                         } else {
                             (!complete_scope).then_some(ErrorCode::PermissionDenied)
                         },
+                        unread_counts: Vec::new(),
                     }
                 })
                 .collect(),
