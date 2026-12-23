@@ -461,7 +461,7 @@ mod tests {
                 protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
                 native_name: "backend_xmin".into(),
                 native_value: "100".into(),
-                transactions_behind: Some("10".into()),
+                transactions_behind: Some(Counter::new(10)),
             }],
             session: Some(NativeActivityIdentity { id: "42".into(), generation: "2026-11-13T07:00:00Z".into() }),
             unresolved_session_id: None,

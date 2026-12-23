@@ -201,7 +201,7 @@ pub fn retention_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
                 native_name: "xmin".into(),
                 native_value: "1234".into(),
-                transactions_behind: Some("200000000".into()),
+                transactions_behind: Some(Counter::new(200_000_000)),
             },
             RetentionHorizon {
                 protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],

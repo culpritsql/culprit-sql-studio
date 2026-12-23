@@ -3,6 +3,7 @@ use crate::{
     redact::{redact_snapshot_in, visit_snapshot_sensitive},
     telemetry::WaitCounterSnapshot,
 };
+use culprit_model::Counter;
 use culprit_model::{
     CollectorNote,
     coverage::{SourceOutcome, SourceState, StateSourceCoverage},
@@ -39,7 +40,7 @@ fn slot(name: &str, database: &str) -> RetentionObservation {
                 protects: vec![CleanupHorizon::Data],
                 native_name: "xmin".into(),
                 native_value: "123".into(),
-                transactions_behind: Some("73482".into()),
+                transactions_behind: Some(Counter::new(73_482)),
             },
             RetentionHorizon {
                 protects: vec![CleanupHorizon::Catalog],

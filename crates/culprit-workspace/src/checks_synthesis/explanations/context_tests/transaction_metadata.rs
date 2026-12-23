@@ -241,7 +241,7 @@ fn shared_pure_view_preserves_independent_slru_reset_and_observation_clocks_and_
     edited.caches[1].actor.key.session = edited.caches[0].actor.key.session.clone();
     assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
     let mut edited = point.clone();
-    edited.slrus[0].blocks_hit = Some("1.0".into());
+    edited.slrus[0].blocks_hit = Some(Counter::new(u64::MAX));
     assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
     assert!(
         culprit_core::analysis::transaction_metadata::explain(&answer, None, &[])
@@ -627,14 +627,14 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
                 native_name: "xmin".into(),
                 native_value: "1600".into(),
-                transactions_behind: Some("400".into()),
+                transactions_behind: Some(Counter::new(400)),
             }]
         } else {
             vec![RetentionHorizon {
                 protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
                 native_name: "catalog_xmin".into(),
                 native_value: "500".into(),
-                transactions_behind: Some("9500".into()),
+                transactions_behind: Some(Counter::new(9500)),
             }]
         };
         // Session 77 holder: Data backend_xmin (distance 500).
@@ -642,7 +642,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
             native_name: "backend_xmin".into(),
             native_value: "1500".into(),
-            transactions_behind: Some("500".into()),
+            transactions_behind: Some(Counter::new(500)),
         }];
 
         if arm == "prepared-oldest" {
@@ -657,7 +657,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                     protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
                     native_name: "transaction".into(),
                     native_value: "1000".into(),
-                    transactions_behind: Some("9000".into()),
+                    transactions_behind: Some(Counter::new(9000)),
                 }],
                 session: None,
                 unresolved_session_id: None,

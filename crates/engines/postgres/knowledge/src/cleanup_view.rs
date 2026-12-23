@@ -45,15 +45,14 @@ fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
         ));
     }
     for horizon in &row.horizons {
-        let (name, value, distance) =
-            (&horizon.native_name, &horizon.native_value, horizon.transactions_behind.as_deref());
+        let (name, value, distance) = (&horizon.native_name, &horizon.native_value, horizon.transactions_behind);
         metrics.push(
             Metric::text(t!("view.cleanup.metric.horizon", name = name), value)
                 .keyed(&format!("native-horizon:{}", name)),
         );
         if let Some(distance) = distance {
             metrics.push(
-                Metric::text(t!("view.cleanup.metric.distance", name = name), format::digits(distance.to_owned()))
+                Metric::text(t!("view.cleanup.metric.distance", name = name), format::digits(distance.into()))
                     .keyed(&format!("native-distance:{}", name)),
             );
         }

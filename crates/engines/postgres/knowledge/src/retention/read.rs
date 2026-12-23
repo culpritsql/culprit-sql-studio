@@ -209,10 +209,8 @@ fn horizons(values: &BTreeMap<String, Value>, holder: CleanupHolder) -> Result<V
     ] {
         if let Some(native_value) = optional(values, value)? {
             native_value.parse::<u32>().map_err(|_| invalid())?;
-            let transactions_behind = optional(values, age)?;
-            if let Some(age) = &transactions_behind {
-                age.parse::<u64>().map_err(|_| invalid())?;
-            }
+            let transactions_behind =
+                optional(values, age)?.map(|age| Counter::parse(&age)).transpose().map_err(|_| invalid())?;
             horizons.push(RetentionHorizon {
                 protects: match kind {
                     CleanupHorizon::Data => {

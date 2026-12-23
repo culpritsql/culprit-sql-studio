@@ -392,7 +392,7 @@ fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>)
     };
     holder.horizons[0].native_value = "100000000".into();
     holder.horizons[1].native_value = "50000000".into();
-    holder.horizons[1].transactions_behind = Some("250000000".into());
+    holder.horizons[1].transactions_behind = Some(Counter::new(250_000_000));
     let mut tied = holder.as_ref().clone();
     tied.identity.id = "second-native-slot".into();
     tied.name = "second-native-slot".into();

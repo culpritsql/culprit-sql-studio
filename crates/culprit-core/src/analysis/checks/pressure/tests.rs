@@ -5,6 +5,7 @@ use super::{
 };
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::finding::Actionability;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
@@ -711,7 +712,7 @@ fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
         protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
         native_name: "catalog_xmin".into(),
         native_value: "90".into(),
-        transactions_behind: Some("150000000".into()),
+        transactions_behind: Some(Counter::new(150_000_000)),
     });
     let findings = held_cleanup(&snapshot);
     assert_eq!(findings.len(), 2);

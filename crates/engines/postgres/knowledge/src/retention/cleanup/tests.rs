@@ -1,5 +1,6 @@
 use super::{CleanupCapture, CleanupHorizon, CleanupRow, read};
 use crate::retention::{RetentionCoverage, RetentionObservation};
+use culprit_model::Counter;
 use culprit_model::{StateSourceCoverage, resources::CLEANUP_SLOT_ATTENTION_XIDS};
 use culprit_protocol::{StateSnapshotDescription, text_query::Row};
 
@@ -71,7 +72,7 @@ fn native_xid_age_and_embedded_counter_precision_use_their_declared_ranges() {
     let mut row = slot("outside", Some(i32::MAX as u64 + 1));
     assert!(!measured(&row));
     row.source = "embedded.retainer-source".to_owned();
-    row.horizons[0].transactions_behind = Some(u64::MAX.to_string());
+    row.horizons[0].transactions_behind = Some(Counter::new(u64::MAX));
     assert!(measured(&row));
     assert_eq!(row.transactions_behind(CleanupHorizon::Data), Some(u64::MAX));
     row.horizons[0].transactions_behind = None;

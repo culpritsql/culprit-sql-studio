@@ -183,19 +183,19 @@ pub struct PostgresSlruCounters {
     #[serde(deserialize_with = "Option::deserialize")]
     pub stats_reset: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_zeroed: Option<String>,
+    pub blocks_zeroed: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_hit: Option<String>,
+    pub blocks_hit: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_read: Option<String>,
+    pub blocks_read: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_written: Option<String>,
+    pub blocks_written: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub blocks_exists: Option<String>,
+    pub blocks_exists: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub flushes: Option<String>,
+    pub flushes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub truncates: Option<String>,
+    pub truncates: Option<Counter>,
 }
 impl PostgresSlruCounters {
     pub fn is_valid(&self) -> bool {
@@ -204,17 +204,17 @@ impl PostgresSlruCounters {
             && canonical_time(&self.observed_at).is_ok()
             && self.stats_reset.as_deref().is_none_or(|reset| canonical_time(reset).is_ok())
             && [
-                &self.blocks_zeroed,
-                &self.blocks_hit,
-                &self.blocks_read,
-                &self.blocks_written,
-                &self.blocks_exists,
-                &self.flushes,
-                &self.truncates,
+                self.blocks_zeroed,
+                self.blocks_hit,
+                self.blocks_read,
+                self.blocks_written,
+                self.blocks_exists,
+                self.flushes,
+                self.truncates,
             ]
             .into_iter()
             .flatten()
-            .all(|value| value.parse::<i64>().is_ok_and(|parsed| parsed >= 0 && parsed.to_string() == *value))
+            .all(|value| i64::try_from(value.get()).is_ok())
     }
 }
 
@@ -248,19 +248,19 @@ struct SlruRow {
     #[serde(deserialize_with = "Option::deserialize")]
     stats_reset: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    blocks_zeroed: Option<String>,
+    blocks_zeroed: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    blocks_hit: Option<String>,
+    blocks_hit: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    blocks_read: Option<String>,
+    blocks_read: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    blocks_written: Option<String>,
+    blocks_written: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    blocks_exists: Option<String>,
+    blocks_exists: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    flushes: Option<String>,
+    flushes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    truncates: Option<String>,
+    truncates: Option<Counter>,
 }
 pub fn decode_slrus(raw: &str, version: u32) -> Result<Vec<PostgresSlruCounters>> {
     let values: Vec<SlruRow> = serde_json::from_str(raw).map_err(|_| invalid())?;
@@ -315,7 +315,7 @@ mod tests {
         let points = decode_slrus(&input(&record), 180_000).unwrap();
         assert_eq!(points[0].observed_at, "2026-01-02T03:04:05.000001000Z");
         assert_eq!(points[0].stats_reset.as_deref(), Some("2026-01-02T00:00:00Z"));
-        assert_eq!(points[0].blocks_hit.as_deref(), Some("9223372036854775807"));
+        assert_eq!(points[0].blocks_hit, Some(Counter::new(9_223_372_036_854_775_807)));
         assert_eq!(points[0].blocks_read, None);
         let wire = serde_json::to_vec(&points[0]).unwrap();
         assert_eq!(serde_json::from_slice::<PostgresSlruCounters>(&wire).unwrap(), points[0]);

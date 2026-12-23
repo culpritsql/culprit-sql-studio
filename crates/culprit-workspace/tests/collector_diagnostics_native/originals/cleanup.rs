@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::MeasurementScope;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
@@ -15,7 +16,7 @@ use culprit_protocol::{CollectionTarget, DiagnosticLifecycle, SourcePartition};
 const OBSERVED: &str = "2020-01-01T12:00:00.5Z";
 const NATIVE: [&str; 3] = ["pg_replication_slots", "pg_stat_activity", "pg_prepared_xacts"];
 
-fn slot(name: &str, data: Option<&str>, catalog: Option<&str>) -> RetentionObservation {
+fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObservation {
     let horizons = [
         ("xmin", data, vec![CleanupHorizon::Data, CleanupHorizon::Catalog]),
         ("catalog_xmin", catalog, vec![CleanupHorizon::Catalog]),
@@ -26,7 +27,7 @@ fn slot(name: &str, data: Option<&str>, catalog: Option<&str>) -> RetentionObser
             protects,
             native_name: native_name.into(),
             native_value: "1234".into(),
-            transactions_behind: Some(age?.into()),
+            transactions_behind: Some(Counter::new(age?)),
         })
     })
     .collect();
@@ -100,10 +101,10 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
 fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boundary() {
     let (source, rows) = frame(
         vec![
-            slot("reader_a", Some("1200000"), None),
-            slot("reader_b", Some("1200000"), None),
-            slot("logical", Some("1100000"), Some("1500000")),
-            slot("recent", Some("17"), None),
+            slot("reader_a", Some(1_200_000), None),
+            slot("reader_b", Some(1_200_000), None),
+            slot("logical", Some(1_100_000), Some(1_500_000)),
+            slot("recent", Some(17), None),
         ],
         true,
     );
@@ -140,13 +141,13 @@ fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boun
 
 #[test]
 fn partial_visibility_unknown_order_and_below_threshold_holders_do_not_establish_a_vacuum_pin() {
-    let visible = || slot("reader", Some("1100000"), None);
-    let mut unknown = slot("unranked", Some("1"), None);
+    let visible = || slot("reader", Some(1_100_000), None);
+    let mut unknown = slot("unranked", Some(1), None);
     unknown.horizons[0].transactions_behind = None;
     for (source, rows) in [
         frame(vec![visible()], false),
         frame(vec![visible(), unknown], true),
-        frame(vec![slot("young", Some("999999"), None)], true),
+        frame(vec![slot("young", Some(999_999), None)], true),
     ] {
         assert!(observe(&source, &rows, None, "unqualified-cleanup").revisions.is_empty());
     }
@@ -158,7 +159,7 @@ fn partial_visibility_unknown_order_and_below_threshold_holders_do_not_establish
 
 fn transaction_holder(prepared: bool, age: f64) -> RetentionObservation {
     const START: &str = "2020-01-01T11:30:00Z";
-    let mut h = slot("1234", Some("20"), None);
+    let mut h = slot("1234", Some(20), None);
     let (source, kind, clock, activity, xid_field) = if prepared {
         (
             "pg_prepared_xacts",

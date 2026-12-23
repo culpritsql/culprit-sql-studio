@@ -1,5 +1,6 @@
 use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
 use culprit_core::telemetry::{PostgresAnswer, SourceReadAnswer};
+use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
 use culprit_postgres_knowledge::transaction_metadata::{
     PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind, TransactionMetadataAnswer,
@@ -125,17 +126,17 @@ fn same_reset_native_bigints_keep_three_shared_families_exact_clocks_zero_and_pa
             assert!(before_context.same_local_database_owner(after_context));
             assert!(ObservationBounds::new(observed_from, observed_until).unwrap().has_positive_duration());
             assert_eq!(
-                field(row, "blks_read").change.as_deref(),
-                Some(if case == Case::Zero {
-                    "0"
+                field(row, "blks_read").change,
+                Some(Counter::new(if case == Case::Zero {
+                    0
                 } else if case == Case::LatePoint {
-                    "3"
+                    3
                 } else {
-                    "2"
-                })
+                    2
+                }))
             );
             if case == Case::Continued {
-                assert_eq!(field(row, "blks_hit").change.as_deref(), Some("7"));
+                assert_eq!(field(row, "blks_hit").change, Some(Counter::new(7)));
             }
         }
         let PostgresSlruChange::Observed { before_state, .. } = &report[0] else { panic!() };
@@ -162,8 +163,8 @@ fn missing_or_decreased_counter_is_not_zero_or_an_inferred_reset_and_other_field
         let (answer, before, after) = pair(case);
         let changes = compare(&answer, &after, &inputs(&before, &after)).unwrap();
         assert_eq!(field(&changes[0], "blks_read").change, None);
-        assert_eq!(field(&changes[0], "blks_hit").change.as_deref(), Some("7"));
-        assert_eq!(field(&changes[1], "blks_read").change.as_deref(), Some("2"));
+        assert_eq!(field(&changes[0], "blks_hit").change, Some(Counter::new(7)));
+        assert_eq!(field(&changes[1], "blks_read").change, Some(Counter::new(2)));
     }
 }
 #[test]
@@ -220,7 +221,7 @@ fn edited_row_or_source_cannot_borrow_a_canonical_endpoint_reference() {
     else {
         panic!()
     };
-    point.slrus[0].blocks_read = Some("39".into());
+    point.slrus[0].blocks_read = Some(Counter::new(39));
     assert!(compare(&answer, &after, &inputs(&before, &after)).is_err());
 }
 

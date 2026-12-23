@@ -11,6 +11,7 @@ use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
 };
+use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -84,7 +85,7 @@ pub fn transaction_metadata_continuation_result(
         };
         if continued {
             for counter in &mut point.slrus {
-                counter.blocks_read = Some("45".into());
+                counter.blocks_read = Some(Counter::new(45));
             }
             match case {
                 UnknownReset => point.slrus[0].stats_reset = None,

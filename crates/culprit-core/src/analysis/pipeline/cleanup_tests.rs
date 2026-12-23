@@ -114,7 +114,7 @@ fn holder(snapshot: &Snapshot, id: &str) -> RetentionObservation {
             protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog],
             native_name: "xmin".into(),
             native_value: "1234".into(),
-            transactions_behind: Some("9007199254740993".into()),
+            transactions_behind: Some(Counter::new(9_007_199_254_740_993)),
         }],
         session: Some(NativeActivityIdentity { id: id.into(), generation: "native-backend-generation".into() }),
         unresolved_session_id: None,

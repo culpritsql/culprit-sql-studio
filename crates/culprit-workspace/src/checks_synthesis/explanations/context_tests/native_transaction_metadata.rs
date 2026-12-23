@@ -274,7 +274,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
             PostgresSlruChange::Observed { counters, .. } => counters.as_slice(),
             _ => &[],
         })
-        .filter_map(|c| c.change.as_deref()?.parse::<u64>().ok())
+        .filter_map(|c| c.change.map(culprit_model::Counter::get))
         .sum::<u64>();
     assert!(
         mx_positive_delta > 0,

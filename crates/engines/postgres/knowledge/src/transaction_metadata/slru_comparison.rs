@@ -1,5 +1,6 @@
 //! Compare cluster-wide SLRU counters using qualified native owners, clocks and reset evidence.
 use super::{PostgresSlruCounters, PostgresSlruKind, TransactionMetadataAnswer, invalid};
+use culprit_model::Counter;
 use culprit_model::{
     CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementScope, MeasurementSource, NativeIdentity,
     ObservationBounds, ResetMarker, Result, SourceState, UtcInstant, time::canonical_time,
@@ -40,12 +41,12 @@ pub struct PostgresSlruCounterChange {
     /// Documented native pg_stat_slru field, never a query or SAVEPOINT count.
     pub native_name: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub before: Option<String>,
+    pub before: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub after: Option<String>,
+    pub after: Option<Counter>,
     /// None retains missing/decreased fields separately from observed zero changes.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub change: Option<String>,
+    pub change: Option<Counter>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -220,15 +221,15 @@ fn measurement(row: &PostgresSlruCounters, context: &NativeReadContext) -> Optio
         reset: row.stats_reset.clone().map(ResetMarker::At).unwrap_or(ResetMarker::Unknown),
     })
 }
-fn counter_values(row: &PostgresSlruCounters) -> [(&'static str, Option<String>); 7] {
+fn counter_values(row: &PostgresSlruCounters) -> [(&'static str, Option<Counter>); 7] {
     [
-        ("blks_zeroed", row.blocks_zeroed.clone()),
-        ("blks_hit", row.blocks_hit.clone()),
-        ("blks_read", row.blocks_read.clone()),
-        ("blks_written", row.blocks_written.clone()),
-        ("blks_exists", row.blocks_exists.clone()),
-        ("flushes", row.flushes.clone()),
-        ("truncates", row.truncates.clone()),
+        ("blks_zeroed", row.blocks_zeroed),
+        ("blks_hit", row.blocks_hit),
+        ("blks_read", row.blocks_read),
+        ("blks_written", row.blocks_written),
+        ("blks_exists", row.blocks_exists),
+        ("flushes", row.flushes),
+        ("truncates", row.truncates),
     ]
 }
 fn counter_changes(before: &PostgresSlruCounters, after: &PostgresSlruCounters) -> Vec<PostgresSlruCounterChange> {
@@ -236,11 +237,8 @@ fn counter_changes(before: &PostgresSlruCounters, after: &PostgresSlruCounters) 
         .into_iter()
         .zip(counter_values(after))
         .map(|((name, before), (_, after))| {
-            let change = before
-                .as_ref()
-                .zip(after.as_ref())
-                .and_then(|(before, after)| after.parse::<u64>().ok()?.checked_sub(before.parse::<u64>().ok()?))
-                .map(|value| value.to_string());
+            let change =
+                before.zip(after).and_then(|(before, after)| after.get().checked_sub(before.get())).map(Counter::new);
             PostgresSlruCounterChange { native_name: name.into(), before, after, change }
         })
         .collect()

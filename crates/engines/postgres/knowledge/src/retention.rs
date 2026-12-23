@@ -1,5 +1,6 @@
 //! Observed cleanup retainers keep native horizons and lifecycle context separate from causal claims.
 use culprit_check_kit::maintenance::RetentionSlotProof;
+use culprit_model::Counter;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
     ids::valid_evidence_key as valid_key,
@@ -25,13 +26,9 @@ pub struct RetentionHorizon {
     pub protects: Vec<CleanupHorizon>,
     pub native_name: String,
     pub native_value: String,
-    pub transactions_behind: Option<String>,
+    pub transactions_behind: Option<Counter>,
 }
 impl RetentionHorizon {
-    fn distance(&self) -> Option<u64> {
-        Some(culprit_model::Counter::parse(self.transactions_behind.as_deref()?).ok()?.get())
-    }
-
     fn is_valid(&self) -> bool {
         let mut protections = BTreeSet::new();
         !self.protects.is_empty()
@@ -39,7 +36,6 @@ impl RetentionHorizon {
             && self.protects.iter().all(|horizon| protections.insert(*horizon))
             && valid_key(&self.native_name)
             && valid_key(&self.native_value)
-            && (self.transactions_behind.is_none() || self.distance().is_some())
     }
 }
 
@@ -159,7 +155,7 @@ impl RetentionObservation {
     /// The built-in reader measures age(xid) as a signed 32-bit distance.
     /// Embedded sources can report the full range of their exact counters.
     fn qualified_distance(&self, horizon: &RetentionHorizon) -> Option<u64> {
-        let age = horizon.distance()?;
+        let age = horizon.transactions_behind.map(Counter::get)?;
         (read::Kind::declared(&self.source).is_none() || i32::try_from(age).is_ok()).then_some(age)
     }
 
@@ -167,7 +163,7 @@ impl RetentionObservation {
         self.horizons
             .iter()
             .filter(|horizon| horizon.protects.contains(&kind))
-            .filter_map(RetentionHorizon::distance)
+            .filter_map(|horizon| horizon.transactions_behind.map(Counter::get))
             .max()
     }
     /// Existing presentation vocabulary, projected from a selected native horizon; never used as a fallback read.

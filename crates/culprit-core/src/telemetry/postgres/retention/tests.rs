@@ -1,3 +1,4 @@
+use culprit_model::Counter;
 use culprit_model::plan::{ActivityClient, PayloadUnavailable};
 use culprit_model::{
     MeasurementScope,
@@ -29,7 +30,7 @@ fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObserva
                     },
                     native_name: native_name.into(),
                     native_value: "1234".into(),
-                    transactions_behind: Some(age?.to_string()),
+                    transactions_behind: Some(Counter::new(age?)),
                 })
             })
             .collect(),

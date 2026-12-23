@@ -8,6 +8,7 @@ use super::{
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{PostgresAnswer, SourceReadAnswer};
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -212,13 +213,13 @@ fn slrus() -> Vec<PostgresSlruCounters> {
         native_name: name.into(),
         observed_at: "2020-01-01T12:00:03Z".into(),
         stats_reset: Some("2020-01-01T10:00:00Z".into()),
-        blocks_zeroed: Some("0".into()),
-        blocks_hit: Some("9223372036854775807".into()),
-        blocks_read: Some("42".into()),
-        blocks_written: Some("2".into()),
-        blocks_exists: Some("0".into()),
-        flushes: Some("1".into()),
-        truncates: Some("0".into()),
+        blocks_zeroed: Some(Counter::new(0)),
+        blocks_hit: Some(Counter::new(9_223_372_036_854_775_807)),
+        blocks_read: Some(Counter::new(42)),
+        blocks_written: Some(Counter::new(2)),
+        blocks_exists: Some(Counter::new(0)),
+        flushes: Some(Counter::new(1)),
+        truncates: Some(Counter::new(0)),
     })
     .collect()
 }
@@ -562,19 +563,19 @@ pub fn transaction_metadata_slru_pair(
     for counter in &mut point.slrus {
         counter.observed_at = at.into();
         if !matches!(case, Zero | LatePoint) {
-            counter.blocks_hit = Some("9223372036854775800".into());
-            counter.blocks_read = Some("40".into());
-            counter.blocks_written = Some("1".into());
+            counter.blocks_hit = Some(Counter::new(9_223_372_036_854_775_800));
+            counter.blocks_read = Some(Counter::new(40));
+            counter.blocks_written = Some(Counter::new(1));
         }
         if case == LatePoint {
-            counter.blocks_read = Some("45".into());
+            counter.blocks_read = Some(Counter::new(45));
         }
     }
     match case {
         UnknownReset => point.slrus[0].stats_reset = None,
         ChangedReset => point.slrus[0].stats_reset = Some("2020-01-01T10:00:00.000001Z".into()),
         ResetAfterPoint => point.slrus[0].stats_reset = Some("2020-01-01T12:00:00Z".into()),
-        Decreased => point.slrus[0].blocks_read = Some("43".into()),
+        Decreased => point.slrus[0].blocks_read = Some(Counter::new(43)),
         MissingCounter => point.slrus[0].blocks_read = None,
         _ => (),
     }
