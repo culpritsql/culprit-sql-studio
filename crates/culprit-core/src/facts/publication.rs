@@ -1,13 +1,13 @@
 use super::{EngineFact, ask, required::RequiredAnswers};
 use crate::telemetry::{ActivityCaptureHeader, SourceObservation, SourceReadExecutionScope, publication};
-use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{Result, locate_error};
 use publication::serialize;
 use serde_json::Value;
 
 impl EngineFact {
     pub(crate) fn project_observation(&self, source: &SourceObservation) -> Result<Value> {
-        let invalid = || self.invalid_publication_scope();
+        let invalid = || locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.native_fact");
         match (self, source) {
             (Self::Mssql(fact), SourceObservation::SampleHistory { header, .. }) => {
                 serialize(fact.published_history(header)?)
@@ -37,21 +37,9 @@ impl EngineFact {
                 Self::Mssql(fact) => serialize(fact.published_snapshot(snapshot)?.ok_or_else(invalid)?),
                 Self::Mysql(fact) => serialize(fact.published_snapshot(snapshot).ok_or_else(invalid)?),
                 Self::Postgres(fact) => serialize(fact.published_snapshot(snapshot).ok_or_else(invalid)?),
-                Self::Sqlite(_) | Self::Yugabyte(_) => Err(invalid()),
+                _ => Err(invalid()),
             },
             _ => Err(invalid()),
-        }
-    }
-
-    fn invalid_publication_scope(&self) -> culprit_model::Error {
-        let error = DeliveryProblem::Integrity.error();
-        match self {
-            Self::Clickhouse(_) => culprit_model::locate_error!(error, "evidence.publication_context.clickhouse_fact"),
-            Self::Mssql(_) => culprit_model::locate_error!(error, "evidence.publication_context.mssql_fact"),
-            Self::Mysql(_) => culprit_model::locate_error!(error, "evidence.publication_context.mysql_fact"),
-            Self::Postgres(_) => culprit_model::locate_error!(error, "evidence.publication_context.postgres_fact"),
-            Self::Sqlite(_) => culprit_model::locate_error!(error, "evidence.publication_context.sqlite_fact"),
-            Self::Yugabyte(_) => culprit_model::locate_error!(error, "evidence.publication_context.yugabyte_fact"),
         }
     }
 
