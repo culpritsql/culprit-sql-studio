@@ -1,6 +1,6 @@
 //! The host composes source and delivery lifetimes; neither loop owns or cancels the other's I/O future.
 use crate::collector::delivery::worker::DeliveryWorker;
-use crate::collector::fleet::FleetRunner;
+use crate::collector::fleet::{FleetRunner, PlannedWait};
 use crate::collector::lifecycle::with_background;
 use crate::collector::outbox::Outbox;
 use culprit_model::Result;
@@ -46,7 +46,10 @@ impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
         let source = self.source.run_reporting(
             cancellation,
             max_work,
-            |retry| reporter.restored_retry(retry),
+            |wait| match wait {
+                PlannedWait::Retry(retry) => reporter.restored_retry(retry),
+                PlannedWait::Turn(rest) => reporter.resting(rest),
+            },
             |notice| reporter.source_notice(notice),
             |event| reporter.collection(event),
         );

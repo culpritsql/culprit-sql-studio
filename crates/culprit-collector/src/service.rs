@@ -31,6 +31,10 @@ pub trait ServiceReporter: Sync {
     fn restored_retry(&self, _retry: FleetScheduleRetry<'_>) -> Result<()> {
         Ok(())
     }
+    /// Nothing can be read any sooner, so the fleet waits this long at most. Room in the outbox can end it early.
+    fn resting(&self, _rest: Duration) -> Result<()> {
+        Ok(())
+    }
     /// Source-free startup enrollment. Unsupported/withheld work is separate from failed capture attempts.
     fn enrollment(&self, _summary: &MonitoringEnrollmentSummary) -> Result<()> {
         Ok(())

@@ -1,0 +1,210 @@
+//! Why the collector isn't ready, and what waits although it is. Nothing else decides about readiness.
+use super::*;
+use crate::synthesis_health::SynthesisDeferral;
+use culprit_model::{format, t};
+use std::collections::BTreeSet;
+
+/// A failed archive step is tried again after at most five minutes. So by then it failed more than once, or the
+/// archive is slower than the reads.
+const ARCHIVE_BEHIND: Duration = Duration::from_secs(10 * 60);
+
+/// Each reason once, with the word that `/ready`, `/metrics` and the docs use for it. The ones that answer 503 come
+/// first.
+macro_rules! reason_codes {
+    ($($code:ident, $word:literal, $blocks:literal;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        pub(super) enum ReasonCode {
+            $($code,)*
+        }
+        impl ReasonCode {
+            #[cfg(test)]
+            const ALL: &'static [Self] = &[$(Self::$code,)*];
+            pub fn word(self) -> &'static str {
+                match self {
+                    $(Self::$code => $word,)*
+                }
+            }
+            /// Whether the collector isn't ready because of it.
+            pub fn blocks(self) -> bool {
+                match self {
+                    $(Self::$code => $blocks,)*
+                }
+            }
+        }
+    };
+}
+reason_codes! {
+    Starting, "starting", true;
+    ArchiveAwaited, "archive-awaited", true;
+    OutboxUnread, "outbox-unread", true;
+    ReadUnconfirmed, "read-unconfirmed", true;
+    GroupNeedsOperator, "group-needs-operator", true;
+    EveryGroupHeld, "every-group-held", true;
+    ReadsStopped, "reads-stopped", true;
+    AnalysisSilent, "analysis-silent", true;
+    AnalysisSettings, "analysis-settings", true;
+    GroupHeld, "group-held", false;
+    ReadsLate, "reads-late", false;
+    OutboxFull, "outbox-full", false;
+    ArchiveSilent, "archive-silent", false;
+    ArchiveBehind, "archive-behind", false;
+    DiagnosisStale, "diagnosis-stale", false;
+    AnalysisFailed, "analysis-failed", false;
+    AnalysisWaits, "analysis-waits", false;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Reason {
+    pub code: ReasonCode,
+    text: String,
+}
+impl Reason {
+    fn new(code: ReasonCode, text: String) -> Self {
+        Self { code, text }
+    }
+}
+
+impl CollectorHealth {
+    /// Whether the collector is ready, and one line for each reason. The ones that make it not ready come first.
+    pub fn readiness(&self) -> Result<(bool, Vec<String>)> {
+        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+        let reasons = state.reasons(Instant::now());
+        let lines = reasons.iter().map(|reason| format!("{}: {}\n", reason.code.word(), reason.text)).collect();
+        Ok((is_ready(&reasons), lines))
+    }
+    pub fn ready(&self) -> Result<bool> {
+        Ok(self.readiness()?.0)
+    }
+}
+pub(super) fn is_ready(reasons: &[Reason]) -> bool {
+    !reasons.iter().any(|reason| reason.code.blocks())
+}
+
+pub(super) fn write_metrics(body: &mut impl std::io::Write, reasons: &[Reason]) -> Result<()> {
+    for code in reasons.iter().map(|reason| reason.code).collect::<BTreeSet<_>>() {
+        let (word, blocks) = (code.word(), u8::from(code.blocks()));
+        writeln!(body, "culprit_collector_readiness_reason{{reason=\"{word}\",blocking=\"{blocks}\"}} 1")
+            .map_err(|_| locate_error!(metric_error()))?;
+    }
+    writeln!(body, "culprit_collector_ready {}", u8::from(is_ready(reasons))).map_err(|_| locate_error!(metric_error()))
+}
+
+impl State {
+    pub(super) fn reasons(&self, now: Instant) -> Vec<Reason> {
+        let mut reasons = Vec::new();
+        match self.archive_silent_since {
+            Some(since) if self.initialized => {
+                let waited = format::duration(now.saturating_duration_since(since).as_millis() as f64);
+                let text = t!("collector.ready.archive_silent", waited = waited);
+                reasons.push(Reason::new(ReasonCode::ArchiveSilent, text));
+            }
+            // Without the archive's lease another collector could be reading the same databases.
+            Some(_) => reasons.push(Reason::new(ReasonCode::ArchiveAwaited, t!("collector.ready.archive_awaited"))),
+            None if self.initialized => {}
+            None => reasons.push(Reason::new(ReasonCode::Starting, t!("collector.ready.starting"))),
+        }
+        reasons.extend(self.outbox_reasons(now));
+        reasons.extend(self.held_groups(now));
+        reasons.extend(self.late_reads(now));
+        if self.stale_input.is_some() {
+            reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
+        }
+        reasons.extend(self.synthesis.iter().flat_map(|synthesis| synthesis.reasons(now)));
+        reasons.sort_by_key(|reason| reason.code);
+        reasons
+    }
+
+    fn outbox_reasons(&self, now: Instant) -> Vec<Reason> {
+        let recent = |outbox: &&OutboxHealth| now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE;
+        let Some(OutboxHealth { sample, .. }) = self.outbox.as_ref().filter(recent) else {
+            // Nobody reads it while the collector is starting.
+            let unread = self.initialized || self.outbox.is_some();
+            return Vec::from_iter(
+                unread.then(|| Reason::new(ReasonCode::OutboxUnread, t!("collector.ready.outbox_unread"))),
+            );
+        };
+        let mut reasons = Vec::new();
+        // Without source work nobody asks the server, so a capture that may still run waits for an operator.
+        if !self.source_enabled && sample.unconfirmed_sources > 0 {
+            let count = format::count(f64::from(sample.unconfirmed_sources));
+            reasons.push(Reason::new(ReasonCode::ReadUnconfirmed, t!("outbox.unconfirmed", count = count)));
+        }
+        if let Some(limit) = &self.outbox_limit {
+            let text = t!("collector.ready.outbox_full", limit = limit.clone());
+            reasons.push(Reason::new(ReasonCode::OutboxFull, text));
+        }
+        let waited = sample.oldest_unarchived_ms.map(|ended| crate::clock::now().timestamp_millis() - ended);
+        if let Some(waited) = waited.filter(|waited| *waited >= ARCHIVE_BEHIND.as_millis() as i64) {
+            let text = t!("collector.ready.archive_behind", waited = format::duration(waited as f64));
+            reasons.push(Reason::new(ReasonCode::ArchiveBehind, text));
+        }
+        reasons
+    }
+
+    fn held_groups(&self, now: Instant) -> Vec<Reason> {
+        let waits = self.waits(now);
+        let is_held = |schedule: &Schedule| waits.iter().any(|wait| wait.group == schedule.group);
+        let nothing_left = self.schedules.values().all(is_held);
+        let reason = |wait: &GroupWait| {
+            let code = match nothing_left {
+                _ if wait.needs_operator() => ReasonCode::GroupNeedsOperator,
+                true => ReasonCode::EveryGroupHeld,
+                false => ReasonCode::GroupHeld,
+            };
+            let (waited, next) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
+            let text = format!("group {}: held {waited}s, next check in {next}s. {}", wait.group_id(), wait.reason());
+            Reason::new(code, wait.operator_step().map_or_else(|| text.clone(), |step| format!("{text} {step}")))
+        };
+        waits.iter().map(reason).collect()
+    }
+
+    /// The fleet reads one database after the other, so any attempt shows that it goes on. So does its decision to
+    /// wait, whatever the reason: the only pool can be at its limit for a quarter of an hour. Without either, the late
+    /// schedule with the shortest interval is the first to tell that it has stopped.
+    fn late_reads(&self, now: Instant) -> Option<Reason> {
+        if !self.source_enabled {
+            return None;
+        }
+        let held = self.waits.values().map(|reported| reported.wait.group.as_str()).collect::<BTreeSet<_>>();
+        let waits = |schedule: &&Schedule| {
+            !held.contains(schedule.group.as_str()) && schedule.late(now, self.started, self.room_refused)
+        };
+        let late = self.schedules.values().filter(waits).collect::<Vec<_>>();
+        let shortest = late.iter().map(|schedule| schedule.maximum_silence).min()?;
+        let last = self.last_attempt.max(self.room_refused).max(self.rests_until).unwrap_or(self.started);
+        let count = format::count(late.len() as f64);
+        Some(if now.saturating_duration_since(last) > shortest {
+            Reason::new(ReasonCode::ReadsStopped, t!("collector.ready.reads_stopped", count = count))
+        } else {
+            Reason::new(ReasonCode::ReadsLate, t!("collector.ready.reads_late", count = count))
+        })
+    }
+}
+
+impl synthesis::SynthesisHealth {
+    fn reasons(&self, now: Instant) -> Vec<Reason> {
+        let mut reasons = Vec::new();
+        if self.updated_at.is_none_or(|at| now.duration_since(at) > MAX_STATUS_AGE) {
+            reasons.push(Reason::new(ReasonCode::AnalysisSilent, t!("collector.ready.analysis_silent")));
+        }
+        match self.deferred {
+            Some(SynthesisDeferral::PolicyMismatch) => {
+                reasons.push(Reason::new(ReasonCode::AnalysisSettings, t!("collector.ready.analysis_settings")));
+            }
+            Some(SynthesisDeferral::QueueBackpressure | SynthesisDeferral::LocalBudget) => {
+                reasons.push(Reason::new(ReasonCode::AnalysisWaits, t!("collector.ready.analysis_waits")));
+            }
+            Some(SynthesisDeferral::NativeCaptureOwned) | None => {}
+        }
+        // The queue forgets a failure when its capture leaves, and its total also counts the ones before a restart.
+        let failed = self.failure_watermark.total.max(self.failures).max(u64::from(self.failed));
+        if failed > 0 {
+            let text = t!("collector.ready.analysis_failed", count = format::count(failed as f64));
+            reasons.push(Reason::new(ReasonCode::AnalysisFailed, text));
+        }
+        reasons
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests;

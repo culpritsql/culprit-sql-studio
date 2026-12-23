@@ -1,4 +1,10 @@
 use super::*;
+use crate::collector::{
+    delivery::{journal::DeliveryJournal, object_store::files::FileObjects},
+    outbox::Outbox,
+};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_model::error_detail::OutboxProblem;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -34,4 +40,34 @@ async fn an_operator_reads_once_a_day_that_a_database_has_diagnoses_without_an_a
     }
     let expected = [("orders", 1), ("billing", 1), ("orders", 24 * 60 + 1)].map(|(name, count)| (name.into(), count));
     assert_eq!(*told.0.lock().unwrap(), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_look_at_a_full_outbox_names_it_in_the_health_state() {
+    let root = tempfile::tempdir().unwrap();
+    let admission = crate::collector::capture::test_capture_admission();
+    let mut outbox = Outbox::create(admission, &root.path().join("outbox"), Default::default()).unwrap();
+    outbox.recover().await.unwrap();
+    let contract = || Contract::new("pipeline".into(), "alpha".into(), "file:test".into(), "a".repeat(64)).unwrap();
+    let journal = |name: &str| DeliveryJournal::create(&root.path().join(name), contract()).unwrap().health_reader();
+    let archive = FileObjects::at(&root.path().join("objects"));
+    let sources = HealthSources {
+        outbox: outbox.delivery(),
+        recovery: Arc::new(ObjectRecoveryStore::create(archive, contract()).await.unwrap()),
+        archive: journal("archive"),
+        analytical: journal("analytical"),
+    };
+    let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
+    let observed = ObservedReporter { health: &health, delegate: &Told::default() };
+    let names_it = || health.readiness().unwrap().1.iter().any(|reason| reason.starts_with("outbox-full: "));
+    let stop = CancellationToken::new();
+    let watch = async {
+        tokio::time::sleep(HEALTH_REFRESH_INTERVAL / 2).await;
+        assert!(!names_it());
+        assert!(outbox.refused_for_room(&OutboxProblem::CapturesFull.error()));
+        tokio::time::sleep(HEALTH_REFRESH_INTERVAL).await;
+        assert!(names_it());
+        stop.cancel();
+    };
+    tokio::join!(sources.refresh(&observed, &stop), watch).0.unwrap();
 }

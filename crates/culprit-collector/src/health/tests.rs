@@ -9,7 +9,7 @@ use culprit_protocol::{
 };
 
 /// The connection and the group of each schedule.
-struct Inventory(&'static [(&'static str, &'static str)]);
+pub(super) struct Inventory(pub(super) &'static [(&'static str, &'static str)]);
 impl FleetHealthInventory for Inventory {
     fn visit_health_schedules(
         &self,
@@ -144,7 +144,7 @@ fn outbox_metrics_include_reserved_connection_slots_even_when_byte_usage_is_low(
     }
 }
 #[cfg(test)]
-fn event(status: CollectionStatus) -> FleetCollectionEvent {
+pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
     FleetCollectionEvent {
         target: "private-connection-canary".into(),
         connection: "private-connection-canary".into(),
@@ -284,6 +284,7 @@ fn restored_retry_defers_only_startup_liveness_and_cannot_extend_or_invent_cover
         .with(|state| {
             let schedule = state.schedules.values_mut().next().unwrap();
             schedule.restored_due = Some(Instant::now() - schedule.maximum_silence - Duration::from_secs(1));
+            schedule.rests_until = None;
         })
         .unwrap();
     health.restored_retry(retry).unwrap();
@@ -456,7 +457,7 @@ fn delivery_only_disables_source_expectations_without_hiding_native_debt_or_fenc
 
 #[cfg(test)]
 /// Every group has one lost read, so its name stands for the observation too.
-fn wait(group: &str, minutes: u64, answer: Option<ReadEnd>) -> GroupWait {
+pub(super) fn wait(group: &str, minutes: u64, answer: Option<ReadEnd>) -> GroupWait {
     GroupWait {
         group: group.into(),
         connection: "private-connection-canary".into(),
@@ -481,7 +482,10 @@ fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     assert!(metrics.contains(&format!("culprit_collector_source_held_seconds{{group=\"{id}\"}} 12")));
     assert!(metrics.contains(&format!("culprit_collector_source_next_check_seconds{{group=\"{id}\"}} ")));
     let [line] = &lines[..] else { panic!("one line for the group: {lines:?}") };
-    assert!(line.starts_with(&format!("group {id}: held 12")) && line.contains(&first.reason()), "{line}");
+    assert!(
+        line.starts_with(&format!("group-needs-operator: group {id}: held 12")) && line.contains(&first.reason()),
+        "{line}"
+    );
     assert!(!metrics.contains("canary") && !line.contains("canary"));
     // A second lost read of the same group is no second series.
     let reason = WaitReason::MayStillRun { observation_id: "second".into(), answer: None, unreadable: None };

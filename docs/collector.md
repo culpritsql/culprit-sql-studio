@@ -1117,8 +1117,8 @@ Runtime admission reserves time for startup, the full source timeout and shutdow
 deadline. Elapsed time, statement count, transferred bytes and available native CPU and logical read counters
 can delay background work. A conflicting or infeasible
 resource assignment stays unscheduled. The service emits a typed `monitoring-enrollment` JSON event, bounded
-text details and a monitoring-gap probe metric; missing standard coverage withholds source readiness. When
-nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
+text details and the metric `culprit_collector_monitoring_gaps`. Missing standard coverage doesn't make the collector
+unready. When nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
 Store history requires separate qualification; an approval for its capture alone does not authorize that work.
 A changed effective inventory retains the existing schedule-journal assignment refusal rather than erasing
 checkpoints or silently resetting pending work.
@@ -2440,14 +2440,40 @@ Network policy/firewalls must allow only the selected SQL transport, Blob and Ku
 DNS, plus the chosen monitoring path. The examples do not install a cluster-specific network policy.
 
 Expose `/live`, `/ready` and `/metrics` only inside the monitoring network. `/live` is process liveness and stays
-independent of database/ADX availability. `/ready` reflects collector daemon readiness and safety: initialization,
-local synthesis liveness, held groups that need an operator, fresh local outbox health, and initial scheduler
-liveness—staying independent of informational monitoring gaps or individual remote database failures. Do not use
-readiness to force a replacement owner.
+independent of database/ADX availability. `/ready` answers whether the collector as a whole does its work. One late
+schedule, one held group, a failed analysis or a full outbox doesn't make it 503. Do not use readiness to force a
+replacement owner.
 
-On restart, a failed schedule can still be waiting for its saved retry. Its first-attempt
-readiness check starts when the scheduler allows that retry. The saved delay does not count
-as an attempt or a successful observation. The schedule can still report overdue coverage.
+The body of `/ready` names every reason, also when it answers 200, and puts the ones that need somebody first.
+`culprit_collector_readiness_reason{reason,blocking}` has the same reasons:
+
+| Reason | `/ready` | Meaning |
+|---|---|---|
+| `starting` | 503 | The collector checks its saved state and its configuration. |
+| `archive-awaited` | 503 | The collector is starting, and the archive doesn't answer. Only the archive can confirm that no other collector owns these databases. |
+| `outbox-unread` | 503 | The outbox couldn't be read for 30 seconds. |
+| `read-unconfirmed` | 503 | The collector only delivers, and a capture's read may still run on its server. Nobody asks that server, so an operator has to. |
+| `group-needs-operator` | 503 | An earlier read of this group may still run, and the collector can't find out. |
+| `every-group-held` | 503 | Every group is held, so nothing can be read. |
+| `reads-stopped` | 503 | A schedule is overdue, and in the time that it allows the collector neither tried a read nor decided to wait. |
+| `analysis-silent` | 503 | The analysis worker hasn't reported for 30 seconds. |
+| `analysis-settings` | 503 | The saved analyses belong to other settings, so no analysis runs. |
+| `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
+| `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
+| `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
+| `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
+| `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
+| `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
+| `analysis-failed` | 200 | Analyses have failed. |
+| `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
+
+A schedule is overdue when it had no attempt for twice its interval plus its jitter and its time limit. A failed
+attempt counts. A rest after a failure or on a busy server, a wait for room in the outbox and a hold don't count against
+it.
+
+On restart, a failed schedule can still be waiting for its saved retry. It can become overdue only after that retry was
+allowed. The saved delay does not count as an attempt or a successful observation, so
+`culprit_collector_schedule_overdue` can already be 1: that metric counts from the last complete read.
 
 Monitor both outbox limits. Subtract `culprit_collector_outbox_captures` and
 `culprit_collector_outbox_connection_controls_pending` from `culprit_collector_outbox_limit_captures`
@@ -2474,8 +2500,8 @@ that time. The event `outbox-full` says which one it was. The service reports th
 seconds so far, again every ten minutes, and `archive-reachable` at the next answer.
 `culprit_collector_archive_silent_seconds` is 0 while the archive answers. At a start without the archive the collector
 reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
-every five seconds, reports the event with `collecting` set to `false`, and `/ready` answers
-`not ready: waiting for the archive`. An archive whose container doesn't exist counts as one that doesn't answer.
+every five seconds, reports the event with `collecting` set to `false`, and `/ready` gives
+the reason `archive-awaited`. An archive whose container doesn't exist counts as one that doesn't answer.
 
 A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
 in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at

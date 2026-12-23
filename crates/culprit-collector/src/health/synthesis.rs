@@ -7,14 +7,14 @@ use std::io::Write;
 #[derive(Clone, Default)]
 pub(super) struct SynthesisHealth {
     pending: u32,
-    failed: u32,
-    failure_watermark: SynthesisFailureWatermark,
+    pub(super) failed: u32,
+    pub(super) failure_watermark: SynthesisFailureWatermark,
     oldest_queued_at: Option<chrono::DateTime<chrono::Utc>>,
-    updated_at: Option<Instant>,
+    pub(super) updated_at: Option<Instant>,
     completed: u64,
-    failures: u64,
+    pub(super) failures: u64,
     retirement_pending: u64,
-    deferred: Option<SynthesisDeferral>,
+    pub(super) deferred: Option<SynthesisDeferral>,
 }
 impl CollectorHealth {
     pub fn synthesis_registered(&self) -> Result<()> {
@@ -69,20 +69,6 @@ impl CollectorHealth {
     }
 }
 impl SynthesisHealth {
-    pub(super) fn ready(&self, now: Instant) -> bool {
-        self.failed == 0
-            && self.failures == 0
-            && self.failure_watermark.total == 0
-            && self.updated_at.is_some_and(|at| now.duration_since(at) <= MAX_STATUS_AGE)
-            && !matches!(
-                self.deferred,
-                Some(
-                    SynthesisDeferral::QueueBackpressure
-                        | SynthesisDeferral::PolicyMismatch
-                        | SynthesisDeferral::LocalBudget
-                )
-            )
-    }
     pub(super) fn write_metrics(&self, body: &mut impl Write) -> Result<()> {
         for (name, value) in [
             ("pending_captures", u64::from(self.pending)),
@@ -131,6 +117,7 @@ impl SynthesisHealth {
 
 #[cfg(test)]
 mod tests {
+    use super::super::readiness::tests::reasons;
     use super::*;
     use crate::synthesis_health::SynthesisQueuedCapture;
 
@@ -146,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_analyses_stay_visible_after_an_idle_turn_and_do_not_become_healthy_absence() {
+    fn failed_analyses_stay_visible_after_an_idle_turn_and_leave_the_collector_ready() {
         let health = initialized();
         assert!(health.ready().unwrap());
         health.synthesis_registered().unwrap();
@@ -155,7 +142,7 @@ mod tests {
         assert!(health.ready().unwrap());
         health.synthesis_backlog(&SynthesisBacklog { failed: 1, ..empty() }).unwrap();
         health.synthesis(&SynthesisTurn::Idle).unwrap();
-        assert!(!health.ready().unwrap());
+        assert_eq!(reasons(&health), (true, vec!["analysis-failed".into()]));
         let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         assert!(body.contains("culprit_collector_synthesis_failed_captures 1"));
     }
@@ -187,15 +174,18 @@ mod tests {
     }
 
     #[test]
-    fn persistent_policy_or_capacity_deferral_is_unready_while_an_owned_native_capture_is_expected() {
+    fn only_settings_that_do_not_match_make_a_deferred_analysis_unready() {
         let health = initialized();
         health.synthesis_registered().unwrap();
         health.synthesis_backlog(&empty()).unwrap();
-        health.synthesis(&SynthesisTurn::Deferred { reason: SynthesisDeferral::NativeCaptureOwned }).unwrap();
-        assert!(health.ready().unwrap());
-        for reason in [SynthesisDeferral::PolicyMismatch, SynthesisDeferral::QueueBackpressure] {
+        for (reason, ready, code) in [
+            (SynthesisDeferral::NativeCaptureOwned, true, None),
+            (SynthesisDeferral::QueueBackpressure, true, Some("analysis-waits")),
+            (SynthesisDeferral::LocalBudget, true, Some("analysis-waits")),
+            (SynthesisDeferral::PolicyMismatch, false, Some("analysis-settings")),
+        ] {
             health.synthesis(&SynthesisTurn::Deferred { reason }).unwrap();
-            assert!(!health.ready().unwrap());
+            assert_eq!(reasons(&health), (ready, Vec::from_iter(code.map(str::to_owned))), "{reason:?}");
         }
         health.synthesis(&SynthesisTurn::Idle).unwrap();
         assert!(health.ready().unwrap());
@@ -204,6 +194,7 @@ mod tests {
 
 #[cfg(test)]
 mod failure_tests {
+    use super::super::readiness::tests::reasons;
     use super::*;
     use crate::synthesis_health::{SynthesisFailure, SynthesisFailureWatermark};
 
@@ -226,7 +217,7 @@ mod failure_tests {
         }
     }
     #[test]
-    fn an_observed_failed_turn_cannot_become_ready_when_its_marker_is_evicted_before_health_refresh() {
+    fn an_observed_failed_turn_stays_visible_when_its_marker_is_evicted_before_health_refresh() {
         let health = health();
         health.synthesis_backlog(&empty()).unwrap();
         assert!(health.ready().unwrap());
@@ -234,7 +225,7 @@ mod failure_tests {
         health.synthesis(&SynthesisTurn::Failed { primary: failure.primary, code: failure.code }).unwrap();
         health.synthesis_backlog(&empty()).unwrap();
         health.synthesis(&SynthesisTurn::Idle).unwrap();
-        assert!(!health.ready().unwrap());
+        assert_eq!(reasons(&health), (true, vec!["analysis-failed".into()]));
     }
     #[test]
     fn durable_failure_health_survives_fresh_process_state_and_never_prints_original_keys_or_resets() {
@@ -245,7 +236,7 @@ mod failure_tests {
             ..empty()
         };
         health.synthesis_backlog(&state).unwrap();
-        assert!(!health.ready().unwrap());
+        assert_eq!(reasons(&health), (true, vec!["analysis-failed".into()]));
         let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         assert!(body.contains("culprit_collector_synthesis_durable_failed_analyses_total 1"));
         assert!(body.contains("culprit_collector_synthesis_last_failure_settlement_age_seconds"));
@@ -255,7 +246,7 @@ mod failure_tests {
         let mut changed = state;
         changed.failure_watermark.latest.as_mut().unwrap().code = culprit_model::ErrorCode::QueryFailed;
         assert!(health.synthesis_backlog(&changed).is_err());
-        assert!(!health.ready().unwrap());
+        assert_eq!(reasons(&health), (true, vec!["analysis-failed".into()]));
     }
 }
 

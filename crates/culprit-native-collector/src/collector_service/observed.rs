@@ -69,6 +69,10 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.health.restored_retry(retry)?;
         self.delegate.restored_retry(retry)
     }
+    fn resting(&self, rest: Duration) -> Result<()> {
+        self.health.resting(rest)?;
+        self.delegate.resting(rest)
+    }
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         self.delegate.enrollment(summary)
     }
@@ -127,7 +131,9 @@ impl HealthSources {
                 observed.outbox_unconfirmed(status.unconfirmed_sources)?;
             }
             unconfirmed = status.unconfirmed_sources;
-            if let Some(error) = self.outbox.refusal() {
+            let refusal = self.outbox.refusal();
+            health.outbox_refusal(refusal.as_ref())?;
+            if let Some(error) = refusal {
                 let state = (error.detail.clone(), status.held());
                 // A queue near its limit is refused and freed many times a minute, which is still one message.
                 if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= REMINDER) {

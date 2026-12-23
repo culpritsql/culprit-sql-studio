@@ -41,6 +41,14 @@ use storage::CaptureStorage;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+/// The fleet decided to wait, so nobody has to take its silence for a fault.
+pub enum PlannedWait<'a> {
+    /// A schedule that failed before the restart keeps the time of its next attempt.
+    Retry(FleetScheduleRetry<'a>),
+    /// Nothing can start any sooner. Room in the queue can end it early.
+    Turn(Duration),
+}
+
 /// The selected operation retains its persisted window and, when available, a frozen saved-route revision.
 #[derive(Clone, Debug)]
 pub struct FleetSourceAdmission {
@@ -224,7 +232,7 @@ impl<'a> FleetRunner<'a> {
         &mut self,
         cancellation: &CancellationToken,
         max_work: Option<u32>,
-        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+        planned: impl FnMut(PlannedWait<'_>) -> Result<()>,
         notice: impl FnMut(&SourceNotice) -> Result<()>,
         report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
@@ -235,7 +243,7 @@ impl<'a> FleetRunner<'a> {
         if self.stopped {
             return Err(locate_error!(admission_state::state_failed()));
         }
-        let result = self.run_ready(cancellation, max_work, restored_retry, notice, report).await;
+        let result = self.run_ready(cancellation, max_work, planned, notice, report).await;
         if result.is_err() {
             self.stopped = true;
         }
@@ -286,7 +294,7 @@ impl<'a> FleetRunner<'a> {
         &mut self,
         cancellation: &CancellationToken,
         max_work: Option<u32>,
-        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+        mut planned: impl FnMut(PlannedWait<'_>) -> Result<()>,
         mut notice: impl FnMut(&SourceNotice) -> Result<()>,
         mut report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
@@ -294,7 +302,7 @@ impl<'a> FleetRunner<'a> {
         if cancellation.is_cancelled() {
             return Ok(summary);
         }
-        self.initialize(cancellation, restored_retry).await?;
+        self.initialize(cancellation, |retry| planned(PlannedWait::Retry(retry))).await?;
         self.check_holds(max_work, None, &mut notice).await?;
         let mut freed = self.storage.outbox.room_freed();
         while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
@@ -314,7 +322,12 @@ impl<'a> FleetRunner<'a> {
             let read_waits = turn.refusal().is_some_and(|error| self.storage.outbox.refused_for_room(error));
             let Some((job, admitted_at)) = next else {
                 let waits = diagnosis_waits || read_waits;
-                wait(cancellation, delay.unwrap_or_default(), waits.then_some(&mut freed)).await;
+                let delay = delay.unwrap_or_default();
+                // Work that is due and still isn't taken is no decision to wait.
+                if !delay.is_zero() {
+                    planned(PlannedWait::Turn(delay))?;
+                }
+                wait(cancellation, delay, waits.then_some(&mut freed)).await;
                 continue;
             };
             self.save_admission(admitted_at).await?;

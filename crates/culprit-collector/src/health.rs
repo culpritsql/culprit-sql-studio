@@ -1,5 +1,6 @@
 //! Process health and expected work, independent of a healthy source or destination. Metrics contain no SQL.
 mod http;
+mod readiness;
 mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -11,7 +12,7 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{
-    Result,
+    Error, Result,
     error::{ErrorDiagnostic, FailureClass, StorageCode},
     parse_utc_instant,
 };
@@ -24,8 +25,9 @@ pub use http::HealthServer;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use tokio::time::Instant;
 
 // The maximum inventory has 32,768 schedules. Each can expose eleven bounded, hashed-label metric lines.
 const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
@@ -48,6 +50,9 @@ struct State {
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
     failure_diagnostics_overflow: u64,
     outbox: Option<OutboxHealth>,
+    /// The limit that the outbox has reached, in words, and when it last refused somebody because of it.
+    outbox_limit: Option<String>,
+    room_refused: Option<Instant>,
     archive_silent_since: Option<Instant>,
     stale_input: Option<StaleInput>,
     refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
@@ -55,6 +60,10 @@ struct State {
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
+    /// Of any work of the fleet, also a follow-up.
+    last_attempt: Option<Instant>,
+    /// The end of the wait that the fleet last decided on.
+    rests_until: Option<Instant>,
     source_enabled: bool,
     monitoring_gaps: u32,
     synthesis: Option<synthesis::SynthesisHealth>,
@@ -64,13 +73,6 @@ struct ReportedWait {
     at: Instant,
     wait: GroupWait,
 }
-/// The groups that wait now.
-struct Waits {
-    /// These make the collector not ready: only an operator can end them, or no group is left that could be read.
-    blocking: Vec<GroupWait>,
-    /// These are likely to end by themselves, and the other groups go on.
-    passing: Vec<GroupWait>,
-}
 #[derive(Clone)]
 struct Schedule {
     id: String,
@@ -78,6 +80,8 @@ struct Schedule {
     group: String,
     maximum_silence: Duration,
     restored_due: Option<Instant>,
+    /// The fleet rests until then, or was held until then.
+    rests_until: Option<Instant>,
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
     last_failed: bool,
@@ -94,6 +98,7 @@ impl Schedule {
     fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
         self.last_attempt = Some(now);
         self.attempts = self.attempts.saturating_add(1);
+        self.rests_until = self.rests_until.max(rest_after(event, now));
         if event.work == FleetWork::Capture {
             self.native_coverage = event.native_coverage;
             // A poll that didn't finish doesn't show that sessions can be followed again.
@@ -136,10 +141,16 @@ impl Schedule {
     fn overdue(&self, now: Instant, started: Instant) -> bool {
         now.duration_since(self.last_complete.unwrap_or(started)) > self.maximum_silence
     }
-    fn unattempted_overdue(&self, now: Instant, started: Instant) -> bool {
-        let eligible = self.restored_due.unwrap_or(started);
-        self.attempts == 0 && now.saturating_duration_since(eligible) > self.maximum_silence
+    /// Whether an attempt should have come by now. Work that waits for room in the outbox isn't late.
+    fn late(&self, now: Instant, started: Instant, room_refused: Option<Instant>) -> bool {
+        let known = [self.last_attempt, self.restored_due, self.rests_until, room_refused];
+        let since = known.into_iter().flatten().max().unwrap_or(started);
+        now.saturating_duration_since(since) > self.maximum_silence
     }
+}
+/// The end of the rest that a read announced, which can be much longer than the interval of its schedule.
+fn rest_after(event: &FleetCollectionEvent, now: Instant) -> Option<Instant> {
+    now.checked_add(Duration::from_secs(event.next_allowed_seconds?.into()))
 }
 #[derive(Clone)]
 struct OutboxHealth {
@@ -185,6 +196,7 @@ impl CollectorHealth {
                     group: schedule.admission_group.to_owned(),
                     maximum_silence: Duration::from_millis(milliseconds),
                     restored_due: None,
+                    rests_until: None,
                     last_attempt: None,
                     last_complete: None,
                     last_failed: false,
@@ -210,12 +222,16 @@ impl CollectorHealth {
                 failure_diagnostics: BTreeMap::new(),
                 failure_diagnostics_overflow: 0,
                 outbox: None,
+                outbox_limit: None,
+                room_refused: None,
                 archive_silent_since: None,
                 stale_input: None,
                 refused_diagnoses: BTreeMap::new(),
                 backlog: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
+                last_attempt: None,
+                rests_until: None,
                 source_enabled: true,
                 monitoring_gaps: 0,
                 synthesis: None,
@@ -254,7 +270,11 @@ impl CollectorHealth {
                 let reported = ReportedWait { at: Instant::now(), wait: wait.clone() };
                 state.waits.insert(observation_id.clone(), reported);
             }
-            None => _ = state.waits.remove(observation_id),
+            None => {
+                state.waits.remove(observation_id);
+                // Its databases had no attempt all the time, and now they get one after the other.
+                state.rest(&wait.group, Some(Instant::now()));
+            }
         })
     }
     pub fn source_disabled(&self) -> Result<()> {
@@ -274,12 +294,23 @@ impl CollectorHealth {
             }
         })
     }
+    pub fn resting(&self, rest: Duration) -> Result<()> {
+        self.with(|state| state.rests_until = Instant::now().checked_add(rest))
+    }
     pub fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         self.with(|state| {
+            let now = Instant::now();
+            state.last_attempt = Some(now);
+            if let CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable) =
+                event.status
+                && let Some(group) = state.group(&event.target, &event.connection)
+            {
+                state.rest(&group, rest_after(event, now));
+            }
             let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
                 return;
             };
-            schedule.record(event, Instant::now());
+            schedule.record(event, now);
             if matches!(event.status, CollectionStatus::Incomplete(_)) {
                 state.record_failure("collection", event.diagnostic.as_ref());
             }
@@ -306,13 +337,17 @@ impl CollectorHealth {
         let sample = status.health_sample();
         self.with(|state| state.outbox = Some(OutboxHealth { sample, updated_at: Instant::now() }))
     }
+    /// The limit that refused the last write, until something frees room.
+    pub fn outbox_refusal(&self, refusal: Option<&Error>) -> Result<()> {
+        self.with(|state| {
+            state.outbox_limit = refusal.map(|error| error.message.clone());
+            if refusal.is_some() {
+                state.room_refused = Some(Instant::now());
+            }
+        })
+    }
     pub fn archive(&self, silent_for: Option<Duration>) -> Result<()> {
         self.with(|state| state.archive_silent_since = silent_for.and_then(|since| Instant::now().checked_sub(since)))
-    }
-    /// Without the archive's lease another collector could be reading the same databases, so this one hasn't started.
-    pub fn starts_without_archive(&self) -> Result<bool> {
-        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
-        Ok(!state.initialized && state.archive_silent_since.is_some())
     }
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
@@ -334,7 +369,7 @@ impl CollectorHealth {
         let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.clone();
         let now = Instant::now();
         let mut body = crate::durable_fs::LimitedBuffer::new(MAX_METRICS_BYTES);
-        let ready = state.ready(now);
+        let reasons = state.reasons(now);
         writeln!(body, "culprit_collector_uptime_seconds {}", now.duration_since(state.started).as_secs())
             .map_err(|_| locate_error!(metric_error()))?;
         writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps)
@@ -482,33 +517,17 @@ impl CollectorHealth {
                 writeln!(body, "culprit_collector_outbox_{name} {count}").map_err(|_| locate_error!(metric_error()))?;
             }
         }
-        writeln!(body, "culprit_collector_ready {}", u8::from(ready)).map_err(|_| locate_error!(metric_error()))?;
-        Ok(HealthReply { ready, metrics: body.into_bytes() })
+        readiness::write_metrics(&mut body, &reasons)?;
+        Ok(HealthReply { ready: readiness::is_ready(&reasons), metrics: body.into_bytes() })
     }
     fn with(&self, update: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
         update(&mut state);
         Ok(())
     }
-    /// Whether the collector is ready, and one line for each group that waits. The ones that make it not ready come
-    /// first and say what an operator can do.
-    pub fn readiness(&self) -> Result<(bool, Vec<String>)> {
-        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
-        let now = Instant::now();
-        let line = |wait: &GroupWait| {
-            let (waited, next) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
-            let line = format!("group {}: held {waited}s, next check in {next}s. {}", wait.group_id(), wait.reason());
-            wait.operator_step().map_or_else(|| format!("{line}\n"), |step| format!("{line} {step}\n"))
-        };
-        let waits = state.waits(now);
-        Ok((state.ready(now), waits.blocking.iter().chain(&waits.passing).map(line).collect()))
-    }
-    pub fn ready(&self) -> Result<bool> {
-        Ok(self.readiness()?.0)
-    }
 }
 impl State {
-    fn waits(&self, now: Instant) -> Waits {
+    fn waits(&self, now: Instant) -> Vec<GroupWait> {
         let waiting = self.waits.values().map(|ReportedWait { at, wait }| {
             let since_report = now.saturating_duration_since(*at);
             GroupWait {
@@ -517,17 +536,24 @@ impl State {
                 ..wait.clone()
             }
         });
-        let waiting = waiting.collect::<Vec<_>>();
-        let waits = |schedule: &Schedule| waiting.iter().any(|wait| wait.group == schedule.group);
-        let nothing_left = self.schedules.values().all(waits);
-        let (blocking, passing) = waiting.into_iter().partition(|wait| nothing_left || wait.needs_operator());
-        Waits { blocking, passing }
+        waiting.collect()
+    }
+    fn group(&self, target: &str, connection: &str) -> Option<String> {
+        let of_target = |((name, _), schedule): (&(String, String), &Schedule)| {
+            (name == target && schedule.connection == connection).then(|| schedule.group.clone())
+        };
+        self.schedules.iter().find_map(of_target)
+    }
+    /// Until then nobody expects an attempt in this group.
+    fn rest(&mut self, group: &str, until: Option<Instant>) {
+        for schedule in self.schedules.values_mut().filter(|schedule| schedule.group == group) {
+            schedule.rests_until = schedule.rests_until.max(until);
+        }
     }
     /// Each waiting group once: the seconds since its first lost read, and until the next check.
     fn waiting_groups(&self, now: Instant) -> BTreeMap<String, (u64, u64)> {
         let mut groups = BTreeMap::new();
-        let Waits { blocking, passing } = self.waits(now);
-        for wait in blocking.iter().chain(&passing) {
+        for wait in self.waits(now) {
             let (held, next_check) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
             let group: &mut (u64, u64) = groups.entry(wait.group_id()).or_insert((held, next_check));
             *group = (group.0.max(held), group.1.min(next_check));
@@ -556,19 +582,6 @@ impl State {
             };
             *count = count.saturating_add(1);
         }
-    }
-
-    fn ready(&self, now: Instant) -> bool {
-        self.initialized
-            && self.synthesis.as_ref().is_none_or(|synthesis| synthesis.ready(now))
-            && self.waits(now).blocking.is_empty()
-            && self.outbox.as_ref().is_some_and(|outbox| {
-                // Without source work nobody asks the server, so a capture that may still run waits for an operator.
-                (self.source_enabled || outbox.sample.unconfirmed_sources == 0)
-                    && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
-            })
-            && (!self.source_enabled
-                || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))
     }
 }
 /// Counted from the end of the capture for every owner, so the ages of one capture line up.
