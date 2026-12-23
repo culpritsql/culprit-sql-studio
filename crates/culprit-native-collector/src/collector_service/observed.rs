@@ -155,7 +155,7 @@ impl HealthSources {
                 observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
             }
             health.archive_backlog(self.archive.backlog().await?)?;
-            health.backlog(self.store, self.analytical.backlog().await?)?;
+            health.backlog(self.store, self.analytical.backlog().await?, self.recovery.undelivered())?;
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),

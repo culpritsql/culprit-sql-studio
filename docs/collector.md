@@ -1293,9 +1293,9 @@ The setting accepts 10 to 1,800 seconds and changes nothing in ADX. A window bel
 ends. A window above five minutes moves the next attempt to a minute after it ends, and a shorter one leaves it at six
 minutes.
 
-On `/metrics`, `culprit_collector_delivery_pending_ranges` stays level while delivery keeps up, and grows for as long as
-it falls behind. Together with `culprit_collector_delivery_quarantined_ranges` it can reach 20,000. The archive then
-takes no more captures until the warehouse has some of them.
+On `/metrics`, `culprit_collector_undelivered_ranges` counts the archived ranges that aren't in the warehouse. It stays
+level while delivery keeps up, and grows for as long as it falls behind. It can reach 20,000. The archive then takes no
+more captures until the warehouse has some of them.
 
 To keep the Event Grid route, configure its staging identity and container explicitly:
 
@@ -2560,14 +2560,16 @@ names the file. Discard that capture as described below for quarantined ones, th
 command refuses, start with an empty outbox directory. The archive then restores the open incidents, and only
 captures that it didn't have yet are lost.
 
-Three ages show where evidence is stuck. All three count from the end of the capture, so a capture keeps its age when it
+Four ages show where evidence is stuck. All of them count from the end of the capture, so a capture keeps its age when it
 moves on:
 
 - `culprit_collector_outbox_oldest_pending_age_seconds`: a finished capture, until the archive has it.
   `culprit_collector_outbox_pending_captures` counts these captures.
 - `culprit_collector_archive_oldest_pending_age_seconds`: the one of them that is being archived now.
-- `culprit_collector_delivery_oldest_pending_age_seconds`: an archived range that delivery knows, until it is
-  published.
+- `culprit_collector_delivery_oldest_unsent_age_seconds`: an archived range that delivery knows, until it was sent
+  once. When this one grows, delivery can't send.
+- `culprit_collector_delivery_oldest_pending_age_seconds`: the same, until it is published. When only this one grows,
+  the warehouse has the ranges and doesn't show them yet.
 
 A range that is archived but not yet known to delivery is in none of them. Delivery finds it with its next scan of the
 archive.

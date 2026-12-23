@@ -74,6 +74,7 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
     let before = store.pending_ranges(None, 1, RecoveryOrder::OldestFirst).await.unwrap();
     assert!(before.next_cursor.is_some());
     let publication = publish(root.path(), store.clone(), &range).await;
+    assert_eq!(store.undelivered(), 2);
     let fence = store.acquire().await.unwrap();
     assert_eq!(problem(store.retire(&stale, &publication).await.err().unwrap()), DeliveryProblem::Fenced);
     blobs.fail(ROOT_KEY, false);
@@ -90,6 +91,7 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
     assert_eq!(continued.range_ids, [second.manifest().range_id.clone()]);
     assert!(continued.next_cursor.is_none());
     reopened.retire(&fence, &publication).await.unwrap();
+    assert_eq!(reopened.undelivered(), 1);
     assert_eq!(reopened.committed_ranges().await.unwrap().len(), 2);
     assert_eq!(reopened.load(&range.manifest().range_id).await.unwrap(), *range.manifest());
 }

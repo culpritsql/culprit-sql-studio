@@ -296,7 +296,7 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
 
     let health = crate::collector::health::tests::health();
     health.delivery(&result).unwrap();
-    health.backlog("ADX", journal.health_reader().backlog().await.unwrap()).unwrap();
+    health.backlog("ADX", journal.health_reader().backlog().await.unwrap(), 1).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert!(metrics.lines().any(|line| line ==
         r#"culprit_collector_failure_diagnostics_total{operation="delivery",locator="delivery.receipt.matches_manifest",class=""} 1"#));

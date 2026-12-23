@@ -383,10 +383,11 @@ impl CollectorHealth {
             state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
         })
     }
-    /// What this warehouse still has to get.
-    pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog) -> Result<()> {
+    /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
+    pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
         self.with(|state| {
-            state.undelivered.get_or_insert_with(|| Undelivered::new(store)).update(backlog, Instant::now());
+            let known = state.undelivered.get_or_insert_with(|| Undelivered::new(store));
+            known.update(backlog, undelivered, Instant::now());
         })
     }
     pub fn archive_backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
@@ -501,6 +502,11 @@ impl CollectorHealth {
         }
         writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled))
             .map_err(|_| locate_error!(metric_error()))?;
+        if let Some(Undelivered { count, backlog, .. }) = &state.undelivered {
+            writeln!(body, "culprit_collector_undelivered_ranges {count}")
+                .map_err(|_| locate_error!(metric_error()))?;
+            write_oldest(&mut body, "delivery", "unsent", backlog.oldest_unsent_collection_ms)?;
+        }
         let undelivered = state.undelivered.as_ref().map(|undelivered| &undelivered.backlog);
         for (owner, backlog) in [("archive", state.archive_backlog.as_ref()), ("delivery", undelivered)] {
             let Some(backlog) = backlog else { continue };
@@ -509,7 +515,7 @@ impl CollectorHealth {
             writeln!(body, "culprit_collector_{owner}_quarantined_ranges {}", backlog.quarantined)
                 .map_err(|_| locate_error!(metric_error()))?;
             write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
-            write_oldest(&mut body, owner, backlog.oldest_pending_collection_ms)?;
+            write_oldest(&mut body, owner, "pending", backlog.oldest_pending_collection_ms)?;
         }
         let silent = state.archive_silent_since.map_or(0, |since| now.duration_since(since).as_secs().max(1));
         writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
@@ -518,7 +524,7 @@ impl CollectorHealth {
             let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
             writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")
                 .map_err(|_| locate_error!(metric_error()))?;
-            write_oldest(&mut body, "diagnosis", input.collected_until_ms)?;
+            write_oldest(&mut body, "diagnosis", "pending", input.collected_until_ms)?;
         }
         for ((connection, refusal), samples) in &state.refused_diagnoses {
             let connection = connection.replace('\\', "\\\\").replace('"', "\\\"");
@@ -534,7 +540,7 @@ impl CollectorHealth {
             if now.duration_since(*updated_at) <= MAX_STATUS_AGE {
                 writeln!(body, "culprit_collector_outbox_pending_captures {}", outbox.unarchived)
                     .map_err(|_| locate_error!(metric_error()))?;
-                write_oldest(&mut body, "outbox", outbox.oldest_unarchived_ms)?;
+                write_oldest(&mut body, "outbox", "pending", outbox.oldest_unarchived_ms)?;
             }
             write_quarantines(&mut body, "outbox", &outbox.quarantine_rules)?;
             for (name, count) in [
@@ -621,13 +627,13 @@ fn schedule_id(key: &(String, String)) -> Result<String> {
     Ok(digest(&serde_json::to_vec(key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?))
 }
 /// Counted from the end of the capture for every owner, so the ages of one capture line up.
-fn write_oldest(body: &mut impl std::io::Write, owner: &str, oldest: Option<i64>) -> Result<()> {
+fn write_oldest(body: &mut impl std::io::Write, owner: &str, waits: &str, oldest: Option<i64>) -> Result<()> {
     let Some(oldest) = oldest else { return Ok(()) };
     let elapsed = crate::clock::now().timestamp_millis().saturating_sub(oldest);
     let age = elapsed.max(0) / 1000;
-    writeln!(body, "culprit_collector_{owner}_oldest_pending_clock_ahead {}", u8::from(elapsed < 0))
+    writeln!(body, "culprit_collector_{owner}_oldest_{waits}_clock_ahead {}", u8::from(elapsed < 0))
         .map_err(|_| locate_error!(metric_error()))?;
-    writeln!(body, "culprit_collector_{owner}_oldest_pending_age_seconds {age}")
+    writeln!(body, "culprit_collector_{owner}_oldest_{waits}_age_seconds {age}")
         .map_err(|_| locate_error!(metric_error()))
 }
 fn write_quarantines(body: &mut impl std::io::Write, owner: &str, counts: &QuarantineCounts) -> Result<()> {

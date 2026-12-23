@@ -55,6 +55,9 @@ pub struct DeliveryBacklog {
     /// Collector time, not native measurement time or destination arrival time.
     #[ts(type = "number | null")]
     pub oldest_pending_collection_ms: Option<i64>,
+    /// The oldest one that was never sent in full. The others only wait until the destination shows them.
+    #[ts(type = "number | null")]
+    pub oldest_unsent_collection_ms: Option<i64>,
 }
 
 /// Counts of current quarantines across all pages.

@@ -89,7 +89,7 @@ impl Health {
                 self.oldest_diagnosis_seconds = self.oldest_diagnosis_seconds.max(age.parse().unwrap());
             } else if let Some(moved) = line.strip_prefix("culprit_collector_diagnosis_stale{moved=\"") {
                 *self.moved.entry(moved.split('"').next().unwrap().to_owned()).or_default() += 1;
-            } else if let Some(ranges) = line.strip_prefix("culprit_collector_delivery_pending_ranges ") {
+            } else if let Some(ranges) = line.strip_prefix("culprit_collector_undelivered_ranges ") {
                 self.undelivered = ranges.parse().unwrap();
                 self.most_undelivered = self.most_undelivered.max(self.undelivered);
             }

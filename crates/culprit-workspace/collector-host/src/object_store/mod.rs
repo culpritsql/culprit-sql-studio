@@ -24,7 +24,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -63,6 +63,7 @@ pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     kept_root: tokio::sync::Mutex<Option<(Root, String)>>,
     /// The newest commit has its indexes. Until this owner knows it, the next commit looks after them.
     indexed: AtomicBool,
+    undelivered: AtomicU64,
 }
 
 impl<P: RecoveryPolicy> std::ops::Deref for ObjectRecoveryStore<P> {
@@ -85,7 +86,13 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
 
     fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
-        Self { reader, transport, kept_root: tokio::sync::Mutex::default(), indexed: AtomicBool::new(false) }
+        let (kept_root, indexed, undelivered) = Default::default();
+        Self { reader, transport, kept_root, indexed, undelivered }
+    }
+    /// How many ranges the warehouse didn't have when this owner last wrote the root, which it does before anything
+    /// else. Asks nobody, so an archive that is silent holds nobody up.
+    pub fn undelivered(&self) -> u64 {
+        self.undelivered.load(Ordering::SeqCst)
     }
 
     /// One local writer at a time changes the root. The remote ETag and the owner fence protect us from another process
@@ -108,6 +115,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
                 Ok((value, bytes)) => {
                     match self.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(&etag)).await? {
                         ObjectWrite::Written(etag) => {
+                            self.undelivered.store(root.pending.unpublished(), Ordering::SeqCst);
                             *kept = etag.map(|etag| (root, etag));
                             return Ok(value);
                         }

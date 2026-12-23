@@ -1181,21 +1181,21 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         .unwrap();
     health
         .archive_backlog(DeliveryBacklog {
-            quarantine_rules: Default::default(),
             pending: 1,
-            quarantined: 0,
             oldest_pending_collection_ms: Some(1_000),
+            ..Default::default()
         })
         .unwrap();
     health
         .backlog(
             "ADX",
             DeliveryBacklog {
-                quarantine_rules: Default::default(),
                 pending: 2,
-                quarantined: 0,
                 oldest_pending_collection_ms: Some(2_000),
+                oldest_unsent_collection_ms: Some(3_000),
+                ..Default::default()
             },
+            3,
         )
         .unwrap();
     health
@@ -1225,6 +1225,8 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         "culprit_collector_schedule_native_coverage",
         "culprit_collector_archive_pending_ranges 1",
         "culprit_collector_delivery_pending_ranges 2",
+        "culprit_collector_delivery_oldest_unsent_age_seconds",
+        "culprit_collector_undelivered_ranges 3",
         "culprit_collector_outbox_unconfirmed_sources 0",
         "culprit_collector_source_fenced 0",
         "culprit_collector_ready 1",

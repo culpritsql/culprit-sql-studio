@@ -53,6 +53,8 @@ impl HydrationPriority {
     }
 }
 const BACKLOG_QUERY: &str = "SELECT phase,count(*),min(captured_at) FROM deliveries GROUP BY phase";
+/// Looks at one range of each phase, unless many are being sent again.
+const UNSENT_QUERY: &str = "SELECT min((SELECT captured_at FROM deliveries WHERE phase=before.column1 AND json_extract(state,'$.times.dispatched_ms') IS NULL ORDER BY captured_at LIMIT 1)) FROM (VALUES('captured'),('committed'),('dispatch-pending')) AS before";
 const LONGEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM deliveries WHERE phase NOT IN ('retired','quarantined') AND json_extract(state,'$.retry_at_ms')<=?1 ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT ?2";
 /// Looks at a fixed number of ranges, whatever the size of a backlog. The other query reaches the rest.
 const NEWEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM (SELECT ordinal,id,state,manifest_bytes FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT 128) WHERE json_extract(state,'$.retry_at_ms')<=?1 ORDER BY ordinal DESC LIMIT ?2";
@@ -441,8 +443,15 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut rows =
             statement.query([]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let mut result =
-            DeliveryBacklog { oldest_pending_collection_ms: self.without_room_ms, ..DeliveryBacklog::default() };
+        let unsent: Option<i64> = self
+            .connection
+            .query_row(UNSENT_QUERY, [], |row| row.get(0))
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut result = DeliveryBacklog {
+            oldest_pending_collection_ms: self.without_room_ms,
+            oldest_unsent_collection_ms: unsent.into_iter().chain(self.without_room_ms).min(),
+            ..DeliveryBacklog::default()
+        };
         while let Some(row) =
             rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
         {
@@ -898,13 +907,19 @@ mod health_tests {
         let due = journal.due(0, 1, &[]).unwrap();
         assert_eq!(due.into_iter().map(|range| range.entry.range_id).collect::<Vec<_>>(), expected);
         assert!(journal.due(0, 1, &expected).unwrap().is_empty(), "a range that is held isn't handed out again");
-        assert_eq!(
-            backlog.oldest_pending_collection_ms,
-            Some(culprit_model::parse_utc_instant(&captures[2].manifest().collected_until).unwrap().timestamp_millis())
-        );
-        for (query, index, parameters) in
-            [(BACKLOG_QUERY, "COVERING INDEX delivery_backlog", 0), (LONGEST_DUE_QUERY, "INDEX due_delivery", 2)]
-        {
+        let collected = Some(collected_ms(captures[2].manifest()).unwrap());
+        assert_eq!((backlog.oldest_pending_collection_ms, backlog.oldest_unsent_collection_ms), (collected, collected));
+        // Sent once, it only waits for the warehouse, also while it is sent again.
+        let mut entry = journal.load::<FixtureDomain>(&expected[0]).unwrap();
+        (entry.state.phase, entry.state.times.dispatched_ms) = (DeliveryPhase::DispatchPending, Some(1));
+        journal.save(entry.id(), &entry.state, entry.version).unwrap();
+        let backlog = journal.backlog().unwrap();
+        assert_eq!((backlog.oldest_pending_collection_ms, backlog.oldest_unsent_collection_ms), (collected, None));
+        for (query, index, parameters) in [
+            (BACKLOG_QUERY, "COVERING INDEX delivery_backlog", 0),
+            (UNSENT_QUERY, "INDEX delivery_backlog", 0),
+            (LONGEST_DUE_QUERY, "INDEX due_delivery", 2),
+        ] {
             let mut statement = journal.connection.prepare(&format!("EXPLAIN QUERY PLAN {query}")).unwrap();
             let plan = statement
                 .query_map(rusqlite::params_from_iter(vec![1; parameters]), |row| row.get::<_, String>(3))

@@ -63,6 +63,10 @@ impl PendingRanges {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+    /// How many commits the warehouse doesn't have.
+    pub fn unpublished(&self) -> u64 {
+        self.0.values().filter(|entry| entry.publication_pending).count() as u64
+    }
     pub fn diagnostic_input_pending(&self, input: &culprit_protocol::DiagnosticCaptureRef) -> Result<bool> {
         self.validate()?;
         if !input.is_valid() {
