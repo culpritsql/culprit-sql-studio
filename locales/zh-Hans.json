@@ -8007,6 +8007,7 @@
   "provider.pgwire.error.lock_timeout_hint": "该语句未能获取锁。请检查是否有冲突的事务，或者是否发生了锁等待超时。",
   "provider.pgwire.error.timeout_hint": "服务器取消了该语句。请检查该语句是被手动取消，还是达到了语句执行时限。",
   "provider.postgres.change.indexes_unread": "无法读取索引的创建或重建时间",
+  "provider.postgres.source.query_families": "查询系列",
   "provider.sqlite.error.task_stopped": "SQLite 任务已停止",
   "provider.sqlite.plan.invalid_step": "有一行不是执行计划步骤",
   "provider.sqlite.plan.missing_parent_level": "有一个执行计划步骤跳过了父级",

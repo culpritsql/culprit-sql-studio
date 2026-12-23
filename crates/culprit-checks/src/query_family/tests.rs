@@ -1,5 +1,10 @@
 use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
-use culprit_model::{Profile, finding::Finding, profile::ReportingProfile};
+use culprit_model::{
+    Profile,
+    coverage::{SourceState, sources},
+    finding::Finding,
+    profile::ReportingProfile,
+};
 
 use super::*;
 
@@ -155,4 +160,16 @@ fn value_lists_of_other_lengths_count_from_five_copies() {
     assert!(found.title.contains("is tracked as 5 separate statements"), "{}", found.title);
     assert!(found.verify[0].contains("keeps an entry for each copy"), "{}", found.verify[0]);
     assert!(found.caveats.is_empty(), "no text to quote");
+}
+
+#[test]
+fn copies_that_nobody_read_are_not_an_all_clear() {
+    let looked = |change: fn(ScanFixture) -> ScanFixture| {
+        let scan = change(ScanFixture::healthy().query("one", LITERALS[0], |_| {})).admit();
+        DECLARATION.can_assess_absence(&scan.scan())
+    };
+    assert!(looked(|scan| scan));
+    assert!(!looked(|scan| scan.source(sources::QUERY_FAMILIES, SourceState::Partial)));
+    assert!(!looked(|scan| scan.source(sources::QUERY_FAMILIES, SourceState::Unavailable)));
+    assert!(!looked(|scan| scan.unread(sources::QUERY_FAMILIES)));
 }

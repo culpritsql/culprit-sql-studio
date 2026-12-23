@@ -8007,6 +8007,7 @@
   "provider.pgwire.error.lock_timeout_hint": "Инструкции не удалось получить блокировку. Проверьте, есть ли конфликтующие транзакции и не истекло ли время ожидания блокировки.",
   "provider.pgwire.error.timeout_hint": "Сервер отменил инструкцию. Проверьте, была ли она отменена вручную или истекло время её выполнения.",
   "provider.postgres.change.indexes_unread": "Не удалось прочитать, когда индексы были созданы или перестроены",
+  "provider.postgres.source.query_families": "семейства запросов",
   "provider.sqlite.error.task_stopped": "Задача SQLite остановлена",
   "provider.sqlite.plan.invalid_step": "Одна из строк не является шагом плана",
   "provider.sqlite.plan.missing_parent_level": "Шаг плана пропускает родительский уровень",

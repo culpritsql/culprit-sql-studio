@@ -1,7 +1,7 @@
 $ culprit --format json findings x --report fixtures/yugabyte-demo.report.json
-assessments[].assessed_queries[] = "466454478821061062"  (first of 13, #7a7271d0)
-assessments[].check = "filtered-scan"  (first of 24, #3f97794f)
-assessments[].reason = null  (all 7)
+assessments[].assessed_queries[] = "466454478821061062"  (first of 8, #541f3d68)
+assessments[].check = "filtered-scan"  (first of 23, #89dbb6ad)
+assessments[].reason = null  (all 6)
 assessments[].reason.source.arguments = {}  (all 14)
 assessments[].reason.source.key = "evidence.some_unmeasured"  (first of 14, #7f1c25c0)
 assessments[].reason.source.kind = "catalog"  (first of 17, #f91e891e)
@@ -12,8 +12,8 @@ assessments[].reason.source.messages[].key = "provider.yugabyte.capability.index
 assessments[].reason.source.messages[].kind = "catalog"  (all 3)
 assessments[].reason.source.separator = " "  (all 3)
 assessments[].reason.text = "Some statements lack the measurements this check needs; only measured statements were assessed."  (first of 17, #8c95e82d)
-assessments[].status = "findings"  (first of 24, #05e4d947)
-assessments[].title = "Scans an index would avoid"  (first of 24, #75b40c9f)
+assessments[].status = "findings"  (first of 23, #9ed5c77a)
+assessments[].title = "Scans an index would avoid"  (first of 23, #d3a52426)
 change_capture = {}
 findings[].actionability = "optional-improvement"  (first of 5, #8b526971)
 findings[].category = "queries"  (first of 5, #3bd5751e)

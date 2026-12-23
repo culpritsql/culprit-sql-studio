@@ -23,7 +23,7 @@ pub struct CollectedWorkload {
     pub plan_note: Option<Message>,
     /// Why no statement was planned, when the login may not plan here.
     pub plans_withheld: Option<Error>,
-    pub families: Vec<QueryFamily>,
+    pub families: Result<Vec<QueryFamily>>,
     /// Disk read/write time across all statements (zero unless track_io_timing is on).
     pub io_ms: f64,
 }
@@ -79,7 +79,7 @@ async fn collect_with_base(
     } else {
         (None, None)
     };
-    let families = query_families(client, base).await.unwrap_or_default();
+    let families = query_families(client, base).await;
     Ok(Some(CollectedWorkload {
         workload: Workload {
             population: None,

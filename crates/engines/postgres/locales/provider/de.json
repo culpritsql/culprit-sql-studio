@@ -202,6 +202,7 @@
   "provider.postgres.source.multixacts": "MultiXact-Alter von Datenbank und Tabellen",
   "provider.postgres.source.open_transactions": "offene Transaktionen",
   "provider.postgres.source.query_costs": "Anweisungskosten",
+  "provider.postgres.source.query_families": "Abfragefamilien",
   "provider.postgres.source.replication": "Replikation",
   "provider.postgres.source.sequence_capacity": "Zuweisungsgrenzen sichtbarer Sequenzen",
   "provider.postgres.source.sessions": "Sitzungsstatistiken",

@@ -8007,6 +8007,7 @@
   "provider.pgwire.error.lock_timeout_hint": "A instrução não conseguiu obter um bloqueio. Verifique se há transações em conflito ou se o tempo de espera pelo bloqueio se esgotou.",
   "provider.pgwire.error.timeout_hint": "O servidor cancelou a instrução. Verifique se ela foi cancelada manualmente ou atingiu seu tempo limite.",
   "provider.postgres.change.indexes_unread": "Não foi possível ler quando os índices foram criados ou reconstruídos",
+  "provider.postgres.source.query_families": "famílias de consultas",
   "provider.sqlite.error.task_stopped": "A tarefa do SQLite foi interrompida",
   "provider.sqlite.plan.invalid_step": "Uma linha não é uma etapa do plano",
   "provider.sqlite.plan.missing_parent_level": "Uma etapa do plano pula um nível pai",

@@ -8007,6 +8007,7 @@
   "provider.pgwire.error.lock_timeout_hint": "ステートメントはロックを取得できませんでした。競合するトランザクションやロック待機のタイムアウトがないか確認してください。",
   "provider.pgwire.error.timeout_hint": "サーバーがステートメントをキャンセルしました。手動でキャンセルされたか、ステートメントがタイムアウトしたかを確認してください。",
   "provider.postgres.change.indexes_unread": "インデックスが作成または再構築された日時を読み取れませんでした",
+  "provider.postgres.source.query_families": "クエリファミリー",
   "provider.sqlite.error.task_stopped": "SQLite タスクが停止しました",
   "provider.sqlite.plan.invalid_step": "実行プランのステップではない行があります",
   "provider.sqlite.plan.missing_parent_level": "実行プランのステップが親の階層を飛ばしています",

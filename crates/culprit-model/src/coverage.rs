@@ -24,6 +24,7 @@ pub mod sources {
     pub const STATISTICS: &str = "statistics";
     pub const TABLE_STORAGE: &str = "table storage";
     pub const WORKLOAD: &str = "workload";
+    pub const QUERY_FAMILIES: &str = "query_families";
     pub const QUERY_WAITS: &str = "query_waits";
     pub const QUERY_COSTS: &str = "query costs";
     pub const QUERY_ERRORS: &str = "query errors";

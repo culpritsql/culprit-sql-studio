@@ -94,6 +94,7 @@ impl Statements {
     fn collected(collected: CollectedWorkload, coverage: &mut Coverage) -> Self {
         let CollectedWorkload { workload, families, plan_note, plans_withheld, io_ms } = collected;
         coverage.completed(&sources::STATEMENTS, workload.queries.len());
+        let families = coverage.read_rows(&sources::QUERY_FAMILIES, families).unwrap_or_default();
         if let Some(message) = plan_note {
             coverage.note("plans", message);
         }
@@ -358,5 +359,49 @@ impl Scan<'_> {
             unencrypted_sessions: evidence.unencrypted_sessions,
             jobs,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::probe::{StatementsAccess, decode_probe, statements_relation};
+    use culprit_model::coverage::{SourceState, source_outcome};
+    use culprit_protocol::{
+        CollectionStop,
+        text_query::{Row, scripted::Reader},
+    };
+
+    struct NoPlans;
+
+    #[async_trait::async_trait]
+    impl WorkloadPlanner for NoPlans {
+        async fn plan<R: QueryRead>(&self, _: &mut R, _: &str, _: u32, _: bool) -> Result<String> {
+            unreachable!("no statement was listed")
+        }
+    }
+
+    #[tokio::test]
+    async fn unread_statement_families_are_recorded_as_unread() {
+        let owner = crate::reads::fixture_owner();
+        let mut probe = decode_probe(&Row::from_fields([]), "db.example.com", owner).probe;
+        probe.version_num = 130_000;
+        probe.privileged = true;
+        probe.statements = StatementsAccess::Usable {
+            relation: statements_relation("public", owner.spec()).unwrap(),
+            info: None,
+            parallel_workers: false,
+        };
+        for (families, state) in
+            [(Ok(vec![]), SourceState::Empty), (Err(CollectionStop::TimedOut.error()), SourceState::Unavailable)]
+        {
+            let replies = [Ok(vec![]), Ok(vec![]), Ok(vec![]), families];
+            let mut reader = Reader { replies: replies.into(), ..Reader::default() };
+            let read = workload::collect_workload(&NoPlans, &mut reader, &probe, &SnapshotOptions::default()).await;
+            let mut coverage = Coverage::default();
+            assert!(Statements::record(read, &probe, &mut coverage).unwrap().workload.is_some());
+            let (_, _, _, outcomes) = coverage.into_parts();
+            assert_eq!(source_outcome(&outcomes, sources::QUERY_FAMILIES.name).unwrap().state, state);
+        }
     }
 }

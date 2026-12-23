@@ -53,7 +53,6 @@ mod tests {
         let shrinks = "Re-scan after a deploy: this family shrinks to one or a few statements.";
         for (engine, expected) in [
             (culprit_portable_roster::engine_ids::POSTGRES, retained),
-            (culprit_portable_roster::engine_ids::YUGABYTE, retained),
             (culprit_portable_roster::engine_ids::MSSQL, shrinks),
         ] {
             let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());

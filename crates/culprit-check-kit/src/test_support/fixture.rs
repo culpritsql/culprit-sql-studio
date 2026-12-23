@@ -330,7 +330,7 @@ const CAPABILITIES: &[Capability] = &[
 ];
 
 /// The shared sources with the rows each one filled, so an empty read and a read with rows are told apart.
-fn read_rows(fields: &SnapshotBaseFields) -> [(&'static str, usize); 14] {
+fn read_rows(fields: &SnapshotBaseFields) -> [(&'static str, usize); 15] {
     let queries = fields.workload.as_ref().map_or(0, |workload| workload.queries.len());
     let pressure = fields.pressure.as_ref();
     [
@@ -338,6 +338,7 @@ fn read_rows(fields: &SnapshotBaseFields) -> [(&'static str, usize); 14] {
         (sources::QUERY_WAITS, queries),
         (sources::QUERY_COSTS, queries),
         (sources::QUERY_ERRORS, queries),
+        (sources::QUERY_FAMILIES, fields.query_families.len()),
         (sources::TABLES, fields.tables.len()),
         (sources::TABLE_STORAGE, fields.tables.len()),
         (sources::INDEXES, fields.indexes.len()),

@@ -325,7 +325,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     over-indexed               mssql postgres mysql
     scan-heavy                 postgres mysql
     tuning-advice              mssql
-    query-family               mssql postgres yugabyte
+    query-family               mssql postgres
     logged-errors              sqlite
     repeated-request           mssql postgres yugabyte mysql sqlite
     heavy-query                mssql postgres yugabyte mysql sqlite clickhouse

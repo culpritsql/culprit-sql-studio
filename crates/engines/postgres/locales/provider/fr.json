@@ -202,6 +202,7 @@
   "provider.postgres.source.multixacts": "âges MultiXact de la base et des tables",
   "provider.postgres.source.open_transactions": "transactions ouvertes",
   "provider.postgres.source.query_costs": "coûts des instructions",
+  "provider.postgres.source.query_families": "familles de requêtes",
   "provider.postgres.source.replication": "réplication",
   "provider.postgres.source.sequence_capacity": "limites d’allocation des séquences visibles",
   "provider.postgres.source.sessions": "statistiques de sessions",

@@ -19430,6 +19430,7 @@
   "provider.postgres.source.multixacts": "antigüedad de MultiXact de la base de datos y las tablas",
   "provider.postgres.source.open_transactions": "transacciones abiertas",
   "provider.postgres.source.query_costs": "costos de instrucciones",
+  "provider.postgres.source.query_families": "familias de consultas",
   "provider.postgres.source.replication": "replicación",
   "provider.postgres.source.sequence_capacity": "límites de asignación de secuencias visibles",
   "provider.postgres.source.sessions": "estadísticas de sesiones",

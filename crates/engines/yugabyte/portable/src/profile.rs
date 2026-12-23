@@ -5,8 +5,8 @@ use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
     ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
     GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCostInput, PlanCoverageWording,
-    PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile,
-    ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction,
+    PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, ReadSafetyProfile, ReadUnit,
+    ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction,
     SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness, StorageFileGrouping,
     StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
     catalog_key,
@@ -430,7 +430,7 @@ static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit
 
 pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     unavailable_wait_categories: None,
-    query_family_grouping: Some(QueryFamilyGrouping::NormalizedValueLists),
+    query_family_grouping: None,
     lock_history,
     integrity_history_note: None,
     statement_metrics: StatementMetricValues {

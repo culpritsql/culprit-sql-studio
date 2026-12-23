@@ -18,7 +18,7 @@ scan-heavy        Tables read in full over and over
 tuning-advice     SQL Server's own tuning advice
                   SQL Server · Plan-forcing and index recommendations from automatic tuning, forced plans (those that stopped applying, and those that scan where an index added since could seek), Query Store hints that stopped applying, and automatic plan correction left off.
 query-family      Statements with literals baked in
-                  SQL Server, PostgreSQL, YugabyteDB · The same statement sent many times with different literal values (or value-list lengths), so the database compiles and tracks each copy separately; and plan caches filled with single-use plans.
+                  SQL Server, PostgreSQL · The same statement sent many times with different literal values (or value-list lengths), so the database compiles and tracks each copy separately; and plan caches filled with single-use plans.
 logged-errors     SQL errors recorded by the application
                   SQLite · Recognized error codes in structured query logs, including errors with no duration. Counts describe log records, not failed business requests or zero-cost executions.
 repeated-request  Repeated statements within logged requests
@@ -263,6 +263,7 @@ PostgreSQL
   cleanup slots             replication slots retaining row or catalog cleanup · adds detail
   cleanup prepared          prepared transactions retaining cleanup · adds detail
   query costs               statement costs · adds detail
+  query_families            query families · adds detail
   table storage             table storage · adds detail
   constraints               constraints · adds detail
   advice settings           the settings advice depends on · adds detail

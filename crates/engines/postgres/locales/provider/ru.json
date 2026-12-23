@@ -5,5 +5,6 @@
       "provider.postgres.source.query_families": "985333287c3c025c47b2994261c83582431a0e715d3d86da1595b18aa2c06b85"
     }
   },
-  "provider.postgres.change.indexes_unread": "Не удалось прочитать, когда индексы были созданы или перестроены"
+  "provider.postgres.change.indexes_unread": "Не удалось прочитать, когда индексы были созданы или перестроены",
+  "provider.postgres.source.query_families": "семейства запросов"
 }

@@ -115,8 +115,10 @@ pub mod query_store {
         source!("query store settings", culprit_model::catalog_key!("provider.mssql.source.query_store_settings"));
     pub const PLAN_CACHE: super::SourceDeclaration =
         source!("plan_cache", culprit_model::catalog_key!("provider.mssql.source.plan_cache"));
-    pub const QUERY_FAMILIES: super::SourceDeclaration =
-        source!("query_families", culprit_model::catalog_key!("provider.mssql.source.query_families"));
+    pub const QUERY_FAMILIES: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::QUERY_FAMILIES,
+        culprit_model::catalog_key!("provider.mssql.source.query_families")
+    );
     pub const COMPILATION_GATEWAYS: super::SourceDeclaration =
         source!("compilation gateways", culprit_model::catalog_key!("provider.mssql.source.compilation_gateways"));
     pub const COMPILATION_QUEUE: super::SourceDeclaration =

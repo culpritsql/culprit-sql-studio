@@ -5,5 +5,6 @@
       "provider.postgres.source.query_families": "985333287c3c025c47b2994261c83582431a0e715d3d86da1595b18aa2c06b85"
     }
   },
-  "provider.postgres.change.indexes_unread": "인덱스가 생성되거나 다시 작성된 시점을 읽을 수 없었습니다"
+  "provider.postgres.change.indexes_unread": "인덱스가 생성되거나 다시 작성된 시점을 읽을 수 없었습니다",
+  "provider.postgres.source.query_families": "쿼리 패밀리"
 }

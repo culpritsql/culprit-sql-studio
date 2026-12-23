@@ -68,6 +68,12 @@ pub const QUERY_COSTS: Source = Source {
     reads: culprit_model::key!("provider.postgres.source.query_costs"),
     delivers: &[],
 };
+/// Statements that differ only in the length of their value lists.
+pub const QUERY_FAMILIES: Source = Source {
+    name: culprit_model::coverage::sources::QUERY_FAMILIES,
+    reads: culprit_model::key!("provider.postgres.source.query_families"),
+    delivers: &[],
+};
 /// HOT and new-page updates, fillfactor and the bloat estimate per table.
 pub const TABLE_STORAGE: Source = PostgresRead::HeapStorage.source();
 /// CHECK constraints added NOT VALID.
@@ -127,6 +133,7 @@ pub const ALL: &[Source] = &[
     CLEANUP_SLOTS,
     CLEANUP_PREPARED,
     QUERY_COSTS,
+    QUERY_FAMILIES,
     TABLE_STORAGE,
     CONSTRAINTS,
     ADVICE_SETTINGS,
