@@ -174,3 +174,34 @@ fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<O
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+
+    #[test]
+    fn statements_are_looked_up_only_in_the_query_store_of_one_database() {
+        let database = |engine, incarnation: Option<&str>| {
+            let mut database = DatabaseIdentity::server(engine, "shop", "sql.internal", 1433, None);
+            database.incarnation = incarnation.map(str::to_owned);
+            CollectionTarget::Database(database)
+        };
+        let own = database(crate::ID, Some("restored-once"));
+        assert!(namespace(&own, &SourcePartition::Target).unwrap().is_some());
+        let unknown = database(crate::ID, None);
+        assert_eq!(namespace(&unknown, &SourcePartition::Target).unwrap(), None, "it may have been restored since");
+
+        let another = database(EngineId::from_static("other-engine"), Some("restored-once"));
+        assert!(namespace(&another, &SourcePartition::Target).is_err());
+        let one_server = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(namespace(&own, &one_server).is_err());
+        let instance = CollectionTarget::Shared(SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("machine"),
+            native: NativeIdentity::new("instance"),
+        });
+        assert!(namespace(&instance, &SourcePartition::Target).is_err());
+    }
+}

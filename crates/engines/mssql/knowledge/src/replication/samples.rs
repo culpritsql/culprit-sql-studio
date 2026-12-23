@@ -551,7 +551,30 @@ pub fn is_topology_source(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        replication::reads::{availability_replica, fixture::availability},
+        row::{Val, replace},
+    };
     use culprit_model::StateSourceCoverage;
+
+    /// What another server knows about its own copy says nothing about the one that was asked.
+    #[test]
+    fn only_the_local_copy_says_whether_it_stands_still() {
+        let movement = |source: &str, local: i64, suspended| {
+            let row = replace(&availability(), &[("is_local", Val::Int(local)), ("is_suspended", suspended)]);
+            let sample = availability_replica(&row).unwrap();
+            match sample.as_sample().availability_movement(source) {
+                Some(AvailabilityMovement::Running) => "running",
+                Some(AvailabilityMovement::Suspended { .. }) => "suspended",
+                None => "unknown",
+            }
+        };
+        assert_eq!(movement(AVAILABILITY_STATE_SOURCE, 1, Val::Int(1)), "suspended");
+        assert_eq!(movement(AVAILABILITY_STATE_SOURCE, 1, Val::Int(0)), "running");
+        assert_eq!(movement(AVAILABILITY_STATE_SOURCE, 1, Val::Null), "unknown");
+        assert_eq!(movement(AVAILABILITY_STATE_SOURCE, 0, Val::Int(1)), "unknown");
+        assert_eq!(movement(MSSQL_HYPERSCALE_REPLICAS_SOURCE, 1, Val::Int(1)), "unknown");
+    }
 
     #[test]
     fn replicas_found_without_their_native_scope_are_never_a_complete_topology() {

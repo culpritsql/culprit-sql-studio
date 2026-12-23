@@ -322,6 +322,15 @@ mod tests {
     }
 
     #[test]
+    fn a_geo_copy_stands_still_only_when_it_is_suspended() {
+        use culprit_model::replication::ReplicationCondition;
+        assert_eq!(geo_conditions(Some(4)), [ReplicationCondition::MovementSuspended]);
+        for state in [None, Some(0), Some(1), Some(2), Some(3), Some(5)] {
+            assert!(geo_conditions(state).is_empty(), "{state:?}");
+        }
+    }
+
+    #[test]
     fn readable_secondary_recovery_requires_matching_role_and_platform_evidence() {
         assert!(permits_local_recovery(3, 16, Some(false)));
         for (edition, major, writable) in

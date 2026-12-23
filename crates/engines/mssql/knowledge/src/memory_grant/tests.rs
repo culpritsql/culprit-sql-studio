@@ -4,10 +4,9 @@ use culprit_model::{ResetMarker, finding::Finding, workload::StatementOrigin};
 use super::*;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 
-/// A cached statement reserved this much memory a run, and used this much of it.
-fn reserved(runs: u64, granted_kb: u64, used_kb: u64) -> Vec<Finding> {
-    let fixture = crate::tests::healthy().admit();
-    let row = StatementGrantStatistics {
+/// What the server remembers about the memory of one cached statement.
+fn remembered(sql: &str, runs: u64, granted_kb: u64, used_kb: u64) -> StatementGrantStatistics {
+    StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
                 plan_handle: "0x01".into(),
@@ -24,10 +23,7 @@ fn reserved(runs: u64, granted_kb: u64, used_kb: u64) -> Vec<Finding> {
             source_text_bytes: None,
             source_text_complete: true,
         },
-        statement: DefinitionPayload::sql_with_grammar(
-            "SELECT total FROM app.orders ORDER BY total",
-            fixture.engine().grammar(),
-        ),
+        statement: DefinitionPayload::sql_with_grammar(sql, culprit_mssql_portable::PROFILE.grammar()),
         available_columns: Vec::new(),
         executions: Some(Counter::new(runs)),
         last_execution_without_offset: None,
@@ -40,7 +36,13 @@ fn reserved(runs: u64, granted_kb: u64, used_kb: u64) -> Vec<Finding> {
         max_grant_kibibytes: None,
         max_used_kibibytes: None,
         reset: ResetMarker::Unknown,
-    };
+    }
+}
+
+/// A cached statement reserved this much memory a run, and used this much of it.
+fn reserved(runs: u64, granted_kb: u64, used_kb: u64) -> Vec<Finding> {
+    let fixture = crate::tests::healthy().admit();
+    let row = remembered("SELECT total FROM app.orders ORDER BY total", runs, granted_kb, used_kb);
     let entry = RetainedEntry {
         snapshot_key: "read".into(),
         capture: &CaptureIdentity { observation_id: "read".into(), revision: None },
@@ -63,4 +65,13 @@ fn a_statement_that_reserves_far_more_memory_than_it_uses_reports() {
     assert_eq!(severity(reserved(5, 50 * MB - 1, 0)), None);
     assert_eq!(severity(reserved(5, 100 * MB, 25 * MB)), Some(Severity::Low));
     assert_eq!(severity(reserved(5, 100 * MB, 25 * MB + 1)), None);
+}
+
+#[test]
+fn only_a_shortened_statement_ends_with_an_ellipsis() {
+    let title = |sql: &str| grant_words(&remembered(sql, 1, 1, 1), GrantUse::CountersUnavailable).title.render();
+    let short = "SELECT total FROM app.orders ORDER BY total";
+    assert!(title(short).contains(short) && !title(short).contains('…'));
+    let long = format!("SELECT {} FROM app.orders", ["[a_column_with_a_name]"; 12].join(", "));
+    assert!(title(&long).contains('…') && !title(&long).contains("app.orders"));
 }

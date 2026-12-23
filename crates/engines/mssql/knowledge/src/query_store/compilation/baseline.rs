@@ -136,3 +136,43 @@ pub fn native_context_fits_database(context: &NativeReadContext, database: &Data
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(query_id: &str) -> CompilationCounterPoint {
+        let identity = NativeQueryIdentity {
+            query_id: query_id.into(),
+            qualifiers: [
+                ("context_settings_id".into(), "5".into()),
+                ("object_id".into(), "0".into()),
+                ("query_hash".into(), "0123456789ABCDEF".into()),
+                ("initial_compile_at".into(), "2026-10-01T10:00:00Z".into()),
+            ]
+            .into(),
+        };
+        CompilationCounterPoint {
+            observation_key: MssqlQueryCompilation::identity_key(&identity).unwrap(),
+            identity,
+            compilations: Counter::new(7),
+            average_duration_us: 1200.0,
+            last_compile_at: "2026-10-01T12:00:00Z".into(),
+            reset: ResetMarker::Unknown,
+        }
+    }
+
+    #[test]
+    fn an_earlier_read_is_kept_with_each_of_its_statements_once() {
+        let kept = |points: Vec<Result<CompilationCounterPoint>>| {
+            CompilationBaseline::from_points("query compilation", None, Some(SourceState::Partial), points, None)
+        };
+        let baseline = kept(vec![Ok(point("42")), Ok(point("43"))]).unwrap();
+        assert_eq!(baseline.points, [point("42"), point("43")]);
+        assert!(kept(vec![Ok(point("42")), Ok(point("42"))]).is_err());
+        assert!(kept(vec![Ok(point("42")), Err(CollectionStop::InvalidPage.error())]).is_err());
+        let mut relabelled = point("42");
+        relabelled.observation_key = point("43").observation_key;
+        assert!(kept(vec![Ok(relabelled)]).is_err());
+    }
+}
