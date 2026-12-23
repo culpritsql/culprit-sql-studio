@@ -180,10 +180,10 @@ fn finding(row: &DerivedFinding, placement: &WindowRowPlacement, statement: Opti
     json!({"id":finding.id,"check":finding.check,"severity":finding.severity,"confidence":finding.confidence,
         "title":preview(&finding.title),"summary":preview(&finding.summary),
         "fix":finding.fix.as_ref().map(|fix| json!({"summary":preview(&fix.summary),"sql":statement.map(preview)})),
-        "verification":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
-        "verification_omitted":finding.verify.len().saturating_sub(REASONS),
+        "verify":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
+        "verify_omitted":finding.verify.len().saturating_sub(REASONS),
         "query":row.query.as_ref().map(|query| json!({"identity":query.identity,"reference":query.reference,"sql":sql(&query.sql)})),
-        "cause":row.cause.as_ref().map(|cause| preview(&cause.summary)),"guidance":row.guidance,
+        "cause":row.cause.as_ref().map(|cause| json!({"summary":preview(&cause.summary)})),"guidance":row.guidance,
         "placement":placement,"inputs":row.inputs.iter().take(REASONS).collect::<Vec<_>>(),
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
         "presentation_complete":complete})
@@ -239,6 +239,6 @@ fn section(section: &CollectedWindowSection) -> Value {
             "recent_total":changes.recent_total,"summary":preview(&changes.summary),
             "queries_available":changes.queries.len(),"queries_omitted":changes.queries.len().saturating_sub(ROWS),
             "queries":changes.queries.iter().take(ROWS).map(|query| json!({"status":query.status,
-                "headline":preview(&query.headline),"query":preview(&query.text),"baseline":query.baseline,
+                "headline":preview(&query.headline),"text":preview(&query.text),"baseline":query.baseline,
                 "recent":query.recent,"reason":query.reason.as_deref().map(preview)})).collect::<Vec<_>>()}))})
 }

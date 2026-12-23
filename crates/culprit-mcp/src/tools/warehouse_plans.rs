@@ -181,8 +181,8 @@ impl CulpritMcp {
                     "kind": change.kind,
                     "title": change.title,
                     "detail": change.detail,
-                    "node_a": change.a,
-                    "node_b": change.b,
+                    "a": change.a,
+                    "b": change.b,
                     "weight": change.weight,
                 })
             })

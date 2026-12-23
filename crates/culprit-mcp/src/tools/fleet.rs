@@ -132,7 +132,7 @@ impl CulpritMcp {
                     "connection_alias": row.connection_alias.as_deref().map(|v| format::escaped_preview(v, 256).text),
                     "environment": row.environment.as_deref().map(|v| format::escaped_preview(v, 128).text),
                     "shared_group": row.shared_group.as_ref().map(|g| json!({
-                        "kind": g.member_kind,
+                        "member_kind": g.member_kind,
                         "label": format::escaped_preview(&g.label, 256).text,
                     })),
                     "freshness": row.freshness,
