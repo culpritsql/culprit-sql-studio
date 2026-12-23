@@ -464,6 +464,7 @@ pub fn invalid() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn request_lifetime_exact_counts_are_informational_and_never_historical_averages() {
@@ -479,5 +480,46 @@ mod tests {
         for invalid in ["-1", "00", "1.5", "9223372036854775808", "18446744073709551615", ""] {
             assert!(explain_request(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn supported_native_null_zero_and_each_unavailable_profile_stay_distinct() {
+        let null = explain_statistics(
+            &PageServerReadStatistics { availability: PageServerReadAvailability::Available, ..Default::default() },
+            None,
+        )
+        .unwrap();
+        assert_eq!(null.metrics.len(), 5);
+        assert!(
+            null.metrics
+                .iter()
+                .all(|metric| metric.text.as_deref() == Some(t!("view.page_server_reads.unknown").as_str()))
+        );
+        let zero = explain_statistics(
+            &PageServerReadStatistics {
+                availability: PageServerReadAvailability::Available,
+                last_pages: Some("0".into()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_ne!(zero.summary, null.summary);
+        assert_eq!(
+            zero.metrics.iter().find(|metric| metric.is("view.page_server_reads.metric.last")).unwrap().text.as_deref(),
+            Some("0")
+        );
+        let summaries = [
+            PageServerReadAvailability::NotApplicable,
+            PageServerReadAvailability::Unavailable,
+            PageServerReadAvailability::Unknown,
+        ]
+        .map(|availability| {
+            let explanation =
+                explain_statistics(&PageServerReadStatistics { availability, ..Default::default() }, None).unwrap();
+            assert!(explanation.metrics.is_empty());
+            explanation.summary
+        });
+        assert_eq!(summaries.iter().collect::<BTreeSet<_>>().len(), 3);
     }
 }

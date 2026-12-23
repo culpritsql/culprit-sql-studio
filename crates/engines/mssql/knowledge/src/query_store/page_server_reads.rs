@@ -81,3 +81,6 @@ pub fn retained_summary<Row>(
     ));
     None
 }
+
+#[cfg(test)]
+mod tests;

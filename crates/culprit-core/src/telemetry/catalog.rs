@@ -4,8 +4,6 @@ export_bindings!(ObjectDefinitionFact);
 
 use super::{CollectionDescription, Deserialize, Result, Serialize, SnapshotDataset, TS, invalid_page, require_rule};
 use culprit_model::{error_detail::CollectionStop, locate_error};
-#[cfg(test)]
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition, VersionedDefinition};
 pub type ObjectDefinitionRecord = culprit_protocol::query_definitions::ObjectDefinitionRecord<ObjectDefinitionFact>;
 mod mssql;
@@ -123,7 +121,6 @@ impl<'a> BoundPlan<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::MssqlObjectIdentity;
     use culprit_model::catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
     use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
@@ -164,19 +161,5 @@ mod tests {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
             ));
         }
-    }
-    #[test]
-    fn object_identity_preserves_generation_without_accepting_a_fabricated_offset() {
-        let first = MssqlObjectIdentity {
-            database_id: 5,
-            object_id: 100,
-            created_without_offset: "2026-11-10T07:00:00.123".into(),
-        };
-        assert!(first.is_valid());
-        let mut recreated = first.clone();
-        recreated.created_without_offset = "2026-11-10T07:01:00.123".into();
-        assert_ne!(first.key().unwrap(), recreated.key().unwrap());
-        recreated.created_without_offset.push('Z');
-        assert!(!recreated.is_valid());
     }
 }

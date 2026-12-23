@@ -388,3 +388,6 @@ pub const UNENCRYPTED_SESSION_COUNT_SQL: &str = "SELECT /* culprit */ COUNT_BIG(
                     AND c.session_id <> @@SPID \
                     AND c.encrypt_option = N'FALSE' \
                  OPTION (MAXDOP 1)";
+
+#[cfg(test)]
+mod tests;
