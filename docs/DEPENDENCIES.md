@@ -77,7 +77,7 @@ Use `cargo tree --locked -p culprit-wasm --target wasm32-unknown-unknown -e norm
 | [`http`](../crates/culprit-http/Cargo.toml) | model | — |
 | [`mcp`](../crates/culprit-mcp/Cargo.toml) | admission, checks, core, model, plans, portable-roster, protocol, workspace | — |
 | [`model`](../crates/culprit-model/Cargo.toml) | engine-owners-derive | — |
-| [`mssql`](../crates/engines/mssql/knowledge/Cargo.toml) | check-kit, model, mssql-portable, protocol | plans |
+| [`mssql`](../crates/engines/mssql/knowledge/Cargo.toml) | check-kit, model, mssql-portable, plans, protocol | — |
 | [`mssql-portable`](../crates/engines/mssql/portable/Cargo.toml) | model | — |
 | [`mssql-provider`](../crates/engines/mssql/provider/Cargo.toml) | admission, driver-stream, model, mssql, mssql-portable, protocol, read | plans |
 | [`mysql-knowledge`](../crates/engines/mysql/knowledge/Cargo.toml) | check-kit, model, mysql-portable, plans, protocol | — |

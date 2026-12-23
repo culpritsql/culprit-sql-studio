@@ -4,12 +4,12 @@ use crate::dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
     ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
-    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCatalogNumbers, PlanCostInput,
-    PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
-    ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile,
-    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
-    WriteRows, catalog_key,
+    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCostInput, PlanCoverageWording,
+    PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile,
+    ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction,
+    SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -172,7 +172,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, schema, _| schema.is_some_and(family::is_catalog_schema),
-    catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: true, parallel_settings: None },
+    logical_table_row_estimates: true,
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,

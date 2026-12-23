@@ -5,7 +5,7 @@ pub(crate) mod findings;
 pub mod workload;
 
 use self::findings::{FindingSummary, MIN_HEADLINE_SHARE};
-use crate::plan_catalog::{CatalogIndex, CatalogIndexes};
+use culprit_check_kit::plan_catalog::{CatalogIndex, CatalogIndexes};
 use culprit_check_kit::workload_finding::summary_window_with;
 use culprit_model::catalog::{IndexStat, TableDdl};
 use culprit_model::finding::{

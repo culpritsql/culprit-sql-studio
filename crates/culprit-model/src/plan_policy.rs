@@ -1,6 +1,6 @@
 use crate::{
-    DateCastIndexUse, Dialect, EngineId, GrammarProfile, ParallelWorkerRows, PlanCatalogNumbers, PlanCostInput,
-    PlanCoverageWording, PlanProfile, ProductDescriptor, ReadUnit,
+    DateCastIndexUse, Dialect, EngineId, GrammarProfile, ParallelWorkerRows, PlanCostInput, PlanCoverageWording,
+    PlanProfile, ProductDescriptor, ReadUnit,
 };
 
 #[derive(Clone, Copy)]
@@ -129,8 +129,8 @@ impl PlanPolicy {
         self.plan
     }
 
-    pub fn catalog_numbers(self) -> PlanCatalogNumbers {
-        self.plan.catalog_numbers
+    pub fn logical_table_row_estimates(self) -> bool {
+        self.plan.logical_table_row_estimates
     }
 
     pub fn plan_work_threshold(self, input: PlanCostInput<'_>) -> Option<f64> {

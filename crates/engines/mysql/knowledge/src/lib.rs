@@ -31,6 +31,7 @@ pub mod operational_history;
 pub mod operational_sections;
 pub mod operations;
 pub mod paged_capture;
+mod plan_catalog;
 pub mod plan_labels;
 pub mod probe;
 pub mod read_request;

@@ -6,7 +6,7 @@ use culprit_check_kit::evidence::requirements::EvidencePolicy;
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
-    expands_possible_keys: true,
+    complete_plan: crate::plan_catalog::complete,
     ..PlanAnalysisPolicy::DEFAULT
 };
 

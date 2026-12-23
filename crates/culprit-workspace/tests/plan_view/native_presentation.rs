@@ -1,6 +1,7 @@
 #[path = "../plan_boundary/indexed_views.rs"]
 mod indexed_views;
 
+use crate::plan_boundary::fixture::complete;
 use crate::plan_view::inputs::cheap_plan_runs;
 use culprit_checks::plan_runs::runs_cheaply_in;
 use culprit_core::analysis::plan_catalog::mark_report_plan_in;
@@ -442,17 +443,9 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
     p.root.names.relation = Some(relation("shop", "orders"));
     p.root.facts = PlanNodeFacts { possible_index_names: vec!["same_name".into()], ..Default::default() };
     let mut p = Plan::new(p).unwrap();
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    let policies = culprit_core::engines::builtin_analysis_policies();
-    let catalog = culprit_checks::plan_catalog::CatalogIndexes::new(
-        &s.server.database,
-        [&index, &other].into_iter().map(|row| culprit_checks::plan_catalog::CatalogIndex::from(&row.base)),
-    );
-    p.edit_portable(|plan| {
-        catalog.apply_possible_keys(plan, policy, policies);
-        Ok(())
-    })
-    .unwrap();
+    let database = &s.server.database;
+    let catalog = [&index, &other].map(|row| culprit_check_kit::plan_catalog::CatalogIndex::from(&row.base));
+    complete(&mut p, database, &[], catalog.clone());
     assert_eq!(p.root.facts().possible_index_columns.as_ref().unwrap()[0].columns, vec!["wanted"]);
     p.edit_portable(|p| {
         p.root.object = Some("orders".into());
@@ -461,19 +454,10 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
         Ok(())
     })
     .unwrap();
-    p.edit_portable(|plan| {
-        catalog.apply_possible_keys(plan, policy, policies);
-        Ok(())
-    })
-    .unwrap();
+    complete(&mut p, database, &[], catalog);
     assert_eq!(p.root.facts().possible_index_columns, None);
     assert!(!p.root.props.contains_key("possible_keys_columns"));
-    p.edit_portable(|plan| {
-        culprit_checks::plan_catalog::CatalogIndexes::new(&s.server.database, [])
-            .apply_possible_keys(plan, policy, policies);
-        Ok(())
-    })
-    .unwrap();
+    complete(&mut p, database, &[], []);
     assert_eq!(p.root.facts().possible_index_columns, None);
 }
 

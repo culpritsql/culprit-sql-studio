@@ -157,8 +157,12 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
         }],
         ..Default::default()
     };
-    let column =
-        |schema, ty| culprit_checks::plan_catalog::CatalogColumn { schema, table: "jobs", name: "name", data_type: ty };
+    let column = |schema, ty| culprit_check_kit::plan_catalog::CatalogColumn {
+        schema,
+        table: "jobs",
+        name: "name",
+        data_type: ty,
+    };
     super::fixture::apply_changed_columns(
         &mut p,
         &[column("current", "nvarchar(64)"), column("archive", "varchar(64)")],
@@ -189,7 +193,7 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
         }],
         ..Default::default()
     };
-    let column = culprit_checks::plan_catalog::CatalogColumn {
+    let column = culprit_check_kit::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",
@@ -212,7 +216,7 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
     assert_eq!(current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
     assert_eq!(current_conversions(&p, quoted_as)[0].0, "jobs as old.name");
-    let column = culprit_checks::plan_catalog::CatalogColumn {
+    let column = culprit_check_kit::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",

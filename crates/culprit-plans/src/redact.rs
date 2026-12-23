@@ -519,7 +519,7 @@ mod tests {
     use culprit_model::plan_facts::{
         PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterValueState,
     };
-    use culprit_model::profile::{DateCastIndexUse, PlanCatalogNumbers, PlanCoverageWording, PlanProfile};
+    use culprit_model::profile::{DateCastIndexUse, PlanCoverageWording, PlanProfile};
     use culprit_model::{Dialect, EngineId, PlanQueryWork, ReadUnit};
 
     static TEST_ENGINE: EngineId = EngineId::from_static("portable-test");
@@ -614,7 +614,7 @@ mod tests {
 
     const TEST_PLAN_PROFILE: PlanProfile = PlanProfile {
         system_relation: |_, _, _| false,
-        catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
+        logical_table_row_estimates: false,
         plan_work_threshold: |_| None,
         infer_unqualified_catalog_objects: false,
         date_cast_index_use: DateCastIndexUse::TreatAsWrapped,

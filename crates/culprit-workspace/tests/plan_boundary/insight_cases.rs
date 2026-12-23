@@ -1,5 +1,5 @@
 use crate::fixture_admission::granted_advice;
-use culprit_checks::plan_catalog::CatalogColumn;
+use culprit_check_kit::plan_catalog::{CatalogColumn, CatalogIndex, CatalogIndexes};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::PlanPurpose;
 use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
@@ -105,9 +105,9 @@ fn names_in_scripts_cannot_break_out_of_their_quotes() {
 use super::fixture::apply_changed_columns;
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
+use culprit_checks::plan_catalog::CatalogTable;
 use culprit_checks::plan_catalog::mark_query_with;
 use culprit_checks::plan_catalog::statistics_maintenance_note;
-use culprit_checks::plan_catalog::{CatalogIndex, CatalogIndexes, CatalogTable};
 use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
@@ -1137,16 +1137,7 @@ fn mysql_guesses_are_not_evidence() {
         let mut j = join.clone();
         j.children[0] = scan("0.50", Some(keys));
         let mut p = plan(ids::MYSQL, j);
-        let policy = crate::fixture_admission::admit_plan(&p).policy();
-        p.edit_portable(|plan| {
-            CatalogIndexes::new("shop", catalog.iter().cloned()).apply_possible_keys(
-                plan,
-                policy,
-                culprit_core::engines::builtin_analysis_policies(),
-            );
-            Ok(())
-        })
-        .unwrap();
+        super::fixture::complete(&mut p, "shop", &[], catalog.iter().cloned());
         rules(&p)
     };
     let promo = [index("idx_a", &["promo_code", "created_at"]), index("fk_orders_customer", &["customer_id"])];

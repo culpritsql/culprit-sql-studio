@@ -527,7 +527,7 @@ fn fixture_policy(
     let base = crate::fixture_admission::admit_plan(plan).policy();
     let plan = Box::leak(Box::new(culprit_model::PlanProfile {
         system_relation: base.plan.system_relation,
-        catalog_numbers: base.plan.catalog_numbers,
+        logical_table_row_estimates: base.plan.logical_table_row_estimates,
         plan_work_threshold: base.plan.plan_work_threshold,
         infer_unqualified_catalog_objects: base.plan.infer_unqualified_catalog_objects,
         date_cast_index_use: date_cast.unwrap_or(base.plan.date_cast_index_use),

@@ -1,11 +1,11 @@
 //! Catalog observations for one admitted database. Only a typed plan relation can select its facts.
-use super::{
-    CatalogColumn, CatalogIndex, CatalogIndexes, CatalogTable, TABLE_GONE, TABLE_INDEXES, apply_changed_columns,
-    catalog_columns, mark_parallel_settings, parallel_settings,
-};
+use super::{CatalogTable, TABLE_GONE, TABLE_INDEXES};
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableCatalogIndex, folded_key};
 use culprit_check_kit::engine_policy::AnalysisPolicies;
+use culprit_check_kit::plan_catalog::{
+    CatalogColumn, CatalogIndex, CatalogIndexes, PlanCatalog, display_columns, in_database,
+};
 use culprit_model::catalog::TableMatch;
 use culprit_model::catalog::{ColumnInfo, Setting, TableStat};
 use culprit_model::plan::{
@@ -35,7 +35,7 @@ pub struct CatalogContext<'a> {
     index_lookup: TableCatalogIndex,
     indexes: CatalogIndexes<'a>,
     logical_rows: bool,
-    parallel: Option<Vec<(&'static str, String)>>,
+    settings: &'a [Setting],
     policies: &'a AnalysisPolicies,
     preserved_kinds: &'static [&'static str],
 }
@@ -46,11 +46,10 @@ impl<'a> CatalogContext<'a> {
         policies: &'a AnalysisPolicies,
         database: &'a str,
         columns: &'a [ColumnInfo],
-        settings: &[Setting],
+        settings: &'a [Setting],
         tables: impl Iterator<Item = (&'a TableStat<S>, Chunks)> + Clone,
         indexes: impl Iterator<Item = SearchIndex<'a>>,
     ) -> Self {
-        let numbers = owner.plan_policy().catalog_numbers();
         let case_ambiguous = owner.grammar().catalog_identifier_case_may_be_ambiguous;
         let analysis = policies.plan_for_engine(owner);
         let mut indexes = indexes.peekable();
@@ -103,8 +102,8 @@ impl<'a> CatalogContext<'a> {
             indexes,
             relations,
             case_ambiguous,
-            logical_rows: numbers.logical_table_row_estimates,
-            parallel: numbers.parallel_settings.map(|names| parallel_settings(settings, names)),
+            logical_rows: owner.plan_policy().logical_table_row_estimates(),
+            settings,
             policies,
             preserved_kinds: analysis.preserved_table_kinds,
         }
@@ -125,14 +124,16 @@ impl<'a> CatalogContext<'a> {
             }
             let local = &self.owner == policy.id;
             if local {
-                apply_changed_columns(plan, &self.columns, self.database, policy, self.policies);
+                let catalog = PlanCatalog {
+                    database: self.database,
+                    columns: &self.columns,
+                    settings: self.settings,
+                    indexes: &self.indexes,
+                };
+                (self.policies.plan_for_policy(policy).complete_plan)(plan, policy, &catalog);
             }
             self.mark_node(&mut plan.root, stopped && local, policy);
             if local {
-                if let Some(settings) = &self.parallel {
-                    mark_parallel_settings(plan, &self.owner, settings);
-                }
-                self.indexes.apply_possible_keys(plan, policy, self.policies);
                 self.indexes.apply_index_methods(&mut plan.root);
             }
             Ok(())
@@ -151,7 +152,7 @@ impl<'a> CatalogContext<'a> {
 
     fn mark_relation(&self, node: &mut PlanNode, policy: PlanPolicy) {
         let relation = node.names.relation.as_ref().and_then(|name| {
-            if !super::in_database(name, self.database) {
+            if !in_database(name, self.database) {
                 return None;
             }
             let schema = name.schema.as_ref()?.as_str();
@@ -177,7 +178,7 @@ impl<'a> CatalogContext<'a> {
         node.props.remove(TABLE_INDEXES);
         node.props.remove(TABLE_GONE);
         let Some(name) = node.advice_relation(policy.plan).filter(|name| {
-            super::in_database(name, self.database) && relational_input_kind(node).is_none() && !self.tables.is_empty()
+            in_database(name, self.database) && relational_input_kind(node).is_none() && !self.tables.is_empty()
         }) else {
             return;
         };
@@ -190,7 +191,7 @@ impl<'a> CatalogContext<'a> {
                         index.hash_columns = None;
                     }
                 }
-                node.props.insert(TABLE_INDEXES.into(), super::display_columns(&indexes));
+                node.props.insert(TABLE_INDEXES.into(), display_columns(&indexes));
                 node.facts_mut().table_indexes = Some(indexes);
             }
             None if stopped && name.schema.is_some() && name.catalog.is_none() => {
@@ -255,4 +256,16 @@ fn attach_index(tables: &mut [CatalogTable], names: &TableCatalogIndex, index: S
         },
         columns: index.index.key_names().into_iter().map(str::to_owned).collect(),
     });
+}
+
+fn catalog_columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
+    columns
+        .iter()
+        .map(|column| CatalogColumn {
+            schema: &column.schema,
+            table: &column.table,
+            name: &column.name,
+            data_type: &column.data_type,
+        })
+        .collect()
 }

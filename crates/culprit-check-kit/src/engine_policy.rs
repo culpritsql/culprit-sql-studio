@@ -6,12 +6,13 @@ use crate::table_advice::NativeTableAdvice;
 use std::collections::BTreeMap;
 
 use culprit_model::finding::BriefRules;
-use culprit_model::plan::PlanRuleId;
+use culprit_model::plan::{PlanRuleId, PortablePlan};
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
 use crate::OptInCheck;
 use crate::connection_churn::ConnectionChurnRule;
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
+use crate::plan_catalog::PlanCatalog;
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
@@ -58,10 +59,8 @@ pub struct PlanAnalysisPolicy {
     pub synthetic_column_prefixes: &'static [&'static str],
     /// Recognize a statistics refresh using the engine's statement grammar.
     pub statistics_maintenance: fn(&str) -> Option<StatisticsMaintenance>,
-    /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
-    pub checks_changed_columns: bool,
-    /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
-    pub expands_possible_keys: bool,
+    /// Add what the engine's catalog says about a plan and the plan leaves out.
+    pub complete_plan: fn(&mut PortablePlan, PlanPolicy, &PlanCatalog<'_>),
     /// Table kind attached to child chunks discovered from hypertable catalog metadata.
     pub hypertable_chunk_table_kind: Option<&'static str>,
     /// Native table kinds retained when no current catalog record overrides the captured plan.
@@ -74,8 +73,7 @@ impl PlanAnalysisPolicy {
         insight_rules: &[],
         synthetic_column_prefixes: &[],
         statistics_maintenance: |_| None,
-        checks_changed_columns: false,
-        expands_possible_keys: false,
+        complete_plan: |_, _, _| {},
         hypertable_chunk_table_kind: None,
         preserved_table_kinds: &[],
     };
@@ -371,10 +369,9 @@ mod tests {
             sql.strip_prefix("REFRESH STATS ")
                 .map(|target| super::StatisticsMaintenance { operation: "Refresh Stats", target: target.to_owned() })
         },
-        checks_changed_columns: true,
-        expands_possible_keys: true,
         hypertable_chunk_table_kind: Some("time_shard"),
         preserved_table_kinds: &["time_shard"],
+        ..PlanAnalysisPolicy::DEFAULT
     };
     static SEVENTH_BRIEF: BriefRules = BriefRules { total_wait_metrics: &["seventh.wait.total"], ..BriefRules::EMPTY };
     static SEVENTH_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
@@ -445,8 +442,6 @@ mod tests {
             policies.plan_for_engine(base_engine).statement_handle_of("REFRESH STATS t"),
             plan.statement_handle_of("REFRESH STATS t")
         );
-        assert!(plan.checks_changed_columns);
-        assert!(plan.expands_possible_keys);
         assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
         assert_eq!(plan.preserved_table_kinds, &["time_shard"]);
         assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
@@ -463,8 +458,6 @@ mod tests {
         assert!(default_plan.synthetic_column_prefixes.is_empty());
         assert!(default_plan.insight(&hint).is_none());
         assert_eq!(default_plan.insight(&PortablePlanRule::ScanFilter.id()).unwrap().role, InsightRole::Covered);
-        assert!(!default_plan.checks_changed_columns);
-        assert!(!default_plan.expands_possible_keys);
         assert!(default_plan.hypertable_chunk_table_kind.is_none());
         assert!(default_plan.preserved_table_kinds.is_empty());
 

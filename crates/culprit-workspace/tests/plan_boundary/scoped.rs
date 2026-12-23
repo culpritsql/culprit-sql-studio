@@ -729,17 +729,7 @@ fn catalog_number_interpretation_is_declared_for_every_owner() {
     let roster = builtin_roster();
     for owner in roster.engines() {
         let id = owner.id();
-        let facts = owner.plan_policy().catalog_numbers();
-        assert_eq!(facts.logical_table_row_estimates, id == ids::YUGABYTE, "{id}");
-        assert_eq!(
-            facts.parallel_settings.map(|names| (
-                names.cost_threshold,
-                names.server_max_degree,
-                names.database_max_degree
-            )),
-            (id == ids::MSSQL).then_some(("cost threshold for parallelism", "max degree of parallelism", "MAXDOP")),
-            "{id}"
-        );
+        assert_eq!(owner.plan_policy().logical_table_row_estimates(), id == ids::YUGABYTE, "{id}");
     }
 }
 

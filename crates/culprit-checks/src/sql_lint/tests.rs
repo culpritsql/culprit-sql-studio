@@ -119,10 +119,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 
 static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, _, _| false,
-    catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
-        logical_table_row_estimates: false,
-        parallel_settings: None,
-    },
+    logical_table_row_estimates: false,
     plan_work_threshold: |_| None,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,

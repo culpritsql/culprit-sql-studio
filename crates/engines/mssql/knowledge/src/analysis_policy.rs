@@ -15,7 +15,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
         portable::mssql_statistics_target(statement)
             .map(|target| StatisticsMaintenance { operation: portable::plan::STATISTICS_MAINTENANCE_OPERATION, target })
     },
-    checks_changed_columns: true,
+    complete_plan: crate::plan_catalog::complete,
     ..PlanAnalysisPolicy::DEFAULT
 };
 

@@ -390,14 +390,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         catalog.is_some_and(|name| name.eq_ignore_ascii_case("mssqlsystemresource"))
             || schema.is_some_and(|name| name.eq_ignore_ascii_case("sys"))
     },
-    catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
-        logical_table_row_estimates: false,
-        parallel_settings: Some(culprit_model::profile::ParallelCatalogSettings {
-            cost_threshold: "cost threshold for parallelism",
-            server_max_degree: "max degree of parallelism",
-            database_max_degree: "MAXDOP",
-        }),
-    },
+    logical_table_row_estimates: false,
     plan_work_threshold,
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,

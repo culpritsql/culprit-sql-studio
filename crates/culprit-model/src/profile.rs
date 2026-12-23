@@ -253,7 +253,8 @@ impl XmlPlanRedaction {
 pub struct PlanProfile {
     /// Whether this qualified operator target belongs to the engine's system catalog.
     pub system_relation: fn(Option<&str>, Option<&str>, &str) -> bool,
-    pub catalog_numbers: PlanCatalogNumbers,
+    /// Whether a plan's row estimates count logical rows, which the catalog's row count can stand beside.
+    pub logical_table_row_estimates: bool,
     pub plan_work_threshold: fn(PlanCostInput<'_>) -> Option<f64>,
     pub infer_unqualified_catalog_objects: bool,
     pub date_cast_index_use: DateCastIndexUse,
@@ -468,21 +469,6 @@ pub struct PlanBufferedLoop {
     pub misjudged_detail: fn() -> crate::i18n::Message,
     pub estimate_fix: fn(&str) -> crate::i18n::Message,
     pub verify: fn(&str) -> crate::i18n::Message,
-}
-
-/// How this engine's own catalog numbers qualify its plans.
-#[derive(Clone, Copy)]
-pub struct PlanCatalogNumbers {
-    pub logical_table_row_estimates: bool,
-    pub parallel_settings: Option<ParallelCatalogSettings>,
-}
-
-/// The owner's setting names. The cost threshold and server degree are server settings.
-#[derive(Clone, Copy)]
-pub struct ParallelCatalogSettings {
-    pub cost_threshold: &'static str,
-    pub server_max_degree: &'static str,
-    pub database_max_degree: &'static str,
 }
 
 /// Whether a prefix cast to `date` blocks index use in the shared plan rules.
