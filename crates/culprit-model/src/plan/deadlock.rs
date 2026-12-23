@@ -921,7 +921,7 @@ fn redact_deadlock_body(
 ) {
     deadlock.id = disclosure::graph_id(&deadlock.id).to_owned();
     deadlock.at = deadlock.at.take().filter(|at| disclosure::is_timestamp(at));
-    deadlock.source = disclosure::source(&deadlock.source).into();
+    deadlock.source = crate::without_secrets(&deadlock.source).into_owned();
     disclosure::close_labels(&mut deadlock.processes, &mut deadlock.resources);
     redact_processes(&mut deadlock.processes, grammar);
     redact_resources(&mut deadlock.resources, grammar);

@@ -95,7 +95,7 @@ pub fn deadlocks(
         })
         .collect::<culprit_model::error::Result<Vec<_>>>()?;
     Ok(json!({
-        "source": graph_field(&report.source, policy, graph::source),
+        "source": culprit_model::without_secrets(&report.source),
         "scope": report.scope,
         "since_hours": report.since_hours,
         "count": database_scope.then_some(report.deadlocks.len()),
@@ -456,16 +456,16 @@ mod tests {
             assert_eq!(redacted["deadlocks"][0]["resources"][0]["index"], raw_index, "{engine_id}");
         }
 
-        // 2. R44b-M2: unknown source/isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
+        // 2. R44b-M2: unknown isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
         let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let redacted_policy = SqlDisclosure::redacted(engine);
         let granted = SqlDisclosure::at_publication(engine, &Granted);
         let hostile = DeadlockReport {
             scope: Some(MeasurementScope::Database),
-            source: "CANARY_SOURCE".into(),
+            source: "the event file".into(),
             since_hours: 24.0,
             deadlocks: vec![Deadlock::new(
-                "CANARY_SOURCE",
+                "the event file",
                 Some("2026-10-11T12:00:00Z".into()),
                 vec![DeadlockProcess {
                     id: "p1".into(),
@@ -485,18 +485,18 @@ mod tests {
             ..Default::default()
         };
         let on_granted = deadlocks(&hostile, engine, granted, &masker, None).unwrap();
-        assert_eq!(on_granted["source"], "CANARY_SOURCE");
+        assert_eq!(on_granted["source"], "the event file");
         assert_eq!(on_granted["deadlocks"][0]["processes"][0]["isolation"], "CANARY_ISO");
         assert_eq!(on_granted["deadlocks"][0]["resources"][0]["kind"], "CANARY_KIND");
         assert_eq!(on_granted["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "CANARY_MODE");
 
         let on_stats = deadlocks(&hostile, engine, redacted_policy, &masker, None).unwrap();
         let serialized = on_stats.to_string();
-        for canary in ["CANARY_SOURCE", "CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
+        for canary in ["CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
             assert!(!serialized.contains(canary), "deadlocks on Stats leaked `{canary}`: {serialized}");
         }
         let withheld = culprit_model::REDACTED_PLACEHOLDER;
-        assert_eq!(on_stats["source"], withheld);
+        assert_eq!(on_stats["source"], "the event file");
         assert_eq!(on_stats["deadlocks"][0]["processes"][0]["isolation"], withheld);
         assert_eq!(on_stats["deadlocks"][0]["resources"][0]["kind"], withheld);
         assert_eq!(on_stats["deadlocks"][0]["resources"][0]["holders"][0]["mode"], withheld);

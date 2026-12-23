@@ -522,7 +522,7 @@ fn a_shared_graph_names_its_participants_and_hides_its_values() {
     let mut graph = who_ran_what("SELECT 'PRIVATE_value'", "DELETE FROM orders");
     graph.id = "PRIVATE_graph".into();
     graph.at = Some("PRIVATE_timestamp".into());
-    graph.source = "PRIVATE_source".into();
+    graph.source = "system_health".into();
     for (index, process) in graph.processes.iter_mut().enumerate() {
         process.id = format!("process{index}af4e8c8");
         process.session = Some(format!("5{index}"));
@@ -547,7 +547,7 @@ fn a_shared_graph_names_its_participants_and_hides_its_values() {
     let report = culprit_model::deadlock::DeadlockReport {
         note: Some(culprit_model::LocalizedText::engine("PRIVATE_note")),
         counted_since: Some("PRIVATE_since".into()),
-        source: "PRIVATE_collection".into(),
+        source: "the event file".into(),
         deadlocks: vec![graph.clone()],
         ..Default::default()
     };
@@ -558,6 +558,7 @@ fn a_shared_graph_names_its_participants_and_hides_its_values() {
     assert_eq!(granted["deadlocks"][0]["resources"][0]["kind"], "PRIVATE_kind");
     assert_eq!(granted["note"], serde_json::json!({"text": "PRIVATE_note"}));
     assert!(!public.to_string().contains("PRIVATE_"), "{public}");
+    assert_eq!([&public["source"], &public["deadlocks"][0]["source"]], ["the event file", "system_health"]);
     culprit_model::deadlock::redact_in(&mut graph, engine.spec());
     for (index, (shared, process)) in graph.processes.iter().zip(&participants).enumerate() {
         assert_eq!(shared.id, process.id);

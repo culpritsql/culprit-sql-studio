@@ -15,27 +15,6 @@ fn canonical(raw: &str, known: &'static [&'static str]) -> &'static str {
     known.iter().copied().find(|candidate| trimmed.eq_ignore_ascii_case(candidate)).unwrap_or(REDACTED_PLACEHOLDER)
 }
 
-pub fn source(raw: &str) -> &'static str {
-    const ALLOWED: &[&str] = &[
-        "system_health",
-        "system_health event files",
-        "Database-scoped deadlock event session",
-        "InnoDB status",
-        "pg_stat_database",
-        "ring_buffer",
-        "event_file",
-        "deadlock_history",
-        "telemetry",
-        "supplied-extended-events-xel",
-        "supplied-extended-events-xml",
-        "pasted",
-    ];
-    if raw.is_empty() {
-        return "";
-    }
-    ALLOWED.iter().copied().find(|&known| raw == known).unwrap_or(REDACTED_PLACEHOLDER)
-}
-
 pub fn isolation(raw: &str) -> &'static str {
     const ALLOWED: &[&str] = &[
         "read uncommitted",
@@ -182,8 +161,10 @@ fn redacting() -> bool {
     crate::advice_sql::active_presentation_disclosure() == Some(crate::AdviceDisclosure::Redacted)
 }
 
+/// Culprit names the source itself, in the reader's language.
 pub(super) fn write_source<S: serde::Serializer>(raw: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(if redacting() { source(raw) } else { raw })
+    use serde::Serialize;
+    if redacting() { crate::without_secrets(raw).serialize(serializer) } else { raw.serialize(serializer) }
 }
 
 pub(super) fn write_timestamp<S: serde::Serializer>(raw: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
