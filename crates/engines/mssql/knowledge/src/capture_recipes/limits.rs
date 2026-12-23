@@ -3,24 +3,10 @@ use super::CaptureLimit;
 use crate::{local_point::LocalPoint, resources::processor_capture::ProcessorRead};
 use culprit_protocol::CollectionBudget;
 
-pub const CATALOG: CaptureLimit = CaptureLimit::Source(catalog);
-impl crate::catalog::capture::CatalogRead {
-    pub const fn capture_limit(self) -> CaptureLimit {
-        match self {
-            Self::Indexes | Self::Columns | Self::Statistics => CaptureLimit::Source(paged_catalog),
-            _ => CATALOG,
-        }
-    }
-}
-pub const COMPILATION: CaptureLimit = CaptureLimit::Inclusive(crate::query_store::reads::compilation::bounded_budget);
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
-pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
-    CaptureLimit::Source(crate::resources::hyperscale_log_components::bounded_budget);
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
 pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history);
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
-pub const RETAINED_DEFINITIONS: CaptureLimit =
-    CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
 pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
 
 fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
@@ -170,7 +156,7 @@ pub(super) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
     // At most ten native pages, each charged once for admission and once for
     // the seek. Keep the existing statement and whole-capture deadlines.
     const MAX_NATIVE_PAGES: u32 = 10;

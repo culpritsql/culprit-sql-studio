@@ -4,7 +4,7 @@ use crate::{
     activity::database_context,
     grants::tests::platform,
     instance::test_support::{epoch, metadata},
-    read::{ReadError, ReadResult},
+    read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult},
     resources::test_support::replace,
     value::{Rec, Val},
 };
@@ -116,9 +116,10 @@ impl Server {
             })
     }
 
-    /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks.
+    /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks. An
+    /// answer without parts is for what is left.
     pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
-        ScriptedSession { server: self, answers, query_limit: u32::MAX, sent: Vec::new() }
+        ScriptedSession { server: self, answers, query_limit: u32::MAX, sent: Vec::new(), stream: Vec::new() }
     }
 }
 
@@ -129,6 +130,20 @@ pub(in crate::telemetry) struct ScriptedSession {
     answers: Vec<Answer>,
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
+    stream: Vec<Rec>,
+}
+
+impl NativeRead for ScriptedSession {}
+#[async_trait::async_trait]
+impl NativeStreamRead for ScriptedSession {
+    async fn begin_stream(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<()> {
+        self.stream = self.query(sql, parameters, limit).await?;
+        Ok(())
+    }
+
+    async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+        Ok(ReadBatch { rows: std::mem::take(&mut self.stream), complete: true })
+    }
 }
 
 #[async_trait::async_trait]

@@ -8,9 +8,9 @@ use crate::resources::{instance::pressure, pool, reads::sql};
 use culprit_protocol::CollectionBudget;
 
 pub(crate) mod activity;
-mod catalog;
 mod query_history;
 pub(crate) mod snapshot;
+pub(crate) mod streams;
 
 /// What a recipe's built-in profile sends: the proof of who owns the read, then the read itself.
 pub struct DeclaredSql {
@@ -38,6 +38,8 @@ pub enum Owner {
     /// An instance whose read proves its own times.
     InstanceEpoch,
     AzureDatabase,
+    /// An Azure database that proves its endpoint, as a read of what another observation selected does.
+    AzureEndpoint,
     /// A database of a server or of a managed instance.
     LocalDatabase,
     /// Either database, when the platform and the identity also answer for the configured log rates.
@@ -81,6 +83,10 @@ impl Owner {
             }
             Self::AzureIdentity => return vec![azure_query_detail(GovernanceProjection::Identity)],
             Self::Pool => vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
+            Self::AzureEndpoint => {
+                let endpoint = local_source::query(IdentityDetail::AzureDatabase, Detail::Authority);
+                return vec![platform, endpoint, sql::DATABASE.latest()];
+            }
             Self::CurrentPool => vec![platform, pool::current_pool_identity_query(), sql::POOL.latest()],
             Self::PoolProcess => {
                 return vec![
@@ -138,15 +144,11 @@ impl GuardedRead {
         let mut statements = self.admission();
         let body = match self {
             Declared(sql) => (sql.statements)(sql.admission, budget)?,
-            Catalog(read) => catalog::templates(read, budget),
             QueryHistory => query_history::templates(),
             ResourceHistory => snapshot::resource_history(),
             PoolResourceHistory => snapshot::pool_resource_history(),
             DeadlockHistory => snapshot::deadlock_history(),
             SystemHealthDeadlocks => snapshot::system_health(),
-            HyperscaleLogComponents => snapshot::log_components(),
-            RetainedPlans => snapshot::retained_plans(budget)?,
-            QueryCompilation => snapshot::query_compilation(),
         };
         statements.extend(body);
         Ok(statements)

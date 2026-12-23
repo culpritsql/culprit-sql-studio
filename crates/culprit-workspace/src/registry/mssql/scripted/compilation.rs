@@ -259,11 +259,7 @@ async fn terminal_initial_failure_has_no_followup_native_read_or_fallback() {
 #[test]
 fn undeclared_recipe_refuses_the_source_question_without_native_construction_work() {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(
-        MssqlBinding(driver)
-            .cache_source(culprit_mssql_provider::CacheRead::StatementGrants, &request(), None)
-            .is_err()
-    );
+    assert!(MssqlBinding(driver).declared_source(row("mssql.statement-grants"), &request(), None).is_err());
     assert!(trace.calls().is_empty());
 }
 

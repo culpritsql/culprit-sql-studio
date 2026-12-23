@@ -72,7 +72,7 @@ pub(super) fn batch(row: Rec, complete: bool) -> ReadResult<ReadBatch> {
     Ok(ReadBatch { rows: vec![row], complete })
 }
 
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub(super) mod observed {
     use super::*;
     use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
@@ -132,5 +132,5 @@ pub(super) mod observed {
     }
 }
 
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod script;

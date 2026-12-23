@@ -20,19 +20,14 @@ mod scripted_profile;
 #[cfg(feature = "native-test-support")]
 pub use replication::{ReplicationQualificationHost, run_replication_qualification};
 mod streamed;
-pub use culprit_mssql_knowledge::plan_cache::reads::capture::retained_definitions::require_retained_cache_budget;
-pub use streamed::LogicalCapture;
-pub use streamed::cache::CacheCapture;
-pub(crate) use streamed::cache::open as open_cache;
-pub use streamed::catalog::CatalogCapture;
-pub(crate) use streamed::catalog::open as open_catalog;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::compilation_script;
 #[cfg(feature = "native-test-support")]
 pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
+pub use streamed::{LogicalCapture, StreamedCapture};
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
-pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
+pub(crate) use streamed::{measure as measure_compilation, open as open_streamed};
 #[cfg(test)]
 #[path = "database_acquisition/tests.rs"]
 mod database_acquisition_tests;

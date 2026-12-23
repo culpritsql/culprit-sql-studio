@@ -7,7 +7,7 @@ use crate::{
         cache::{CacheFocus, CacheHeader, CacheRead, CacheRow},
     },
     row::{NativeRow, invalid_data},
-    session::{ReadError, SqlServerSession, StreamQuery},
+    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest},
     sql_parameter::{SqlParameter, limit_parameter},
 };
 use culprit_model::Result;
@@ -197,5 +197,30 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             execution: self.focus.as_ref().map(|_| Box::new(context)),
             scopes: vec![scope],
         })
+    }
+}
+
+/// A read of the plan cache, and the statement whose plan is wanted when it isn't all of them.
+pub struct CacheRequest {
+    pub read: CacheRead,
+    pub focus: Option<CacheFocus>,
+}
+impl StreamRequest for CacheRequest {
+    type Header = CacheHeader;
+    type Row = CacheRow;
+    fn declare<H: StreamHolder<CacheHeader, CacheRow>>(self, opening: Opening, holder: H) -> H::Held {
+        let Opening { budget, host, port, .. } = opening;
+        let Self { read, focus } = self;
+        macro_rules! hold {
+            ($recipe:expr) => {
+                holder.hold(CacheCapture::new($recipe, budget, focus, host, port))
+            };
+        }
+        match read {
+            CacheRead::StatementGrants => hold!(grants::Grants),
+            CacheRead::Runtime => hold!(cached_runtime::CachedRuntime),
+            CacheRead::Definitions => hold!(cached_definitions::CachedDefinitions),
+            CacheRead::RetainedPlans => hold!(retained_definitions::RetainedPlans),
+        }
     }
 }

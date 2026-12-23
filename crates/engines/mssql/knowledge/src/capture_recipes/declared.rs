@@ -10,6 +10,7 @@ use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
 use crate::backup_history;
+use crate::catalog::capture::{CatalogRead, INDEX_OPERATIONS_SOURCE};
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, missing_indexes, table_memory};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
@@ -18,8 +19,11 @@ use crate::local_source::Detail;
 use crate::native_failures;
 use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::cache_entry_memory;
+use crate::plan_cache::reads::capture::retained_definitions;
 use crate::plan_cache::reads::summary::summary_sql;
+use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
 use crate::platform;
+use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
@@ -28,13 +32,16 @@ use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::
 use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
 use crate::resources::counter_capture;
+use crate::resources::hyperscale_log_components;
 use crate::resources::numa_nodes::{MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE};
 use crate::resources::pool;
 use crate::resources::processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE};
 use crate::resources::reads::numa_nodes;
+use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, activity, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
+use crate::source_read::logical::LogicalRead;
 use crate::sources::{self, SCAN_SOURCES};
 use crate::suspect_pages;
 use culprit_model::SharedResourceKind;
@@ -85,6 +92,9 @@ pub enum Selects {
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
 #[derive(Clone, Copy)]
 pub enum Reader {
+    Logical(LogicalRead),
+    Catalog(CatalogRead),
+    Cache(CacheRead),
     AgentJobs,
     BackupHistory,
     Blocking,
@@ -999,6 +1009,278 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |_, _| Ok(activity::recovery()),
         },
         reader: Reader::ReadableSecondaryRecovery,
+    },
+    CaptureRead {
+        id: "mssql.index-operations",
+        version: 3,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::IndexOperations)),
+        subjects: &[RecipeSubject::Database],
+        editions: platform::CATALOG_EDITIONS,
+        sources: &[INDEX_OPERATIONS_SOURCE],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::IndexOperations, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::IndexOperations),
+    },
+    CaptureRead {
+        id: read_sources::catalog::TABLES_RECIPE.id,
+        version: read_sources::catalog::TABLES_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Tables),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::TABLES.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Tables, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Tables),
+    },
+    CaptureRead {
+        id: read_sources::catalog::FOREIGN_KEYS_RECIPE.id,
+        version: read_sources::catalog::FOREIGN_KEYS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::ForeignKeys),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::FOREIGN_KEYS.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::ForeignKeys, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::ForeignKeys),
+    },
+    CaptureRead {
+        id: read_sources::catalog::COLUMNS_RECIPE.id,
+        version: read_sources::catalog::COLUMNS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Columns),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::COLUMNS.id],
+        limit: CaptureLimit::Source(limits::paged_catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Columns, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Columns),
+    },
+    CaptureRead {
+        id: read_sources::catalog::STATISTICS_RECIPE.id,
+        version: read_sources::catalog::STATISTICS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Statistics),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::STATISTICS.id],
+        limit: CaptureLimit::Source(limits::paged_catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Statistics, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Statistics),
+    },
+    CaptureRead {
+        id: read_sources::catalog::INDEXES_RECIPE.id,
+        version: read_sources::catalog::INDEXES_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Indexes),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::INDEXES.id],
+        limit: CaptureLimit::Source(limits::paged_catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Indexes, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Indexes),
+    },
+    CaptureRead {
+        id: read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id,
+        version: read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::CheckConstraints),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::CHECK_CONSTRAINTS.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::CheckConstraints, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::CheckConstraints),
+    },
+    CaptureRead {
+        id: read_sources::catalog::OBJECTS_RECIPE.id,
+        version: read_sources::catalog::OBJECTS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Objects),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::OBJECTS.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Objects, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Objects),
+    },
+    CaptureRead {
+        id: read_sources::catalog::TRIGGERS_RECIPE.id,
+        version: read_sources::catalog::TRIGGERS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Triggers),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::TRIGGERS.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Triggers, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Triggers),
+    },
+    CaptureRead {
+        id: read_sources::catalog::PARTITIONS_RECIPE.id,
+        version: read_sources::catalog::PARTITIONS_RECIPE.version,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Partitions),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[read_sources::catalog::PARTITIONS.id],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(streams::catalog(CatalogRead::Partitions, budget)),
+        },
+        reader: Reader::Catalog(CatalogRead::Partitions),
+    },
+    CaptureRead {
+        id: read_sources::activity::STATEMENT_GRANTS_RECIPE.id,
+        version: read_sources::activity::STATEMENT_GRANTS_RECIPE.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::StatementGrants)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[read_sources::activity::STATEMENT_GRANTS.id],
+        limit: CaptureLimit::Inclusive(Clone::clone),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::Azure(Detail::Authority),
+            statements: |_, _| Ok(streams::statement_grants()),
+        },
+        reader: Reader::Cache(CacheRead::StatementGrants),
+    },
+    CaptureRead {
+        id: read_sources::query_store::CACHED_RUNTIME_RECIPE.id,
+        version: read_sources::query_store::CACHED_RUNTIME_RECIPE.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::CachedRuntime)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[read_sources::query_store::PLAN_CACHE.id],
+        limit: CaptureLimit::Inclusive(Clone::clone),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(streams::cached_runtime()),
+        },
+        reader: Reader::Cache(CacheRead::Runtime),
+    },
+    CaptureRead {
+        id: read_sources::query_store::CACHED_DEFINITIONS_RECIPE.id,
+        version: read_sources::query_store::CACHED_DEFINITIONS_RECIPE.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::CachedDefinitions)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[read_sources::query_store::PLAN_CACHE.id],
+        limit: CaptureLimit::Inclusive(Clone::clone),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::cached_definitions(budget),
+        },
+        reader: Reader::Cache(CacheRead::Definitions),
+    },
+    CaptureRead {
+        id: read_sources::query_store::RETAINED_PLANS_RECIPE.id,
+        version: read_sources::query_store::RETAINED_PLANS_RECIPE.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(DatasetFields::RetainedPlans),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[RETAINED_PLANS_SOURCE],
+        limit: CaptureLimit::Inclusive(retained_definitions::bounded_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::retained_plans(budget),
+        },
+        reader: Reader::Cache(CacheRead::RetainedPlans),
+    },
+    CaptureRead {
+        id: read_sources::query_store::QUERY_COMPILATION_RECIPE.id,
+        version: read_sources::query_store::QUERY_COMPILATION_RECIPE.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::QueryCompilation)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[read_sources::query_store::QUERY_COMPILATION.id],
+        limit: CaptureLimit::Inclusive(compilation::bounded_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::AzureEndpoint]),
+            statements: |_, _| Ok(streams::query_compilation()),
+        },
+        reader: Reader::Logical(LogicalRead::QueryCompilation),
+    },
+    CaptureRead {
+        id: "mssql.hyperscale-log-components",
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::HyperscaleLogComponents)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id],
+        limit: CaptureLimit::Source(hyperscale_log_components::bounded_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureEndpoint]),
+            statements: |_, _| Ok(streams::log_components()),
+        },
+        reader: Reader::Logical(LogicalRead::HyperscaleLogComponents),
     },
 ];
 

@@ -14,14 +14,14 @@ use culprit_model::{
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql_provider::{CatalogCapture, CatalogRead, sources};
+use culprit_mssql_provider::{CatalogRead, StreamedCapture, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
 mod records;
 
-type Source = SnapshotSource<BuiltinCaptureFiles, CatalogCapture, CatalogBinding>;
+type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRead>, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {

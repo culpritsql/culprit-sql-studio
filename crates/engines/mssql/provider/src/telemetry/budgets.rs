@@ -1,14 +1,4 @@
 //! SQL Server native acquisition allowances used by the installed recipe catalog.
-pub use super::cleanup::bounded_budget as cleanup;
-pub use super::events::database_budget as database_deadlocks;
-pub use super::events::shared_budget as shared_deadlocks;
-pub use super::hyperscale_log_components::bounded_budget as hyperscale_log_components;
-pub use super::replication::bounded_budget as replication;
-pub use super::state::operational_budget as operational;
-pub use super::streamed::catalog::read_budget as catalog;
-pub use culprit_mssql_knowledge::local_point::database_counter_budget as local_point;
-pub use culprit_mssql_knowledge::plan_cache::reads::capture::retained_definitions::bounded_budget as retained_definitions;
-
 use culprit_mssql_knowledge::capture_recipes::{CaptureLimit, NativeRecipe, limits};
 use culprit_protocol::CollectionBudget;
 
@@ -44,6 +34,16 @@ pub fn bounded(id: &str, caller: &CollectionBudget) -> CollectionBudget {
     bind(read.limit, caller)
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn catalog(
+    read: culprit_mssql_knowledge::catalog::capture::CatalogRead,
+    caller: &CollectionBudget,
+) -> CollectionBudget {
+    use culprit_mssql_knowledge::capture_recipes::{DECLARED, Reader};
+    let row = DECLARED.iter().find(|row| matches!(row.reader, Reader::Catalog(kind) if kind == read)).unwrap();
+    bind(row.limit, caller)
+}
+
 /// Reserve the same session SET charge as the reader before allocating a source query.
 pub fn after_setup(
     budget: culprit_protocol::CollectionBudget,
@@ -71,14 +71,17 @@ mod tests {
     #[test]
     fn native_and_inclusive_limits_charge_only_the_installed_session_setup() {
         let upper = CollectionBudget::upper_limits();
+        let declared = |id| native::DECLARED.iter().find(|read| read.id == id).unwrap().native();
         for (recipe, expected_native_queries) in [
             (native::SYSTEM_HEALTH_DEADLOCKS, 8),
             (native::DEADLOCK_HISTORY, 12),
-            (native::TABLES, 12),
-            (native::INDEXES, 30),
-            (native::COLUMNS, 30),
-            (native::STATISTICS, 30),
-            (native::HYPERSCALE_LOG_COMPONENTS, 10),
+            (declared("mssql.tables"), 12),
+            (declared("mssql.indexes"), 30),
+            (declared("mssql.columns"), 30),
+            (declared("mssql.statistics"), 30),
+            (declared("mssql.tuning"), 19),
+            (declared("mssql.hyperscale-log-components"), 10),
+            (declared("mssql.pool-operational"), 21),
         ] {
             let advertised = declared_budget(&recipe);
             assert_eq!(
@@ -94,7 +97,6 @@ mod tests {
         }
         let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
         assert_eq!(bounded(source.id, &upper), source.budget);
-        assert_eq!(bounded("mssql.tuning", &upper).max_queries, 19 + ReadSession::SESSION_SETUP_QUERIES);
         let history = declared_budget(&native::QUERY_HISTORY);
         assert_eq!(history.max_queries, 128);
         assert_eq!(history.statement_timeout_ms, 1_500);

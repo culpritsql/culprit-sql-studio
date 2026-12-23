@@ -4,13 +4,9 @@
 pub enum GuardedRead {
     /// The recipe's row says what it sends.
     Declared(&'static crate::safety::DeclaredSql),
-    Catalog(crate::catalog::capture::CatalogRead),
     QueryHistory,
     ResourceHistory,
     PoolResourceHistory,
     DeadlockHistory,
-    HyperscaleLogComponents,
-    RetainedPlans,
-    QueryCompilation,
     SystemHealthDeadlocks,
 }

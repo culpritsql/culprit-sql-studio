@@ -1,18 +1,19 @@
-//! Execute one native stream on one connection until its final scope check and shutdown.
-pub(in crate::telemetry) mod cache;
-pub(in crate::telemetry) mod catalog;
+//! Open a declared stream on one session, which it keeps until its final scope check and shutdown.
 mod runner;
 #[cfg(any(test, feature = "native-test-support"))]
-use crate::read::{NativeRead, NativeStreamRead, Parameter, ReadError};
+use crate::read::{NativeRead, Parameter, ReadError};
 use crate::{
     conn::Pool,
-    read::{ReadSession, qualification::QualificationRead},
+    read::{NativeStreamRead, ReadSession, qualification::QualificationRead},
 };
-pub use catalog::bounded_budget as catalog_budget;
 use culprit_model::Result;
-use culprit_mssql_knowledge::source_read::logical::{
-    LogicalFocus, LogicalHeader, LogicalRead, LogicalRow,
-    capture::{LogicalCapture as LogicalDeclaration, SnapshotPurpose},
+use culprit_mssql_knowledge::{
+    capture_recipes::CaptureRead,
+    session::{Opening, StreamDeclaration, StreamHolder, StreamRequest},
+    source_read::logical::{
+        LogicalFocus, LogicalRead,
+        capture::{LogicalCapture as LogicalDeclaration, LogicalRequest, SnapshotPurpose},
+    },
 };
 use culprit_protocol::CollectionBudget;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -20,35 +21,39 @@ use culprit_protocol::{CollectionStop, SourceShutdown};
 use culprit_read::{NativePagedCapture, NativeProfileGuard};
 use runner::StreamReader;
 use std::{convert::Infallible, sync::Arc};
-pub type LogicalCapture = Box<
-    dyn NativePagedCapture<
-            Header = LogicalHeader,
-            Row = LogicalRow,
-            Settings = Infallible,
-            Work = crate::SourceReadMetrics,
-        >,
->;
-pub(crate) fn open(
+
+type Stream<Header, Row> =
+    Box<dyn NativePagedCapture<Header = Header, Row = Row, Settings = Infallible, Work = crate::SourceReadMetrics>>;
+pub type StreamedCapture<D> = Stream<<D as StreamRequest>::Header, <D as StreamRequest>::Row>;
+pub type LogicalCapture = StreamedCapture<LogicalRequest>;
+
+/// The row says what the read may spend of the budget that the caller allows.
+pub(crate) fn open<D: StreamRequest>(
     pool: Arc<Pool>,
-    read: LogicalRead,
-    budget: &CollectionBudget,
-    focus: Option<LogicalFocus>,
-    profile: Option<NativeProfileGuard>,
-    host: String,
-    port: u16,
-) -> Result<LogicalCapture> {
-    crate::capture_budgets::approved(profile.is_some(), budget, bounded_budget(read, budget))?;
-    let io = ReadSession::collection_with_profile(pool, budget.clone(), profile)?;
-    Ok(Box::new(LogicalReader::new(io, read, budget, focus, host, port, SnapshotPurpose::Dataset)))
+    read: &CaptureRead,
+    request: D,
+    requested: Opening,
+    guard: Option<NativeProfileGuard>,
+) -> Result<StreamedCapture<D>>
+where
+    D::Header: 'static,
+    D::Row: 'static,
+{
+    let budget = crate::capture_budgets::bind(read.limit, &requested.budget);
+    let io = ReadSession::bounded_collection(pool, &requested.budget, budget.clone(), guard)?;
+    Ok(request.declare(Opening { budget, ..requested }, OnSession(io)))
 }
-fn bounded_budget(read: LogicalRead, budget: &CollectionBudget) -> CollectionBudget {
-    match read {
-        LogicalRead::QueryCompilation => {
-            culprit_mssql_knowledge::query_store::reads::compilation::bounded_budget(budget)
-        }
-        LogicalRead::HyperscaleLogComponents => super::hyperscale_log_components::bounded_budget(budget),
+
+pub(super) struct OnSession<R>(pub(super) R);
+impl<R: NativeStreamRead + 'static, Header: Send + Sync + 'static, Row: Send + 'static> StreamHolder<Header, Row>
+    for OnSession<R>
+{
+    type Held = Stream<Header, Row>;
+    fn hold(self, stream: impl StreamDeclaration<Header = Header, Row = Row> + 'static) -> Self::Held {
+        Box::new(StreamReader::bind(self.0, stream))
     }
 }
+
 pub(crate) fn measure(
     pool: Arc<Pool>,
     budget: &CollectionBudget,
@@ -82,9 +87,9 @@ impl<R> StreamReader<R, LogicalDeclaration> {
         Self::bind(io, LogicalDeclaration::new(read, budget, focus, host, port, purpose))
     }
 }
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod cache_script;
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod catalog_script;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use fixture_stream::script::{Reply as StreamReply, StreamScript};
@@ -97,4 +102,4 @@ mod fixture_stream;
 #[cfg(feature = "native-test-support")]
 pub use compilation_fixture::{CompilationCostFixture, compilation_cost_fixture};
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

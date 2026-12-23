@@ -5,7 +5,7 @@ use crate::{
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     resources::reads::admission::admit_resources,
     row::{NativeRow, integer, invalid_data},
-    session::{ReadError, SqlServerSession, StreamQuery, clock},
+    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock},
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
@@ -184,5 +184,30 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
             }],
         })
+    }
+}
+
+impl StreamRequest for CatalogRead {
+    type Header = CatalogHeader;
+    type Row = CatalogRow;
+    fn declare<H: StreamHolder<CatalogHeader, CatalogRow>>(self, opening: Opening, holder: H) -> H::Held {
+        let Opening { budget, host, port, .. } = opening;
+        macro_rules! hold {
+            ($recipe:expr) => {
+                holder.hold(CatalogCapture::new($recipe, budget, host, port))
+            };
+        }
+        match self {
+            Self::Tables => hold!(tables::Tables),
+            Self::Indexes => hold!(indexes::Indexes),
+            Self::IndexOperations => hold!(index_operations::IndexOperations),
+            Self::Statistics => hold!(statistics::Statistics),
+            Self::Columns => hold!(columns::Columns),
+            Self::CheckConstraints => hold!(check_constraints::CheckConstraints),
+            Self::ForeignKeys => hold!(foreign_keys::ForeignKeys),
+            Self::Objects => hold!(objects::Objects),
+            Self::Triggers => hold!(triggers::Triggers),
+            Self::Partitions => hold!(partitions::Partitions),
+        }
     }
 }

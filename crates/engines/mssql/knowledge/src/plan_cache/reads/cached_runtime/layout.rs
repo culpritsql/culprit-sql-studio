@@ -11,14 +11,26 @@ pub struct Layout {
 
 impl Layout {
     #[cfg(feature = "native-reads")]
-    pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Self> {
-        let names = STATISTICS.map(|statistic| format!("{statistic}_spills"));
+    pub(crate) const ALL: [Self; 2] = [Self { spilled_pages: false }, Self { spilled_pages: true }];
+
+    fn spill_columns() -> [String; STATISTICS.len()] {
+        STATISTICS.map(|statistic| format!("{statistic}_spills"))
+    }
+
+    pub(crate) fn sql() -> String {
+        let names = Self::spill_columns();
         let selected = names.iter().map(|name| format!("N'{name}'")).collect::<Vec<_>>().join(",");
-        let sql = format!(
+        format!(
             "SELECT name FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_query_stats') AND name IN ({selected}) OPTION(MAXDOP 1)"
-        );
-        let rows =
-            reader.query(&sql, vec![], STATISTICS.len() + 1).await.map_err(crate::session::ReadError::into_error)?;
+        )
+    }
+
+    pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Self> {
+        let names = Self::spill_columns();
+        let rows = reader
+            .query(&Self::sql(), vec![], STATISTICS.len() + 1)
+            .await
+            .map_err(crate::session::ReadError::into_error)?;
         let mut found = BTreeSet::new();
         for row in &rows {
             let name = text(row, "name")?;

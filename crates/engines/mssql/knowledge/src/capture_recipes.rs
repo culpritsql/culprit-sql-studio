@@ -1,6 +1,6 @@
 //! Physical SQL Server capture declarations. Workspace binds the host's selector and
 //! subjects, and the driver charges session setup when the read excludes that work.
-use crate::{catalog::capture::CatalogRead, platform, read_sources};
+use crate::{platform, read_sources};
 use culprit_protocol::CollectionBudget;
 
 mod declared;
@@ -45,9 +45,6 @@ impl NativeRecipe {
         self.limit = limit;
         self
     }
-    const fn catalog(self, read: CatalogRead) -> Self {
-        self.bounded(read.capture_limit()).guarded(GuardedRead::Catalog(read))
-    }
 
     /// Discovery already has a native platform. A collection still needs admission
     /// on the actual source before any of its evidence can be published.
@@ -68,10 +65,6 @@ const SUSPECT_EDITIONS: &[i64] = &{
     editions
 };
 
-pub const HYPERSCALE_LOG_COMPONENTS: NativeRecipe = NativeRecipe::new("mssql.hyperscale-log-components", 4)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::HYPERSCALE_LOG_COMPONENTS)
-    .guarded(GuardedRead::HyperscaleLogComponents);
 pub const QUERY_HISTORY: NativeRecipe = NativeRecipe::declared(read_sources::query_store::QUERY_HISTORY_RECIPE)
     .bounded(limits::QUERY_HISTORY)
     .guarded(GuardedRead::QueryHistory);
@@ -95,46 +88,6 @@ pub const SYSTEM_HEALTH_DEADLOCKS: NativeRecipe = NativeRecipe::new("mssql.syste
     .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
     .bounded(limits::SHARED_DEADLOCKS)
     .guarded(GuardedRead::SystemHealthDeadlocks);
-pub const STATEMENT_GRANTS: NativeRecipe = NativeRecipe::declared(read_sources::activity::STATEMENT_GRANTS_RECIPE);
-pub const INDEX_OPERATIONS: NativeRecipe = NativeRecipe::new("mssql.index-operations", 3)
-    .on_editions(platform::CATALOG_EDITIONS)
-    .catalog(CatalogRead::IndexOperations);
-pub const TABLES: NativeRecipe = NativeRecipe::declared(read_sources::catalog::TABLES_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Tables);
-pub const FOREIGN_KEYS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::FOREIGN_KEYS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::ForeignKeys);
-pub const COLUMNS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::COLUMNS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Columns);
-pub const STATISTICS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::STATISTICS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Statistics);
-pub const INDEXES: NativeRecipe = NativeRecipe::declared(read_sources::catalog::INDEXES_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Indexes);
-pub const CHECK_CONSTRAINTS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::CheckConstraints);
-pub const QUERY_COMPILATION: NativeRecipe = NativeRecipe::declared(read_sources::query_store::QUERY_COMPILATION_RECIPE)
-    .bounded(limits::COMPILATION)
-    .guarded(GuardedRead::QueryCompilation);
-pub const CACHED_RUNTIME: NativeRecipe = NativeRecipe::declared(read_sources::query_store::CACHED_RUNTIME_RECIPE);
-pub const OBJECTS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::OBJECTS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Objects);
-pub const TRIGGERS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::TRIGGERS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Triggers);
-pub const PARTITIONS: NativeRecipe = NativeRecipe::declared(read_sources::catalog::PARTITIONS_RECIPE)
-    .on_editions(crate::catalog::EDITIONS)
-    .catalog(CatalogRead::Partitions);
-pub const CACHED_DEFINITIONS: NativeRecipe =
-    NativeRecipe::declared(read_sources::query_store::CACHED_DEFINITIONS_RECIPE);
-pub const RETAINED_PLANS: NativeRecipe = NativeRecipe::declared(read_sources::query_store::RETAINED_PLANS_RECIPE)
-    .bounded(limits::RETAINED_DEFINITIONS)
-    .guarded(GuardedRead::RetainedPlans);
 
 #[cfg(test)]
 mod tests {
@@ -149,8 +102,8 @@ mod tests {
         for code in [1, 2, 3, 4, 5, 6, 8, 11, 99] {
             let edition = EngineEdition::from_native(code).unwrap();
             for recipe in [
-                TABLES,
-                INDEX_OPERATIONS,
+                declared("mssql.tables"),
+                declared("mssql.index-operations"),
                 workers,
                 declared("mssql.cleanup"),
                 declared("mssql.current-execution-profile"),

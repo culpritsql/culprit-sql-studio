@@ -4,10 +4,7 @@ mod activity_live_routes;
 #[cfg(all(test, debug_assertions))]
 mod activity_routes;
 pub(crate) mod builtin_safety;
-mod cache;
-mod catalog;
 mod declared;
-mod logical;
 #[cfg(all(test, debug_assertions))]
 mod performance_routes;
 #[cfg(test)]
@@ -268,9 +265,6 @@ impl MssqlBinding {
     ) -> Result<Box<TelemetrySource>> {
         match constructor {
             Constructor::Declared(read) => self.declared_source(read, request, admission),
-            Constructor::Logical(read) => self.logical_source(read, request, admission),
-            Constructor::Cache(read) => self.cache_source(read, request, admission),
-            Constructor::Catalog(read) => self.catalog_source(read, request, admission),
             Constructor::QueryHistory => self.query_history_source(request, admission),
             Constructor::ResourceHistory => self.resource_history_source(request, admission),
             Constructor::Deadlocks => self.deadlock_source(request, admission),

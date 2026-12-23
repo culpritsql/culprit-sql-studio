@@ -33,7 +33,7 @@ pub trait FrozenDeclaration: Send + Sync {
     async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool>;
 }
 
-/// What the host knows when it opens a frozen read. The request says the rest.
+/// What the host knows when it opens a frozen read or a stream. The request says the rest.
 pub struct Opening {
     pub subject: CollectionSubject,
     /// What the recipe may spend for this caller.
@@ -74,6 +74,19 @@ pub trait StreamDeclaration: Send + Sync {
         &self,
         io: &mut S,
     ) -> Result<culprit_protocol::SnapshotRecheck<std::convert::Infallible>>;
+}
+
+/// Puts a stream on the session that will answer it.
+pub trait StreamHolder<Header, Row> {
+    type Held;
+    fn hold(self, stream: impl StreamDeclaration<Header = Header, Row = Row> + 'static) -> Self::Held;
+}
+
+/// A question that one stream answers. The reads of a family share a header and a row, and each has a declaration.
+pub trait StreamRequest {
+    type Header: Send + Sync;
+    type Row: Send;
+    fn declare<H: StreamHolder<Self::Header, Self::Row>>(self, opening: Opening, holder: H) -> H::Held;
 }
 
 #[derive(Debug)]

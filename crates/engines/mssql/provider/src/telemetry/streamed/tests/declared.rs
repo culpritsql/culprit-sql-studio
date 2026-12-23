@@ -1,0 +1,155 @@
+//! One script for each streamed read, on the servers that its row admits.
+use super::*;
+use crate::telemetry::{
+    held::tests::{
+        Captured, owner,
+        server::{Answer, HOST, PORT, ScriptedSession, Server},
+    },
+    hyperscale_log_components::tests as log,
+};
+use culprit_mssql_knowledge::{
+    activity::reads::page_server_reads::Availability,
+    catalog::capture::CatalogRead,
+    plan_cache::reads::capture::CacheRequest,
+    plan_capture::cache::{CacheFocus, CacheRead},
+    safety::{Admission, Owner},
+};
+use culprit_protocol::{CollectionSubject, LocalResourceReadScope, NativeSourceReadScope};
+use futures_util::future::LocalBoxFuture;
+
+const AT: &str = "2020-01-01T06:02:00Z";
+
+/// Reads a stream to its end as a capture does, and keeps what it sent.
+struct Played(ScriptedSession, String);
+impl<Header: Send + Sync + 'static, Row: Send + 'static> StreamHolder<Header, Row> for Played {
+    type Held = LocalBoxFuture<'static, Captured>;
+    fn hold(self, stream: impl StreamDeclaration<Header = Header, Row = Row> + 'static) -> Self::Held {
+        Box::pin(async move {
+            let mut reader = StreamReader::bind(self.0, stream);
+            reader.describe().await.unwrap();
+            reader.begin().await.unwrap();
+            while !reader.next_batch().await.unwrap().complete {}
+            assert!(reader.recheck().await.unwrap().unchanged);
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+            Captured { server: self.1, statements: reader.io.sent, sources: Vec::new() }
+        })
+    }
+}
+
+async fn play<D: StreamRequest>(
+    read: &CaptureRead,
+    request: D,
+    server: Server,
+    answers: Vec<Answer>,
+    source: &str,
+) -> Captured
+where
+    D::Header: 'static,
+    D::Row: 'static,
+{
+    let budget = crate::capture_budgets::bind(read.limit, &CollectionBudget::default());
+    let mut session = server.answering(answers);
+    session.query_limit = crate::capture_budgets::after_setup(budget.clone()).unwrap().max_queries;
+    let opening =
+        Opening { subject: CollectionSubject::Database, budget, host: HOST.into(), port: PORT, approval: None };
+    let captured = request.declare(opening, Played(session, format!("{server:?}"))).await;
+    Captured { sources: vec![source.into()], ..captured }
+}
+
+/// The load of a server, then its database and its clock.
+fn admitted() -> Vec<Answer> {
+    vec![
+        (&["sys.dm_db_resource_stats"], vec![pressure()]),
+        (&["scheduler_population_rows"], vec![crate::resources::test_support::instance_pressure_row()]),
+    ]
+}
+
+fn in_this_database(row: &Rec) -> Rec {
+    replace(row, &[("database_id", Val::Int(7))])
+}
+
+pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead) -> Vec<Captured> {
+    use crate::telemetry::streamed::catalog_script as rows;
+    let Admission::State(owners) = read.sql.admission else { panic!("a catalog read proves its owner by its state") };
+    let sequential_options: &[bool] = if kind == CatalogRead::IndexOperations { &[true, false] } else { &[true] };
+    let mut captured = Vec::new();
+    for owner in owners {
+        let server = match owner {
+            Owner::LocalDatabase => Server::Boxed(16),
+            _ => Server::AzureDatabase(Availability::NotApplicable),
+        };
+        for &sequential in sequential_options {
+            let mut answers = admitted();
+            answers.extend::<[Answer; 5]>([
+                (&["sys.dm_user_db_resource_governance"], vec![identity()]),
+                (&["AS sequential_option"], vec![crate::index_operations::fixture::layout_row(sequential, &[])]),
+                (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
+                (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
+                (&[], vec![in_this_database(&rows::row(kind))]),
+            ]);
+            captured.push(play(read, kind, server, answers, kind.source()).await);
+        }
+    }
+    captured
+}
+
+pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {
+    use crate::telemetry::streamed::cache_script as rows;
+    let writable = (kind != CacheRead::StatementGrants).then_some(true);
+    let row = in_this_database(&rows::frame(kind, writable));
+    let statement = rows::statement_context(row.clone());
+    let layouts = match kind {
+        CacheRead::Runtime => vec![vec![], rows::spill_columns()],
+        CacheRead::StatementGrants => vec![vec![rows::grant_columns(true)]],
+        CacheRead::Definitions | CacheRead::RetainedPlans => vec![vec![]],
+    };
+    let mut captured = Vec::new();
+    for &server in Server::admitted_by(read.sql.admission) {
+        let context = owner(server).await;
+        let focus = || CacheFocus {
+            statement: statement.clone(),
+            owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
+        };
+        let selections: &[bool] = if kind == CacheRead::RetainedPlans { &[false, true] } else { &[false] };
+        for (layout, selected) in layouts.iter().flat_map(|layout| selections.iter().map(move |one| (layout, *one))) {
+            let mut answers = admitted();
+            answers.extend::<[Answer; 5]>([
+                (&["@plans xml"], vec![rows::binding_row(row.clone())]),
+                (&["sys.all_columns"], layout.clone()),
+                (&["AS last_actual"], vec![rows::feature(1, 1)]),
+                (&["LAST_QUERY_PLAN_STATS"], vec![Rec::of(&[("value", Val::Int(1))])]),
+                (&[], vec![row.clone()]),
+            ]);
+            let request = CacheRequest { read: kind, focus: selected.then(&focus) };
+            captured.push(play(read, request, server, answers, kind.source()).await);
+        }
+    }
+    captured
+}
+
+pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
+    let row = match kind {
+        LogicalRead::QueryCompilation => crate::test_support::archive_rows::compilation_row(),
+        LogicalRead::HyperscaleLogComponents => in_this_database(&log::native_row()),
+    };
+    let server = Server::AzureDatabase(Availability::NotApplicable);
+    let context = owner(server).await;
+    let owner = NativeSourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
+    let selected = match kind {
+        LogicalRead::QueryCompilation => Some(crate::read::text(&row, "query_id").unwrap()),
+        LogicalRead::HyperscaleLogComponents => None,
+    };
+    let mut captured = Vec::new();
+    for focus in [None, Some(LogicalFocus { owner, query_id: selected })] {
+        let mut answers = admitted();
+        answers.extend::<[Answer; 5]>([
+            (&["AS supported_columns"], vec![in_this_database(&log::layout_row())]),
+            (&["sys.dm_user_db_resource_governance"], vec![identity()]),
+            (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
+            (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
+            (&[], vec![row.clone()]),
+        ]);
+        captured.push(play(read, LogicalRequest { read: kind, focus }, server, answers, kind.source()).await);
+    }
+    captured
+}

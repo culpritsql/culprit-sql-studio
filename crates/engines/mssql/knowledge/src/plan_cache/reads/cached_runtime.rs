@@ -24,6 +24,9 @@ pub fn native_suffix(metric: CachedRuntimeMetric) -> &'static str {
     }
 }
 #[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    std::iter::once(Layout::sql()).chain(Layout::ALL.iter().map(acquisition_sql)).collect()
+}
 pub fn select_sql(layout: &Layout) -> String {
     select_projection(layout, cached_statements::acquisition_frame::Projection::Statement)
 }

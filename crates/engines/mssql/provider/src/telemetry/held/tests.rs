@@ -5,7 +5,7 @@ use crate::{
     capture_budgets::bounded,
     local_source,
     resources::test_support::FakeRead,
-    telemetry::frozen::tests as frozen,
+    telemetry::{frozen::tests as frozen, streamed::tests::declared as streamed},
 };
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
@@ -29,7 +29,7 @@ mod current_request_work;
 mod page_waits;
 mod readable_secondary_recovery;
 mod request_memory;
-pub(super) mod server;
+pub(in crate::telemetry) mod server;
 mod task_space;
 mod worker_starvation;
 
@@ -72,7 +72,7 @@ fn opened<D: HeldRequest + 'static>(id: &str, request: D, requested: &Collection
     open_declared(pool, row(id), request, requested, HOST.into(), PORT, None)
 }
 
-async fn owner(server: Server) -> local_source::Context {
+pub(in crate::telemetry) async fn owner(server: Server) -> local_source::Context {
     local_source::Context::read(&mut server.answering(Vec::new()), HOST, PORT).await.unwrap()
 }
 
@@ -128,6 +128,9 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
         Reader::Census => held(read, async |server| vec![census::script(read, server, shared).await]).await,
         Reader::Cleanup => frozen::cleanup(read).await,
+        Reader::Cache(kind) => streamed::cache(read, kind).await,
+        Reader::Catalog(kind) => streamed::catalog(read, kind).await,
+        Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::CompilerAdmission => {
             held(read, async |server| {
                 let answers: Vec<Answer> = vec![

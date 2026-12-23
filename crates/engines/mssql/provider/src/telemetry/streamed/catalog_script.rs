@@ -1,11 +1,12 @@
 //! Catalog-specific native rows and the same catalog reader factory used by the provider.
 use super::{
-    catalog,
+    OnSession, StreamedCapture,
     fixture_stream::{self, script::StreamScript},
 };
 use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
+use culprit_mssql_knowledge::session::{Opening, StreamRequest};
 use culprit_mssql_knowledge::{catalog::capture::CatalogRead, row::NativeRow};
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 pub fn row(read: CatalogRead) -> NativeRow {
     match read {
@@ -38,9 +39,16 @@ impl StreamScript {
         self,
         read: CatalogRead,
         budget: &CollectionBudget,
-    ) -> culprit_model::Result<(catalog::CatalogCapture, Arc<ReadTrace>)> {
-        let budget = catalog::read_budget(read, budget);
+    ) -> culprit_model::Result<(StreamedCapture<CatalogRead>, Arc<ReadTrace>)> {
+        let budget = crate::capture_budgets::catalog(read, budget);
         let (io, trace) = self.reader(&budget)?;
-        Ok((catalog::from_reader(io, read, budget, "fixture.invalid".into(), 1433), trace))
+        let opening = Opening {
+            subject: CollectionSubject::Database,
+            budget,
+            host: "fixture.invalid".into(),
+            port: 1433,
+            approval: None,
+        };
+        Ok((read.declare(opening, OnSession(io)), trace))
     }
 }

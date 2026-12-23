@@ -26,13 +26,15 @@ pub struct Layout {
 }
 impl Layout {
     pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Option<Self>> {
-        let projection=COLUMNS.iter().map(|column|format!("CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_query_stats') AND name=N'{column}') THEN 1 ELSE 0 END AS {column}")).collect::<Vec<_>>().join(",");
-        let sql = format!(
-            "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,{projection} OPTION(MAXDOP 1)"
-        );
-        let rows = reader.query(&sql, vec![], 2).await.map_err(ReadError::into_error)?;
+        let rows = reader.query(&Self::sql(), vec![], 2).await.map_err(ReadError::into_error)?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         Self::decode(row)
+    }
+    fn sql() -> String {
+        let projection=COLUMNS.iter().map(|column|format!("CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_query_stats') AND name=N'{column}') THEN 1 ELSE 0 END AS {column}")).collect::<Vec<_>>().join(",");
+        format!(
+            "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,{projection} OPTION(MAXDOP 1)"
+        )
     }
     pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
         let mut columns = Vec::new();
@@ -58,6 +60,13 @@ impl Layout {
     pub fn has(&self, name: &str) -> bool {
         self.columns.iter().any(|column| column == name)
     }
+}
+
+/// SQL Server 2016 added the columns together, so a server has all of them or is asked nothing more.
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    let layout = Layout { columns: COLUMNS.map(String::from).to_vec() };
+    vec![Layout::sql(), select_sql(&layout, 0)]
 }
 
 pub fn select_sql(layout: &Layout, hash_count: usize) -> String {

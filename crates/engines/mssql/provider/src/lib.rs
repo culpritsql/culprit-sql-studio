@@ -148,7 +148,7 @@ pub use culprit_mssql_knowledge::{
         full_text_populations::MssqlFullTextPopulationTarget,
         reads::{cleanup::CleanupRequest, current::OperationalRequest},
     },
-    plan_cache::memory::CacheEntryMemoryFocus,
+    plan_cache::{memory::CacheEntryMemoryFocus, reads::capture::CacheRequest},
     plan_capture::cache::{CacheFocus, CacheRead},
     replication::reads::capture::ReplicationRequest,
     request_work::{self, execution_profile::NativeExecutionFocus},
@@ -156,11 +156,12 @@ pub use culprit_mssql_knowledge::{
         counter_capture::CounterRead, processor_capture::ProcessorRead,
         reads::history::pool::settings::capture::PoolSettingsRequest,
     },
-    session::{FrozenDeclaration, FrozenRequest, Opening},
+    session::{FrozenDeclaration, FrozenRequest, Opening, StreamRequest},
+    source_read::logical::capture::LogicalRequest,
 };
 pub use telemetry::{
-    CacheCapture, CatalogCapture, DeclaredCapture, FrozenCapture, HistorySelection, ManagedInstanceCapture,
-    ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection, require_retained_cache_budget,
+    DeclaredCapture, FrozenCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection,
+    ResourceHistoryCapture, ResourceHistorySelection, StreamedCapture,
 };
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
@@ -226,23 +227,6 @@ impl MssqlProvider {
         })
     }
 
-    pub fn open_logical(
-        &self,
-        read: LogicalRead,
-        budget: &culprit_protocol::CollectionBudget,
-        focus: Option<LogicalFocus>,
-        guard: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<LogicalCapture> {
-        telemetry::open_logical(
-            self.pool.clone(),
-            read,
-            budget,
-            focus,
-            guard,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
     pub fn measure_compilation(
         &self,
         budget: &culprit_protocol::CollectionBudget,
@@ -336,6 +320,24 @@ impl MssqlProvider {
         telemetry::frozen::open(self.pool.clone(), read, request, requested, guard)
     }
 
+    /// Open the stream that answers a declared recipe.
+    pub fn open_streamed<D: StreamRequest<Header: 'static, Row: 'static>>(
+        &self,
+        read: &capture_recipes::CaptureRead,
+        request: D,
+        budget: &culprit_protocol::CollectionBudget,
+        guard: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<StreamedCapture<D>> {
+        let requested = Opening {
+            subject: culprit_protocol::CollectionSubject::Database,
+            budget: budget.clone(),
+            host: self.endpoint_host.clone(),
+            port: self.endpoint_port,
+            approval: None,
+        };
+        telemetry::open_streamed(self.pool.clone(), read, request, requested, guard)
+    }
+
     /// Open the held read that answers a declared recipe.
     pub fn open_declared<D: HeldRequest + 'static>(
         &self,
@@ -355,38 +357,6 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_cache(
-        &self,
-        read: CacheRead,
-        budget: &culprit_protocol::CollectionBudget,
-        focus: Option<CacheFocus>,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CacheCapture> {
-        telemetry::open_cache(
-            self.pool.clone(),
-            read,
-            budget,
-            focus,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-    pub fn open_catalog(
-        &self,
-        read: CatalogRead,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CatalogCapture> {
-        telemetry::open_catalog(
-            self.pool.clone(),
-            read,
-            budget,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
     pub async fn telemetry_definitions(
         &self,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,

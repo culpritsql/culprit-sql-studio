@@ -1,22 +1,28 @@
 //! Open the native request that answers a declared recipe. The ordinary, built-in and baseline routes all come here.
 use super::{MssqlBinding, activity_approval};
 use crate::SourceProfileAdmission;
-use culprit_core::facts::mssql::CaptureBinding;
+use culprit_core::facts::mssql::{CacheBinding, CaptureBinding, LogicalBinding, prepare_catalog_capture};
+use culprit_core::read_adapter::PageBinding;
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
+#[cfg(feature = "collector")]
+use culprit_core::telemetry::{NativeDataset, SnapshotDataset, TelemetryCollection};
 use culprit_model::Result;
+#[cfg(feature = "collector")]
+use culprit_mssql_provider::LogicalRead;
 use culprit_mssql_provider::{
-    ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, Census,
-    CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
-    LocalPoint, MissingIndexesRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
-    NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead,
-    QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, TableMemoryRequest, TaskSpaceRequest,
-    WriterRequest,
+    ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRequest,
+    Census, CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
+    LocalPoint, LogicalRequest, MissingIndexesRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
+    MssqlFullTextPopulationTarget, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
+    PoolSettingsRequest, ProcessorRead, QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest,
+    StreamRequest, TableMemoryRequest, TaskSpaceRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
 use culprit_protocol::CollectionStop;
 use culprit_protocol::request_work::NativeRequestOrigin;
-use culprit_read::{FrozenSource, bind_profiled_source};
+use culprit_read::{FrozenSource, SnapshotSource, bind_profiled_source};
 
 impl MssqlBinding {
     pub(super) fn declared_source(
@@ -32,6 +38,17 @@ impl MssqlBinding {
             Reader::Blocking => self.held_source::<BlockingRequest>(read, request, approval),
             Reader::CacheEntryMemory => self.frozen_source::<CacheEntryMemoryFocus>(read, request, approval),
             Reader::Census => self.held_source::<Census>(read, request, approval),
+            Reader::Cache(kind) => {
+                let (binding, focus) = CacheBinding::admit(request, kind)?;
+                self.streamed_source(read, CacheRequest { read: kind, focus }, binding, request, approval)
+            }
+            Reader::Catalog(kind) => {
+                self.streamed_source(read, kind, prepare_catalog_capture(request, kind)?, request, approval)
+            }
+            Reader::Logical(kind) => {
+                let (binding, focus) = LogicalBinding::admit(request, kind)?;
+                self.streamed_source(read, LogicalRequest { read: kind, focus }, binding, request, approval)
+            }
             Reader::ChangeCapture => self.frozen_source::<MssqlChangeCaptureFamily>(read, request, approval),
             Reader::Cleanup => self.frozen_source::<CleanupRequest>(read, request, approval),
             Reader::ColumnstoreRowgroups => self.frozen_source::<MssqlColumnstoreTarget>(read, request, approval),
@@ -77,6 +94,36 @@ impl MssqlBinding {
         let reader = self.0.open_declared(read, question, &request.budget, guard.clone())?;
         let source = FrozenSource::from_binding(reader, binding)?;
         Ok(bind_profiled_source(source, guard))
+    }
+
+    fn streamed_source<D: StreamRequest<Header: 'static, Row: 'static>>(
+        &self,
+        read: &CaptureRead,
+        question: D,
+        binding: impl PageBinding<BuiltinCaptureFiles, D::Header, D::Row> + 'static,
+        request: &CollectionRequest,
+        approval: Option<ActivityApproval>,
+    ) -> Result<Box<TelemetrySource>> {
+        let guard = approval.map(|approval| approval.guard().clone());
+        let reader = self.0.open_streamed(read, question, &request.budget, guard.clone())?;
+        let source = SnapshotSource::new(reader, binding, request)?;
+        Ok(bind_profiled_source(source, guard))
+    }
+
+    /// Measure what the compilation read costs the server, on a session of its own.
+    #[cfg(feature = "collector")]
+    pub(in crate::registry) fn qualification_source(
+        &self,
+        request: &CollectionRequest,
+    ) -> Result<Box<TelemetrySource>> {
+        let read = LogicalRead::QueryCompilation;
+        let dataset = SnapshotDataset::Native(NativeDataset::Mssql(read.dataset()));
+        if request.collection() != TelemetryCollection::Snapshot(dataset) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let (binding, focus) = LogicalBinding::admit(request, read)?;
+        let native = self.0.measure_compilation(&request.budget, focus)?;
+        Ok(Box::new(SnapshotSource::new(native, binding, request)?))
     }
 
     /// A frozen capture binds its own profile to the owner that it observes.

@@ -13,7 +13,6 @@ use crate::plan_cache::reads::{actual, cache_entry_memory, relational_inputs, re
 use crate::query_store::reads::{catalog_sql, costs};
 use crate::replication::AvailabilityColumns;
 use crate::resources::{
-    hyperscale_log_components as hyperscale,
     performance::{CounterRead, PROFILE, counter_query},
     pool,
     reads::{
@@ -131,21 +130,6 @@ pub(crate) fn under_load(mut object: Vec<String>) -> Vec<String> {
 pub(crate) fn admitted(mut object: Vec<String>) -> Vec<String> {
     object.push(crate::session::CLOCK.to_owned());
     under_load(object)
-}
-
-pub(super) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
-    let mut statements =
-        vec![crate::plan_capture::layout::Detail::PlanFacilities.query(), actual::SETTING_SQL.to_owned()];
-    statements.extend(retained_definitions::templates(budget)?);
-    Ok(statements)
-}
-
-pub(super) fn log_components() -> Vec<String> {
-    vec![hyperscale::LAYOUT.to_owned(), hyperscale::COMPONENTS.to_owned()]
-}
-
-pub(super) fn query_compilation() -> Vec<String> {
-    vec![catalog_sql::options(), costs::compilation_sql(), costs::compilation_snapshot_sql()]
 }
 
 pub(crate) fn operational() -> Vec<String> {

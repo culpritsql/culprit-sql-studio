@@ -10,10 +10,7 @@ use culprit_core::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_provider::capture_budgets::declared_budget;
 use culprit_mssql_provider::capture_recipes::{self as native, CaptureRead, DECLARED, NativeRecipe, Selects};
-use culprit_mssql_provider::{
-    CacheRead, CatalogRead, DeadlockSelection, HistorySelection, LogicalRead, ManagedInstanceSelection,
-    ResourceHistorySelection,
-};
+use culprit_mssql_provider::{DeadlockSelection, HistorySelection, ManagedInstanceSelection, ResourceHistorySelection};
 use culprit_protocol::{CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
 #[derive(Clone, Copy)]
 pub(super) enum Constructor {
@@ -22,9 +19,6 @@ pub(super) enum Constructor {
     ResourceHistory,
     ManagedInstance,
     Deadlocks,
-    Logical(LogicalRead),
-    Cache(CacheRead),
-    Catalog(CatalogRead),
 }
 
 struct Registration {
@@ -55,34 +49,6 @@ impl Registration {
             subjects: read.subjects,
             constructor: Constructor::Declared(read),
         }
-    }
-    const fn logical(native: NativeRecipe, read: LogicalRead) -> Self {
-        Self::new(
-            native,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                read.dataset(),
-            )))),
-            Constructor::Logical(read),
-        )
-    }
-    const fn cache(native: NativeRecipe, read: CacheRead) -> Self {
-        Self::new(
-            native,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::cache_dataset(read))),
-            Constructor::Cache(read),
-        )
-    }
-    const fn catalog(native: NativeRecipe) -> Self {
-        let Some(culprit_mssql_provider::safety::GuardedRead::Catalog(read)) = native.guard else {
-            panic!("a catalog registration must use a catalog recipe");
-        };
-        Self::new(
-            native,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::catalog_dataset(
-                read,
-            ))),
-            Constructor::Catalog(read),
-        )
     }
     const fn new(native: NativeRecipe, selector: RecipeSelector, constructor: Constructor) -> Self {
         Self {
@@ -140,7 +106,6 @@ fn installed(dataset: DatasetFields<MssqlDataset>) -> SnapshotDataset {
 }
 
 const REGISTRATIONS: &[Registration] = &[
-    Registration::logical(native::HYPERSCALE_LOG_COMPONENTS, LogicalRead::HyperscaleLogComponents),
     Registration::new(
         native::QUERY_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::QueryHistory),
@@ -179,21 +144,6 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .baseline(),
-    Registration::cache(native::STATEMENT_GRANTS, CacheRead::StatementGrants),
-    Registration::catalog(native::INDEX_OPERATIONS).baseline(),
-    Registration::catalog(native::TABLES).baseline(),
-    Registration::catalog(native::FOREIGN_KEYS).baseline(),
-    Registration::catalog(native::COLUMNS).baseline(),
-    Registration::catalog(native::STATISTICS).baseline(),
-    Registration::catalog(native::INDEXES).baseline(),
-    Registration::catalog(native::CHECK_CONSTRAINTS).baseline(),
-    Registration::logical(native::QUERY_COMPILATION, LogicalRead::QueryCompilation),
-    Registration::cache(native::CACHED_RUNTIME, CacheRead::Runtime),
-    Registration::catalog(native::OBJECTS).baseline(),
-    Registration::catalog(native::TRIGGERS).baseline(),
-    Registration::catalog(native::PARTITIONS).baseline(),
-    Registration::cache(native::CACHED_DEFINITIONS, CacheRead::Definitions),
-    Registration::cache(native::RETAINED_PLANS, CacheRead::RetainedPlans),
 ];
 
 /// A row and a hand-written registration can't share an ID, so a recipe that moves to the table leaves this list.

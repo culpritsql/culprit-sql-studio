@@ -81,7 +81,15 @@ fn reader<D: CatalogRecipe>(
     budget: CollectionBudget,
 ) -> StreamReader<StreamingRead, CatalogDeclaration<D>> {
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches };
-    StreamReader::bind(io, CatalogDeclaration::new(recipe, catalog_budget(&budget), "fixture.invalid".into(), 1433))
+    StreamReader::bind(
+        io,
+        CatalogDeclaration::new(
+            recipe,
+            crate::capture_budgets::bounded("mssql.tables", &budget),
+            "fixture.invalid".into(),
+            1433,
+        ),
+    )
 }
 
 #[tokio::test]
@@ -117,7 +125,7 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
             io,
             CatalogDeclaration::new(
                 Statistics,
-                catalog_budget(&CollectionBudget::default()),
+                crate::capture_budgets::bounded("mssql.tables", &CollectionBudget::default()),
                 "fixture.invalid".into(),
                 1433,
             ),

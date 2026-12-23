@@ -5,12 +5,14 @@ use crate::value::Rec;
 use culprit_mssql_knowledge::resources::hyperscale_log_components::COMPONENTS;
 #[cfg(test)]
 use culprit_mssql_knowledge::resources::hyperscale_log_components::{LAYOUT, Layout, read_layout};
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::CollectionBudget;
 #[cfg(test)]
 pub(super) const STANDALONE_QUERY_COUNT: u32 = 8;
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::HYPERSCALE_LOG_COMPONENTS, caller)
+    crate::capture_budgets::bounded("mssql.hyperscale-log-components", caller)
 }
 
 #[cfg(test)]
