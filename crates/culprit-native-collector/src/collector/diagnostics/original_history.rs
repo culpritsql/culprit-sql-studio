@@ -12,9 +12,9 @@ pub(super) async fn reconcile(
     input: Box<DiagnosticInput>,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<Option<Box<DiagnosticInput>>> {
+) -> Result<Option<HistoryStep<Box<DiagnosticInput>>>> {
     if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
-        return Ok(Some(input));
+        return Ok(Some(HistoryStep::Saved(input)));
     }
     let operation = Box::pin(reconcile_originals(outbox, &input, recovery));
     read_recovery(operation, cancellation).await.map_err(deferred)
@@ -24,7 +24,7 @@ async fn reconcile_originals(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-) -> Result<Box<DiagnosticInput>> {
+) -> Result<HistoryStep<Box<DiagnosticInput>>> {
     let rows = input
         .rows
         .iter()
@@ -111,8 +111,8 @@ mod storage_tests {
         );
         assert!(inner.0 <= MAX_RECONCILIATION_FUTURE_BYTES, "actual reconciliation construction: {}", inner.0);
         assert!(caller.0 <= MAX_CALLER_FUTURE_BYTES, "actual owned caller construction: {}", caller.0);
-        assert_eq!(inner.1, size_of::<Result<Box<DiagnosticInput>>>());
-        assert_eq!(caller.1, size_of::<Result<Option<Box<DiagnosticInput>>>>());
+        assert_eq!(inner.1, size_of::<Result<HistoryStep<Box<DiagnosticInput>>>>());
+        assert_eq!(caller.1, size_of::<Result<Option<HistoryStep<Box<DiagnosticInput>>>>>());
         assert!(inner.1 <= MAX_OUTPUT_BYTES);
         assert!(caller.1 <= MAX_OUTPUT_BYTES);
         assert!(size_of::<DiagnosticInput>() > MAX_OUTPUT_BYTES, "the guard must cover the actual large body");

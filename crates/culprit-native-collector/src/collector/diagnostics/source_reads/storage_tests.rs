@@ -47,7 +47,7 @@ fn actual_queue_and_per_input_future_types_do_not_embed_the_whole_recovery_contr
     assert!(queue.0 <= MAX_QUEUE_FUTURE_BYTES, "actual bounded queue frame: {}", queue.0);
     assert!(input.0 <= MAX_INPUT_FUTURE_BYTES, "actual underlying per-input frame: {}", input.0);
     assert_eq!(queue.1, size_of::<Result<u32>>());
-    assert_eq!(input.1, size_of::<Result<bool>>());
+    assert_eq!(input.1, size_of::<Result<culprit_collector::diagnostics::DiagnosticTurn>>());
 }
 
 #[test]

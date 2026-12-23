@@ -13,6 +13,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity as _;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, OutboxLimits, SourcePartition,
     TelemetryStream,
@@ -39,7 +40,9 @@ async fn fixture() -> Harness {
 }
 async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
     let (source, records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
-    let frame = Frame { source, records };
+    fixture_with(Frame { source, records }, fence).await
+}
+async fn fixture_with(frame: Frame, fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
     let mut fixture = match fence {
         Some(fence) => Harness::with_archived_query_history(frame, fence).await,
         None => Harness::with_query_history(frame).await,
@@ -372,4 +375,79 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     let QueryCompilationSelection::Observed { observation, .. } = answer.selection else { panic!() };
     assert_eq!(*observation, expected);
     assert_eq!(runtime.native_calls(), [1; 5]);
+}
+
+/// The same interval, with a second plan of the failed query. Each plan opens its own incident.
+fn two_failed_plans() -> Frame {
+    let (source, mut records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
+    let (mut plan, mut runtime) = (None, None);
+    for record in &records {
+        match record {
+            TelemetryRecord::PlanDefinition(row) => plan = Some(row.clone()),
+            TelemetryRecord::QueryRuntime(row) => runtime = Some(row.clone()),
+            _ => (),
+        }
+    }
+    let (mut plan, mut runtime) = (plan.unwrap(), runtime.unwrap());
+    plan.identity.plan_id = "9001".into();
+    plan.id = plan.identity.definition_id(&source).unwrap();
+    runtime.key.native.id = "9001".into();
+    runtime.key.native.qualifiers.insert("plan_id".into(), plan.identity.plan_id.clone());
+    let reference = runtime.key.references.plan.as_mut().unwrap();
+    reference.native = plan.identity.native();
+    reference.definition_id = Some(plan.id.clone());
+    records.extend([TelemetryRecord::PlanDefinition(plan), TelemetryRecord::QueryRuntime(runtime)]);
+    Frame { source, records }
+}
+
+/// One incident of a baseline closes and its diagnosis is archived while its sibling is being updated.
+/// Archiving drops the local pointer to the closed incident, which the sibling's commit compares.
+#[tokio::test]
+async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject_the_update() {
+    use crate::collector::delivery::{
+        object_store::{ObjectRecoveryStore, files::FileObjects},
+        recovery::RecoveryStore,
+    };
+    let archive = tempfile::tempdir().unwrap();
+    let contract =
+        Contract::new("pipeline".into(), "one".into(), "file:sibling".into(), digest(b"sibling-contract")).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    let mut runtime = Runtime::from_captured_fixture(fixture_with(two_failed_plans(), Some(&owner)).await).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!() };
+    runtime.finish(Outcome::FocusedComplete { result }).await;
+    let policies = runtime.policies();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
+    let open = working_episode(&runtime).await;
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
+    let focus = open.source_reads.get(question).unwrap().focus.clone();
+
+    let mut ready = super::recovery::commit_ready(&runtime, &store, &owner, &contract).await;
+    let closed = ready.pop().unwrap();
+    let delivery = runtime.fixture.outbox.delivery();
+    for earlier in &ready {
+        delivery.mark_archived(earlier).await.unwrap();
+    }
+    // Both wait on one first-in, first-out lock, so the acknowledgement runs as soon as the update releases it.
+    let (updated, archived) = tokio::join!(
+        crate::collector::diagnostics::set_source_read_issue(
+            &mut runtime.fixture.outbox,
+            &focus,
+            &open.id,
+            culprit_protocol::collector_fleet::DiagnosticAnalysisIssue::SourceChanged,
+        ),
+        delivery.mark_archived(&closed)
+    );
+    archived.unwrap();
+    updated.unwrap();
+    let stage = working_episode(&runtime).await.source_reads.get(question).unwrap().clone();
+    assert!(matches!(
+        stage.state,
+        SourceReadStageState::Deferred {
+            issue: culprit_protocol::collector_fleet::DiagnosticAnalysisIssue::SourceChanged
+        }
+    ));
 }

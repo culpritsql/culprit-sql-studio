@@ -80,7 +80,9 @@ fn every_original_report_reuses_one_fresh_canonical_input_and_preserves_the_publ
         );
         for _ in 0..2 {
             let before = artifacts::validation_count();
-            files.validate_diagnostic_update(&input, &update).unwrap();
+            let current =
+                files.diagnostic_input(&input.parent.capture.observation_id, input.controller_version).unwrap();
+            files.validate_diagnostic_update(current, &input, &update).unwrap();
             assert_eq!(
                 artifacts::validation_count() - before,
                 1,

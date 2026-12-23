@@ -629,6 +629,48 @@ fn stale_head_cas_cannot_replace_a_newer_episode_working_set() {
     assert_eq!(files.journal.debts().unwrap(), 0);
 }
 #[test]
+fn moved_history_asks_for_a_fresh_read_while_changed_evidence_still_stops() {
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Files::create(
+        crate::collector::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
+    let capture = baseline(&mut files, vec![activity("42")], true, 0);
+    let rule = |error: &culprit_model::Error| {
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Conflict))
+        );
+        error.diagnostic().unwrap().code_rule().unwrap().as_str().to_owned()
+    };
+    let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    let update = start(&input);
+    let (mut parent, mut source, mut checkpoint, mut history) =
+        (input.clone(), input.clone(), input.clone(), input.clone());
+    parent.parent.manifest_sha256 = digest(b"another-manifest");
+    source.source.source.push_str("-changed");
+    for (changed, expected) in [(parent, "diagnostic.commit.parent"), (source, "diagnostic.commit.source")] {
+        let refused = files.commit_if_current(changed, update.clone()).err().unwrap();
+        assert_eq!(rule(&refused), expected);
+    }
+    checkpoint.checkpoint = Some(update.checkpoint.clone());
+    history.historical_episodes = update.checkpoint.episodes.clone();
+    for (moved, expected) in
+        [(checkpoint, "diagnostic.commit.checkpoint"), (history, "diagnostic.commit.historical_episodes")]
+    {
+        let HistoryStep::Stale(moved) = files.commit_if_current(moved, update.clone()).unwrap() else { panic!() };
+        assert_eq!(rule(&moved), expected);
+    }
+    files.commit_diagnostics(input.clone(), update.clone()).unwrap();
+    let mut later = update;
+    later.step_id = digest(b"a-later-step");
+    let HistoryStep::Stale(moved) = files.commit_if_current(input, later).unwrap() else { panic!() };
+    assert_eq!(rule(&moved), "diagnostic.commit.head");
+    assert_eq!(files.journal.status(10, None).unwrap().captures, 2, "a refused step reserves nothing");
+}
+#[test]
 fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversized_record() {
     let root = tempfile::tempdir().unwrap();
     let mut files = Files::create(

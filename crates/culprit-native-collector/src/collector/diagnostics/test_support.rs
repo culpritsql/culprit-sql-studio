@@ -53,7 +53,7 @@ pub async fn reconcile(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
 ) -> Result<Option<Box<DiagnosticInput>>> {
-    original_history::reconcile(outbox, input, recovery, cancellation).await
+    original_history::reconcile(outbox, input, recovery, cancellation).await?.map(HistoryStep::saved).transpose()
 }
 
 pub fn historical_episodes(input: &DiagnosticInput) -> &[DiagnosticEpisode] {
@@ -102,7 +102,7 @@ pub async fn complete_original_history(
     reconciled: BTreeMap<String, Option<DiagnosticEvidenceRef>>,
     witness: OriginalHistoryWitness,
 ) -> Result<Box<DiagnosticInput>> {
-    outbox.complete_original_history(observation, reconciled, witness.0).await
+    outbox.complete_original_history(observation, reconciled, witness.0).await?.saved()
 }
 
 pub async fn authenticate_original_capture(

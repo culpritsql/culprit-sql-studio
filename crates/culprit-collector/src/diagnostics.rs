@@ -1,19 +1,32 @@
 //! Bounded processing of sealed diagnostic inputs. The host owns selection and atomic commit.
-use culprit_model::{Result, error_detail::CollectionStop, locate_error};
+use culprit_model::{Error, Result, error_detail::CollectionStop, locate_error};
 use tokio_util::sync::CancellationToken;
 
 /// Minimum native observation gap before focused diagnostic continuation work is admitted again.
 pub const FOCUSED_COOLDOWN_SECONDS: u32 = 60;
 
-/// One queue owned by the host. A successful turn has committed its input and result together.
+/// Fresh reads of one input whose history keeps moving. It then stays pending until the host's next turn.
+const STALE_RELOADS: u32 = 3;
+
+/// What one turn did with its input.
+pub enum DiagnosticTurn {
+    /// The input and its result were saved together.
+    Committed,
+    /// A prerequisite or cancellation prevented the commit. The input stays pending.
+    Waiting,
+    /// The saved history moved on while the input was analyzed, so nothing was saved. The error names what moved.
+    Stale(Error),
+}
+
+/// One queue owned by the host.
 pub trait DiagnosticQueue: Send {
     const MAX_INPUTS: u32;
     type Input: Send;
 
     fn next(&mut self) -> impl std::future::Future<Output = Result<Option<Self::Input>>> + Send;
 
-    /// False leaves the current input pending because a prerequisite or cancellation prevented the commit.
-    fn process(&mut self, input: Self::Input) -> impl std::future::Future<Output = Result<bool>> + Send;
+    /// An error stops the host. Everything a later turn can settle is an outcome instead.
+    fn process(&mut self, input: Self::Input) -> impl std::future::Future<Output = Result<DiagnosticTurn>> + Send;
 }
 
 /// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits.
@@ -26,14 +39,20 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut processed = 0;
+    let mut stale = 0;
     while processed < limit && !cancellation.is_cancelled() {
         let Some(input) = queue.next().await? else {
             break;
         };
-        if cancellation.is_cancelled() || !queue.process(input).await? {
+        if cancellation.is_cancelled() {
             break;
         }
-        processed += 1;
+        match queue.process(input).await? {
+            DiagnosticTurn::Committed => (processed, stale) = (processed + 1, 0),
+            // Selecting again reads the same input with its current history.
+            DiagnosticTurn::Stale(_) if stale < STALE_RELOADS => stale += 1,
+            DiagnosticTurn::Waiting | DiagnosticTurn::Stale(_) => break,
+        }
     }
     Ok(processed)
 }
@@ -52,6 +71,7 @@ pub async fn drain_pending_in<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::error_detail::DeliveryProblem;
 
     #[derive(Default)]
     struct Queue {
@@ -59,6 +79,7 @@ mod tests {
         selected: u32,
         committed: u32,
         waiting: bool,
+        stale: u32,
         cancel_on_selection: Option<CancellationToken>,
     }
 
@@ -74,14 +95,18 @@ mod tests {
             Ok((self.remaining > 0).then_some(self.committed))
         }
 
-        async fn process(&mut self, input: Self::Input) -> Result<bool> {
+        async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
             assert_eq!(input, self.committed);
             if self.waiting {
-                return Ok(false);
+                return Ok(DiagnosticTurn::Waiting);
+            }
+            if self.stale > 0 {
+                self.stale -= 1;
+                return Ok(DiagnosticTurn::Stale(DeliveryProblem::Conflict.error()));
             }
             self.remaining -= 1;
             self.committed += 1;
-            Ok(true)
+            Ok(DiagnosticTurn::Committed)
         }
     }
 
@@ -112,5 +137,21 @@ mod tests {
         queue.waiting = false;
         drain_pending_in(&mut queue, &cancellation).await.unwrap();
         assert_eq!((queue.remaining, queue.committed), (0, 5));
+    }
+
+    #[tokio::test]
+    async fn an_input_whose_history_moved_is_read_again_and_then_left_pending_without_an_error() {
+        let cancellation = CancellationToken::new();
+        let mut queue = Queue { remaining: 2, stale: STALE_RELOADS, ..Default::default() };
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 1).await.unwrap(), 1);
+        assert_eq!((queue.selected, queue.committed), (STALE_RELOADS + 1, 1));
+
+        queue.selected = 0;
+        queue.stale = u32::MAX;
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 1).await.unwrap(), 0);
+        assert_eq!((queue.selected, queue.remaining), (STALE_RELOADS + 1, 1), "a moving history has a bounded cost");
+        queue.stale = 0;
+        drain_pending_in(&mut queue, &cancellation).await.unwrap();
+        assert_eq!(queue.remaining, 0);
     }
 }

@@ -28,8 +28,8 @@ pub(crate) use culprit_core::telemetry::diagnostic_custody::{
 };
 use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent, shared_owner_source};
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 #[cfg(test)]
 use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +37,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use stored::MAX_CHECKPOINT_BYTES;
 const MAX_RESTORED_INPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INVESTIGATION_BYTES: usize = crate::collector::collection_files::MAX_MANIFEST_BYTES;
+
+/// A step computed from saved history, which another owner can move on before the step is saved.
+pub(crate) enum HistoryStep<T> {
+    Saved(T),
+    /// Nothing was saved. The error names what moved, and a fresh read can compute the step again.
+    Stale(Error),
+}
+impl<T> HistoryStep<T> {
+    /// For a caller that holds the history from its read to its commit, where moved history is a fault.
+    pub(crate) fn saved(self) -> Result<T> {
+        match self {
+            Self::Saved(value) => Ok(value),
+            Self::Stale(moved) => Err(moved),
+        }
+    }
+}
 
 /// The committed revision ids already authenticate their complete evidence lists.
 fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {

@@ -6,6 +6,7 @@ pub(crate) use planning::{continuation_due, long_running_question, long_running_
 mod pages;
 mod source_reads;
 pub(crate) mod store;
+use store::HistoryStep;
 mod transition;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
@@ -124,7 +125,7 @@ impl DiagnosticPolicies {
     }
 }
 
-use culprit_collector::diagnostics::{DiagnosticQueue, analyze_pending_in, drain_pending_in};
+use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_pending_in, drain_pending_in};
 
 struct NativeQueue<'a> {
     outbox: &'a mut Outbox,
@@ -141,7 +142,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
         self.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION)
     }
 
-    fn process(&mut self, input: Self::Input) -> impl Future<Output = Result<bool>> + Send {
+    fn process(&mut self, input: Self::Input) -> impl Future<Output = Result<DiagnosticTurn>> + Send {
         Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation))
     }
 }
@@ -176,45 +177,53 @@ async fn analyze_input(
     policies: &DiagnosticPolicies,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<bool> {
-    let Some(input) = Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? else {
-        return Ok(false);
+) -> Result<DiagnosticTurn> {
+    let input = match Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? {
+        Some(HistoryStep::Saved(input)) => input,
+        Some(HistoryStep::Stale(moved)) => return Ok(DiagnosticTurn::Stale(moved)),
+        None => return Ok(DiagnosticTurn::Waiting),
     };
     if input.source.observation.is_source_read_result() {
         let Some(original) = source_reads::parents(outbox, &input, recovery, cancellation).await? else {
-            return Ok(false);
+            return Ok(DiagnosticTurn::Waiting);
         };
         let Some(update) = source_reads::analyze(&input, &original, &chrono::Utc::now().to_rfc3339())? else {
-            return Ok(false);
+            return Ok(DiagnosticTurn::Waiting);
         };
-        outbox.commit_diagnostics(*input, update).await?;
-        return Ok(true);
+        return save(outbox, *input, update).await;
     }
     if let Some(focus) = input.source.focus()
         && !verify_focus_parent(outbox, &input.connection, focus, recovery, cancellation).await?
     {
-        return Ok(false);
+        return Ok(DiagnosticTurn::Waiting);
     }
     if let Some(intent) = input.investigation_intent()?
         && let Some(owner) = &intent.shared_owner
     {
         let Some((source, row)) = resolve_evidence(outbox, &input.connection, owner, recovery, cancellation).await?
         else {
-            return Ok(false);
+            return Ok(DiagnosticTurn::Waiting);
         };
         if !intent.matches_shared_owner(&source, &row) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
     }
     let mut update = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
-        FollowUp::WaitingForParent => return Ok(false),
+        FollowUp::WaitingForParent => return Ok(DiagnosticTurn::Waiting),
         FollowUp::Analyzed(update) => *update,
         FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &chrono::Utc::now().to_rfc3339(), None)?,
     };
     planning::qualify_questions(&input, policies.assignment(&input)?, &mut update)?;
     planning::settle_original_observations(&input, &mut update)?;
-    outbox.commit_diagnostics(*input, update).await?;
-    Ok(true)
+    save(outbox, *input, update).await
+}
+
+/// Analysis can wait on recovery reads, so it holds no lock and its input may be out of date by now.
+async fn save(outbox: &mut Outbox, input: DiagnosticInput, update: DiagnosticUpdate) -> Result<DiagnosticTurn> {
+    Ok(match outbox.commit_if_current(input, update).await? {
+        HistoryStep::Saved(_) => DiagnosticTurn::Committed,
+        HistoryStep::Stale(moved) => DiagnosticTurn::Stale(moved),
+    })
 }
 
 enum FollowUp {

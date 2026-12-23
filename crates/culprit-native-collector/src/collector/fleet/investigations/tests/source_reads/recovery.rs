@@ -337,9 +337,24 @@ pub(in crate::collector::fleet::investigations::tests) async fn archive_ready(
     fence: &Fence,
     contract: &Contract,
 ) -> std::collections::BTreeMap<String, CommittedRange> {
+    let mut archived = std::collections::BTreeMap::new();
+    for committed in commit_ready(runtime, store, fence, contract).await {
+        runtime.fixture.outbox.delivery().mark_archived(&committed).await.unwrap();
+        archived.insert(committed.manifest().capture.observation_id.clone(), committed);
+    }
+    archived
+}
+
+/// Commit every ready capture to recovery in capture order, without the local acknowledgement.
+pub(in crate::collector::fleet::investigations::tests) async fn commit_ready(
+    runtime: &Runtime,
+    store: &ObjectRecoveryStore,
+    fence: &Fence,
+    contract: &Contract,
+) -> Vec<CommittedRange> {
     let mut entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries;
     entries.sort_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
-    let mut archived = std::collections::BTreeMap::new();
+    let mut ranges = Vec::new();
     for entry in entries.into_iter().filter(|entry| entry.state == OutboxCaptureState::Ready) {
         let prepared = runtime
             .fixture
@@ -349,11 +364,9 @@ pub(in crate::collector::fleet::investigations::tests) async fn archive_ready(
             .await
             .unwrap();
         let head = store.checkpoint_head().await.unwrap();
-        let committed = stage_and_commit(store, fence, head.as_deref(), &prepared).await.unwrap();
-        runtime.fixture.outbox.delivery().mark_archived(&committed).await.unwrap();
-        archived.insert(entry.capture.observation_id, committed);
+        ranges.push(stage_and_commit(store, fence, head.as_deref(), &prepared).await.unwrap());
     }
-    archived
+    ranges
 }
 
 #[tokio::test]

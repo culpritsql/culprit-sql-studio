@@ -1,6 +1,7 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
 
 use super::*;
+use crate::collector::outbox::Files;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 #[cfg(any(test, feature = "test-support"))]
@@ -33,7 +34,7 @@ pub(crate) async fn defer_question(
         outbox,
         intent.focus.parent(),
         &intent.episode_id,
-        AnalysisChange::Deferred { question: &intent.focus, issue },
+        AnalysisChange::Deferred { question: Box::new(intent.focus.clone()), issue },
     )
     .await
 }
@@ -44,14 +45,14 @@ pub(crate) async fn set_source_read_issue(
     episode_id: &str,
     issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
-    let question = DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) };
-    update_analysis(outbox, &focus.basis, episode_id, AnalysisChange::Deferred { question: &question, issue }).await
+    let question = Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) });
+    update_analysis(outbox, &focus.basis, episode_id, AnalysisChange::Deferred { question, issue }).await
 }
 
-enum AnalysisChange<'a> {
+enum AnalysisChange {
     Investigation(Box<DiagnosticInvestigationEvent>),
     Deferred {
-        question: &'a DiagnosticFocus,
+        question: Box<DiagnosticFocus>,
         issue: DiagnosticAnalysisIssue,
     },
     #[cfg(any(test, feature = "test-support"))]
@@ -61,11 +62,11 @@ enum AnalysisChange<'a> {
     },
 }
 
-impl AnalysisChange<'_> {
+impl AnalysisChange {
     fn revision(self, episode: &DiagnosticEpisode, at: &str) -> Result<Option<DiagnosticRevision>> {
         match self {
             Self::Investigation(event) => episode.record_investigation(*event, at),
-            Self::Deferred { question, issue } => episode.defer_question(question, issue, at),
+            Self::Deferred { question, issue } => episode.defer_question(&question, issue, at),
             #[cfg(any(test, feature = "test-support"))]
             Self::Unfocused { status, issue } => {
                 if !episode.source_reads.is_empty() || !episode.analysis.needs_work() {
@@ -80,13 +81,32 @@ impl AnalysisChange<'_> {
     }
 }
 
+/// The read, the change and the commit share one lock. An archive acknowledgement between them would drop pointers
+/// that the commit compares.
 async fn update_analysis(
     outbox: &mut Outbox,
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
-    change: AnalysisChange<'_>,
+    change: AnalysisChange,
 ) -> Result<()> {
-    let input = outbox.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    outbox
+        .files
+        .run(|| {
+            let parent = parent.clone();
+            let episode_id = episode_id.to_owned();
+            move |files| change_incident(files, &parent, &episode_id, change)
+        })
+        .await
+}
+
+fn change_incident(
+    files: &mut Files,
+    parent: &DiagnosticEvidenceRef,
+    episode_id: &str,
+    change: AnalysisChange,
+) -> Result<()> {
+    files.finish_leftovers()?;
+    let input = files.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
     if input.parent != parent.capture_ref() {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
@@ -103,7 +123,7 @@ async fn update_analysis(
         if task.parent != parent {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        let (source, native) = outbox.diagnostic_evidence(task.page).await?;
+        let (source, native) = files.diagnostic_reference(task.page)?;
         let plan = plan_page_task_holder_focus(&source, &native.record, task.page, &input.activity_frame()?)?;
         match plan {
             DiagnosticFocusPlan::Ready(focus) => Some(focus),
@@ -117,7 +137,7 @@ async fn update_analysis(
     }
     let matches_parent = match &change {
         AnalysisChange::Investigation(event) => event.intent.matches_parent_record(&input.source, &row.row),
-        AnalysisChange::Deferred { question, .. } => match question {
+        AnalysisChange::Deferred { question, .. } => match question.as_ref() {
             DiagnosticFocus::RecordedExecution { focus } => {
                 RecordedExecutionFocus::from_record(&input.source, &row.row, parent).as_ref() == Some(focus.as_ref())
             }
@@ -162,6 +182,6 @@ async fn update_analysis(
         revisions: vec![revision],
         checkpoint,
     };
-    outbox.commit_diagnostics(input, update).await?;
+    files.commit_diagnostics(input, update)?;
     Ok(())
 }

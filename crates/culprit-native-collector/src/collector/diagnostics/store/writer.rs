@@ -71,22 +71,62 @@ fn diagnostic_originals<'a>(
     Ok(ids.into_iter().map(str::to_owned).collect())
 }
 
+/// The evidence of an input is written once, so a difference there is damage and stops the collector. Its history
+/// moves with every commit and archive acknowledgement, so a difference there only needs a fresh read.
+fn moved_history(current: &DiagnosticInput, input: &DiagnosticInput) -> Result<Option<Error>> {
+    let conflict = || DeliveryProblem::Conflict.error();
+    if current.parent != input.parent {
+        return Err(locate_error!(conflict(), "diagnostic.commit.parent"));
+    }
+    if current.source != input.source {
+        return Err(locate_error!(conflict(), "diagnostic.commit.source"));
+    }
+    if encode_investigation(current.investigation.as_ref())? != encode_investigation(input.investigation.as_ref())? {
+        return Err(locate_error!(conflict(), "diagnostic.commit.investigation"));
+    }
+    Ok(if current.expected_head != input.expected_head {
+        Some(locate_error!(conflict(), "diagnostic.commit.head"))
+    } else if current.checkpoint != input.checkpoint {
+        Some(locate_error!(conflict(), "diagnostic.commit.checkpoint"))
+    } else if current.original_history != input.original_history {
+        Some(locate_error!(conflict(), "diagnostic.commit.original_history"))
+    } else if current.historical_episodes != input.historical_episodes {
+        Some(locate_error!(conflict(), "diagnostic.commit.historical_episodes"))
+    } else {
+        None
+    })
+}
+
 impl Files {
     pub(crate) fn commit_diagnostics(
         &mut self,
         input: DiagnosticInput,
         update: DiagnosticUpdate,
     ) -> Result<CaptureIdentity> {
+        self.commit_if_current(input, update)?.saved()
+    }
+
+    /// Finishing a leftover capture can move the head, so it comes before the read a change is based on.
+    pub(crate) fn finish_leftovers(&mut self) -> Result<()> {
         if !self.lifecycle.is_recovered() || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
+        Ok(())
+    }
+
+    pub(crate) fn commit_if_current(
+        &mut self,
+        input: DiagnosticInput,
+        update: DiagnosticUpdate,
+    ) -> Result<HistoryStep<CaptureIdentity>> {
+        self.finish_leftovers()?;
         let existing = self
             .journal
             .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
         let replay_digest = replay_digest(&update)?;
         let retry = if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
+                return Err(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.replay_digest"));
             }
             let id = stored.id;
             if let Some(result) = stored.result {
@@ -94,12 +134,12 @@ impl Files {
                 if !receipt.is_valid() || receipt.capture.observation_id != id {
                     return Err(locate_error!(integrity()));
                 }
-                return Ok(receipt.capture);
+                return Ok(HistoryStep::Saved(receipt.capture));
             }
             let capture = self.journal.capture(&id)?;
             if capture.state == OutboxCaptureState::Ready {
                 self.validated(&id)?;
-                return Ok(capture.identity);
+                return Ok(HistoryStep::Saved(capture.identity));
             }
             if capture.state == OutboxCaptureState::Capturing {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
@@ -108,7 +148,11 @@ impl Files {
         } else {
             None
         };
-        let originals = self.validate_diagnostic_update(&input, &update)?;
+        let current = self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?;
+        if let Some(moved) = moved_history(&current, &input)? {
+            return Ok(HistoryStep::Stale(moved));
+        }
+        let originals = self.validate_diagnostic_update(current, &input, &update)?;
         let controller_target = input.controller_target()?.clone();
         let request = diagnostic_request(&input, &update, &controller_target)?;
         let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;
@@ -189,29 +233,17 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         self.finish(reservation)?;
-        Ok(identity)
+        Ok(HistoryStep::Saved(identity))
     }
 
     fn validate_diagnostic_update(
         &mut self,
+        current: DiagnosticInput,
         input: &DiagnosticInput,
         update: &DiagnosticUpdate,
     ) -> Result<BTreeSet<String>> {
-        let mut originals = CommitOriginals::new(
-            self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?,
-        )?;
+        let mut originals = CommitOriginals::new(current)?;
         let current = originals.current();
-        if current.parent != input.parent
-            || current.source != input.source
-            || current.expected_head != input.expected_head
-            || current.checkpoint != input.checkpoint
-            || current.original_history != input.original_history
-            || current.historical_episodes != input.historical_episodes
-            || encode_investigation(current.investigation.as_ref())?
-                != encode_investigation(input.investigation.as_ref())?
-        {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
         let acknowledged = self.journal.with_conn(|conn| {
             stored::acknowledged(conn, &input.parent.capture.observation_id, input.controller_version)
         })?;

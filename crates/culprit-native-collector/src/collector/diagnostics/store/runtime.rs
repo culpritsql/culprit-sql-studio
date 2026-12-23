@@ -1,6 +1,6 @@
 //! Async Outbox entry points for offline diagnostic queue, recovery restoration and investigation pins.
 
-use super::{RestoredInput, retirement};
+use super::{HistoryStep, RestoredInput, retirement};
 use crate::collector::{
     delivery,
     outbox::{
@@ -102,11 +102,16 @@ impl Outbox {
         observation: &str,
         reconciled: std::collections::BTreeMap<String, Option<DiagnosticEvidenceRef>>,
         witness: OriginalHistoryWitness,
-    ) -> Result<Box<DiagnosticInput>> {
+    ) -> Result<HistoryStep<Box<DiagnosticInput>>> {
         self.files
             .run(|| {
                 let observation = observation.to_owned();
-                move |files| files.complete_original_history(&observation, reconciled, witness).map(Box::new)
+                move |files| {
+                    Ok(match files.complete_original_history(&observation, reconciled, witness)? {
+                        HistoryStep::Saved(input) => HistoryStep::Saved(Box::new(input)),
+                        HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
+                    })
+                }
             })
             .await
     }
@@ -248,5 +253,14 @@ impl Outbox {
         update: DiagnosticUpdate,
     ) -> Result<CaptureIdentity> {
         self.files.run(|| move |files| files.commit_diagnostics(input, update)).await
+    }
+
+    /// For an analysis that released the lock after reading its input.
+    pub(crate) async fn commit_if_current(
+        &mut self,
+        input: DiagnosticInput,
+        update: DiagnosticUpdate,
+    ) -> Result<HistoryStep<CaptureIdentity>> {
+        self.files.run(|| move |files| files.commit_if_current(input, update)).await
     }
 }

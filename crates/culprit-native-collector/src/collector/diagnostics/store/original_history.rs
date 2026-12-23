@@ -112,11 +112,12 @@ impl CaptureStore {
         observation: &str,
         mut reconciled: BTreeMap<String, Option<DiagnosticEvidenceRef>>,
         witness: crate::collector::outbox::OriginalHistoryWitness,
-    ) -> Result<DiagnosticInput> {
+    ) -> Result<HistoryStep<DiagnosticInput>> {
         // This whole method runs under the same serialized Files owner. No archive acknowledgement or
         // newly committed group can interleave between this check, refreshing hints and the transaction.
         if self.original_history_witness()? != witness {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+            let moved = locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.history.witness");
+            return Ok(HistoryStep::Stale(moved));
         }
         let mut input = self.diagnostic_input_base(observation, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let keys = original_keys(&input.source, &input.parent, &input.rows)?;
@@ -149,9 +150,10 @@ impl CaptureStore {
         let previous = self.journal.with_conn(|conn| stored::original_history(conn, observation))?;
         if let Some(previous) = previous {
             if previous != json {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
+                let moved = locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.history.attached");
+                return Ok(HistoryStep::Stale(moved));
             }
-            return Ok(input);
+            return Ok(HistoryStep::Saved(input));
         }
         self.journal.with_accounted_tx(|tx| {
             stored::attach_history(tx, observation, &json)?;
@@ -160,7 +162,7 @@ impl CaptureStore {
             }
             Ok(())
         })?;
-        Ok(input)
+        Ok(HistoryStep::Saved(input))
     }
 }
 

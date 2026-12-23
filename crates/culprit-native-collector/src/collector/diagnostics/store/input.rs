@@ -235,7 +235,7 @@ impl CaptureStore {
         })
     }
 
-    pub(super) fn diagnostic_reference(
+    pub(in crate::collector::diagnostics) fn diagnostic_reference(
         &mut self,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<(CollectionDescription, ExportedRecord)> {

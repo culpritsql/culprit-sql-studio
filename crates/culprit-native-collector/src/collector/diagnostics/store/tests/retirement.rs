@@ -505,7 +505,7 @@ async fn caching_an_archived_body_preserves_the_charge_for_reconciled_original_h
     let witness = fixture.files.original_history_witness().unwrap();
     let references = fixture.files.original_group_references(&keys).unwrap();
     let before = fixture.metadata_charge(id).unwrap();
-    let reconciled = fixture.files.complete_original_history(id, references, witness).unwrap();
+    let reconciled = fixture.files.complete_original_history(id, references, witness).unwrap().saved().unwrap();
     let history_bytes = encode(reconciled.original_history.as_ref().unwrap()).unwrap().len() as u64;
     assert_eq!(fixture.metadata_charge(id), Some(before + history_bytes));
     let recovered = load_diagnostic_input(&fixture.store, &archived.manifest().range_id).await.unwrap();
