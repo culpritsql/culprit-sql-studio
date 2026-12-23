@@ -16,6 +16,7 @@ pub(crate) fn fingerprint_bytes_per_plan(ids: usize) -> usize {
 }
 
 /// A second header read must have room for the largest eligible value in every slot.
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn large_plan_capacity(limit: usize) -> usize {
     (FINGERPRINT_BYTES_PER_STATEMENT / limit.max(1)).clamp(1, MAX_DEFINITION_IDS)
 }
