@@ -281,7 +281,7 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
     receipts[0].record_id = Some(digest(b"private row canary"));
     let sink = sink(receipts);
     let mut journal = DeliveryJournal::create(&temp.path().join("delivery"), contract()).unwrap();
-    journal.restore(&committed, super::journal::HydrationPriority::Historical).await.unwrap();
+    journal.restore(&committed, super::journal::HydrationPriority::Historical, 0).await.unwrap();
     let mut cache = CommittedRangeCache::default();
     let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut cache, Default::default()).unwrap();
     assert_eq!(driver.step(id, &owner, 0).await.unwrap().phase, DeliveryPhase::DispatchPending);

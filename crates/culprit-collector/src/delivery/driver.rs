@@ -131,12 +131,17 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
                     self.journal.save(entry).await?;
                     return Ok(());
                 }
-                self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, completed_at(now, started)).await?
+                let sent = completed_at(now, started);
+                entry.state.times.dispatched_ms.get_or_insert(sent);
+                self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, sent).await?
             }
             DeliveryPhase::AwaitingData => {
                 let committed = self.committed(entry).await?;
                 match self.verify_page(entry, &committed, now).await {
-                    Ok(Some(_)) => self.attempt(entry, DeliveryPhase::PublicationPending, now).await?,
+                    Ok(Some(_)) => {
+                        entry.state.times.acknowledged_ms.get_or_insert(completed_at(now, started));
+                        self.attempt(entry, DeliveryPhase::PublicationPending, now).await?
+                    }
                     Ok(None) => (),
                     Err(error)
                         if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) =>

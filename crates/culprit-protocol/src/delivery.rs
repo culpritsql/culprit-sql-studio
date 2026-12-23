@@ -28,6 +28,23 @@ pub struct DeliveryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quarantine_rule: Option<culprit_model::error::NamedRule>,
+    pub times: DeliveryTimes,
+}
+/// When a range first reached each stage, by the collector's clock. Sending it again keeps the first time, so two of
+/// them always tell how long the range waited in between.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct DeliveryTimes {
+    /// Delivery took the committed range into its queue.
+    #[ts(type = "number | null")]
+    pub admitted_ms: Option<i64>,
+    /// The last of its batches was sent.
+    #[ts(type = "number | null")]
+    pub dispatched_ms: Option<i64>,
+    /// The destination returned every row.
+    #[ts(type = "number | null")]
+    pub acknowledged_ms: Option<i64>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]

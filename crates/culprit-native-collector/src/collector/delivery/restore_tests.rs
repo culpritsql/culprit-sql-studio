@@ -31,12 +31,12 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     let replacement = tempfile::TempDir::new().unwrap();
     let directory = replacement.path().join("delivery");
     let journal = DeliveryJournal::create(&directory, contract()).unwrap();
-    let page = restore_page(&journal, &*store, None, 1).await.unwrap();
+    let page = restore_page(&journal, &*store, None, 1, 0).await.unwrap();
     assert_eq!(journal.status(&id).await.unwrap().phase, DeliveryPhase::Committed);
-    restore_page(&journal, &*store, None, 1).await.unwrap();
+    restore_page(&journal, &*store, None, 1, 0).await.unwrap();
     drop(journal);
     let mut journal = DeliveryJournal::open(&directory, contract()).unwrap();
-    let next = restore_page(&journal, &*store, page.next_cursor.as_deref(), 1).await.unwrap();
+    let next = restore_page(&journal, &*store, page.next_cursor.as_deref(), 1, 0).await.unwrap();
     assert!(next.next_cursor.is_none());
     assert_eq!(next.high_sequence, 2);
     let sink = FileTelemetrySink::create(&remote.path().join("warehouse"), contract(), store.clone()).unwrap();
@@ -53,7 +53,7 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     }
     assert_eq!(journal.status(&id).await.unwrap().phase, DeliveryPhase::Retired);
     assert_eq!(sink.physical_rows(&id).await.unwrap(), 1);
-    restore_page(&journal, &*store, None, 1).await.unwrap();
+    restore_page(&journal, &*store, None, 1, 0).await.unwrap();
     assert_eq!(
         journal.status(&id).await.unwrap().phase,
         DeliveryPhase::Retired,
@@ -67,11 +67,11 @@ async fn a_different_recovery_namespace_cannot_adopt_existing_delivery_backlog()
     let first = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("first")), contract()).await.unwrap();
     let second = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("second")), contract()).await.unwrap();
     let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
-    restore_page(&journal, &first, None, 1).await.unwrap();
+    restore_page(&journal, &first, None, 1, 0).await.unwrap();
     drop(journal);
     let journal = DeliveryJournal::open(&root.path().join("delivery"), contract()).unwrap();
     assert_eq!(
-        problem(restore_page(&journal, &second, None, 1).await.err().unwrap()),
+        problem(restore_page(&journal, &second, None, 1, 0).await.err().unwrap()),
         DeliveryProblem::DestinationChanged
     );
 }

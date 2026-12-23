@@ -463,6 +463,7 @@ mod tests {
             retry_at_ms: "0".into(),
             problem: None,
             quarantine_rule: None,
+            times: Default::default(),
         };
         let mut deferred = previous.clone();
         deferred.retry_at_ms = "5000".into();
@@ -558,6 +559,7 @@ mod tests {
             retry_at_ms: "0".into(),
             problem: Some(DeliveryProblem::Integrity),
             quarantine_rule: None,
+            times: Default::default(),
         };
         reporter.saved_outbox_quarantines(&captures, &counts, 2).unwrap();
         reporter

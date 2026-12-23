@@ -376,7 +376,7 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
     outbox.recover().await.unwrap();
     let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract()).unwrap();
     let mut analytical = DeliveryJournal::create(&root.path().join("analytical"), contract()).unwrap();
-    analytical.restore(&committed, HydrationPriority::Historical).await.unwrap();
+    analytical.restore(&committed, HydrationPriority::Historical, 0).await.unwrap();
     let mut worker = DeliveryWorker::new(
         outbox.delivery(),
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
@@ -463,7 +463,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
     outbox.recover().await.unwrap();
     let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract()).unwrap();
     let mut analytical = DeliveryJournal::create(&root.path().join("analytical"), contract()).unwrap();
-    analytical.restore(&first, HydrationPriority::Historical).await.unwrap();
+    analytical.restore(&first, HydrationPriority::Historical, 0).await.unwrap();
     let accounting = rusqlite::Connection::open(root.path().join("analytical/delivery.sqlite3")).unwrap();
     // Simulate an already charged metadata set without writing hundreds of MiB in a unit test.
     accounting

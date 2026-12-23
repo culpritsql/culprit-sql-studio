@@ -42,7 +42,7 @@ impl<D: RangeDomain + PartialEq> Hydration<D> {
         policy: DeliveryPolicy,
         now: i64,
     ) -> Result<()> {
-        self.take_committed(journal).await?;
+        self.take_committed(journal, now).await?;
         let current = self.current.step(journal, store, policy, now).await;
         if current.as_ref().err().is_some_and(fatal) {
             return current;
@@ -53,9 +53,9 @@ impl<D: RangeDomain + PartialEq> Hydration<D> {
         }
         current.and(historical)
     }
-    async fn take_committed(&mut self, journal: &DeliveryJournal) -> Result<()> {
+    async fn take_committed(&mut self, journal: &DeliveryJournal, now: i64) -> Result<()> {
         while let Ok(range) = self.committed.try_recv() {
-            match journal.restore(&range, HydrationPriority::Current).await {
+            match journal.restore(&range, HydrationPriority::Current, now).await {
                 Ok(()) => (),
                 // The store still lists this range as pending, so a scan admits it once there is room.
                 Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
@@ -103,7 +103,7 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
                 culprit_evidence::delivery::recovery::reopen(store, &id).await?
             }
         };
-        match journal.restore(&candidate, self.priority).await {
+        match journal.restore(&candidate, self.priority, now).await {
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
                 self.next_attempt = now.saturating_add(i64::from(policy.retry_delay_ms));
                 self.candidate = Some(candidate);

@@ -172,7 +172,7 @@ pub use credentials::{
     DatabaseTokenProvider, DatabaseTokenRequest, PasswordCredential,
 };
 pub use custody::*;
-pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
+pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryTimes, QuarantineCounts};
 pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
 pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use fleet_lifecycle::{

@@ -516,6 +516,7 @@ fn export_protocol_declarations() {
     DeliveryBacklog::export(&config).unwrap();
     DeliveryEntry::export(&config).unwrap();
     DeliveryPhase::export(&config).unwrap();
+    DeliveryTimes::export(&config).unwrap();
     QuarantineCounts::export(&config).unwrap();
     OutboxCaptureState::export(&config).unwrap();
     CollectionTarget::export(&config).unwrap();

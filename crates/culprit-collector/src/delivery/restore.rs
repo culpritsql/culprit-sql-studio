@@ -16,10 +16,11 @@ pub async fn restore_page<D: RangeDomain + PartialEq>(
     store: &dyn RecoveryStore<D>,
     cursor: Option<&str>,
     limit: u32,
+    now: i64,
 ) -> Result<RecoveryPage<D>> {
     journal.bind_store(store.id()).await?;
     let page = store.recover(cursor, limit).await?;
-    restore_ranges(journal, store, &page, limit).await?;
+    restore_ranges(journal, store, &page, limit, now).await?;
     Ok(page)
 }
 
@@ -28,6 +29,7 @@ async fn restore_ranges<D: RangeDomain + PartialEq>(
     store: &dyn RecoveryStore<D>,
     page: &RecoveryPage<D>,
     limit: u32,
+    now: i64,
 ) -> Result<()> {
     if page.ranges.len() > limit as usize {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
@@ -37,7 +39,7 @@ async fn restore_ranges<D: RangeDomain + PartialEq>(
         if committed.manifest() != manifest {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        journal.restore(&committed, HydrationPriority::Historical).await?;
+        journal.restore(&committed, HydrationPriority::Historical, now).await?;
     }
     Ok(())
 }

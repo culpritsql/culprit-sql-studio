@@ -11,7 +11,7 @@ use culprit_model::error::NamedRule;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
-use culprit_protocol::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
+use culprit_protocol::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryTimes, QuarantineCounts};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -82,6 +82,7 @@ pub struct State {
     pub verification: Option<super::verification::VerificationProgress>,
     pub staged: Vec<culprit_evidence::delivery::mutations::StagedBatch>,
     pub dispatched_batches: usize,
+    pub times: DeliveryTimes,
 }
 impl Default for State {
     fn default() -> Self {
@@ -98,6 +99,7 @@ impl Default for State {
             verification: None,
             staged: vec![],
             dispatched_batches: 0,
+            times: DeliveryTimes::default(),
         }
     }
 }
@@ -124,6 +126,7 @@ impl<D: RangeDomain> PendingRange<D> {
             retry_at_ms: self.state.retry_at_ms.to_string(),
             problem: self.state.problem,
             quarantine_rule: self.state.quarantine_rule.clone(),
+            times: self.state.times,
         }
     }
 }
@@ -214,7 +217,12 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
-    fn restore<D: RangeDomain>(&mut self, range: &CommittedRange<D>, priority: HydrationPriority) -> Result<()> {
+    fn restore<D: RangeDomain>(
+        &mut self,
+        range: &CommittedRange<D>,
+        priority: HydrationPriority,
+        now: i64,
+    ) -> Result<()> {
         if range.manifest().digest()? != range.manifest_digest() {
             return Err(locate_error!(integrity()));
         }
@@ -222,7 +230,8 @@ impl Journal {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         self.bind_store(range.store_id())?;
-        let state = State { phase: DeliveryPhase::Committed, ..State::default() };
+        let times = DeliveryTimes { admitted_ms: Some(now), ..DeliveryTimes::default() };
+        let state = State { phase: DeliveryPhase::Committed, times, ..State::default() };
         self.insert_range(range.manifest(), Path::new(""), &state, priority)?;
         let existing = self.load::<D>(&range.manifest().range_id)?;
         if existing.state.phase == DeliveryPhase::Captured {
@@ -402,8 +411,8 @@ impl Journal {
         }
         let row = self.connection.query_row(
             "SELECT phase,json_extract(state,'$.attempt.ordinal'),json_extract(state,'$.retry_at_ms'),json_extract(state,'$.problem'),
-             CASE WHEN phase='quarantined' AND json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END
-             FROM deliveries WHERE id=?1",
+             CASE WHEN phase='quarantined' AND json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END,
+             json_extract(state,'$.times') FROM deliveries WHERE id=?1",
             [id],
             |row| Ok((
                 row.get::<_, String>(0)?,
@@ -411,9 +420,10 @@ impl Journal {
                 row.get::<_, i64>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 quarantine::read_rule(row.get_ref(4)?),
+                row.get::<_, String>(5)?,
             )),
         ).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let (phase, attempt, retry, problem, quarantine_rule) =
+        let (phase, attempt, retry, problem, quarantine_rule, times) =
             row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let decode_enum = |text: String| serde_json::Value::String(text);
         Ok(DeliveryEntry {
@@ -425,6 +435,7 @@ impl Journal {
             problem: problem
                 .map(|value| serde_json::from_value(decode_enum(value)).map_err(|_| locate_error!(integrity())))
                 .transpose()?,
+            times: decode(&times)?,
         })
     }
     fn first_unknown(&self, range_ids: &[String]) -> Result<Option<String>> {
@@ -576,11 +587,16 @@ impl DeliveryJournal {
             .await
     }
     /// Restores delivery from a verified remote capability. Original local payload files are unnecessary.
-    pub async fn restore<D: RangeDomain>(&self, range: &CommittedRange<D>, priority: HydrationPriority) -> Result<()> {
+    pub async fn restore<D: RangeDomain>(
+        &self,
+        range: &CommittedRange<D>,
+        priority: HydrationPriority,
+        now: i64,
+    ) -> Result<()> {
         self.state
             .run(|| {
                 let range = range.clone();
-                move |journal| journal.restore(&range, priority)
+                move |journal| journal.restore(&range, priority, now)
             })
             .await
     }
@@ -698,22 +714,22 @@ mod health_tests {
             );
         }
         let mut journal = Journal::create(&root.path().join("journal"), contract).unwrap();
-        journal.restore(&committed[0], HydrationPriority::Historical).unwrap();
+        journal.restore(&committed[0], HydrationPriority::Historical, 0).unwrap();
         // Exercise admission accounting without manufacturing hundreds of MiB of immutable payload.
         journal
             .connection
             .execute("UPDATE delivery_manifests SET bytes=?1", [HydrationPriority::Historical.metadata_limit() as i64])
             .unwrap();
-        let error = journal.restore(&committed[1], HydrationPriority::Historical).unwrap_err();
+        let error = journal.restore(&committed[1], HydrationPriority::Historical, 0).unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-        journal.restore(&committed[2], HydrationPriority::Current).unwrap();
+        journal.restore(&committed[2], HydrationPriority::Current, 0).unwrap();
         assert_eq!(
             journal.load::<FixtureDomain>(&committed[2].manifest().range_id).unwrap().manifest_digest,
             committed[2].manifest_digest()
         );
         assert!(journal.load::<FixtureDomain>(&committed[1].manifest().range_id).is_err());
         journal.connection.execute("UPDATE delivery_manifests SET bytes=length(CAST(manifest AS BLOB))", []).unwrap();
-        journal.restore(&committed[1], HydrationPriority::Historical).unwrap();
+        journal.restore(&committed[1], HydrationPriority::Historical, 0).unwrap();
         assert_eq!(
             journal.load::<FixtureDomain>(&committed[1].manifest().range_id).unwrap().state.phase,
             DeliveryPhase::Committed

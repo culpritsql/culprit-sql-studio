@@ -6,7 +6,7 @@ use crate::delivery::{
     worker::{DeliveryJournals, DeliveryWorker},
 };
 use culprit_evidence::{analytical::test_support::FixtureDomain, delivery::recovery::reopen};
-use culprit_protocol::DeliveryPhase;
+use culprit_protocol::{DeliveryPhase, DeliveryTimes};
 use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +33,7 @@ impl Machine {
         for range in ranges {
             store.commit_elsewhere(range);
             let range = reopen(store, &range.range_id).await.unwrap();
-            self.analytical.restore(&range, HydrationPriority::Current).await.unwrap();
+            self.analytical.restore(&range, HydrationPriority::Current, 0).await.unwrap();
         }
     }
     async fn wait_until(&self, range: &Manifest, retry_at_ms: i64) {
@@ -169,4 +169,29 @@ async fn a_range_that_is_due_never_waits_behind_ranges_that_are_not() {
     deliver(&mut worker, &warehouse, 0).await;
     drop(worker);
     assert_eq!(machine.analytical.status(&due.range_id).await.unwrap().phase, DeliveryPhase::DispatchPending);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_is_sent_again_keeps_the_time_of_the_first_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    // Longer than delivery waits before it sends the rows again.
+    let warehouse = ScriptedWarehouse::arriving_after(400_000);
+    let mut machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    archive_all(&mut worker, &outbox, 0).await;
+    for now in (0..=440_000).step_by(10_000) {
+        deliver(&mut worker, &warehouse, now).await;
+    }
+    drop(worker);
+    let entry = machine.analytical.status(&range.range_id).await.unwrap();
+    assert_eq!(
+        (entry.phase, warehouse.sent(&range.range_id)),
+        (DeliveryPhase::PublicationPending, vec![10_000, 380_000])
+    );
+    let times = DeliveryTimes { admitted_ms: Some(0), dispatched_ms: Some(10_000), acknowledged_ms: Some(440_000) };
+    assert_eq!(entry.times, times);
 }
