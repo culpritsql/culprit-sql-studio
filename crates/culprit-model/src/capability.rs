@@ -269,10 +269,17 @@ impl MissingCapability {
 mod tests {
     use super::*;
 
-    /// A capability that isn't in the list would reach the app without its words.
+    /// The names of a list, as the generated type of its enum writes them.
+    fn listed<T: Serialize>(name: &str, all: &[T]) -> String {
+        let names: Vec<_> = all.iter().map(|variant| format!("{:?}", wire_name(variant))).collect();
+        format!("type {name} = {};", names.join(" | "))
+    }
+
+    /// One that isn't in its list would reach the app without its words, or without the reason why an engine lacks it.
     #[test]
-    fn the_list_of_capabilities_has_every_variant() {
-        let listed = Capability::ALL.map(|capability| format!("{:?}", capability.id())).join(" | ");
-        assert_eq!(Capability::decl(&ts_rs::Config::default()), format!("type Capability = {listed};"));
+    fn the_lists_of_capabilities_and_abilities_have_every_variant() {
+        let config = ts_rs::Config::default();
+        assert_eq!(Capability::decl(&config), listed("Capability", &Capability::ALL));
+        assert_eq!(Ability::decl(&config), listed("Ability", &Ability::ALL));
     }
 }
