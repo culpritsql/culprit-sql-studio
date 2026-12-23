@@ -7,13 +7,12 @@ use crate::{
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 
-mod parameters;
-
 fn decode_native(row: &Rec, layout: &Layout) -> Result<MssqlRetainedPlanDefinition> {
     original(row, layout, None, crate::conn::standalone_owner()).map(|read| read.definition)
 }
 
 pub(crate) use super::fixture::feature;
+use culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::{original, tvp_row};
 
 #[tokio::test]
 async fn unsupported_hidden_and_failed_feature_reads_cannot_masquerade_as_an_empty_plan_cache() {
@@ -35,8 +34,10 @@ fn retained_exports_share_native_decoding_and_do_not_claim_a_batch_execution_cou
         maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
         database_setting: Some(false),
     };
-    let row =
-        replace(&crate::cached_definitions::fixture::row(), &[("execution_count", Val::Int(9_007_199_254_740_993))]);
+    let row = replace(
+        &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row(),
+        &[("execution_count", Val::Int(9_007_199_254_740_993))],
+    );
     let native = decode_native(&row, &layout).unwrap();
     assert!(native.batch_plan.payload.is_available());
     assert_eq!(native.database_last_query_plan_stats, Some(false));
@@ -46,34 +47,6 @@ fn retained_exports_share_native_decoding_and_do_not_claim_a_batch_execution_cou
     let unsupported = decode_native(&replace(&row, &[("plan_handle", Val::Bytes(vec![0; 64]))]), &layout).unwrap();
     assert!(unsupported.statement_executions.is_none());
     assert!(select_sql(&layout).contains(cached_statements::DATABASE_PREDICATE));
-}
-
-pub(crate) fn tvp_row() -> Rec {
-    let statement = "SELECT id FROM @Rows WHERE id > 10";
-    let header = format!("CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS {statement}");
-    let start = header.find("SELECT").unwrap();
-    let xml = format!(
-        r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="{statement}" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan>
-        <RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="0" EstimateRows="100" EstimatedRowsRead="100" EstimatedTotalSubtreeCost="1">
-        <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1000" ActualRowsRead="10000" ActualExecutions="1" ActualEndOfScans="1" /></RunTimeInformation>
-        <TableScan><Object Table="[@Rows]" /><Predicate><ScalarOperator ScalarString="[@Rows].[id]&gt;(10)" /></Predicate></TableScan>
-        </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
-    );
-    replace(
-        &crate::cached_definitions::fixture::row(),
-        &[
-            ("statement_start_offset", Val::Int((header[..start].encode_utf16().count() * 2) as i64)),
-            ("statement_end_offset", Val::Int(-1)),
-            ("source_text_bytes", Val::Int((header.encode_utf16().count() * 2) as i64)),
-            ("text_prefix", Val::Text(header)),
-            ("text_complete", Val::Int(1)),
-            ("module_database_id", Val::Int(5)),
-            ("module_object_id", Val::Int(1001)),
-            ("module_number", Val::Int(1)),
-            ("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)),
-            ("query_plan", Val::Text(xml)),
-        ],
-    )
 }
 
 #[test]

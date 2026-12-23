@@ -1,8 +1,5 @@
 #[cfg(test)]
-use crate::{
-    cached_statements::{MAX_HASH_SELECTORS, bind_hashes},
-    read::{Parameter, ReadError},
-};
+use crate::read::{Parameter, ReadError};
 #[cfg(test)]
 use culprit_model::Result;
 pub(crate) use culprit_mssql_knowledge::plan_cache::reads::grants::*;

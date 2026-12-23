@@ -10,28 +10,7 @@ use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::plan::DefinitionPayload;
 #[cfg(test)]
-use culprit_mssql_knowledge::{
-    plan_cache::definitions::MssqlRetainedPlanDefinition,
-    plan_capture::{DefinitionRead, PlanInputOrigin},
-};
-#[cfg(test)]
-pub(crate) fn original(
-    row: &Rec,
-    layout: &Layout,
-    origin: Option<PlanInputOrigin<'_>>,
-    engine: culprit_model::Engine,
-) -> Result<DefinitionRead<MssqlRetainedPlanDefinition>> {
-    let source_qualified = match &origin {
-        Some(PlanInputOrigin::OriginalCapture { partition, .. }) => Some(partition.is_qualified()),
-        Some(PlanInputOrigin::OriginalNative { read: Some(read) }) => Some(read.partition.is_qualified()),
-        _ => None,
-    };
-    decode_original(row, layout, origin, engine).map_err(|failure| {
-        diagnostics::report(failure.stage, row, source_qualified, &failure.error);
-        failure.error
-    })
-}
-
+use culprit_mssql_knowledge::plan_cache::definitions::MssqlRetainedPlanDefinition;
 #[cfg(test)]
 use culprit_protocol::{CollectionBudget, CollectionStop};
 #[cfg(test)]

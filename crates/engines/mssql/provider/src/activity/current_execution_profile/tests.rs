@@ -160,7 +160,7 @@ pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![task("2020-01-01T06:00:00.6Z", 1), task("2020-01-01T06:00:00.6Z", 2)]),
         Ok(vec![cache("2020-01-01T06:00:00.7Z", 4)]),
         Ok(vec![current::point("2020-01-01T06:00:00.8Z")]),
-        Ok(vec![crate::relational_inputs::tests::binding_row(
+        Ok(vec![culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
             &crate::cached_statements::context(&cache("2020-01-01T06:00:00.7Z", 4)).unwrap(),
         )]),
         Ok(vec![metadata()]),

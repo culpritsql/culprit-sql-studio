@@ -1,5 +1,7 @@
 //! Explicit statement selectors observe whole native cache entries through the caller's one bounded reader.
 pub mod capture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 use crate::plan_cache::memory::{
     CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_ENTRY_STATEMENTS,
@@ -263,3 +265,6 @@ pub fn same_bindings(before: &Point, after: &Point) -> bool {
             )
         })
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,5 +1,8 @@
 use super::*;
-use crate::{cached_statements, relational_inputs::tests::binding_row, resources::test_support::FakeRead, value::Val};
+use crate::cached_statements;
+use crate::resources::test_support::FakeRead;
+use crate::value::Val;
+use culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row;
 use culprit_mssql_knowledge::session::SqlServerSession;
 
 fn original() -> (CachedStatementContext, i64) {

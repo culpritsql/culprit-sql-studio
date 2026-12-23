@@ -184,3 +184,6 @@ async fn selected_entries<R: SqlServerSession>(
     }
     Ok(entries)
 }
+
+#[cfg(test)]
+mod tests;

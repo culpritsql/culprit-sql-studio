@@ -1,20 +1,21 @@
 //! The profile, the budget and the ownership of a read of one cache entry.
 use super::{Captured, Scripted, given_by_core, scripted};
-use crate::{
-    cache_entry_memory::tests::{AT, focus, native_rows},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use crate::{capture_budgets::bounded, read::ReadSession};
 use culprit_model::{Counter, Result};
+use culprit_mssql_knowledge::plan_cache::reads::cache_entry_memory::fixture::{AT, focus, native_rows};
 use culprit_mssql_knowledge::{capture_recipes::CaptureRead, plan_cache::memory::CacheEntryMemoryFocus};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
 
 fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
-    let statement = crate::cached_statements::context(&crate::cache_entry_memory::tests::statement_row(0, 14)).unwrap();
+    let statement = crate::cached_statements::context(
+        &culprit_mssql_knowledge::plan_cache::reads::cache_entry_memory::fixture::statement_row(0, 14),
+    )
+    .unwrap();
     vec![
         Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
-        Ok(vec![crate::grants::tests::authority(AT)]),
+        Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT)]),
         Ok(native_rows()),
         Ok(final_rows),
         Ok(vec![Rec::of(&[
@@ -29,7 +30,10 @@ const RECIPE: &str = "mssql.cache-entry-memory";
 
 /// The entry belongs to the database of the grants' fixtures, so those answer for the server too.
 pub(in crate::telemetry) async fn script(read: &CaptureRead) -> Vec<Captured> {
-    let server = ("Azure SQL Database".to_owned(), replies(native_rows(), crate::grants::tests::authority(AT)));
+    let server = (
+        "Azure SQL Database".to_owned(),
+        replies(native_rows(), culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT)),
+    );
     let captured = super::capture(read, focus().await, &CollectionSubject::Database, server, |_| Vec::new()).await;
     vec![Captured { sources: given_by_core(read), ..captured }]
 }
@@ -58,7 +62,10 @@ async fn the_same_selected_reader_freezes_one_whole_entry_and_checks_ownership_b
     let mut changed_metrics = native_rows();
     changed_metrics[3] =
         replace(&changed_metrics[3], &[("usecounts", Val::Int(100)), ("size_in_bytes", Val::Int(65536))]);
-    let reader = FakeRead::new(replies(changed_metrics, crate::grants::tests::authority(AT)));
+    let reader = FakeRead::new(replies(
+        changed_metrics,
+        culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT),
+    ));
     let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
     let frame = source.observe().await.unwrap();
     assert_eq!(source.query_count(), 3);
@@ -81,8 +88,10 @@ async fn a_changed_member_epoch_role_or_native_clock_cannot_complete_the_point()
         ("updateability", Val::Text("READ_ONLY".into())),
         ("observed_at", Val::Text("2020-01-01T05:59:59Z".into())),
     ] {
-        let reader =
-            FakeRead::new(replies(native_rows(), replace(&crate::grants::tests::authority(AT), &[(field, value)])));
+        let reader = FakeRead::new(replies(
+            native_rows(),
+            replace(&culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT), &[(field, value)]),
+        ));
         let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
         source.observe().await.unwrap();
         let outcome = source.verify().await;
@@ -110,7 +119,7 @@ async fn an_original_known_role_or_future_point_is_checked_before_any_entry_look
         }
         let reader = FakeRead::new(vec![
             Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
-            Ok(vec![crate::grants::tests::authority(AT)]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT)]),
         ]);
         let mut source = capture(reader, original, &CollectionBudget::default()).unwrap();
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
@@ -123,7 +132,10 @@ async fn an_original_known_role_or_future_point_is_checked_before_any_entry_look
 async fn unknown_original_role_stays_unknown_and_does_not_block_a_new_qualified_owner() {
     let mut original = focus().await;
     original.context.database_writable = None;
-    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
+    let reader = FakeRead::new(replies(
+        native_rows(),
+        culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT),
+    ));
     let mut source = capture(reader, original, &CollectionBudget::default()).unwrap();
     let frame = source.observe().await.unwrap();
     assert_eq!(frame.focus.context.database_writable, None);
@@ -136,14 +148,15 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
     let original = focus().await;
     let mut changed = native_rows();
     changed[4] = replace(&changed[4], &[("attribute_value", Val::Text("252".into()))]);
-    let reader = FakeRead::new(replies(changed, crate::grants::tests::authority(AT)));
+    let reader =
+        FakeRead::new(replies(changed, culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT)));
     let mut source = capture(reader, original.clone(), &CollectionBudget::default()).unwrap();
     source.observe().await.unwrap();
     assert!(!source.verify().await.unwrap());
     assert_eq!(source.query_count(), 4, "no binding or authority I/O follows a changed native key");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut data = replies(native_rows(), crate::grants::tests::authority(AT));
+    let mut data = replies(native_rows(), culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT));
     data[4] = Ok(vec![Rec::of(&[
         ("plan_handle", Val::Text(original.statements[0].identity.plan_handle.clone())),
         ("sql_handle", Val::Text("0x0304".into())),
@@ -158,14 +171,21 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
 #[tokio::test]
 async fn caller_query_limits_survive_both_phases_and_uncertain_close_is_never_disguised() {
     let budget = CollectionBudget { max_queries: 3 + ReadSession::SESSION_SETUP_QUERIES, ..Default::default() };
-    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
+    let reader = FakeRead::new(replies(
+        native_rows(),
+        culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT),
+    ));
     let mut source = capture(reader, focus().await, &budget).unwrap();
     source.observe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).pause_on_query(4);
+    let mut reader = FakeRead::new(replies(
+        native_rows(),
+        culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT),
+    ))
+    .pause_on_query(4);
     reader.shutdown = SourceShutdown::Unconfirmed;
     let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
     source.observe().await.unwrap();
@@ -187,7 +207,10 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
         assert_eq!(bounded(RECIPE, &budget), budget);
         let native = ReadSession::budget_after_setup(budget.clone()).unwrap();
         assert_eq!(native.max_queries, total.min(10) - ReadSession::SESSION_SETUP_QUERIES);
-        let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
+        let reader = FakeRead::new(replies(
+            native_rows(),
+            culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT),
+        ));
         let mut source = capture(reader, original.clone(), &requested).unwrap();
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.entries.len(), 1);
@@ -208,7 +231,10 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
 
 #[tokio::test]
 async fn failed_cache_retry_cannot_reuse_the_previous_binding_proof() {
-    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
+    let reader = FakeRead::new(replies(
+        native_rows(),
+        culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT),
+    ));
     let budget = CollectionBudget { max_queries: 6 + ReadSession::SESSION_SETUP_QUERIES, ..Default::default() };
     let mut source = capture(reader, focus().await, &budget).unwrap();
     source.observe().await.unwrap();

@@ -338,8 +338,13 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
     let retained = rows
         .iter()
         .map(|row| {
-            retained_definitions::original(row, &layout, None, crate::conn::standalone_owner())
-                .map(|read| read.definition)
+            culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::original(
+                row,
+                &layout,
+                None,
+                crate::conn::standalone_owner(),
+            )
+            .map(|read| read.definition)
         })
         .collect::<Result<Vec<_>>>()
         .unwrap();

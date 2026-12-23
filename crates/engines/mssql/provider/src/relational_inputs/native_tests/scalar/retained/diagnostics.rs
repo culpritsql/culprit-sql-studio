@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn selected_original_native_decode_retains_parameter_proof_and_redacts_private_values() {
-        let row = crate::retained_definitions::tests::tvp_row();
+        let row = culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::tvp_row();
         let xml = crate::read::text(&row, "query_plan").unwrap().replace(
             "</QueryPlan>",
             r#"<ParameterList><ColumnReference Column="@private_parameter_name_canary" ParameterDataType="nvarchar(64)" ParameterCompiledValue="N'private-compiled-canary'" ParameterRuntimeValue="N'private-runtime-canary'"/></ParameterList></QueryPlan>"#,
@@ -51,7 +51,7 @@ mod tests {
             &[("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)), ("query_plan", Val::Text(xml))],
         );
         let context = origin();
-        let read = crate::retained_definitions::original(
+        let read = culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::original(
             &row,
             &limits(),
             Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
@@ -71,8 +71,8 @@ mod tests {
     #[test]
     fn missing_parameter_list_unmatched_query_hash_and_root_only_showplan_never_fabricate_parameter_proof() {
         let context = origin();
-        let row = crate::retained_definitions::tests::tvp_row();
-        let base = crate::retained_definitions::original(
+        let row = culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::tvp_row();
+        let base = culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::original(
             &row,
             &limits(),
             Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
@@ -82,7 +82,7 @@ mod tests {
         assert!(base.evidence.as_ref().is_none_or(|evidence| evidence.parameter_context.is_none()));
 
         let unmatched = replace(&row, &[("query_hash", Val::Text("0xFEDCBA9876543210".into()))]);
-        let unmatched = crate::retained_definitions::original(
+        let unmatched = culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::original(
             &unmatched,
             &limits(),
             Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
@@ -96,7 +96,7 @@ mod tests {
             &row,
             &[("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)), ("query_plan", Val::Text(xml.into()))],
         );
-        let root_only = crate::retained_definitions::original(
+        let root_only = culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::original(
             &root_only,
             &limits(),
             Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),

@@ -34,12 +34,12 @@ async fn hyperscale_logical_reader_rejects_layout_drift_and_settles_close() {
     let io = StreamingRead {
         native: FakeRead::new(vec![
             Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
-            Ok(vec![crate::grants::fixture::authority("2020-01-01T06:02:00Z")]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority("2020-01-01T06:02:00Z")]),
             Ok(vec![pressure()]),
             Ok(vec![layout_row()]),
             Ok(vec![pressure()]),
             Ok(vec![drifted]),
-            Ok(vec![crate::grants::fixture::authority("2020-01-01T06:02:01Z")]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority("2020-01-01T06:02:01Z")]),
         ]),
         batches: vec![batch(native_row(), true)].into(),
         starts: 0,

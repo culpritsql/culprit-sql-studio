@@ -9,6 +9,9 @@ use culprit_mssql_portable::plan::{
     MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus,
 };
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const NATIVE_JSON_BYTES: usize = 32 * 1024;
 pub const OUTPUT_COLUMNS: &str =
     "current_type_observed_at,current_type_visibility,current_type_bytes,current_type_schema";
@@ -188,3 +191,6 @@ fn overflowed(value: &serde_json::Value) -> bool {
             })
         })
 }
+
+#[cfg(test)]
+mod tests;

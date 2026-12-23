@@ -6,6 +6,8 @@ use culprit_model::Result;
 use culprit_model::time::canonical_time;
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 mod layout;
 pub use layout::Layout;
 
@@ -159,3 +161,6 @@ pub fn summary_sql() -> String {
         &crate::sql_time::utc_local_iso("MAX(last_execution_time)"),
     )
 }
+
+#[cfg(test)]
+mod tests;

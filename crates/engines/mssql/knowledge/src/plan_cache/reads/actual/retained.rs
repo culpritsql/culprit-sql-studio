@@ -207,3 +207,6 @@ pub fn projection(context: String, text_alias: &str, encrypted: &str, maximum: &
         "{context},{module},{current_types},{encrypted} AS encrypted,{payload},qs.execution_count,CONVERT(varchar(40),qs.last_execution_time,126) AS last_start_without_offset"
     )
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,6 @@
 use super::*;
-use crate::{
-    cached_definitions,
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 
 const STATEMENT_HANDLE: &str = "0x09000000000000000000000000000001";
 const QUERY_HASH: &str = "0x0123456789ABCDEF";
@@ -15,7 +12,7 @@ fn actual() -> Vec<String> {
 }
 fn point() -> Rec {
     let base = replace(
-        &cached_definitions::tests::row(),
+        &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row(),
         &[
             ("query_hash", Val::Text(QUERY_HASH.into())),
             ("query_plan_hash", Val::Text(PLAN_HASH.into())),

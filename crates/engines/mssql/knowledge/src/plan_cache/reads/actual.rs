@@ -8,6 +8,8 @@ use culprit_model::plan::PlanKind;
 use culprit_model::{Error, ErrorCode, Result, t};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, RetainedActualPlanRequest};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod retained;
 use crate::plan_capture as mssql;
 pub use crate::plan_capture::layout::{Availability, Layout};

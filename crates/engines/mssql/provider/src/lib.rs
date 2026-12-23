@@ -15,8 +15,6 @@ mod advice;
 mod backup_history {
     pub(crate) mod tests;
 }
-#[cfg(test)]
-mod cache_entry_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -77,8 +75,6 @@ mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod native_test_support;
-#[cfg(test)]
-mod plan_tests;
 mod pressure;
 mod probe;
 mod query_store;

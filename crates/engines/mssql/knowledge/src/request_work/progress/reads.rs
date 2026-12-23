@@ -13,6 +13,8 @@ use culprit_model::time::canonical_time;
 use culprit_model::{NativeIdentity, ObservationBounds, Result, t};
 use culprit_protocol::CollectionStop;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod selected;
 pub mod sql;
 
@@ -247,3 +249,6 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
 pub fn no_profiling() -> String {
     t!("provider.mssql.progress.no_profiling")
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,10 +1,8 @@
 use super::*;
 use crate::read::SqlServerSession;
-use crate::{
-    relational_inputs::tests::binding_row,
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row;
 
 const OBJECT: i64 = 1001;
 const STATEMENT: &str = "SELECT COUNT_BIG(pad) FROM dbo.scalar_rows WHERE bucket=@bucket";
@@ -12,7 +10,10 @@ pub(in super::super) fn row() -> Rec {
     let prefix = "CREATE PROCEDURE dbo.scalar_probe @bucket int AS ";
     let header = format!("{prefix}{STATEMENT}");
     let native = replace(
-        &crate::cached_definitions::tests::module_row(STATEMENT, crate::cached_definitions::tests::XML),
+        &crate::cached_definitions::tests::module_row(
+            STATEMENT,
+            culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::XML,
+        ),
         &[
             ("text_prefix", Val::Text(header.clone())),
             ("source_text_bytes", Val::Int((header.encode_utf16().count() * 2) as i64)),

@@ -105,7 +105,9 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
         server.reports(&replace(&row, &times))
     };
     let plan = native::cache(AT, 4);
-    let module = crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(&plan).unwrap());
+    let module = culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
+        &crate::cached_statements::context(&plan).unwrap(),
+    );
     let session = server.answering(vec![
         (&["AS metadata_visibility"], vec![now(native::layout(true, true))]),
         (

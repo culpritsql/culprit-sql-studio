@@ -1,6 +1,7 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_model::{Error, ErrorCode};
+use culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::{original, summary};
 use culprit_mssql_knowledge::plan_capture::PlanInputOrigin;
 
 fn limits() -> Layout {
@@ -19,7 +20,7 @@ fn prefix_row() -> Rec {
         r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="{selected}" QueryHash="0x0123456789ABCDEF" StatementType="SELECT"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(1)"/></ParameterList><RelOp NodeId="0" PhysicalOp="Compute Scalar"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1" ActualExecutions="1"/></RunTimeInformation></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
     replace(
-        &crate::cached_definitions::fixture::row(),
+        &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row(),
         &[
             ("statement_start_offset", Val::Int((prefix.encode_utf16().count() * 2) as i64)),
             ("statement_end_offset", Val::Int((selected.encode_utf16().count() * 2 - 2) as i64)),
@@ -34,7 +35,7 @@ fn prefix_row() -> Rec {
 
 #[test]
 fn stage_diagnostics_are_bounded_native_shape_facts_without_raw_bodies_or_error_prose() {
-    let read = crate::plan_fixture::test_read_context("app");
+    let read = culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app");
     let row = prefix_row();
     let error = Error::new(ErrorCode::QueryFailed, "error-private-canary");
     let report = summary("native", &row, Some(read.partition.is_qualified()), &error);

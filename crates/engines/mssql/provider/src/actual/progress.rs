@@ -1,13 +1,10 @@
 //! Keep native request progress on the original SQL Server transport.
 use crate::conn::Pool;
 #[cfg(test)]
-use crate::{
-    read::{NativeRead, Parameter, ReadError},
-    value::Rec,
-};
-use culprit_model::Result;
+use crate::read::{NativeRead, Parameter};
 #[cfg(test)]
-use culprit_mssql_knowledge::plan_capture as mssql;
+use crate::value::Rec;
+use culprit_model::Result;
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::progress::reads::sql;
 use culprit_mssql_knowledge::request_work::progress::{

@@ -14,7 +14,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop};
 fn row(hash: &str) -> Rec {
     let sql = "SELECT 1";
     let context = replace(
-        &crate::grants::tests::row(),
+        &culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row(),
         &[("query_hash", Val::Text(hash.into())), ("plan_handle", Val::Text(format!("0x01{}", &hash[2..])))],
     );
     let mut fields = context.columns().map(|(name, value)| (name.to_owned(), value.clone())).collect::<Vec<_>>();
@@ -37,7 +37,9 @@ fn row(hash: &str) -> Rec {
     Rec::of(&fields.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>())
 }
 fn binding(row: &Rec) -> Rec {
-    crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(row).unwrap())
+    culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
+        &crate::cached_statements::context(row).unwrap(),
+    )
 }
 #[tokio::test]
 async fn only_requested_plans_are_read_and_hashes_never_change_native_sql_templates() {
@@ -112,7 +114,9 @@ async fn many_small_plans_share_one_native_cache_read() {
 #[tokio::test]
 async fn current_type_context_shares_the_payload_dispatch_and_follows_original_binding_withdrawal() {
     let hash = "0x0123456789ABCDEF".to_string();
-    let native = crate::relational_inputs::type_schema::tests::with_schema(&procedure_row(&hash));
+    let native = culprit_mssql_knowledge::plan_cache::reads::relational_inputs::type_schema::fixture::with_schema(
+        &procedure_row(&hash),
+    );
     for verified in [true, false] {
         let mut proof = binding(&native);
         if !verified {

@@ -1,0 +1,157 @@
+use crate::plan_cache::definitions::MssqlModuleParameters;
+use crate::plan_capture::{
+    CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement, parse_native_statement, scope,
+};
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind as Kind};
+use culprit_model::{ErrorCode, Result, t};
+use culprit_mssql_portable::ID;
+use culprit_protocol::NativeReadContext;
+
+pub fn test_read_context(database: &str) -> culprit_protocol::NativeReadContext {
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::{NativeReadContext, SourcePartition};
+    NativeReadContext {
+        target: culprit_model::DatabaseIdentity {
+            engine: ID,
+            database: database.into(),
+            location: culprit_model::DatabaseLocation::Server {
+                host: "controlled-fixture.invalid".into(),
+                port: 1433,
+                instance: None,
+            },
+            incarnation: None,
+        }
+        .into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: ID,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("controlled-test"),
+                native: NativeIdentity::new("instance"),
+            }),
+            epoch: Some("controlled-native-epoch".into()),
+        },
+        observed_from: "2026-11-14T12:00:00Z".into(),
+        observed_until: "2026-11-14T12:00:01Z".into(),
+        database_writable: None,
+    }
+}
+
+pub fn insights(plan: &MssqlPlan) -> Vec<culprit_model::plan::PlanInsight> {
+    culprit_plans::insights_in(
+        plan,
+        &culprit_model::plan::view::PlanViewContext { measurement: None, runs: None, insights: None },
+        scope(),
+    )
+    .unwrap()
+    .items
+}
+
+pub fn statement(operator: &str, parameters: &str) -> String {
+    format!(
+        r#"<StmtSimple StatementText="SELECT * FROM @rows" QueryHash="0xA" StatementSubTreeCost="10"><QueryPlan>
+        <RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="10">
+        <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10000" ActualExecutions="1" /></RunTimeInformation>
+        {operator}</RelOp>{parameters}</QueryPlan></StmtSimple>"#
+    )
+}
+
+pub fn document(statements: &str) -> String {
+    format!(
+        "<ShowPlanXML><BatchSequence><Batch><Statements>{statements}</Statements></Batch></BatchSequence></ShowPlanXML>"
+    )
+}
+
+pub fn input(xml: &str) -> Option<RelationalInput> {
+    parse_native_statement(xml, Some("0xA")).unwrap().root.facts.relational_input
+}
+
+pub const SQL: &str = "SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id=i.id";
+
+pub const ROWS: &str = r#"Table="[@Rows]" Alias="[r]""#;
+
+pub const ITEMS: &str = r#"Database="[app]" Schema="[dbo]" Table="[Items]" Alias="[i]""#;
+
+pub fn scan(id: u32, object: &str) -> String {
+    format!(
+        r#"<RelOp NodeId="{id}" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="0" EstimateRows="100" EstimatedRowsRead="100" EstimatedTotalSubtreeCost="1">
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10000" ActualRowsRead="20000" ActualExecutions="1" ActualEndOfScans="1" /></RunTimeInformation>
+<TableScan><Object {object} /></TableScan></RelOp>"#
+    )
+}
+
+pub fn join(sql: &str, left: &str, right: &str, declarations: &str) -> String {
+    document(&format!(
+        r#"{declarations}<StmtSimple StatementText="{sql}" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="3"><QueryPlan>
+<RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" Parallel="0" EstimateRows="100" EstimatedTotalSubtreeCost="3">
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="100" ActualExecutions="1" /></RunTimeInformation>
+<NestedLoops>{left}{right}</NestedLoops></RelOp></QueryPlan></StmtSimple>"#
+    ))
+}
+
+pub fn parse(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> MssqlPlan {
+    parse_result(sql, xml, read).unwrap()
+}
+
+pub fn parse_result(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Result<MssqlPlan> {
+    let mut statement =
+        crate::plan_cache::reads::cached_statements::context(&crate::plan_cache::reads::grants::fixture::row())
+            .unwrap();
+    statement.query_hash = Some("0x0123456789ABCDEF".into());
+    let parameters = MssqlModuleParameters {
+        database_id: statement.database_id,
+        object_id: 1001,
+        module_number: 1,
+        sql_handle: statement.identity.sql_handle.clone(),
+        table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
+    };
+    parse_cached_statement(
+        xml,
+        CachedInputContext {
+            statement: &statement,
+            module_parameters: Some(&parameters),
+            text: Some(sql),
+            origin: PlanInputOrigin::OriginalNative { read },
+        },
+    )
+}
+
+pub const DUPLICATE_CHILD_NODE_ID: (&str, &str) = ("duplicate child NodeId", r#"NodeId="1""#);
+
+pub const MISSING_CHILD_NODE_ID: (&str, &str) = ("missing child NodeId collides with root 0", "");
+
+pub fn assert_child_node_id_refusals(sql: &str, xml: &str, read: &NativeReadContext, cases: &[(&str, &str)]) {
+    for (case, replacement) in cases {
+        let changed = xml.replacen(r#"NodeId="2""#, replacement, 1);
+        assert_ne!(changed, xml, "{case}");
+        let error = parse_result(sql, &changed, Some(read))
+            .err()
+            .unwrap_or_else(|| panic!("{case}: capture accepted an ambiguous operator ID"));
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{case}");
+        assert_eq!(error.message, t!("collection.invalid_source"), "{case}");
+    }
+}
+
+pub fn kinds(plan: &MssqlPlan) -> Vec<Kind> {
+    plan.root
+        .children
+        .iter()
+        .filter_map(|node| node.facts.relational_input.map(|input| input.qualified_kind()))
+        .collect()
+}
+
+pub fn counted(sql: &str) -> String {
+    let filtered = scan(1, ROWS).replace("</TableScan>", r#"<Predicate><ScalarOperator ScalarString="[r].[id]&gt;(9264)"><Compare CompareOp="GT"><ScalarOperator><Identifier><ColumnReference Table="[@Rows]" Alias="[r]" Column="id" /></Identifier></ScalarOperator><ScalarOperator><Const ConstValue="(9264)" /></ScalarOperator></Compare></ScalarOperator></Predicate></TableScan>"#);
+    document(&format!(
+        r#"<StmtSimple StatementText="{sql}" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="2"><QueryPlan>
+<RelOp NodeId="0" PhysicalOp="Stream Aggregate" LogicalOp="Aggregate" Parallel="0" EstimateRows="1" EstimatedTotalSubtreeCost="2">
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1" ActualExecutions="1" /></RunTimeInformation>
+<StreamAggregate><DefinedValues><DefinedValue><ColumnReference Column="Expr1000" /><ScalarOperator ScalarString="COUNT_BIG(*)"><Aggregate AggType="countstar" Distinct="false" /></ScalarOperator></DefinedValue></DefinedValues>{}</StreamAggregate>
+</RelOp></QueryPlan></StmtSimple>"#,
+        filtered
+    ))
+}
+
+pub fn completed_counts() -> String {
+    t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K")
+}

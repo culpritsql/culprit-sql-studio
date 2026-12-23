@@ -10,6 +10,8 @@ pub use stored::StoredStatement;
 
 #[cfg(feature = "plan-codecs")]
 mod codec;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 #[cfg(feature = "plan-codecs")]
 mod input;
 
@@ -21,3 +23,6 @@ pub use codec::{
 };
 #[cfg(feature = "plan-codecs")]
 pub use input::{CachedInputContext, original_statement_evidence, parse_cached_statement};
+
+#[cfg(test)]
+mod tests;

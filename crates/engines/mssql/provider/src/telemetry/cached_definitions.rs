@@ -19,13 +19,13 @@ mod tests {
         let rows = (0..=crate::relational_inputs::MAX_BINDINGS)
             .map(|index| {
                 replace(
-                    &crate::cached_definitions::tests::row(),
+                    &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row(),
                     &[("plan_handle", Val::Text(format!("0x{index:016x}01")))],
                 )
             })
             .collect::<Vec<_>>();
         recipe.observe_batch(&rows, &mut layout).unwrap();
-        let context = crate::plan_fixture::test_read_context("app");
+        let context = culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app");
         let origin = || PlanInputOrigin::OriginalCapture { target: &context.target, partition: &context.partition };
         let CacheRow::Definition(first) = recipe.decode(&rows[0], &layout, origin()).unwrap() else {
             panic!("definition")

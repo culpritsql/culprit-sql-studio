@@ -1,6 +1,8 @@
 //! Original SQL-handle module declarations and an independent native plan-to-SQL-token check. Plan handles alone
 //! can be reused after ALTER/eviction; neither a plan handle nor identical statement text proves incarnation.
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 pub mod type_schema;
 use crate::plan_cache::definitions::MssqlModuleParameters;
@@ -165,3 +167,6 @@ impl VerifiedBindings {
             .is_some_and(|sql| sql.eq_ignore_ascii_case(&context.identity.sql_handle))
     }
 }
+
+#[cfg(test)]
+mod tests;

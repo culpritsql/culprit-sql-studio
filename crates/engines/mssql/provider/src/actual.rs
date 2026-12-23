@@ -42,25 +42,7 @@ pub(crate) use culprit_mssql_knowledge::request_work::progress::reads::no_profil
 mod tests {
     use super::*;
     use culprit_model::Counter;
-
-    pub(in crate::actual) fn retained_row() -> retained::RetainedPlan {
-        let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM @Rows" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10000" ActualExecutions="1" /></RunTimeInformation><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-        retained::RetainedPlan {
-            context: crate::cached_statements::context(&crate::grants::tests::row()).unwrap(),
-            query: None,
-            native_plan: None,
-            statement: crate::query_store::payload::Payload::Unavailable(
-                culprit_model::plan::PayloadUnavailable::NotCollected,
-            ),
-            statement_utf16_bytes: None,
-            module_parameters: None,
-            current_type_schema: None,
-            source_utf16_bytes: Some(xml.encode_utf16().count() * 2),
-            payload: crate::query_store::payload::Payload::Text(xml.into()),
-            executions: Counter::new(9_007_199_254_740_993),
-            last_start_without_offset: Some("2020-01-01T10:01:00.0070000".into()),
-        }
-    }
+    use culprit_mssql_knowledge::plan_cache::reads::actual::fixture::retained_row;
 
     #[test]
     fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
@@ -69,7 +51,7 @@ mod tests {
         assert!(row.last_start_without_offset.is_some());
         let plan = plan_from_retained(
             retained::Read { setting_on: Some(false), plan: Some(row) },
-            &crate::plan_fixture::test_read_context("app"),
+            &culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app"),
         )
         .unwrap();
         assert_eq!(plan.kind, PlanKind::Actual);
@@ -87,7 +69,7 @@ mod tests {
         );
         let error = plan_from_retained(
             retained::Read { setting_on: Some(true), plan: Some(row) },
-            &crate::plan_fixture::test_read_context("app"),
+            &culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app"),
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::NotFound);
@@ -97,7 +79,7 @@ mod tests {
     #[test]
     fn retained_type_metadata_keeps_its_point_inside_the_original_native_read() {
         use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
-        let context = crate::plan_fixture::test_read_context("app");
+        let context = culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app");
         for (clock, accepted) in
             [("2026-11-14T11:59:59Z", false), ("2026-11-14T12:00:00.5Z", true), ("2026-11-14T12:00:02Z", false)]
         {
@@ -117,7 +99,7 @@ mod tests {
     fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_non_zero_times() {
         let mut plan = plan_from_retained(
             retained::Read { setting_on: Some(true), plan: Some(retained_row()) },
-            &crate::plan_fixture::test_read_context("app"),
+            &culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app"),
         )
         .unwrap();
         plan.edit_portable(|plan| {

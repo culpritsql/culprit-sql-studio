@@ -14,8 +14,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, Sourc
 pub(crate) fn decode(row: &Rec, limits: &Limits, origin: Option<PlanInputOrigin<'_>>) -> Result<MssqlCachedDefinition> {
     Ok(original(row, limits, origin, crate::conn::standalone_owner())?.definition)
 }
-pub(crate) use super::fixture::XML;
-pub(crate) use super::fixture::row;
+pub(crate) use culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row;
 
 pub(crate) use super::fixture::module_row;
 
