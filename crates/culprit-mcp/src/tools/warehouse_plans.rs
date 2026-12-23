@@ -429,6 +429,16 @@ mod tests {
             collector_targets: None,
         };
 
+        let fleet_record = json!(fleet_report);
+        let ws = &host.server.ws;
+        let plans = culprit_workspace::plan_io::compare(
+            (ws.plan_view(&plan_seek).unwrap().wire(), "Plan 68"),
+            (ws.plan_view(&plan_scan).unwrap().wire(), "Plan 69"),
+            culprit_plans::CompareCatalogs::default(),
+            ws.roster(),
+        );
+        let plans_record = json!(plans.unwrap());
+
         let mock = Arc::new(MockWarehouse {
             artifacts: Mutex::new(vec![
                 artifact_report(&host, ref_b.clone(), plan_scan.clone()),
@@ -455,6 +465,7 @@ mod tests {
         assert_eq!(fleet_json["rows"][0]["recent_changes"], 3);
         assert_eq!(fleet_json["rows"][0]["recent_regressions"], 1);
         assert_eq!(fleet_json["rows"][0]["needs_attention"], true);
+        crate::record_names::assert_from_record(&fleet_json, &fleet_record, &[]);
 
         // 2. warehouse_plan_insights
         let ins_res = server
@@ -489,9 +500,13 @@ mod tests {
             )
             .await;
         assert_ne!(cmp_res.is_error, Some(true));
-        let cmp_json = body(&cmp_res);
+        let mut cmp_json = body(&cmp_res);
         assert!(cmp_json["cost_b"].as_f64().unwrap() > cmp_json["cost_a"].as_f64().unwrap());
         assert!(!cmp_json["changes"].as_array().unwrap().is_empty());
+        // The insights are those of the second plan, and the clocks and the scope those of the saved originals.
+        cmp_json.as_object_mut().unwrap().remove("plan_b_insights");
+        let own = ["engine", "collected_until_a", "collected_until_b", "changes_total", "qualifications"];
+        crate::record_names::assert_from_record(&cmp_json, &plans_record, &own);
 
         // 4. Monotonic revocation denies all new warehouse tools immediately.
         delegation.revoke();

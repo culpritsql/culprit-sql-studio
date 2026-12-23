@@ -203,6 +203,24 @@ mod tests {
     }
 
     #[test]
+    fn deadlocks_are_told_in_the_names_of_their_record() {
+        let mut sample: Value = serde_json::from_str(include_str!("../../../fixtures/deadlocks.sample.json")).unwrap();
+        // The sample has the SQL of a fix as it's printed, and a record has the recipe for it.
+        for deadlock in sample["mssql"]["deadlocks"].as_array_mut().unwrap() {
+            deadlock["fixes"].as_array_mut().unwrap().iter_mut().for_each(|fix| fix["sql"] = Value::Null);
+        }
+        let report: DeadlockReport = serde_json::from_value(sample["mssql"].take()).unwrap();
+        assert!(!report.deadlocks.is_empty());
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let policy = SqlDisclosure::redacted(engine);
+        let answer = deadlocks(&report, engine, policy, &IdentityMasker::unstamped(), None).unwrap();
+        let record = culprit_model::present_json_value(&report, policy.advice_presentation()).unwrap();
+        let own = ["count", "history", "graph_count", "database_scope_note"];
+        crate::record_names::assert_from_record(&answer, &record, &own);
+    }
+
+    #[test]
     fn shared_and_unresolved_deadlock_history_never_becomes_a_database_count() {
         use culprit_model::{MeasurementScope, deadlock::Deadlock};
 

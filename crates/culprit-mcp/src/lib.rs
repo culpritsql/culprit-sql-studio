@@ -9,6 +9,8 @@
 mod audit;
 mod init;
 mod locks;
+#[cfg(test)]
+mod record_names;
 mod warehouse;
 pub use warehouse::WarehouseDelegation;
 mod disclosure;

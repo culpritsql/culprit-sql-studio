@@ -129,7 +129,7 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
     assert_ne!(result.is_error, Some(true));
     let value = body(&result);
     assert_eq!(value["discovery_complete"], false);
-    assert_eq!(value["workload_requested"], false);
+    assert_eq!(value["workload"], json!({ "kind": "not-requested" }));
     assert!(value["next"]["selection_key"].is_string());
     assert_eq!(value["request"]["as_of"], request(&host).as_of);
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
@@ -227,7 +227,7 @@ async fn window_cancellation_and_revocation_wait_for_the_same_started_owner_and_
         reader.release.notify_one();
         let result = work.await.unwrap();
         assert_eq!(result.is_error, Some(true));
-        assert!(body(&result).get("analyses").is_none());
+        assert!(body(&result).get("published").is_none());
         assert_eq!(reader.finished.load(Ordering::SeqCst), 1);
         host.assert_source_free();
     }
@@ -245,7 +245,7 @@ async fn malformed_private_arguments_and_foreign_result_binding_are_refused_with
     assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
     let result = server.handle("window-test", WINDOW_TOOL, arguments(&host)).await;
     assert_eq!(result.is_error, Some(true));
-    assert!(body(&result).get("analyses").is_none());
+    assert!(body(&result).get("published").is_none());
     host.assert_source_free();
 }
 #[test]
@@ -262,4 +262,84 @@ fn bounded_window_presentation_retains_next_and_reports_omissions_and_escaped_te
     assert_eq!(value["next"], serde_json::to_value(&report.next).unwrap());
     assert!(!serde_json::to_string(&value).unwrap().contains('\u{1b}'));
     assert!(value["incidents"]["incidents_omitted"].as_u64().unwrap() >= 15);
+}
+
+#[test]
+fn a_window_is_told_in_the_names_of_its_record() {
+    use culprit_model::{AdvicePresentation, events::EventKind, events::EventSource, present_json_value};
+    let host = Host::new();
+    let roster = culprit_portable_roster::builtin_roster();
+    let target = AdvicePresentation::granted_for(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
+    let mut report = window_report(&host);
+    let incident = report.incidents.incidents[0].clone();
+    let placement = culprit_protocol::WindowRowPlacement {
+        time: culprit_protocol::WindowRowTime::Originals { inputs: vec![] },
+        overlaps_window: None,
+        read_complete: true,
+        qualification: String::new(),
+    };
+    let evaluated = json!({ "state": "evaluated" });
+    let change =
+        culprit_core::ChangeEvent::new(EventKind::Mark, EventSource::Mark, "a", "2020-01-01T12:00:00Z", "Mark");
+    report.published = vec![WindowPublishedAnalysis {
+        context: culprit_protocol::IncidentAnalysisContext {
+            capture: incident.revision_reference.capture_ref(),
+            description: serde_json::from_value(json!({
+                "analysis_id": incident.analysis_id, "rules_version": "rules-1", "language": "en",
+                "analyzer": { "component": "test", "version": "1", "revision": null }, "display": incident.display,
+                "recorded_at": "2020-01-01T12:01:00Z", "observed_from": "2020-01-01T11:00:00Z",
+                "observed_until": "2020-01-01T12:00:00Z", "inputs": [], "origin": "collected",
+                "input_read_complete": true, "counts": { "incidents": 0, "findings": 0, "changes": 1 },
+                "output_coverage": { "incidents": evaluated, "findings": evaluated, "changes": evaluated },
+                "finding_evaluations": { "checks": [], "assessments": [], "assessment_count": 0, "omitted_assessments": 0 },
+                "change_evaluations": [], "context_issues": [],
+            }))
+            .unwrap(),
+        },
+        limitations: vec![],
+        copies: vec![],
+        native_clock: WindowNativeClock::Unknown,
+        native_window_qualified: false,
+        rules: culprit_protocol::WindowPublishedRules::MatchesCurrentBuiltin,
+        findings: vec![],
+        changes: vec![WindowPublishedChange {
+            change: DerivedChange {
+                analysis_id: incident.analysis_id.clone(),
+                database: incident.database.clone(),
+                display: incident.display.clone(),
+                change,
+                inputs: vec![],
+            },
+            placement: placement.clone(),
+        }],
+        read_complete: true,
+    }];
+    let mut answer = presentation::value(&report, &roster).unwrap();
+    assert_eq!(answer["published"][0]["context"]["description"]["observed_from"], "2020-01-01T11:00:00Z");
+    // The incidents have the shape of the `incident` tool.
+    answer.as_object_mut().unwrap().remove("incidents");
+    let record = present_json_value(&report, target).unwrap();
+    crate::record_names::assert_from_record(&answer, &record, &["presentation_complete", "text_truncated"]);
+
+    let demo: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    for finding in demo.findings {
+        let row = DerivedFinding {
+            analysis_id: incident.analysis_id.clone(),
+            database: incident.database.clone(),
+            display: incident.display.clone(),
+            advice_engine: None,
+            finding,
+            inputs: vec![],
+            query: None,
+            cause: None,
+            guidance: culprit_model::derived_diagnosis::DerivedGuidance::HistoricalRequiresFreshVerification,
+        };
+        let record = json!({ "finding": present_json_value(&row, target).unwrap(), "placement": placement });
+        let answer = presentation::finding(&row, &placement, Some("SELECT 1"), true);
+        crate::record_names::assert_from_record(&answer, &record, &["presentation_complete"]);
+    }
 }
