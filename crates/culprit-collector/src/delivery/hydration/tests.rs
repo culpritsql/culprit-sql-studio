@@ -195,3 +195,16 @@ async fn a_range_that_is_sent_again_keeps_the_time_of_the_first_dispatch() {
     let times = DeliveryTimes { admitted_ms: Some(0), dispatched_ms: Some(10_000), acknowledged_ms: Some(440_000) };
     assert_eq!(entry.times, times);
 }
+
+#[tokio::test(start_paused = true)]
+async fn archiving_a_capture_looks_for_it_in_the_store_once() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+    let mut machine = Machine::new(root.path());
+    outbox.finish(captures(1..=1));
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    archive_all(&mut worker, &outbox, 0).await;
+    assert_eq!(store.opened.load(Ordering::SeqCst), 1);
+}

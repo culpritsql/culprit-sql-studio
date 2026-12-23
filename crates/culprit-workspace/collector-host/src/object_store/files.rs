@@ -19,6 +19,11 @@ impl FileObjects {
     pub fn reads(&self, key: &str) -> usize {
         self.reads.lock().unwrap().get(key).copied().unwrap_or(0)
     }
+    /// Every key the store asked for since the last call, in order of name.
+    #[cfg(test)]
+    pub fn take_reads(&self) -> Vec<(String, usize)> {
+        std::mem::take(&mut *self.reads.lock().unwrap()).into_iter().collect()
+    }
     fn path(&self, key: &str) -> Result<PathBuf> {
         valid_object_key(key).then(|| self.root.join(key)).ok_or_else(|| locate_error!(integrity()))
     }

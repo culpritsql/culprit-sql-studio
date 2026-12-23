@@ -101,6 +101,49 @@ async fn a_damaged_file_does_not_block_the_payload_it_should_have_been() {
 }
 
 #[tokio::test]
+async fn a_commit_reads_its_own_payload_once_and_nothing_of_the_commit_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
+    let objects = FileObjects::at(&root.path().join("recovery"));
+    let store = Store::create(objects.clone(), first.manifest().contract.clone()).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    stage_and_commit(&store, &owner, None, &first).await.unwrap();
+    objects.take_reads();
+    stage_and_commit(&store, &owner, Some(&first.manifest().range_id), &second).await.unwrap();
+    let mut expected = vec![
+        (second.manifest().batches[0].object.clone(), 1),
+        (format!("ranges/{}.json", second.manifest().range_id), 1),
+        (ROOT_KEY.to_owned(), 2),
+    ];
+    expected.sort();
+    assert_eq!(objects.take_reads(), expected);
+}
+
+#[tokio::test]
+async fn the_first_commit_after_a_crash_writes_the_indexes_that_the_crash_left_out() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
+    let contract = first.manifest().contract.clone();
+    let head = &first.manifest().range_id;
+    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    stage_and_commit(&store, &store.acquire().await.unwrap(), None, &first).await.unwrap();
+    drop(store);
+    // The root names a commit before its indexes are written, so a crash in between leaves this.
+    let indexes = [format!("ranges/{head}.json"), "commits/00000000000000000001.json".into()];
+    let saved = || indexes.each_ref().map(|key| std::fs::read(files.join(key)).ok());
+    let written = saved();
+    assert!(written.iter().all(Option::is_some));
+    for key in &indexes {
+        std::fs::remove_file(files.join(key)).unwrap();
+    }
+
+    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
+    assert_eq!(saved(), written);
+}
+
+#[tokio::test]
 async fn file_objects_keep_the_conditions_that_the_protocol_relies_on() {
     let root = tempfile::tempdir().unwrap();
     let objects = FileObjects::at(root.path());

@@ -51,6 +51,8 @@ pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     reader: TypedRecoveryReader<P::Domain>,
     transport: Arc<dyn ObjectTransport>,
     root_writer: tokio::sync::Mutex<()>,
+    /// The newest commit whose indexes this process has written or checked.
+    indexed: std::sync::Mutex<Option<CommitIndex>>,
 }
 
 /// One local writer owns the read, change and conditional write. The remote ETag
@@ -91,7 +93,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
 
     fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<dyn ObjectTransport>) -> Self {
-        Self { reader, transport, root_writer: tokio::sync::Mutex::new(()) }
+        Self { reader, transport, root_writer: tokio::sync::Mutex::new(()), indexed: std::sync::Mutex::default() }
     }
 
     async fn begin_update(&self) -> Result<RootUpdate<'_, P>> {
@@ -142,32 +144,40 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         }
         check_payload(value.body, batch).await
     }
+    /// A crash can leave the newest commit without its indexes, so the next one writes them first. One that this
+    /// process has indexed needs no second look.
     async fn repair_indexes(&self, root: &Root) -> Result<()> {
         let Some(head) = &root.head else {
             return Ok(());
         };
-        if root.indexed_order == head.order {
+        if root.indexed_order == head.order || self.is_indexed(head) {
             return Ok(());
         }
+        let manifest = self.manifest(head).await?;
+        self.write_indexes(root, head, &manifest).await
+    }
+    fn is_indexed(&self, head: &CommitIndex) -> bool {
+        self.indexed.lock().is_ok_and(|indexed| indexed.as_ref() == Some(head))
+    }
+    async fn write_indexes(&self, root: &Root, head: &CommitIndex, manifest: &RangeManifest<P::Domain>) -> Result<()> {
         let bytes = encode(head, MAX_INDEX_BYTES)?;
         self.immutable(&head.range_key(), bytes.clone()).await?;
         self.immutable(&head.order_key(), bytes.clone()).await?;
-        let manifest = self.manifest(head).await?;
         let range = P::Domain::captured_range(&manifest.source)?;
-        let Some(key) = coverage_key(&range)? else {
-            return Ok(());
-        };
-        let key = format!("coverage/{key}.json");
-        match self.transport.put(&key, bytes, WriteCondition::Absent).await? {
-            ObjectWrite::Written => Ok(()),
-            ObjectWrite::ConditionNotMet => {
+        if let Some(key) = coverage_key(&range)? {
+            let key = format!("coverage/{key}.json");
+            if matches!(self.transport.put(&key, bytes, WriteCondition::Absent).await?, ObjectWrite::ConditionNotMet) {
                 let existing = self
                     .index(&key, root)
                     .await?
                     .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.coverage.index_exists"))?;
-                self.capture_for_index(&existing, &range, root).await.map(|_| ())
+                self.capture_for_index(&existing, &range, root).await?;
             }
         }
+        if let Ok(mut indexed) = self.indexed.lock() {
+            *indexed = Some(head.clone());
+        }
+        Ok(())
     }
 
     pub async fn open(transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {

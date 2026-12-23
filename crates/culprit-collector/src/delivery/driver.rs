@@ -102,7 +102,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         let started = tokio::time::Instant::now();
         match entry.state.phase {
             DeliveryPhase::Captured => {
-                super::archive_driver::advance(self.journal, self.store, entry, fence, now).await?
+                super::archive_driver::advance(self.journal, self.store, entry, fence, now).await?;
             }
             DeliveryPhase::Committed => {
                 self.sink.validate_contract(&entry.manifest.contract).await?;

@@ -201,9 +201,8 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             .map_err(|_| locate_error!(transport_error()))??;
         // An object is never replaced, so a damaged file must not take the key of the payload it should have been.
         check_payload(tokio::fs::File::from_std(file), batch).await?;
+        // The commit reads every payload back before it names one, so an upload doesn't.
         self.transport.put_file(&batch.object, path, batch.bytes).await?;
-        // Content length and object metadata alone cannot establish an immutable payload receipt.
-        self.verify_payload(batch).await?;
         Ok(StagedBatch {
             store_id: self.reader.id().to_owned(),
             object: batch.object.clone(),
@@ -252,7 +251,7 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
         append::<P>(&mut update.root, manifest, &index)?;
         let root = update.save().await?;
         // The root already authorizes recovery even if either index write is interrupted.
-        self.repair_indexes(&root).await?;
+        self.write_indexes(&root, &index, manifest).await?;
         Ok(self.receipt(&index))
     }
 }

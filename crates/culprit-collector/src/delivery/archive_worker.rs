@@ -1,6 +1,6 @@
 //! One native archival owner, independent of warehouse requests and warehouse metadata capacity.
 use super::archive_driver::ArchiveDriver;
-use super::archive_driver::ArchiveProgress;
+use super::archive_driver::{ArchiveProgress, ArchiveStep};
 use super::driver::DeliveryPolicy;
 use super::evidence::PreparedRange;
 use super::journal::DeliveryJournal;
@@ -77,9 +77,13 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         }
         let result = ArchiveDriver::new(self.journal, self.store, self.policy)?.step(id, &self.fence, now).await;
         match result {
-            Ok((entry, progress)) => {
+            Ok(ArchiveStep { entry, progress, committed }) => {
                 if entry.phase == DeliveryPhase::Committed && !cancellation.is_cancelled() {
-                    let committed = culprit_evidence::delivery::recovery::reopen(self.store, id).await?;
+                    let committed = match committed {
+                        Some(committed) => committed,
+                        // The process ended between the commit and this step.
+                        None => culprit_evidence::delivery::recovery::reopen(self.store, id).await?,
+                    };
                     self.outbox.mark_archived(&committed).await?;
                     self.journal.forget_archive(&committed).await?;
                     // Delivery's scan of the store finds whatever doesn't fit here.
