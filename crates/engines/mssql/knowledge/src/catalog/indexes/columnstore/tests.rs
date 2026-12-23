@@ -188,3 +188,12 @@ fn missing_nullable_fields_and_out_of_native_range_values_are_not_automatic_or_z
         assert!(serde_json::from_value::<MssqlColumnstoreConfiguration>(value).is_err(), "{change}");
     }
 }
+
+#[test]
+fn a_configuration_is_used_only_for_the_index_it_names() {
+    let configuration = native_index().columnstore.unwrap();
+    assert!(configuration.is_for_index("dbo", "events", "cci_events"));
+    assert!(!configuration.is_for_index("other", "events", "cci_events"));
+    assert!(!configuration.is_for_index("dbo", "other", "cci_events"));
+    assert!(!configuration.is_for_index("dbo", "events", "other"));
+}

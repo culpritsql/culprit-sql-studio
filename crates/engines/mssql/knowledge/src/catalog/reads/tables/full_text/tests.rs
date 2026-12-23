@@ -107,3 +107,18 @@ fn optional_catalog_binding_preserves_one_bounded_table_query_and_has_no_live_fu
         assert!(!query.contains(forbidden), "{forbidden}");
     }
 }
+
+#[test]
+fn a_property_without_its_full_text_index_is_refused() {
+    let absent = without_full_text(0);
+    assert!(decode(&absent, 100).unwrap().index.is_none());
+    for (name, value) in [
+        ("full_text_unique_index_id", Val::Int(1)),
+        ("full_text_catalog_id", Val::Int(5)),
+        ("full_text_enabled", Val::Int(1)),
+        ("full_text_change_tracking", Val::Text("A".into())),
+        ("full_text_last_crawl_completed", Val::Int(1)),
+    ] {
+        assert!(decode(&replace(&absent, &[(name, value)]), 100).is_err(), "{name}");
+    }
+}

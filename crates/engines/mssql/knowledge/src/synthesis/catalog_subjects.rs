@@ -342,7 +342,7 @@ fn same(left: &Subject<'_>, right: &Subject<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MssqlCatalogSubjects, local_timestamp};
+    use super::{MssqlCatalogSubjects, Subject, local_timestamp};
     use crate::catalog::objects::MssqlCatalogObject;
     use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
@@ -417,5 +417,31 @@ mod tests {
         let mut subjects = MssqlCatalogSubjects::default();
         assert!(subjects.observe_object(&first));
         assert!(!subjects.observe_object(&modified));
+    }
+
+    /// A reference to a table doesn't know when the table was changed, and must not hide a later disagreement.
+    #[test]
+    fn a_table_that_changed_between_two_reads_is_refused_whatever_was_seen_first() {
+        let identity = MssqlObjectIdentity {
+            database_id: 5,
+            object_id: 100,
+            created_without_offset: "2026-10-01T10:00:00.000".into(),
+        };
+        let agree = |seen: [Option<&'static str>; 3]| {
+            let mut subjects = MssqlCatalogSubjects::default();
+            seen.into_iter().all(|modified| {
+                subjects.insert(Subject {
+                    identity: &identity,
+                    schema: "dbo",
+                    name: "orders",
+                    modified,
+                    native_type: "U",
+                })
+            })
+        };
+        let (first, later) = (Some("2026-10-01T11:00:00.000"), Some("2026-10-01T12:00:00.000"));
+        assert!(agree([None, first, first]) && agree([first, None, first]) && agree([None, None, later]));
+        assert!(!agree([None, first, later]));
+        assert!(!agree([first, None, later]));
     }
 }

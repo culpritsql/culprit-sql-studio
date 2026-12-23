@@ -92,3 +92,14 @@ fn empty_partial_denied_and_combined_parent_prefix_counts_remain_distinct() {
     missing.retained_index_rows = None;
     assert!(!missing.is_valid());
 }
+
+#[test]
+fn indexes_of_two_databases_never_form_one_catalog() {
+    let first = view();
+    let mut second = first.clone();
+    second.parent_object.object_id += 1;
+    second.parent_name = "Costs".into();
+    assert!(mssql_index_rows_are_consistent([&first, &second]));
+    second.parent_object.database_id += 1;
+    assert!(!mssql_index_rows_are_consistent([&first, &second]));
+}

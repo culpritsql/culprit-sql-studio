@@ -866,3 +866,21 @@ fn literal_words(
     f.caveats.push(t!("check.missing_index.caveat.literal_values", n = n, columns = &columns, index = &index.name));
     f
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filtered_index_lacks_only_the_columns_it_neither_filters_on_nor_holds() {
+        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+        let conditions = [("is_deleted".to_owned(), "0".to_owned())];
+        let lacking = |include: &[&str]| {
+            let keys = names(&["is_deleted", "customer_id"]);
+            remaining_columns(&conditions, &keys, &[], &["customer_id"], &names(&["total"]), &names(include))
+        };
+        assert!(matches!(lacking(&["is_deleted", "customer_id", "total"]), Remainder::Nothing));
+        let missing = lacking(&["is_deleted", "total", "note"]);
+        assert!(matches!(missing, Remainder::Include(columns) if columns == ["note"]));
+    }
+}

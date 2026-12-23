@@ -202,4 +202,11 @@ mod tests {
         ));
         assert!(deleted("select id from dispatch_intents where is_deleted = 0"));
     }
+
+    #[test]
+    fn only_a_named_variable_is_a_parameter() {
+        assert!(super::is_parameter("@p0"));
+        assert!(!super::is_parameter("10"));
+        assert!(!super::is_parameter("@"));
+    }
 }

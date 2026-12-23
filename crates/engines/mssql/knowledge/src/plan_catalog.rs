@@ -96,3 +96,33 @@ fn mark_parallel_settings(plan: &mut PortablePlan, settings: &[Setting]) {
     plan.facts.server_maxdop = server;
     plan.facts.database_maxdop = database;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::{
+        plan_catalog::{CatalogColumn, CatalogIndexes},
+        test_support::{plan_of, step},
+    };
+    use culprit_model::plan::{NodeKind, PlanConversion, PlanConversionIssue};
+
+    #[test]
+    fn a_column_changed_its_type_only_where_its_own_schema_says_so() {
+        let fixture = crate::tests::healthy().admit();
+        let indexes = CatalogIndexes::new("db", []);
+        let changed = |schema, data_type| {
+            let mut plan = plan_of(crate::ID, step(NodeKind::Scan, 1.0), "archive", "jobs");
+            plan.facts.conversions = vec![PlanConversion {
+                issue: PlanConversionIssue::SeekPlan,
+                expression: "CONVERT_IMPLICIT(nvarchar(64),[db].[archive].[jobs].[name],0)=[@p1]".into(),
+            }];
+            let columns = [CatalogColumn { schema, table: "jobs", name: "name", data_type }];
+            let catalog = PlanCatalog { database: "db", columns: &columns, settings: &[], indexes: &indexes };
+            complete(&mut plan, fixture.engine().plan_policy(), &catalog);
+            plan.facts().changed_columns.len()
+        };
+        assert_eq!(changed("archive", "nvarchar(64)"), 1);
+        assert_eq!(changed("archive", "varchar(64)"), 0, "it still has the type that the plan converts");
+        assert_eq!(changed("current", "nvarchar(64)"), 0, "a table of the same name elsewhere");
+    }
+}

@@ -184,8 +184,8 @@ fn constraints_source_outcome(assessed: bool, constraints_empty: bool) -> Source
 
 #[cfg(test)]
 mod tests {
-    use super::constraints_source_outcome;
-    use culprit_model::SourceState;
+    use super::*;
+    use crate::{dataset::MssqlDataset, test_support::indexed_views::view};
 
     #[test]
     fn constraints_outcome_reflects_partial_empty_and_collected_states() {
@@ -200,5 +200,39 @@ mod tests {
         let collected = constraints_source_outcome(true, false);
         assert_eq!(collected.state, SourceState::Collected);
         assert!(collected.reason.is_none());
+    }
+
+    type Fact = MssqlFact<(), (), ()>;
+
+    fn project(parent_kind: MssqlIndexParentKind) -> Option<[Option<ProjectedRow>; 2]> {
+        let index = MssqlIndexSnapshot { parent_kind, ..view() };
+        RetainedCatalog::default().record(&Fact::MssqlIndex(Box::new(index)))
+    }
+
+    /// The report lists indexes under their tables, and a view has none there.
+    #[test]
+    fn an_index_is_listed_under_its_table_and_never_for_a_view() {
+        assert!(matches!(project(MssqlIndexParentKind::IndexedView), Some([None, None])));
+        assert!(matches!(project(MssqlIndexParentKind::Table), Some([None, Some(ProjectedRow::Index(_))])));
+    }
+
+    /// Keys and checks are two reads. Either of them says something about the constraints of the database.
+    #[test]
+    fn constraints_are_covered_as_soon_as_one_of_their_two_reads_is() {
+        let covered = |read: &[&str]| {
+            let mut coverage = CatalogCoverage::<DatasetFields<MssqlDataset>>::default();
+            for source in read {
+                coverage.record_combined_native(SourceOutcome {
+                    source: SourceId::parse(source).unwrap(),
+                    state: SourceState::Empty,
+                    reason: None,
+                });
+            }
+            RetainedCatalog::record_constraint_coverage(&mut coverage, true, true);
+            coverage.has_native(sources::CONSTRAINTS.id)
+        };
+        assert!(covered(&[sources::FOREIGN_KEYS.id]));
+        assert!(covered(&[sources::CHECK_CONSTRAINTS.id]));
+        assert!(!covered(&[]) && !covered(&[sources::COLUMNS.id]));
     }
 }

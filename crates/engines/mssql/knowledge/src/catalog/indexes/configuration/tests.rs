@@ -154,3 +154,20 @@ fn future_native_codes_remain_raw_and_native_null_does_not_become_an_encoding_de
     native.partitions[1].data_compression = None;
     assert!(native.is_valid());
 }
+
+#[test]
+fn a_configuration_is_used_only_for_the_index_or_heap_it_names() {
+    let index = configuration();
+    assert!(index.is_for_index("dbo", "Orders", "ix_orders"));
+    assert!(!index.is_for_index("dbo", "Orders", "ix_other"));
+    assert!(!index.is_for_table("dbo", "Orders", Some(true)));
+
+    let mut heap = index;
+    (heap.index_id, heap.name, heap.type_code, heap.options) = (0, None, 0, None);
+    heap.partitions.iter_mut().for_each(|partition| partition.index_id = 0);
+    assert!(heap.is_for_table("dbo", "Orders", Some(true)));
+    assert!(!heap.is_for_table("dbo", "Orders", Some(false)));
+    assert!(!heap.is_for_table("dbo", "Orders", None));
+    assert!(!heap.is_for_table("dbo", "Other", Some(true)));
+    assert!(!heap.is_for_table("other", "Orders", Some(true)));
+}

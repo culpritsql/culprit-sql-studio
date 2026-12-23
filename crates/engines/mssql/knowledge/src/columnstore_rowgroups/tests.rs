@@ -161,3 +161,14 @@ fn columnstore_index_types_and_frame_coverage_reflect_completion_and_type_bounds
     assert!(!limited_coverage.complete_scope);
     assert_eq!(limited_coverage.stopped, Some(CollectionStop::RowLimit));
 }
+
+#[test]
+fn rowgroups_belong_to_a_database_on_an_instance_whose_role_is_known() {
+    let (owner, _) = local();
+    assert!(rowgroup_owner_is_qualified(&owner));
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &owner.partition else { unreachable!() };
+    let instance = NativeReadContext { target: CollectionTarget::Shared(member.clone()), ..owner.clone() };
+    assert!(!rowgroup_owner_is_qualified(&instance));
+    let role_unknown = NativeReadContext { database_writable: None, ..owner };
+    assert!(!rowgroup_owner_is_qualified(&role_unknown));
+}

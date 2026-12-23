@@ -254,4 +254,30 @@ mod tests {
             ))
         );
     }
+    #[test]
+    fn tables_of_two_databases_never_form_one_catalog() {
+        use crate::catalog::reads::tables::{Layout, decode, fixture::row};
+        use crate::row::{Val, replace};
+
+        let table = |database, object| {
+            let ids = [
+                ("database_id", Val::Int(database)),
+                ("object_id", Val::Int(object)),
+                ("full_text_object_id", Val::Int(object)),
+            ];
+            decode(&replace(&row(), &ids), &Layout::new(true)).unwrap()
+        };
+        let accepted = |rows: [MssqlTableSnapshot; 2]| {
+            let source = culprit_protocol::ObservedSourceId::from(CatalogRead::Tables.source());
+            let keys = rows.each_ref().map(|table| table.identity.key().unwrap());
+            let observations = rows.iter().zip(&keys).map(|(table, key)| {
+                let sample = ObservedSample::plain(&source, key, culprit_model::MeasurementScope::Database);
+                Ok(CatalogObservation::Table(sample, table))
+            });
+            tables(observations).is_ok()
+        };
+        assert!(accepted([table(5, 100), table(5, 101)]));
+        assert!(!accepted([table(5, 100), table(6, 101)]));
+        assert!(!accepted([table(5, 100), table(5, 100)]), "one table twice");
+    }
 }
