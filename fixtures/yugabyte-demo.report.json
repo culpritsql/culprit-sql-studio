@@ -810,6 +810,7 @@
         "retained observations are worded for this reader",
         "measurement context identifies this database and its clock",
         "observed runtime groups do not establish complete membership",
+        "statement trends name the buckets that don't account for them",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
         "plans checked against captured column types and indexes",
@@ -5448,6 +5449,15 @@
         "lob_bytes": null,
         "modifications_since_analyze": null,
         "name": "customers",
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "colocated": false,
+            "hash_key_columns": 1,
+            "tablegroup": null,
+            "tablets": 1
+          }
+        },
         "overflow_bytes": null,
         "partition_of": null,
         "rows": 2000.0,
@@ -5465,16 +5475,7 @@
         },
         "total_bytes": 1048576.0,
         "updates": null,
-        "xid_age": null,
-        "native": {
-          "engine": "yugabyte",
-          "facts": {
-            "colocated": false,
-            "hash_key_columns": 1,
-            "tablegroup": null,
-            "tablets": 1
-          }
-        }
+        "xid_age": null
       },
       {
         "counters_since": null,
@@ -5495,6 +5496,15 @@
         "lob_bytes": null,
         "modifications_since_analyze": null,
         "name": "orders",
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "colocated": false,
+            "hash_key_columns": 1,
+            "tablegroup": null,
+            "tablets": 1
+          }
+        },
         "overflow_bytes": null,
         "partition_of": null,
         "rows": 20000.0,
@@ -5512,16 +5522,7 @@
         },
         "total_bytes": 4676802.0,
         "updates": null,
-        "xid_age": null,
-        "native": {
-          "engine": "yugabyte",
-          "facts": {
-            "colocated": false,
-            "hash_key_columns": 1,
-            "tablegroup": null,
-            "tablets": 1
-          }
-        }
+        "xid_age": null
       }
     ],
     "taken_at": "2026-10-24T06:52:49.190547Z",

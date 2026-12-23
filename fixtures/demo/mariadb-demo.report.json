@@ -1021,6 +1021,7 @@
         "retained observations are worded for this reader",
         "measurement context identifies this database and its clock",
         "observed runtime groups do not establish complete membership",
+        "statement trends name the buckets that don't account for them",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
         "plans checked against captured column types and indexes",
@@ -5078,7 +5079,7 @@
         "schema": "shop",
         "table": "orders",
         "text": "Covered by ix_orders_status_created: it leads with the same keys",
-        "tone": "medium"
+        "tone": "low"
       },
       {
         "finding": "duplicate-index:shop.products.ix_products_sku",
@@ -5086,7 +5087,7 @@
         "schema": "shop",
         "table": "products",
         "text": "Same keys as uq_products_sku: one of them is enough",
-        "tone": "medium"
+        "tone": "low"
       },
       {
         "finding": null,

@@ -2270,6 +2270,7 @@
         "retained observations are worded for this reader",
         "measurement context identifies this database and its clock",
         "observed runtime groups do not establish complete membership",
+        "statement trends name the buckets that don't account for them",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
         "plans checked against captured column types and indexes",
@@ -7326,6 +7327,15 @@
               0.0,
               0.0,
               0.0
+            ],
+            "unknown": [
+              true,
+              true,
+              false,
+              false,
+              false,
+              false,
+              false
             ]
           },
           "waits": []
@@ -10617,7 +10627,7 @@
         "schema": "public",
         "table": "products",
         "text": "Same keys as products_sku_key: one of them is enough",
-        "tone": "medium"
+        "tone": "low"
       },
       {
         "finding": "duplicate-index:public.orders.orders_status_idx",
@@ -10625,7 +10635,7 @@
         "schema": "public",
         "table": "orders",
         "text": "Covered by orders_status_created_idx: it leads with the same keys",
-        "tone": "medium"
+        "tone": "low"
       },
       {
         "finding": null,
