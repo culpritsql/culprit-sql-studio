@@ -9,7 +9,8 @@ use culprit_model::{
     coverage::source_outcome,
     finding::{Category, Subject, SubjectKind},
     format, i18n, t,
-    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
+    time::RATE_MIN_HOURS,
+    workload::{PER_DAY_MIN_HOURS, Workload},
 };
 
 /// All configuration checks share a catalog slot. Each native evaluator
@@ -216,6 +217,43 @@ pub fn since_phrase<P, C, V, W>(
     profile: &Profile,
 ) -> String {
     CounterClock::observed(server, workload, uptime_hours, taken_at, profile).words()
+}
+
+/// "since SQL Server started 3 days ago". `opening` starts a sentence with it.
+pub fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
+    match (hours, opening) {
+        (Some(h), opening) if h >= 47.0 => {
+            let n = (h / 24.0).round();
+            if opening {
+                t!("common.since_started.days_opening", engine = engine, n = n, days = format::digits(format!("{n}")))
+            } else {
+                t!("common.since_started.days", engine = engine, n = n, days = format::digits(format!("{n}")))
+            }
+        }
+        (Some(h), opening) if h >= 1.5 => {
+            let n = h.round();
+            if opening {
+                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format::digits(format!("{n}")))
+            } else {
+                t!("common.since_started.hours", engine = engine, n = n, hours = format::digits(format!("{n}")))
+            }
+        }
+        (Some(h), opening) => {
+            let n = (h * 60.0).round().max(1.0);
+            if opening {
+                t!(
+                    "common.since_started.minutes_opening",
+                    engine = engine,
+                    n = n,
+                    minutes = format::digits(format!("{n}"))
+                )
+            } else {
+                t!("common.since_started.minutes", engine = engine, n = n, minutes = format::digits(format!("{n}")))
+            }
+        }
+        (None, false) => t!("common.since_started.unknown", engine = engine),
+        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
+    }
 }
 
 pub fn days_between(from: &str, to: &str) -> Option<f64> {

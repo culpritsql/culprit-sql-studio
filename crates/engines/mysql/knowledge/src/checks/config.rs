@@ -17,7 +17,7 @@ use culprit_model::{
     format,
     resources::signal_id,
     t,
-    workload::RATE_MIN_HOURS,
+    time::RATE_MIN_HOURS,
 };
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {

@@ -3,7 +3,8 @@
 use culprit_model::{
     Severity, SourceState,
     coverage::source_outcome,
-    workload::{PER_DAY_MIN_HOURS, QueryStat, RATE_MIN_HOURS},
+    time::RATE_MIN_HOURS,
+    workload::{PER_DAY_MIN_HOURS, QueryStat},
 };
 
 use crate::Scan;

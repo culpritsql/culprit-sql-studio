@@ -1,12 +1,12 @@
 //! Portable waits dashboard tile.
 
 use super::evidence::DashboardReadings;
-use culprit_check_kit::wait_policy::DashboardWaitPolicy;
+use culprit_check_kit::{evidence::MEDIUM_MS_A_DAY, wait_policy::DashboardWaitPolicy};
 use culprit_model::{
     Capability, WaitScope, WorkloadKind, catalog_key, format, t,
+    time::RATE_MIN_HOURS,
     wait_categories::category_gist_in,
     waits::{WaitCategory, WaitClass, WaitsReport},
-    workload::RATE_MIN_HOURS,
 };
 
 use super::family_in;
@@ -20,7 +20,7 @@ fn material(workload_hours: Option<f64>, uptime_hours: Option<f64>, scope: WaitS
         WaitScope::SinceStartup => uptime_hours,
         WaitScope::Sampled => return ms >= 1_000.0,
     };
-    hours.filter(|h| *h >= RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= 60_000.0)
+    hours.filter(|h| *h >= RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= MEDIUM_MS_A_DAY)
 }
 
 const MAX_WAIT_ITEMS: usize = 6;

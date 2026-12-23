@@ -248,12 +248,12 @@ pub fn times_in(runs: f64, window: String) -> String {
 pub fn runs_phrase<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, executions: f64) -> String {
     match workload {
         Some(w)
-            if w.measurement_hours().is_some_and(|hours| hours >= 20.0)
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS)
                 && w.per_day(executions).is_some_and(|runs| runs < 1.0) =>
         {
             times_in(executions, w.window_phrase())
         }
-        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= 20.0) => {
+        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS) => {
             about_a_day(w.per_day(executions).expect("a measured positive window"))
         }
         // A window nobody can date (a log without timestamps, counters with no reset time) isn't "1 minute".

@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::requirements::Requirement, workload_finding::number,
+    evidence::{requirements::Requirement, severity_for_amount},
+    workload_finding::number,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
@@ -105,11 +106,7 @@ impl Diagnosis for PageLatchDiagnosis {
             } else {
                 CounterAge::Unknown
             });
-            let severity = match contention.daily_wait_ms {
-                Some(rate) if rate >= 600_000.0 => Severity::High,
-                Some(rate) if rate >= 60_000.0 => Severity::Medium,
-                _ => Severity::Low,
-            };
+            let severity = contention.daily_wait_ms.map_or(Severity::Low, severity_for_amount);
             decisions.push(decision(IndexLatchWaits {
                 engine_label,
                 counted_days: contention.counted_days,

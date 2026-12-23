@@ -6,7 +6,7 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::signal_id;
-use culprit_model::workload::RATE_MIN_HOURS;
+use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{Fix, Platform, Result, Severity, Unit, format, key, t};
 use std::sync::LazyLock;
 
@@ -124,7 +124,7 @@ fn words(c: &CompileContext) -> Words {
     f.title = t!("check.compile_pressure.title", percent = &percent, per_minute = format::count(c.per_min));
     f.summary = t!(
         "check.compile_pressure.summary",
-        since = super::uptime(c.engine_label, c.hours, true),
+        since = culprit_check_kit::settings::uptime_words(c.hours, c.engine_label, true),
         batches = format::count(c.batches),
         percent = &percent
     );

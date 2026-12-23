@@ -1,6 +1,7 @@
 //! Portable database-time dashboard tile.
 
 use crate::views::database_time::DatabaseTime;
+use culprit_check_kit::evidence::MEDIUM_MS_A_DAY;
 use culprit_check_kit::settings::counter_rate_per_day;
 use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
 use culprit_model::{
@@ -35,8 +36,7 @@ struct ComparisonWindow {
 impl Trend {
     /// The recent stretch carries a real amount of work: about a minute of database time a day.
     pub fn material(&self) -> bool {
-        const MATERIAL_MS_PER_DAY: f64 = 60_000.0;
-        counter_rate_per_day(Some(self.recent_hours), self.recent_ms).is_some_and(|rate| rate >= MATERIAL_MS_PER_DAY)
+        counter_rate_per_day(Some(self.recent_hours), self.recent_ms).is_some_and(|rate| rate >= MEDIUM_MS_A_DAY)
     }
 }
 

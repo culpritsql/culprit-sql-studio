@@ -59,8 +59,14 @@ impl Diagnosis for JitOverheadDiagnosis {
                     return None;
                 }
                 let severity = if share >= 0.5
-                    && workload_at_least(workload, scan.server(), scan.engine().spec(), q, jit, 60_000.0)
-                {
+                    && workload_at_least(
+                        workload,
+                        scan.server(),
+                        scan.engine().spec(),
+                        q,
+                        jit,
+                        culprit_check_kit::evidence::MEDIUM_MS_A_DAY,
+                    ) {
                     Severity::Medium
                 } else {
                     Severity::Low

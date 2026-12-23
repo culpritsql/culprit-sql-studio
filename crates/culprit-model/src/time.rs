@@ -12,7 +12,9 @@ use crate::{
     identity::{DatabaseIdentity, NativeIdentity},
 };
 
-/// Minimum observed period used for rates and growing-window comparisons.
+/// Under this much data a count isn't a rate at all: a threshold on a rate (runs a day, ms a day) needs at least an
+/// hour of it, so minutes of counters can't pass for a busy day. Saying "a day" in a sentence needs
+/// `workload::PER_DAY_MIN_HOURS`.
 pub const RATE_MIN_HOURS: f64 = 1.0;
 
 /// The kind of evidence that a workload records.

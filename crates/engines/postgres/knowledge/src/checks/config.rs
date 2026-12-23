@@ -16,8 +16,9 @@ use culprit_model::{
     format,
     span::span_words,
     t,
+    time::RATE_MIN_HOURS,
     waits::WaitClass,
-    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
+    workload::{PER_DAY_MIN_HOURS, Workload},
 };
 
 use crate::{
@@ -489,11 +490,11 @@ impl Evictions {
             Some(per_day) if per_day > 0.0 => room / per_day,
             _ => 7.0,
         };
-        fill.clamp(20.0 / 24.0, 7.0)
+        fill.clamp(SCANS_DAY, 7.0)
     }
 }
 
-/// Days of Culprit's scans from which an eviction count says "a day" (`PER_DAY_MIN_HOURS`).
+/// What counts as a day between scans, for an eviction count and for a quiet stretch (`PER_DAY_MIN_HOURS`).
 const SCANS_DAY: f64 = PER_DAY_MIN_HOURS / 24.0;
 
 /// The entries one round evicts from a full table of `limit`: the least-used 5%, at least 10.
@@ -673,7 +674,7 @@ fn statements_evicted_words<P, C, V, W>(
         rounds = format::digits(exact_rounds.to_string())
     )];
     match entries_per_day {
-        _ if quiet <= 20.0 / 24.0 => {}
+        _ if quiet <= SCANS_DAY => {}
         Some(a_day) => {
             verify.push(t!(
                 "check.config.statements_evicted.verify.room_fills",

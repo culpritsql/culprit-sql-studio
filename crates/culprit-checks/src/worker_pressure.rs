@@ -2,9 +2,8 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
-    Scan, SharedCheck, Verdict, Wording, Words,
-    evidence::requirements::Requirement,
-    worker_queue::{WorkerQueue, uptime_words},
+    Scan, SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement, settings::uptime_words,
+    worker_queue::WorkerQueue,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::{Pressure as PortablePressure, signal_id};

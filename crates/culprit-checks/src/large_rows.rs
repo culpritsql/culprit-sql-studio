@@ -23,7 +23,8 @@ use culprit_model::{
     format, key,
     resources::SizeBaseline,
     t,
-    workload::{PlanVariant, QueryCosts, QueryStat, Workload},
+    time::RATE_MIN_HOURS,
+    workload::{PER_DAY_MIN_HOURS, PlanVariant, QueryCosts, QueryStat, Workload},
 };
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -201,7 +202,9 @@ fn metrics<P, C, V, W, T>(case: &LargeTable<'_, P, C, V, W, T>) -> Vec<MetricEvi
     if let Some(runs) = case.runs_a_day {
         metrics.push(number(key!("check.large_rows.metric.whole_row_a_day"), runs, Unit::Count));
     }
-    if let Some(growth) = case.growth.as_ref().filter(|growth| growth.delta >= MB && growth.days >= 20.0 / 24.0) {
+    if let Some(growth) =
+        case.growth.as_ref().filter(|growth| growth.delta >= MB && growth.days >= PER_DAY_MIN_HOURS / 24.0)
+    {
         metrics.push(number(key!("check.large_rows.metric.growth"), growth.delta / growth.days, Unit::Bytes));
     }
     metrics
@@ -426,7 +429,7 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
     let growth = admission.earlier.and_then(|b| {
         let then = b.bytes(&name)?;
         let days = (format::epoch_seconds(admission.taken_at)? - format::epoch_seconds(&b.taken_at)?) / 86400.0;
-        let days = (days >= 1.0 / 24.0).then_some(days)?;
+        let days = (days >= RATE_MIN_HOURS / 24.0).then_some(days)?;
         Some(Growth { taken_at: b.taken_at.clone(), delta: size - then, days })
     });
     let fast = growth.as_ref().is_some_and(|g| {
@@ -530,7 +533,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     if let Some(g) = &large.growth {
         let when = format::when_phrase(&g.taken_at);
         let a_day = g.delta / g.days;
-        summary.push(if g.delta >= MB && g.days >= 20.0 / 24.0 {
+        summary.push(if g.delta >= MB && g.days >= PER_DAY_MIN_HOURS / 24.0 {
             t!(
                 "check.large_rows.summary.grew_a_day",
                 delta = format::bytes(g.delta),

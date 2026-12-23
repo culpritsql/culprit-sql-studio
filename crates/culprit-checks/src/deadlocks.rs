@@ -16,7 +16,7 @@ use culprit_model::finding::{
 use culprit_model::format::friendly_date;
 use culprit_model::i18n::Message;
 use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
-use culprit_model::workload::RATE_MIN_HOURS;
+use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
 
 /// What the deadlock report establishes about this database.

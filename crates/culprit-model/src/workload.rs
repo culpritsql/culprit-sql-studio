@@ -8,6 +8,7 @@ use crate::format::{self, digits, moments};
 use crate::i18n::{Message, MessageValue};
 use crate::plan::PortablePlan;
 use crate::span::{SpanLength, last_span_message, log_span_message, since_reset_span_message, span_length, span_words};
+use crate::time::RATE_MIN_HOURS;
 use crate::waits::{QueryWaitCoverage, WaitStat};
 use crate::{
     BaselineReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WorkloadKind, span_when, t,
@@ -143,11 +144,6 @@ fn plural_runs(runs: f64) -> f64 {
 
 /// Under this many hours of data, a per-day rate would be an extrapolation: say what was measured instead.
 pub const PER_DAY_MIN_HOURS: f64 = 20.0;
-
-/// Under this much data a count isn't a rate at all: a threshold on a rate (runs a day, ms a day) needs at least an
-/// hour of it, so minutes of counters can't pass for a busy day. Saying "a day" in a sentence needs
-/// [`PER_DAY_MIN_HOURS`].
-pub const RATE_MIN_HOURS: f64 = 1.0;
 
 impl<P, C, V, W> Workload<P, C, V, W> {
     pub fn source_message(&self) -> Message {

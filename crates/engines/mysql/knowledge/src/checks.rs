@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
+    settings::uptime_words,
 };
 
 use culprit_model::{
@@ -27,7 +28,7 @@ mod config;
 pub use config::ConfigDiagnosis;
 
 fn counter_hours(hours: Option<f64>) -> Option<f64> {
-    hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::workload::RATE_MIN_HOURS)
+    hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS)
 }
 
 pub struct ClusterNode {
@@ -385,10 +386,10 @@ fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> 
     let title = t!(
         "check.row_lock_waits.title",
         total = &total,
-        since = uptime(engine, uptime_hours, false),
+        since = uptime_words(uptime_hours, engine, false),
         average = &average
     );
-    let since = uptime(engine, uptime_hours, true);
+    let since = uptime_words(uptime_hours, engine, true);
     let (count, per_hour) = (format::count(r.count), format::duration(r.per_hour_ms));
     let mut summary = vec![match r.share {
         Some(s) => t!(
@@ -434,42 +435,6 @@ fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> 
             now = t!("core.dashboard.tile.now")
         )],
         ..Words::default()
-    }
-}
-
-fn uptime(engine: &str, uptime_hours: Option<f64>, opening: bool) -> String {
-    match (uptime_hours, opening) {
-        (Some(h), opening) if h >= 47.0 => {
-            let n = (h / 24.0).round();
-            if opening {
-                t!("common.since_started.days_opening", engine = engine, n = n, days = format::digits(format!("{n}")))
-            } else {
-                t!("common.since_started.days", engine = engine, n = n, days = format::digits(format!("{n}")))
-            }
-        }
-        (Some(h), opening) if h >= 1.5 => {
-            let n = h.round();
-            if opening {
-                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format::digits(format!("{n}")))
-            } else {
-                t!("common.since_started.hours", engine = engine, n = n, hours = format::digits(format!("{n}")))
-            }
-        }
-        (Some(h), opening) => {
-            let n = (h * 60.0).round().max(1.0);
-            if opening {
-                t!(
-                    "common.since_started.minutes_opening",
-                    engine = engine,
-                    n = n,
-                    minutes = format::digits(format!("{n}"))
-                )
-            } else {
-                t!("common.since_started.minutes", engine = engine, n = n, minutes = format::digits(format!("{n}")))
-            }
-        }
-        (None, false) => t!("common.since_started.unknown", engine = engine),
-        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
     }
 }
 

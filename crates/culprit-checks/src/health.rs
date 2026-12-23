@@ -4,7 +4,7 @@ use culprit_check_kit::{CheckDecl, SignalGradeKind};
 use culprit_model::finding::{Finding, RecordedFindingMessages};
 use culprit_model::i18n::{self, Message, MessageKeyword, MessageValue};
 use culprit_model::resources::{Pressure, Signal, SignalStatus};
-use culprit_model::workload::RATE_MIN_HOURS;
+use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{
     CheckId, Engine, LocalizedText, MeasurementScope, ServerInfo, Severity, SignalScope, key, message,
 };

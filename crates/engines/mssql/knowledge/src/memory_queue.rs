@@ -4,6 +4,7 @@ use crate::MssqlCheck;
 use culprit_check_kit::wait_policy::DatabaseWaitWindow;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
+    settings::uptime_words,
 };
 use culprit_model::{
     Fix, MetricKey, Platform, Result, Severity, Unit,
@@ -263,7 +264,7 @@ fn aggregate_words(m: &AggregateQueue, case: &MemoryQueue<'_>) -> Words {
         t!(
             "check.memory_queue.title.grants",
             time = format::duration(m.grant_ms),
-            since = kit::uptime(case.engine_label, case.hours, false)
+            since = uptime_words(case.hours, case.engine_label, false)
         )
     };
     let mut parts = Vec::new();
@@ -271,7 +272,7 @@ fn aggregate_words(m: &AggregateQueue, case: &MemoryQueue<'_>) -> Words {
         let window = if m.windowed {
             case.workload.map(|w| w.window_phrase()).unwrap_or_default()
         } else {
-            t!("check.memory_queue.window.since_started", since = kit::uptime(case.engine_label, case.hours, false))
+            t!("check.memory_queue.window.since_started", since = uptime_words(case.hours, case.engine_label, false))
         };
         parts.push(if m.shared {
             t!("check.memory_queue.summary.history_instance", share = &share, window = window, per_hour = &per_hour)
@@ -283,7 +284,7 @@ fn aggregate_words(m: &AggregateQueue, case: &MemoryQueue<'_>) -> Words {
     if m.grants {
         parts.push(t!(
             "check.memory_queue.summary.grants",
-            since = kit::uptime(case.engine_label, case.hours, true),
+            since = uptime_words(case.hours, case.engine_label, true),
             time = format::duration(m.grant_ms),
             per_hour = format::duration(m.grants_per_hour)
         ));

@@ -9,8 +9,10 @@ use crate::catalog::index_operations::contention::{
     workload::IndexWorkload,
 };
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
-    query_health::per_execution, workload_finding::total_wait,
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
+    evidence::{requirements::Requirement, severity_for_amount},
+    query_health::per_execution,
+    workload_finding::total_wait,
 };
 use culprit_model::{
     EngineOwners, Fix, Result, Severity, Unit,
@@ -19,7 +21,8 @@ use culprit_model::{
         WorkloadDependency,
     },
     format, key, t,
-    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS},
+    time::RATE_MIN_HOURS,
+    workload::PER_DAY_MIN_HOURS,
 };
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
@@ -147,11 +150,6 @@ impl Diagnosis for HotRowsDiagnosis {
 
 culprit_check_kit::diagnose!(HotRowsDiagnosis);
 
-/// Lock waits a day on one table that make hot-rows High: ten minutes. A minute a day of waits a second or longer each
-/// is Medium.
-const HOT_ROWS_HIGH_MS_PER_DAY: f64 = 600_000.0;
-const HOT_ROWS_MEDIUM_MS_PER_DAY: f64 = 60_000.0;
-
 /// A table whose indexes' row and page locks were waited for ten seconds or more in all: one finding per table, since
 /// its indexes' waits are the same rows fought over, whichever index the lock was taken on.
 pub struct ContendedTable {
@@ -229,9 +227,10 @@ fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTa
             let amount = measured
                 .filter(|_| in_window)
                 .map(|(_, h, _, ms)| if *h >= RATE_MIN_HOURS { ms * 24.0 / h } else { *ms });
-            let severity = match amount {
-                Some(r) if r >= HOT_ROWS_HIGH_MS_PER_DAY => Severity::High,
-                Some(r) if r >= HOT_ROWS_MEDIUM_MS_PER_DAY && avg >= 1_000.0 => Severity::Medium,
+            // Many short waits are not Medium, however much time they add up to below High.
+            let severity = match amount.map(severity_for_amount) {
+                Some(Severity::High) => Severity::High,
+                Some(Severity::Medium) if avg >= 1_000.0 => Severity::Medium,
                 _ => Severity::Low,
             };
             let actionability = if unchanged {

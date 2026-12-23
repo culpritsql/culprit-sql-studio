@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
-        RateBasis, complete_workload, query_stopped,
+        MEDIUM_MS_A_DAY, RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     recorded_waits::IntervalHistoryPolicy,
@@ -118,11 +118,12 @@ fn cases<'s>(
             Some((q, memory, measured.plan_ms, measured.events, measured.share))
         })
         .map(|(q, memory, plan_ms, events, share)| {
-            let severity = if share >= 0.5 && workload_at_least(workload, server, engine.spec(), q, plan_ms, 60_000.0) {
-                Severity::Medium
-            } else {
-                Severity::Low
-            };
+            let severity =
+                if share >= 0.5 && workload_at_least(workload, server, engine.spec(), q, plan_ms, MEDIUM_MS_A_DAY) {
+                    Severity::Medium
+                } else {
+                    Severity::Low
+                };
             let case = PlanningTime {
                 q,
                 workload,

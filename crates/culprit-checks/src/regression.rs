@@ -444,7 +444,7 @@ pub fn step_sentence_message<P, C, V, W>(
     let per_day = MessageValue::Duration(s.extra_ms() * 24.0 / after_hours);
     let total = MessageValue::Duration(s.extra_ms());
     let span = hours_phrase_message(*after_hours);
-    match (*after_hours >= 20.0, told_elsewhere) {
+    match (*after_hours >= PER_DAY_MIN_HOURS, told_elsewhere) {
         (true, false) => culprit_model::message!(
             "check.regression.summary.per_day",
             until = until,
