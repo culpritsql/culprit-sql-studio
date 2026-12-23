@@ -357,14 +357,16 @@ fn check_root(root: &Path) -> Result<bool> {
     Ok(true)
 }
 
+type StartedRead = (SourceAdmissionScope, Record);
+
 /// A complete answer about every connection, or none.
-fn pending(root: &Path) -> Result<Vec<(SourceAdmissionScope, Record)>> {
+fn pending(root: &Path) -> Result<Vec<StartedRead>> {
     let (started, unreadable) = scan(root)?;
     if unreadable.is_empty() { Ok(started) } else { Err(storage()) }
 }
 
 /// The records of started reads, and the files that nobody can read.
-fn scan(root: &Path) -> Result<(Vec<(SourceAdmissionScope, Record)>, Vec<UnreadableFile>)> {
+fn scan(root: &Path) -> Result<(Vec<StartedRead>, Vec<UnreadableFile>)> {
     let (mut started, mut unreadable) = (Vec::new(), Vec::new());
     if !check_root(root)? {
         return Ok((started, unreadable));

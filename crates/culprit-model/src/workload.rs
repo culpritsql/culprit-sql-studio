@@ -1120,6 +1120,9 @@ impl TimelineSource {
     }
 }
 
+/// Words the switch from one numbered plan to another, and what differs between them when known.
+type PlanSwitchWords = fn(&str, &str, Option<&str>) -> String;
+
 /// An engine's own words for the query history it records.
 #[derive(Clone, Copy)]
 pub struct HistoryWording {
@@ -1128,7 +1131,7 @@ pub struct HistoryWording {
     /// Why a query can't be compared when the history misses the baseline period.
     pub incomplete: fn() -> String,
     /// The switch between two plans that the history numbers, and what differs between them when known.
-    pub plan_switch: Option<fn(&str, &str, Option<&str>) -> String>,
+    pub plan_switch: Option<PlanSwitchWords>,
 }
 
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.
