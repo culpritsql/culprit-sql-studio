@@ -1,6 +1,6 @@
 //! One original cache handle and the exact native counters it qualifies.
-use crate::row::valid_counter;
 use culprit_model::{
+    Counter,
     time::{valid_local_time, valid_reset},
     valid_digest,
     workload::StatementOrigin,
@@ -22,7 +22,7 @@ pub struct CachedStatementContext {
     pub query_hash: Option<String>,
     pub origin: StatementOrigin,
     pub monitoring_template_id: Option<String>,
-    pub source_text_bytes: Option<String>,
+    pub source_text_bytes: Option<Counter>,
     pub source_text_complete: bool,
 }
 impl culprit_protocol::derived_diagnosis::CachedStatementEvidence for CachedStatementContext {
@@ -63,7 +63,6 @@ impl CachedStatementContext {
             && self.monitoring_template_id.as_deref().is_none_or(valid_digest)
             && (self.monitoring_template_id.is_none() || self.origin == StatementOrigin::CulpritMonitoring)
             && (!self.source_text_complete || self.source_text_bytes.is_some())
-            && self.source_text_bytes.as_deref().is_none_or(valid_counter)
     }
 }
 pub fn native_query_hash(value: &str) -> bool {
@@ -103,15 +102,10 @@ impl CachedRuntimeMetric {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CachedCounterDistribution {
-    pub total: String,
-    pub last: String,
-    pub minimum: String,
-    pub maximum: String,
-}
-impl CachedCounterDistribution {
-    fn is_valid(&self) -> bool {
-        [&self.total, &self.last, &self.minimum, &self.maximum].into_iter().all(|value| valid_counter(value))
-    }
+    pub total: Counter,
+    pub last: Counter,
+    pub minimum: Counter,
+    pub maximum: Counter,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
@@ -119,7 +113,7 @@ pub struct CachedStatementRuntime {
     pub context: CachedStatementContext,
     pub query_plan_hash: Option<String>,
     /// Unknown for zero native plan handles, whose counters may be unsupported or disabled.
-    pub executions: Option<String>,
+    pub executions: Option<Counter>,
     /// Microsecond timings have the native DMV's millisecond accuracy. No variance is inferred.
     pub counters: std::collections::BTreeMap<CachedRuntimeMetric, CachedCounterDistribution>,
     pub last_execution_without_offset: Option<String>,
@@ -135,14 +129,12 @@ impl CachedStatementRuntime {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
             && self.query_plan_hash.as_deref().is_none_or(native_query_hash)
-            && self.executions.as_deref().is_none_or(valid_counter)
             && self.executions.is_some() == self.measured()
             && if self.measured() {
                 CachedRuntimeMetric::ALL
                     .iter()
                     .filter(|metric| metric.is_required())
                     .all(|metric| self.counters.contains_key(metric))
-                    && self.counters.values().all(CachedCounterDistribution::is_valid)
             } else {
                 self.counters.is_empty()
             }

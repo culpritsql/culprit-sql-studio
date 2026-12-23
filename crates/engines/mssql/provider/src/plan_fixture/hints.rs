@@ -1,6 +1,7 @@
 //! Exercise the one cached-statement parser under real SQL hint syntax; syntax supplies no input-kind authority.
 
 use super::test_read_context;
+use culprit_model::Counter;
 use culprit_model::{error_detail::DeliveryProblem, plan::facts::RelationalInputKind, workload::StatementOrigin};
 use culprit_mssql_knowledge::{
     plan_cache::{
@@ -28,7 +29,7 @@ fn context(sql: &str) -> CachedStatementContext {
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some(((PREFIX.encode_utf16().count() + sql.encode_utf16().count()) * 2).to_string()),
+        source_text_bytes: Some(Counter::new((PREFIX.encode_utf16().count() + sql.encode_utf16().count()) as u64 * 2)),
         source_text_complete: true,
     }
 }

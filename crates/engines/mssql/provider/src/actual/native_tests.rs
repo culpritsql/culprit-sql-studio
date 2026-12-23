@@ -1,6 +1,7 @@
 //! Native metadata discovery and progress reads on disposable loopback SQL Server only.
 use super::*;
 use crate::{conn::SessionKind, test_support};
+use culprit_model::Counter;
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
@@ -102,7 +103,7 @@ async fn retained_actual_plan_never_comes_from_another_database_with_matching_ha
     .unwrap();
     let plan = read.plan.expect("current database retains the exact linked statement");
     assert_eq!(i64::from(plan.context.database_id), expected_database);
-    assert_eq!(plan.executions, "1");
+    assert_eq!(plan.executions, Counter::new(1));
     assert!(plan.payload.text().is_some());
     assert_eq!(native_a.close().await, culprit_protocol::SourceShutdown::Quiescent);
     assert_eq!(native_b.close().await, culprit_protocol::SourceShutdown::Quiescent);

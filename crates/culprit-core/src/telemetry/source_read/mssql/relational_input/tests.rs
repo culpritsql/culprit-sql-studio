@@ -8,6 +8,7 @@ use crate::telemetry::{
     SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     SourceReadStageState, StateSnapshotDescription, analyze_diagnostic_current_request_work,
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
     SourceContinuity, StateSourceCoverage,
@@ -151,8 +152,8 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             checked_until: "2020-01-01T12:00:01.6Z".into(),
             elapsed_ms: Some(120000),
             cpu_ms: Some(0),
-            reads: Some("0".into()),
-            writes: Some("0".into()),
+            reads: Some(Counter::new(0)),
+            writes: Some(Counter::new(0)),
             logical_reads: None,
             rows_returned: None,
             request_plan: Some(
@@ -275,7 +276,7 @@ fn result(
                 current_type_schema: None,
                 relational_input_proof: None,
                 parameter_context_proof: None,
-                statement_executions: Some("0".into()),
+                statement_executions: Some(Counter::new(0)),
                 last_start_without_offset: None,
                 database_last_query_plan_stats: None,
                 batch_plan: missing,

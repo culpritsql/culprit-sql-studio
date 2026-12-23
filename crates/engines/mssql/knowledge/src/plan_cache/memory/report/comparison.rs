@@ -114,22 +114,18 @@ fn retained_entries<'a>(before: &[Entry<'a>], after: &[Entry<'a>]) -> Result<Vec
         if !same_cache_keys_except(previous.1, current.1, None) {
             continue;
         }
-        let before_lookups = native_count(&previous.1.lookup_count)?;
-        let after_lookups = native_count(&current.1.lookup_count)?;
-        let Some(lookup_delta) = after_lookups.checked_sub(before_lookups) else { continue };
+        let Some(lookup_delta) = current.1.lookup_count.get().checked_sub(previous.1.lookup_count.get()) else {
+            continue;
+        };
         entries.push(Retained {
             before: *previous,
             after: *current,
-            before_bytes: native_count(&previous.1.size_bytes)?,
-            after_bytes: native_count(&current.1.size_bytes)?,
+            before_bytes: previous.1.size_bytes.get(),
+            after_bytes: current.1.size_bytes.get(),
             lookup_delta,
         });
     }
     Ok(entries)
-}
-
-fn native_count(value: &str) -> Result<u64> {
-    value.parse().map_err(|_| locate_error!(invalid()))
 }
 
 fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
@@ -151,8 +147,7 @@ fn selected_bytes(entries: &[Entry<'_>]) -> Result<String> {
     entries
         .iter()
         .try_fold(0u128, |sum, (_, entry)| {
-            let bytes = entry.size_bytes.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
-            sum.checked_add(u128::from(bytes)).ok_or_else(|| locate_error!(invalid()))
+            sum.checked_add(u128::from(entry.size_bytes.get())).ok_or_else(|| locate_error!(invalid()))
         })
         .map(|bytes| bytes.to_string())
 }
@@ -210,8 +205,8 @@ fn render_retained(entry: Retained<'_>) -> CacheEntryRetainedChange {
         explanation: t!(
             "view.cache_entry_memory.comparison.retained",
             handle = &after.1.plan_handle,
-            before_bytes = format::digits(before.1.size_bytes.clone()),
-            after_bytes = format::digits(after.1.size_bytes.clone()),
+            before_bytes = format::digits(before.1.size_bytes.into()),
+            after_bytes = format::digits(after.1.size_bytes.into()),
             lookups = format::digits(lookup_delta.to_string())
         ),
         investigation: entry_words(after.1).1,

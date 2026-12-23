@@ -1,5 +1,6 @@
 use super::{CompletedSpillEvidence, CompletedSpillRecord};
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{
@@ -27,8 +28,8 @@ use fixture::{Evidence, report};
 #[test]
 fn native_spills_zero_and_missing_keep_distinct_meanings_and_exact_counts() {
     for (value, state) in [
-        (Some("9007199254740993"), CompletedSpillState::RecordedSpills),
-        (Some("0"), CompletedSpillState::NoRecordedSpills),
+        (Some(9_007_199_254_740_993), CompletedSpillState::RecordedSpills),
+        (Some(0), CompletedSpillState::NoRecordedSpills),
         (None, CompletedSpillState::Unavailable),
     ] {
         let report = report(&Evidence::runtime(value), Some(&Evidence::definition()));
@@ -38,7 +39,7 @@ fn native_spills_zero_and_missing_keep_distinct_meanings_and_exact_counts() {
         assert!(entry.definition.is_some());
         assert!(!entry.statement_preview.as_ref().unwrap().contains("9264"));
         let total = entry.metrics.iter().find(|metric| metric.is("view.completed_spills.metric.total"));
-        assert_eq!(total.and_then(|metric| metric.text.as_deref()), value);
+        assert_eq!(total.and_then(|metric| metric.text.clone()), value.map(|value| value.to_string()));
         assert!(report.limitations.contains(&t!("view.completed_spills.limit.role")));
         assert!(entry.metrics.iter().any(|metric| metric.text.as_deref() == Some("1900-01-01T00:00:00.003")));
         assert!(report.limitations.contains(&t!("view.completed_spills.limit.cause")));
@@ -59,7 +60,7 @@ fn native_cache_incarnation_not_sql_text_or_query_hash_binds_the_definition() {
     ] {
         let mut definition = Evidence::definition();
         definition.change_definition(change);
-        let report = report(&Evidence::runtime(Some("64")), Some(&definition));
+        let report = report(&Evidence::runtime(Some(64)), Some(&definition));
         assert_eq!(report.entries[0].state, CompletedSpillState::RecordedSpills);
         assert_eq!(report.entries[0].statement_binding, CompletedSpillStatementBinding::DefinitionNotObserved);
         assert!(report.entries[0].definition.is_none() && report.entries[0].statement_preview.is_none());
@@ -80,14 +81,14 @@ fn canonical_native_keys_and_known_database_incarnation_allow_an_endpoint_alias(
         row.context.identity.created_without_offset = "2020-01-01T11:00:00.003000".into();
     });
     assert_eq!(
-        report(&Evidence::runtime(Some("64")), Some(&definition)).entries[0].statement_binding,
+        report(&Evidence::runtime(Some(64)), Some(&definition)).entries[0].statement_binding,
         CompletedSpillStatementBinding::Matched
     );
 }
 
 #[test]
 fn source_member_process_and_unknown_authority_cannot_supply_another_statement() {
-    let runtime = Evidence::runtime(Some("64"));
+    let runtime = Evidence::runtime(Some(64));
     for process in [false, true] {
         let mut definition = Evidence::definition();
         let SourcePartition::InstanceLocal { member: Some(member), epoch } = &mut definition.source.partition else {
@@ -119,7 +120,7 @@ fn missing_sql_does_not_erase_an_exact_binding_or_turn_native_spills_into_an_ope
     definition.change_definition(|row| {
         row.statement.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     });
-    let report = report(&Evidence::runtime(Some("64")), Some(&definition));
+    let report = report(&Evidence::runtime(Some(64)), Some(&definition));
     let entry = &report.entries[0];
     assert_eq!(entry.statement_binding, CompletedSpillStatementBinding::Matched);
     assert!(entry.definition.is_some());
@@ -130,7 +131,7 @@ fn missing_sql_does_not_erase_an_exact_binding_or_turn_native_spills_into_an_ope
 
 #[test]
 fn a_changed_body_receipt_or_invalid_native_clock_is_integrity_failure() {
-    let mut input = Evidence::runtime(Some("64"));
+    let mut input = Evidence::runtime(Some(64));
     let TelemetryRecord::Operational(crate::Observation {
         body:
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
@@ -141,10 +142,10 @@ fn a_changed_body_receipt_or_invalid_native_clock_is_integrity_failure() {
     else {
         panic!()
     };
-    row.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "65".into();
+    row.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = Counter::new(65);
     let rows = input.rows();
     assert!(input.view(&rows).explain(None).is_err());
-    let mut input = Evidence::runtime(Some("64"));
+    let mut input = Evidence::runtime(Some(64));
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut input.source.observation else {
         panic!()
     };
@@ -155,12 +156,12 @@ fn a_changed_body_receipt_or_invalid_native_clock_is_integrity_failure() {
 
 #[test]
 fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_original_literals() {
-    let runtime = Evidence::runtime(Some("64"));
+    let runtime = Evidence::runtime(Some(64));
     let mut definition = Evidence::definition();
     let raw = "SELECT amount FROM dbo.orders WHERE id=9264 AND note='credential-canary/private/path'";
     definition.change_definition(|row| {
         row.statement = MssqlCachedPayload {
-            source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+            source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
             native_sha256: Some(digest(raw.as_bytes())),
             payload: {
                 let engine_id = culprit_portable_roster::engine_ids::MSSQL;
@@ -200,7 +201,7 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
 
 #[test]
 fn missing_archive_rows_keep_the_original_population_and_never_become_measured_zero() {
-    let mut input = Evidence::runtime(Some("64"));
+    let mut input = Evidence::runtime(Some(64));
     input.records.clear();
     input.references.clear();
     input.sources[0].state = SourceState::Partial;
@@ -214,7 +215,7 @@ fn missing_archive_rows_keep_the_original_population_and_never_become_measured_z
 
 #[test]
 fn culprit_monitoring_work_is_preserved_separately_from_application_attribution() {
-    let mut input = Evidence::runtime(Some("64"));
+    let mut input = Evidence::runtime(Some(64));
     let TelemetryRecord::Operational(crate::Observation {
         body:
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
@@ -237,7 +238,7 @@ fn culprit_monitoring_work_is_preserved_separately_from_application_attribution(
 
 #[test]
 fn native_and_authenticated_captured_rows_share_one_diagnosis_without_fabricating_receipts() {
-    let input = Evidence::runtime(Some("9007199254740993"));
+    let input = Evidence::runtime(Some(9_007_199_254_740_993));
     let read = input.runtime_read();
     let native = explain_read(&read).unwrap();
     let captured = report(&input, None);
@@ -260,7 +261,7 @@ fn native_and_authenticated_captured_rows_share_one_diagnosis_without_fabricatin
 
 #[test]
 fn the_native_cache_and_spill_report_cannot_discard_a_second_sample_identity_clock_or_coverage() {
-    let input = Evidence::runtime(Some("64"));
+    let input = Evidence::runtime(Some(64));
     let native = input.runtime_read();
     let report_for = |read: &CachedRuntimeRead| {
         let row = CompletedSpillRecord::native_runtime(read.read_key()?, &read.observations[0])?;
@@ -300,7 +301,7 @@ fn the_native_cache_and_spill_report_cannot_discard_a_second_sample_identity_clo
 
 #[test]
 fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
-    let input = Evidence::runtime(Some("64"));
+    let input = Evidence::runtime(Some(64));
     let read = input.runtime_read();
     let mut row = CompletedSpillRecord::native_runtime(digest(b"another-read"), &read.observations[0]).unwrap();
     let sources = input.sources.clone();
@@ -337,7 +338,7 @@ fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
 }
 
 fn two_distinct_runtime_rows() -> Evidence {
-    let mut input = Evidence::runtime(Some("64"));
+    let mut input = Evidence::runtime(Some(64));
     let mut next = input.records[0].clone();
     let TelemetryRecord::Operational(crate::Observation {
         body:
@@ -373,7 +374,7 @@ fn spill_originals_cannot_reuse_position_across_distinct_native_keys() {
 
 #[test]
 fn spill_originals_cannot_use_partial_coverage_to_hide_an_incomplete_definition_body() {
-    let runtime = Evidence::runtime(Some("64"));
+    let runtime = Evidence::runtime(Some(64));
     let mut missing = Evidence::definition();
     missing.records.clear();
     missing.references.clear();
@@ -389,7 +390,7 @@ fn spill_originals_cannot_use_partial_coverage_to_hide_an_incomplete_definition_
 
 #[test]
 fn partial_spill_inputs_keep_their_declared_roles_even_when_no_rows_reopen() {
-    let mut runtime = Evidence::runtime(Some("64"));
+    let mut runtime = Evidence::runtime(Some(64));
     let mut definitions = Evidence::definition();
     for input in [&mut runtime, &mut definitions] {
         input.records.clear();
@@ -419,7 +420,7 @@ fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
 
 #[test]
 fn a_native_source_subset_and_a_missing_body_remain_independent_limits() {
-    let mut input = Evidence::runtime(Some("64"));
+    let mut input = Evidence::runtime(Some(64));
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut input.source.observation
     else {
         panic!()
@@ -442,7 +443,7 @@ fn a_native_source_subset_and_a_missing_body_remain_independent_limits() {
 
 #[test]
 fn identical_unqualified_metadata_from_a_different_original_read_cannot_supply_a_native_position() {
-    let input = Evidence::runtime(Some("64"));
+    let input = Evidence::runtime(Some(64));
     let mut first = input.runtime_read();
     first.description.partition = SourcePartition::Target;
     let mut second = first.clone();
@@ -467,7 +468,7 @@ fn identical_unqualified_metadata_from_a_different_original_read_cannot_supply_a
 
 #[test]
 fn a_captured_receipt_cannot_be_relabelled_with_another_original_read_owner() {
-    let input = Evidence::runtime(Some("64"));
+    let input = Evidence::runtime(Some(64));
     let rows = input.rows();
     let foreign_id =
         cached_statement_read_id(&CaptureIdentity { observation_id: "4".repeat(32), revision: None }).unwrap();
@@ -480,7 +481,7 @@ fn a_captured_receipt_cannot_be_relabelled_with_another_original_read_owner() {
 
 #[test]
 fn optional_definitions_keep_their_independent_captured_owner_and_cannot_claim_native_runtime_provenance() {
-    let runtime = Evidence::runtime(Some("64"));
+    let runtime = Evidence::runtime(Some(64));
     let definitions = Evidence::definition();
     assert_ne!(runtime.read_id, definitions.read_id);
     let runtime_rows = runtime.rows();

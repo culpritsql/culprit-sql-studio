@@ -1,5 +1,6 @@
 use super::super::{CacheEntryPopulation, unpack};
 use super::{NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
+use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
 use culprit_mssql::plan_cache::memory::CacheKeyAttribute;
@@ -49,14 +50,14 @@ impl Frame {
 
 fn pair() -> (Frame, Frame) {
     let mut anchor = observation("0x0102", Some("1"));
-    native(&mut anchor).size_bytes = "131072".into();
-    native(&mut anchor).lookup_count = "40".into();
+    native(&mut anchor).size_bytes = Counter::new(131_072);
+    native(&mut anchor).lookup_count = Counter::new(40);
     native(&mut anchor).object_type = "Prepared".into();
     let before = Frame::new(vec![anchor.clone()], "2020-01-01T06:00:02Z");
-    native(&mut anchor).lookup_count = "42".into();
+    native(&mut anchor).lookup_count = Counter::new(42);
     let mut additional = observation("0x0506", Some("4097"));
-    native(&mut additional).size_bytes = "524288".into();
-    native(&mut additional).lookup_count = "1".into();
+    native(&mut additional).size_bytes = Counter::new(524_288);
+    native(&mut additional).lookup_count = Counter::new(1);
     native(&mut additional).object_type = "Prepared".into();
     let after = Frame::new(vec![anchor, additional], "2020-01-01T06:00:04Z");
     (before, after)
@@ -166,7 +167,7 @@ fn changed_incarnation_incomplete_statement_roster_and_reversed_cache_counter_wi
             "roster" => {
                 row.statements.pop();
             }
-            "counter" => row.lookup_count = "39".into(),
+            "counter" => row.lookup_count = Counter::new(39),
             "keys" => row.cache_keys[0].value = Some("4097".into()),
             _ => unreachable!(),
         }
@@ -228,7 +229,7 @@ fn a_context_already_present_before_does_not_become_additional_when_its_plan_is_
         statement.context.identity.plan_handle = "0x0708".into();
     }
     before = Frame::new(vec![before.rows[0].clone(), earlier_variant], &before.context.observed_from);
-    native(&mut after.rows[1]).lookup_count = "0".into();
+    native(&mut after.rows[1]).lookup_count = Counter::new(0);
     let comparison = after.run(&before).comparison.unwrap();
     assert_eq!((comparison.entries_before, comparison.entries_after), (2, 2));
     assert!(comparison.additional_contexts.is_empty());
@@ -242,7 +243,7 @@ fn exact_selected_totals_can_exceed_u64_without_duplicate_statement_charges_or_b
     let mut before_rows = vec![before.rows[0].clone(), second.clone()];
     let mut after_rows = vec![after.rows[0].clone(), second, after.rows[1].clone()];
     for row in before_rows.iter_mut().chain(&mut after_rows) {
-        native(row).size_bytes = i64::MAX.to_string();
+        native(row).size_bytes = Counter::new(i64::MAX as u64);
     }
     let before = Frame::new(before_rows, &before.context.observed_from);
     let after = Frame::new(after_rows, &after.context.observed_from);
@@ -255,8 +256,8 @@ fn exact_selected_totals_can_exceed_u64_without_duplicate_statement_charges_or_b
 #[test]
 fn prepared_lookup_one_remains_an_unknown_execution_and_reuse_count_in_every_language() {
     let (mut before, mut after) = pair();
-    native(&mut before.rows[0]).lookup_count = "1".into();
-    native(&mut after.rows[0]).lookup_count = "1".into();
+    native(&mut before.rows[0]).lookup_count = Counter::new(1);
+    native(&mut after.rows[0]).lookup_count = Counter::new(1);
     for language in ["en", "es", "fr", "de"] {
         culprit_model::i18n::scope(language, || {
             let report = after.run(&before);

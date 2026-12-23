@@ -2,6 +2,7 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::fixture;
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
@@ -10,13 +11,13 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    [None, Some("0"), Some("9007199254740993")]
+    [None, Some(0), Some(9_007_199_254_740_993)]
         .into_iter()
         .map(|spilled_pages| {
             let mut counters = CachedRuntimeMetric::ALL
                 .into_iter()
                 .filter(|metric| metric.is_required())
-                .map(|metric| (metric, distribution("17")))
+                .map(|metric| (metric, distribution(17)))
                 .collect::<std::collections::BTreeMap<_, _>>();
             if let Some(pages) = spilled_pages {
                 counters.insert(CachedRuntimeMetric::SpilledPages, distribution(pages));
@@ -39,7 +40,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                     source_text_complete: false,
                 },
                 query_plan_hash: Some("0xFEDCBA9876543210".into()),
-                executions: Some("9007199254740993".into()),
+                executions: Some(Counter::new(9_007_199_254_740_993)),
                 counters,
                 last_execution_without_offset: Some("2020-01-01T11:59:00.007".into()),
                 reset: culprit_model::ResetMarker::Unknown,
@@ -72,6 +73,11 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         .collect()
 }
 
-fn distribution(value: &str) -> CachedCounterDistribution {
-    CachedCounterDistribution { total: value.into(), last: value.into(), minimum: "0".into(), maximum: value.into() }
+fn distribution(value: u64) -> CachedCounterDistribution {
+    CachedCounterDistribution {
+        total: Counter::new(value),
+        last: Counter::new(value),
+        minimum: Counter::new(0),
+        maximum: Counter::new(value),
+    }
 }

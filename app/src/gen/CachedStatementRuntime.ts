@@ -2,13 +2,14 @@
 import type { CachedCounterDistribution } from "./CachedCounterDistribution";
 import type { CachedRuntimeMetric } from "./CachedRuntimeMetric";
 import type { CachedStatementContext } from "./CachedStatementContext";
+import type { Counter } from "./Counter";
 import type { ResetMarker } from "./ResetMarker";
 
 export type CachedStatementRuntime = { context: CachedStatementContext, query_plan_hash: string | null, 
 /**
  * Unknown for zero native plan handles, whose counters may be unsupported or disabled.
  */
-executions: string | null, 
+executions: Counter | null, 
 /**
  * Microsecond timings have the native DMV's millisecond accuracy. No variance is inferred.
  */

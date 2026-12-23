@@ -109,8 +109,8 @@ impl Difference<'_> {
                 options = options,
                 left_handle = &self.left.plan_handle,
                 right_handle = &self.right.plan_handle,
-                left_bytes = format::digits(self.left.size_bytes.clone()),
-                right_bytes = format::digits(self.right.size_bytes.clone())
+                left_bytes = format::digits(self.left.size_bytes.into()),
+                right_bytes = format::digits(self.right.size_bytes.into())
             ),
             t!("view.cache_entry_memory.context.set_options_investigation"),
         )

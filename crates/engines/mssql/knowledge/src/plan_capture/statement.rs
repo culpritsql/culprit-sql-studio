@@ -37,8 +37,7 @@ pub(super) fn batch_slice(context: &CachedStatementContext) -> Result<BatchSlice
     Ok(BatchSlice {
         source_bytes: context
             .source_text_bytes
-            .as_deref()
-            .and_then(|bytes| bytes.parse().ok())
+            .and_then(|bytes| bytes.get().try_into().ok())
             .ok_or(PayloadUnavailable::SourceUnavailable)?,
         start_bytes: context.identity.statement_start_bytes,
         end_bytes: context.identity.statement_end_bytes,

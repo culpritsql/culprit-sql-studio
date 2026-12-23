@@ -7,7 +7,7 @@ use crate::plan_cache::memory::{
 };
 use crate::plan_cache::reads::cached_statements;
 use crate::plan_cache::runtime::CachedStatementContext;
-use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
+use crate::row::{NativeRow, count, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -140,9 +140,10 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
                 if !matches_context(expected, &context) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let mut statement = if context.source_text_bytes.as_deref().is_some_and(|bytes| {
-                    bytes.parse::<u64>().is_ok_and(|bytes| bytes > u64::from(budget.max_sql_bytes))
-                }) {
+                let mut statement = if context
+                    .source_text_bytes
+                    .is_some_and(|bytes| bytes.get() > u64::from(budget.max_sql_bytes))
+                {
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
                 } else {
                     crate::plan_capture::statement_from_prefix(&context, optional_text(&row, "text_prefix")?.as_deref())
@@ -163,11 +164,11 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
                     observed_at: text(&row, "observed_at")?,
                     plan_handle: text(&row, "plan_handle")?,
                     sql_handle: text(&row, "sql_handle")?,
-                    size_bytes: integer(&row, "size_in_bytes")?.to_string(),
+                    size_bytes: count(&row, "size_in_bytes")?,
                     cache_object_type: text(&row, "cacheobjtype")?,
                     object_type: text(&row, "objtype")?,
-                    lookup_count: integer(&row, "usecounts")?.to_string(),
-                    reference_count: integer(&row, "refcounts")?.to_string(),
+                    lookup_count: count(&row, "usecounts")?,
+                    reference_count: count(&row, "refcounts")?,
                     cache_keys: vec![],
                     statements: vec![],
                 });
@@ -217,12 +218,7 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
 
 fn matches_context(expected: &CachedStatementContext, current: &CachedStatementContext) -> bool {
     expected.database_id == current.database_id
-        && expected.source_text_bytes.as_deref().is_none_or(|bytes| {
-            current
-                .source_text_bytes
-                .as_deref()
-                .is_some_and(|current| bytes.parse::<u64>().ok() == current.parse::<u64>().ok())
-        })
+        && (expected.source_text_bytes.is_none() || expected.source_text_bytes == current.source_text_bytes)
         && expected
             .query_hash
             .as_ref()

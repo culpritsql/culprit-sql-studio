@@ -1,4 +1,5 @@
 use super::{NativeReadContext, SourceOutcome, explain};
+use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_mssql::plan_cache::memory::{CacheEntryStatement, CacheKeyAttribute, MssqlCacheEntryMemory};
@@ -22,7 +23,7 @@ fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
     statement.identity.sql_handle = "0x0304".into();
     statement.identity.statement_start_bytes = 0;
     statement.identity.statement_end_bytes = 14;
-    statement.source_text_bytes = Some("34".into());
+    statement.source_text_bytes = Some(Counter::new(34));
     statement.source_text_complete = true;
     let mut second = statement.clone();
     second.identity.statement_start_bytes = 18;
@@ -31,11 +32,11 @@ fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
         observed_at: context().observed_from,
         plan_handle: plan.into(),
         sql_handle: "0x0304".into(),
-        size_bytes: "9007199254740993".into(),
+        size_bytes: Counter::new(9_007_199_254_740_993),
         cache_object_type: "Compiled Plan".into(),
         object_type: "Proc".into(),
-        lookup_count: "1".into(),
-        reference_count: "2".into(),
+        lookup_count: Counter::new(1),
+        reference_count: Counter::new(2),
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),

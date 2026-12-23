@@ -1,6 +1,7 @@
 //! Projection checks immutable proof from the canonical read; it never reopens files or reissues positions.
 
 use super::*;
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_protocol::OutboxCaptureState;
 
@@ -12,7 +13,7 @@ fn change_counter(snapshot: &mut CompletedSnapshot) {
     else {
         panic!()
     };
-    point.executions = Some("9007199254740994".into());
+    point.executions = Some(Counter::new(9_007_199_254_740_994));
     assert!(point.is_valid(), "the replacement is valid native-shaped data, not malformed noise");
 }
 
@@ -70,7 +71,7 @@ async fn opaque_completed_original_survives_later_file_rewrite_but_the_next_read
     else {
         panic!()
     };
-    assert_eq!(point.executions.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.executions, Some(Counter::new(9_007_199_254_740_993)));
     assert!(fixture.read(CompletedCaptureBudget::default()).await.is_err());
     assert_eq!(fixture.state().await, OutboxCaptureState::Quarantined);
 }

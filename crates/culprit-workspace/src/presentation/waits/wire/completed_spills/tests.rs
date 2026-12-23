@@ -6,6 +6,7 @@ use culprit_core::telemetry::{
     CachedRuntimeRead, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::{SourceOutcome, StateSourceCoverage},
@@ -67,17 +68,17 @@ fn data(count: usize) -> Box<Report> {
                     source_text_complete: false,
                 },
                 query_plan_hash: None,
-                executions: Some("17".into()),
+                executions: Some(Counter::new(17)),
                 counters: CachedRuntimeMetric::ALL
                     .into_iter()
                     .map(|metric| {
                         (
                             metric,
                             CachedCounterDistribution {
-                                total: EXACT_COUNT.into(),
-                                last: "3".into(),
-                                minimum: "0".into(),
-                                maximum: "4".into(),
+                                total: Counter::parse(EXACT_COUNT).unwrap(),
+                                last: Counter::new(3),
+                                minimum: Counter::new(0),
+                                maximum: Counter::new(4),
                             },
                         )
                     })
@@ -228,7 +229,12 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     };
     sample.counters.insert(
         CachedRuntimeMetric::SpilledPages,
-        CachedCounterDistribution { total: "0".into(), last: "0".into(), minimum: "0".into(), maximum: "0".into() },
+        CachedCounterDistribution {
+            total: Counter::new(0),
+            last: Counter::new(0),
+            minimum: Counter::new(0),
+            maximum: Counter::new(0),
+        },
     );
     let value = compact(&zero);
     assert_eq!(value["completed_spills"]["entries"][0]["state"], "no-recorded-spills");

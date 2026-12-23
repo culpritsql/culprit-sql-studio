@@ -7,9 +7,8 @@ pub use report::{
 };
 
 use super::runtime::CachedStatementContext;
-use crate::row::valid_counter;
 use culprit_model::{
-    Result,
+    Counter, Result,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{ObservationBounds, canonical_time},
@@ -125,13 +124,8 @@ impl CacheEntryMemoryFocus {
                 self.statements.iter().any(|original| {
                     original.identity.same_statement(&current.context.identity)
                         && original.database_id == current.context.database_id
-                        && original.source_text_bytes.as_deref().is_none_or(|bytes| {
-                            current
-                                .context
-                                .source_text_bytes
-                                .as_deref()
-                                .is_some_and(|current| bytes.parse::<u64>().ok() == current.parse::<u64>().ok())
-                        })
+                        && (original.source_text_bytes.is_none()
+                            || original.source_text_bytes == current.context.source_text_bytes)
                         && original.query_hash.as_deref().is_none_or(|hash| {
                             current
                                 .context
@@ -159,11 +153,7 @@ impl CacheEntryStatement {
             && self.statement.is_valid()
             && (!self.statement.is_available()
                 || self.context.source_text_complete
-                    && self
-                        .context
-                        .source_text_bytes
-                        .as_deref()
-                        .is_some_and(|bytes| bytes.parse::<u64>().is_ok_and(|bytes| bytes > 0)))
+                    && self.context.source_text_bytes.is_some_and(|bytes| bytes.get() > 0))
     }
 }
 
@@ -197,12 +187,12 @@ pub struct MssqlCacheEntryMemory {
     pub plan_handle: String,
     pub sql_handle: String,
     /// sys.dm_exec_cached_plans.size_in_bytes for the whole object, counted once for all selected statements.
-    pub size_bytes: String,
+    pub size_bytes: Counter,
     pub cache_object_type: String,
     pub object_type: String,
     /// Native cache lookups. Not executions, compilations or a count of successful plan reuse.
-    pub lookup_count: String,
-    pub reference_count: String,
+    pub lookup_count: Counter,
+    pub reference_count: Counter,
     pub cache_keys: Vec<CacheKeyAttribute>,
     pub statements: Vec<CacheEntryStatement>,
 }
@@ -212,9 +202,6 @@ impl MssqlCacheEntryMemory {
         let mut statements = BTreeSet::new();
         let mut attributes = BTreeSet::new();
         canonical_time(&self.observed_at).is_ok()
-            && valid_counter(&self.size_bytes)
-            && valid_counter(&self.lookup_count)
-            && valid_counter(&self.reference_count)
             && valid_key(&self.cache_object_type)
             && valid_key(&self.object_type)
             && self.cache_keys.len() <= MAX_CACHE_KEY_ATTRIBUTES

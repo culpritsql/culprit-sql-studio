@@ -41,6 +41,7 @@ pub(crate) use culprit_mssql_knowledge::request_work::progress::reads::no_profil
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::Counter;
 
     pub(in crate::actual) fn retained_row() -> retained::RetainedPlan {
         let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM @Rows" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10000" ActualExecutions="1" /></RunTimeInformation><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -56,7 +57,7 @@ mod tests {
             current_type_schema: None,
             source_utf16_bytes: Some(xml.encode_utf16().count() * 2),
             payload: crate::query_store::payload::Payload::Text(xml.into()),
-            executions: "9007199254740993".into(),
+            executions: Counter::new(9_007_199_254_740_993),
             last_start_without_offset: Some("2020-01-01T10:01:00.0070000".into()),
         }
     }
@@ -64,7 +65,7 @@ mod tests {
     #[test]
     fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
         let row = retained_row();
-        assert_eq!(row.executions, "9007199254740993");
+        assert_eq!(row.executions, Counter::new(9_007_199_254_740_993));
         assert!(row.last_start_without_offset.is_some());
         let plan = plan_from_retained(
             retained::Read { setting_on: Some(false), plan: Some(row) },

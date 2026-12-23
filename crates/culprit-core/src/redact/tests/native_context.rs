@@ -65,7 +65,7 @@ fn original_grant() -> StatementGrantStatistics {
             query_hash: Some("0x0123456789ABCDEF".into()),
             origin: StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some((text.encode_utf16().count() * 2).to_string()),
+            source_text_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
             source_text_complete: true,
         },
         statement: DefinitionPayload::Available {
@@ -75,10 +75,10 @@ fn original_grant() -> StatementGrantStatistics {
             recompile_on_execution: None,
         },
         available_columns: vec!["execution_count".into(), "total_grant_kb".into(), "total_used_grant_kb".into()],
-        executions: Some("40".into()),
+        executions: Some(Counter::new(40)),
         last_execution_without_offset: Some("2026-11-01T05:59:59.997".into()),
-        total_grant_kibibytes: Some("9007199254740993".into()),
-        total_used_kibibytes: Some("1638400".into()),
+        total_grant_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        total_used_kibibytes: Some(Counter::new(1_638_400)),
         last_grant_kibibytes: None,
         last_used_kibibytes: None,
         min_grant_kibibytes: None,
@@ -239,7 +239,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     assert!(shared_read.capture.revision.is_none());
     assert!(shared_read.capture.observation_id.starts_with("redacted-"));
     assert_eq!(shared_read.observations[0].context, read.observations[0].context);
-    assert_eq!(shared_read.observations[0].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(shared_read.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
     assert!(shared_read.observations[0].statement.is_valid());
     let shared_requests = pressure.native.request_memory.as_ref().unwrap();

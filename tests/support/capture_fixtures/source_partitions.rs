@@ -9,6 +9,7 @@ use crate::capture_fixtures::{
     queries::query_evidence,
 };
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,
@@ -199,15 +200,15 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
             ..
         }) => {
             *source = "plan-cache".into();
-            runtime.executions = Some("1".into());
-            runtime.context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+            runtime.executions = Some(Counter::new(1));
+            runtime.context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
             runtime.context.source_text_complete = true;
             for counter in runtime.counters.values_mut() {
                 *counter = CachedCounterDistribution {
-                    total: "1".into(),
-                    last: "1".into(),
-                    minimum: "1".into(),
-                    maximum: "1".into(),
+                    total: Counter::new(1),
+                    last: Counter::new(1),
+                    minimum: Counter::new(1),
+                    maximum: Counter::new(1),
                 };
             }
             &mut runtime.context
@@ -230,7 +231,7 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
                 native.parameter_context_proof = None;
                 native.statement = workload_payload_sql(sql);
                 native.batch_plan = workload_payload_plan(&workload_plan(sql, true, index));
-                native.statement_executions = Some("1".into());
+                native.statement_executions = Some(Counter::new(1));
                 &mut native.context
             }
             _ => unreachable!(),
@@ -241,7 +242,7 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
     context.identity.sql_handle = format!("0x0506070{index}");
     context.identity.plan_generation = "1".into();
     context.query_hash = Some(format!("0x0123456789ABCDE{index}"));
-    context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+    context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
     context.source_text_complete = true;
     match record {
         TelemetryRecord::Operational(mut row) => {
@@ -275,7 +276,7 @@ fn workload_payload_plan(raw: &str) -> MssqlCachedPayload {
 
 fn workload_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
-        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(raw.as_bytes())),
         payload,
     }

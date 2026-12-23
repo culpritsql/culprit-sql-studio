@@ -3,6 +3,7 @@ use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -211,10 +212,10 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     runtime.context.identity.plan_generation =
         (runtime.context.identity.plan_generation.parse::<u64>().unwrap() + 1).to_string();
     let pages = runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap();
-    pages.total = "0".into();
-    pages.last = "0".into();
-    pages.minimum = "0".into();
-    pages.maximum = "0".into();
+    pages.total = Counter::new(0);
+    pages.last = Counter::new(0);
+    pages.minimum = Counter::new(0);
+    pages.maximum = Counter::new(0);
     *key = runtime.context.identity.key().unwrap();
     rows.push(second);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {

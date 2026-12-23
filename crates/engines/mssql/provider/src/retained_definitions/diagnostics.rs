@@ -45,7 +45,7 @@ fn summary(stage: &str, row: &Rec, source_qualified: Option<bool>, error: &Error
         "context_valid": context.is_some(),
         "source_present": source_qualified.is_some(),
         "source_qualified": source_qualified.unwrap_or(false),
-        "source_statement_utf16_bytes": context.as_ref().and_then(|value| value.source_text_bytes.as_deref()),
+        "source_statement_utf16_bytes": context.as_ref().and_then(|value| value.source_text_bytes),
         "source_statement_complete": context.as_ref().map(|value| value.source_text_complete),
         "statement_start_utf16_bytes": context.as_ref().map(|value| value.identity.statement_start_bytes),
         "statement_end_utf16_bytes": context.as_ref().map(|value| value.identity.statement_end_bytes),

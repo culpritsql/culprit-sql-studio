@@ -1,6 +1,7 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
@@ -175,7 +176,7 @@ fn build_scalar_retained(
             let xml = scalar_lookup_xml(&sql);
             let mut context = template.context.clone();
             context.query_hash = Some("0x0123456789ABCDEF".into());
-            context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+            context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
             if case == ScalarCase::IncarnationChanged {
                 context.identity.plan_generation = "99".into();
             }
@@ -204,14 +205,14 @@ fn build_scalar_retained(
                         &sql,
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
-                    source_utf16_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
+                    source_utf16_bytes: Some(Counter::new(sql.encode_utf16().count() as u64 * 2)),
                     native_sha256: Some(digest(sql.as_bytes())),
                 },
                 module_parameters: None,
                 current_type_schema: None,
                 relational_input_proof: None,
                 parameter_context_proof: None,
-                statement_executions: Some("50".into()),
+                statement_executions: Some(Counter::new(50)),
                 last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
                 database_last_query_plan_stats: Some(true),
                 batch_plan: MssqlCachedPayload {
@@ -219,7 +220,7 @@ fn build_scalar_retained(
                         &xml,
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
-                    source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
+                    source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
                     native_sha256: Some(digest(xml.as_bytes())),
                 },
             };
@@ -234,7 +235,7 @@ fn build_scalar_retained(
             let xml = selective_scan_xml(&sql);
             let mut context = template.context.clone();
             context.query_hash = Some("0x0123456789ABCDEF".into());
-            context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+            context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
             let param_ctx = PlanParameterContext {
                 retrieved_from_cache: Some(true),
                 parameters: vec![PlanParameter {
@@ -255,14 +256,14 @@ fn build_scalar_retained(
                         &sql,
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
-                    source_utf16_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
+                    source_utf16_bytes: Some(Counter::new(sql.encode_utf16().count() as u64 * 2)),
                     native_sha256: Some(digest(sql.as_bytes())),
                 },
                 module_parameters: None,
                 current_type_schema: None,
                 relational_input_proof: None,
                 parameter_context_proof: None,
-                statement_executions: Some("50".into()),
+                statement_executions: Some(Counter::new(50)),
                 last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
                 database_last_query_plan_stats: Some(true),
                 batch_plan: MssqlCachedPayload {
@@ -270,7 +271,7 @@ fn build_scalar_retained(
                         &xml,
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
-                    source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
+                    source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
                     native_sha256: Some(digest(xml.as_bytes())),
                 },
             };
@@ -645,7 +646,7 @@ async fn a_reopened_compilation_response_proves_its_own_counters_selection_and_c
     assert!(replay(observed.clone()).unwrap().mechanism.is_some());
     let mut altered = observed.clone();
     let QueryCompilationSelection::Observed { counters, .. } = &mut altered.selection else { panic!() };
-    counters.compilations.push('0');
+    counters.compilations = Counter::new(counters.compilations.get() * 10);
     assert!(altered.is_valid());
     assert!(replay(altered).is_err(), "a correct native key does not attest a different count");
 

@@ -1,7 +1,7 @@
 //! Completed statement-cache work, with the same native database relation used by grants and workload summaries.
 use crate::plan_cache::reads::cached_statements;
 use crate::plan_cache::runtime::{CachedCounterDistribution, CachedRuntimeMetric, CachedStatementRuntime};
-use crate::row::{NativeRow, integer, invalid_data, optional_text};
+use crate::row::{NativeRow, count, integer, invalid_data, optional_text};
 use culprit_model::Result;
 use culprit_model::time::canonical_time;
 use std::collections::BTreeMap;
@@ -69,7 +69,7 @@ pub fn decode(row: &NativeRow) -> Result<CachedStatementRuntime> {
     let value = CachedStatementRuntime {
         context,
         query_plan_hash: optional_text(row, "query_plan_hash")?,
-        executions: measured.then(|| integer(row, "execution_count").map(|value| value.to_string())).transpose()?,
+        executions: measured.then(|| count(row, "execution_count")).transpose()?,
         counters,
         last_execution_without_offset: optional_text(row, "last_execution")?
             .map(|at| crate::sql_time::native_time(&at))
@@ -83,8 +83,8 @@ pub fn decode(row: &NativeRow) -> Result<CachedStatementRuntime> {
 }
 
 fn distribution(row: &NativeRow, metric: CachedRuntimeMetric) -> Result<Option<CachedCounterDistribution>> {
-    let [total, last, minimum, maximum] = STATISTICS
-        .map(|statistic| crate::row::optional_counter(row, &format!("{statistic}_{}", native_suffix(metric))));
+    let [total, last, minimum, maximum] =
+        STATISTICS.map(|statistic| crate::row::optional_count(row, &format!("{statistic}_{}", native_suffix(metric))));
     match [total?, last?, minimum?, maximum?] {
         [None, None, None, None] if !metric.is_required() => Ok(None),
         [Some(total), Some(last), Some(minimum), Some(maximum)] => {

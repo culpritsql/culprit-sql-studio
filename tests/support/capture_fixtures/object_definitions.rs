@@ -5,6 +5,7 @@ use super::{
 };
 use crate::capture_fixtures::{assert_operational_capture, fixture};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{EngineId, MeasurementScope, SourceState};
 use culprit_model::{
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogDefinition},
@@ -56,7 +57,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     oversized.context.identity.plan_generation = "3".into();
     oversized.module_parameters = None;
     oversized.statement = missing_payload(PayloadUnavailable::Oversized);
-    oversized.statement.source_utf16_bytes = Some("1000000".into());
+    oversized.statement.source_utf16_bytes = Some(Counter::new(1_000_000));
     let mut cases = vec![case(
         culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
@@ -80,7 +81,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         context: cached.context.clone(),
         statement: missing_payload(PayloadUnavailable::NotCollected),
         module_parameters: None,
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: Some("2020-01-01T11:59:00.003".into()),
         database_last_query_plan_stats: Some(true),
         batch_plan: cached_payload_plan(RETAINED_PLAN),
@@ -244,7 +245,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some((SQL.encode_utf16().count() * 2).to_string()),
+        source_text_bytes: Some(Counter::new(SQL.encode_utf16().count() as u64 * 2)),
         source_text_complete: true,
     };
     let module_parameters = MssqlModuleParameters {
@@ -275,7 +276,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
         context,
         statement: cached_payload_sql(SQL),
         module_parameters: Some(module_parameters),
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: Some("2020-01-01T11:59:00.003".into()),
         database_last_query_plan_stats: Some(true),
         batch_plan: cached_payload_plan(&xml),
@@ -304,7 +305,7 @@ fn cached_definition() -> MssqlCachedDefinition {
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some((SQL.encode_utf16().count() * 2).to_string()),
+        source_text_bytes: Some(Counter::new(SQL.encode_utf16().count() as u64 * 2)),
         source_text_complete: true,
     };
     let module_parameters = MssqlModuleParameters {
@@ -339,7 +340,7 @@ fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
 
 fn cached_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
-        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(raw.as_bytes())),
         payload,
     }

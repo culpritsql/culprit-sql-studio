@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 fn layout() -> Rec {
     Rec::of(&[
         ("metadata_visibility", Val::Int(1)),
@@ -171,7 +172,7 @@ async fn unknown_native_tokens_preserve_raw_counters_without_an_attribute_lookup
         let mut reader =
             FakeRead::new(vec![Ok(vec![layout()]), Ok(vec![Rec::of(&[("value", Val::Int(1))])]), Ok(vec![native])]);
         let observed = read(&mut reader, &request(None), 1024).await.unwrap().plan.unwrap();
-        assert_eq!(observed.executions, "2");
+        assert_eq!(observed.executions, Counter::new(2));
         assert!(matches!(observed.payload, Payload::Unavailable(PayloadUnavailable::NotCollected)));
         assert_eq!(reader.calls.len(), 3);
     }

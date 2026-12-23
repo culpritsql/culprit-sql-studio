@@ -2,6 +2,7 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_core::source_id;
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{DatabaseIdentity, ErrorCode, ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -50,15 +51,15 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
     second.context.identity.plan_handle = "0xAABB".into();
     second.context.identity.sql_handle = "0xCCDD".into();
     second.context.identity.plan_generation = "2".into();
-    second.executions = Some("9007199254740993".into());
-    second.total_grant_kibibytes = Some("9007199254740993".into());
-    second.total_used_kibibytes = Some("0".into());
-    second.last_grant_kibibytes = Some("1".into());
-    second.last_used_kibibytes = Some("0".into());
-    second.min_grant_kibibytes = Some("1".into());
-    second.min_used_kibibytes = Some("0".into());
-    second.max_grant_kibibytes = Some("1".into());
-    second.max_used_kibibytes = Some("0".into());
+    second.executions = Some(Counter::new(9_007_199_254_740_993));
+    second.total_grant_kibibytes = Some(Counter::new(9_007_199_254_740_993));
+    second.total_used_kibibytes = Some(Counter::new(0));
+    second.last_grant_kibibytes = Some(Counter::new(1));
+    second.last_used_kibibytes = Some(Counter::new(0));
+    second.min_grant_kibibytes = Some(Counter::new(1));
+    second.min_used_kibibytes = Some(Counter::new(0));
+    second.max_grant_kibibytes = Some(Counter::new(1));
+    second.max_used_kibibytes = Some(Counter::new(0));
     if case == StatementGrantCase::UnavailableStatement {
         first.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
         second.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
@@ -70,7 +71,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         );
         assert!(text.encode_utf16().count() <= 1024, "within the native reader's statement prefix bound");
         assert!(text.len() > 1024, "the warehouse preview is bounded in UTF-8 bytes");
-        first.context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
+        first.context.source_text_bytes = Some(Counter::new(text.encode_utf16().count() as u64 * 2));
         first.statement = DefinitionPayload::sql_with_grammar(
             &text,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
@@ -150,7 +151,7 @@ fn native_grant() -> StatementGrantStatistics {
             query_hash: Some("0x0123456789ABCDEF".into()),
             origin: StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some((text.encode_utf16().count() * 2).to_string()),
+            source_text_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
             source_text_complete: true,
         },
         statement: DefinitionPayload::sql_with_grammar(
@@ -171,16 +172,16 @@ fn native_grant() -> StatementGrantStatistics {
         ]
         .map(str::to_string)
         .to_vec(),
-        executions: Some("40".into()),
+        executions: Some(Counter::new(40)),
         last_execution_without_offset: Some("2020-01-01T02:59:59.997".into()),
-        total_grant_kibibytes: Some("83886080".into()),
-        total_used_kibibytes: Some("1638400".into()),
-        last_grant_kibibytes: Some("102400".into()),
-        last_used_kibibytes: Some("61440".into()),
-        min_grant_kibibytes: Some("102400".into()),
-        min_used_kibibytes: Some("10240".into()),
-        max_grant_kibibytes: Some("3145728".into()),
-        max_used_kibibytes: Some("81920".into()),
+        total_grant_kibibytes: Some(Counter::new(83_886_080)),
+        total_used_kibibytes: Some(Counter::new(1_638_400)),
+        last_grant_kibibytes: Some(Counter::new(102_400)),
+        last_used_kibibytes: Some(Counter::new(61_440)),
+        min_grant_kibibytes: Some(Counter::new(102_400)),
+        min_used_kibibytes: Some(Counter::new(10_240)),
+        max_grant_kibibytes: Some(Counter::new(3_145_728)),
+        max_used_kibibytes: Some(Counter::new(81_920)),
         reset: ResetMarker::Unknown,
     }
 }

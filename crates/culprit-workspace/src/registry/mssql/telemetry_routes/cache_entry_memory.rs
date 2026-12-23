@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -254,8 +255,8 @@ async fn the_same_selected_source_freezes_one_whole_entry_and_checks_ownership_b
         panic!()
     };
     assert_eq!(entry.statements.len(), 2);
-    assert_eq!(entry.size_bytes, "32768", "the original point is not overwritten by the recheck");
-    assert_eq!(entry.lookup_count, "1");
+    assert_eq!(entry.size_bytes, Counter::new(32_768), "the original point is not overwritten by the recheck");
+    assert_eq!(entry.lookup_count, Counter::new(1));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

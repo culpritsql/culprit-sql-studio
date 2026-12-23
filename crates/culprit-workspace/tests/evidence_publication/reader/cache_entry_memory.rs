@@ -67,7 +67,7 @@ async fn whole_entries_keep_all_selected_statements_exact_counts_unknowns_and_na
             else {
                 panic!()
             };
-            assert_eq!(values["Details"]["size_bytes"], entry.size_bytes);
+            assert_eq!(values["Details"]["size_bytes"], entry.size_bytes.to_string());
             assert_eq!(values["Details"]["reference_count"], "0");
             assert_eq!(values["DefinitionPayloads"].as_array().unwrap().len(), 2);
             assert!(values["Details"]["statements"][0]["statement"].get("text").is_none());

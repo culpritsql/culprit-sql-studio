@@ -6,6 +6,7 @@ use crate::{
     read::{Parameter, ReadError, ReadSession},
     test_support::{batch, config},
 };
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_mssql_knowledge::plan_cache::runtime::{CachedCounterDistribution, CachedRuntimeMetric};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -70,7 +71,7 @@ fn observer_sql() -> String {
 }
 
 fn native_spills(row: &Rec) -> CachedCounterDistribution {
-    let exact = |name| integer(row, name).unwrap().to_string();
+    let exact = |name| Counter::new(integer(row, name).unwrap() as u64);
     CachedCounterDistribution {
         total: exact("total_spills"),
         last: exact("last_spills"),
@@ -142,14 +143,13 @@ async fn prove_positive_spills(pool: Arc<Pool>) {
     assert_eq!(native_spills(after), expected, "observation cannot change the selected execution counters");
     assert_eq!(integer(before, "execution_count").unwrap(), WORKLOAD_CALLS as i64);
     assert_eq!(integer(after, "execution_count").unwrap(), WORKLOAD_CALLS as i64);
-    assert!(expected.total.parse::<u64>().unwrap() > 0, "the owned workload must establish positive native spills");
-    assert!(expected.maximum.parse::<u64>().unwrap() > 0);
+    assert!(expected.total.get() > 0, "the owned workload must establish positive native spills");
+    assert!(expected.maximum.get() > 0);
     let runtime = rows.iter().map(decode).collect::<Result<Vec<_>>>().unwrap();
     let selected = runtime.iter().filter(|row| row.context == context).collect::<Vec<_>>();
     let [selected] = selected.as_slice() else { panic!("producer must preserve exactly one identical native context") };
     assert_eq!(selected.counters.get(&CachedRuntimeMetric::SpilledPages), Some(&expected));
-    let executions = WORKLOAD_CALLS.to_string();
-    assert_eq!(selected.executions.as_deref(), Some(executions.as_str()));
+    assert_eq!(selected.executions, Some(Counter::new(WORKLOAD_CALLS as u64)));
     assert!(selected.is_valid() && selected.measured());
     println!(
         "{}",

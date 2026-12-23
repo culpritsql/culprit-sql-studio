@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{
     Coverage, Environment, LocalizedText, SourceState, message, plan::DefinitionPayload, t, workload::StatementOrigin,
 };
@@ -35,7 +36,7 @@ async fn unavailable_columns_require_visibility_before_being_called_not_applicab
 #[test]
 fn native_grants_preserve_ticks_exact_bigints_offsets_and_unknown_columns() {
     let native = fact(&[("total_grant_kb", Val::Int(9_007_199_254_740_993)), ("last_used_grant_kb", Val::Null)]);
-    assert_eq!(native.total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(native.total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(native.context.identity.created_without_offset, "2020-01-01T10:00:00.0030000");
     assert_eq!(native.last_execution_without_offset.as_deref(), Some("2020-01-01T10:01:00.0070000"));
     assert_eq!(native.context.identity.statement_end_bytes, -1);
@@ -111,8 +112,8 @@ fn missing_truncated_and_inconsistent_prefixes_withhold_sql_without_erasing_posi
     ] {
         let native = fact(&fields);
         assert!(!native.statement.is_available());
-        assert_eq!(native.total_grant_kibibytes.as_deref(), Some("20"));
-        assert_eq!(native.executions.as_deref(), Some("2"));
+        assert_eq!(native.total_grant_kibibytes, Some(Counter::new(20)));
+        assert_eq!(native.executions, Some(Counter::new(2)));
     }
 }
 
@@ -124,8 +125,8 @@ async fn selected_workload_reads_zero_grants_through_the_same_native_decoder_and
     ]);
     let selected = vec!["0x0123456789ABCDEF".to_string()];
     let observations = application(&mut reader, &selected).await.unwrap().unwrap();
-    assert_eq!(observations[0].total_grant_kibibytes.as_deref(), Some("0"));
-    assert_eq!(observations[0].total_used_kibibytes.as_deref(), Some("0"));
+    assert_eq!(observations[0].total_grant_kibibytes, Some(Counter::new(0)));
+    assert_eq!(observations[0].total_used_kibibytes, Some(Counter::new(0)));
     assert!(!reader.calls[1].sql.contains(&selected[0]));
     assert!(!reader.calls[1].sql.contains("total_grant_kb>0"));
     assert!(reader.calls[1].sql.contains(crate::cached_statements::DATABASE_PREDICATE));
@@ -190,8 +191,8 @@ async fn exact_cache_entries_remain_separate_with_their_native_owner_and_origina
         read.observations[0].context.identity.key().unwrap(),
         read.observations[1].context.identity.key().unwrap()
     );
-    assert_eq!(read.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
-    assert_eq!(read.observations[1].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(read.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
+    assert_eq!(read.observations[1].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(read.coverage.state, SourceState::Partial, "hash-selected rows are not a complete cache inventory");
     assert!(!read.coverage.complete_scope);
     assert_eq!(reader.calls.len(), 5);
@@ -259,7 +260,7 @@ async fn missing_member_keeps_a_partial_raw_point_but_source_change_and_unconfir
         .unwrap();
     assert!(!read.context.partition.is_qualified());
     assert_eq!(read.observations.len(), 1);
-    assert_eq!(read.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
+    assert_eq!(read.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
     assert_eq!(read.coverage.state, SourceState::Partial);
     for (name, value) in [
         ("replica_id", Val::Text("11111111-2222-3333-4444-555555555555".into())),
@@ -328,7 +329,7 @@ async fn partial_native_column_support_remains_readable_for_selected_hashes_with
     ]);
     let hashes = vec!["0x0123456789ABCDEF".into()];
     let rows = application(&mut selected, &hashes).await.unwrap().unwrap();
-    assert_eq!(rows[0].last_grant_kibibytes.as_deref(), Some("12"));
+    assert_eq!(rows[0].last_grant_kibibytes, Some(Counter::new(12)));
     assert_eq!(rows[0].total_grant_kibibytes, None);
     assert_eq!(selected.calls.len(), 2);
     assert!(selected.calls.iter().all(|call| !call.sql.contains("GROUP BY") && !call.sql.contains("ORDER BY")));
@@ -352,8 +353,8 @@ async fn selected_native_totals_need_no_cache_aggregate_or_ranking() {
     let hashes = vec!["0x0123456789ABCDEF".into()];
     let rows = application(&mut selected, &hashes).await.unwrap().unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].total_grant_kibibytes.as_deref(), Some("20"));
-    assert_eq!(rows[0].total_used_kibibytes.as_deref(), Some("10"));
+    assert_eq!(rows[0].total_grant_kibibytes, Some(Counter::new(20)));
+    assert_eq!(rows[0].total_used_kibibytes, Some(Counter::new(10)));
     assert_eq!(rows[0].max_grant_kibibytes, None);
     assert_eq!(selected.calls.len(), 2);
     assert!(selected.calls[1].sql.contains("CAST(NULL AS bigint) AS max_grant_kb"));

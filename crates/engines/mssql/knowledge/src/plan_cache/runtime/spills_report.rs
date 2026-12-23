@@ -98,9 +98,7 @@ fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> 
         let state = match pages {
             None => CompletedSpillState::Unavailable,
             Some(pages)
-                if [&pages.total, &pages.last, &pages.minimum, &pages.maximum]
-                    .into_iter()
-                    .any(|value| value.parse::<u64>().is_ok_and(|value| value > 0)) =>
+                if [pages.total, pages.last, pages.minimum, pages.maximum].iter().any(|value| value.get() > 0) =>
             {
                 CompletedSpillState::RecordedSpills
             }
@@ -110,19 +108,17 @@ fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> 
         let mut metrics = Vec::new();
         if let Some(pages) = pages {
             for (label, value) in [
-                (key!("view.completed_spills.metric.total"), &pages.total),
-                (key!("view.completed_spills.metric.last"), &pages.last),
-                (key!("view.completed_spills.metric.minimum"), &pages.minimum),
-                (key!("view.completed_spills.metric.maximum"), &pages.maximum),
+                (key!("view.completed_spills.metric.total"), pages.total),
+                (key!("view.completed_spills.metric.last"), pages.last),
+                (key!("view.completed_spills.metric.minimum"), pages.minimum),
+                (key!("view.completed_spills.metric.maximum"), pages.maximum),
             ] {
-                metrics.push(Metric::said_text(label, format::digits(value.clone())));
+                metrics.push(Metric::said_text(label, format::digits(value.into())));
             }
         }
-        if let Some(count) = &sample.executions {
-            metrics.push(Metric::said_text(
-                key!("view.completed_spills.metric.executions"),
-                format::digits(count.clone()),
-            ));
+        if let Some(count) = sample.executions {
+            metrics
+                .push(Metric::said_text(key!("view.completed_spills.metric.executions"), format::digits(count.into())));
         }
         if let Some(at) = &sample.last_execution_without_offset {
             metrics.push(Metric::said_text(key!("view.completed_spills.metric.last_start"), at.clone()));
@@ -297,6 +293,7 @@ pub fn invalid() -> Error {
 mod tests {
     use super::*;
     use crate::plan_cache::runtime::CachedCounterDistribution;
+    use culprit_model::Counter;
     use culprit_model::ResetMarker;
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceId};
     use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
@@ -331,7 +328,7 @@ mod tests {
     #[test]
     fn classifies_recorded_zero_and_unavailable_spills() {
         let ctx = context();
-        let make = |spills: Option<&str>| CachedStatementRuntime {
+        let make = |spills: Option<u64>| CachedStatementRuntime {
             context: CachedStatementContext {
                 database_id: 5,
                 identity: CachedStatementIdentity {
@@ -350,17 +347,17 @@ mod tests {
             },
             query_plan_hash: None,
             reset: ResetMarker::Unknown,
-            executions: Some("4".into()),
+            executions: Some(Counter::new(4)),
             last_execution_without_offset: None,
             counters: spills
                 .map(|max| {
                     BTreeMap::from([(
                         CachedRuntimeMetric::SpilledPages,
                         CachedCounterDistribution {
-                            total: max.into(),
-                            last: max.into(),
-                            minimum: "0".into(),
-                            maximum: max.into(),
+                            total: Counter::new(max),
+                            last: Counter::new(max),
+                            minimum: Counter::new(0),
+                            maximum: Counter::new(max),
                         },
                     )])
                 })
@@ -374,7 +371,7 @@ mod tests {
             reason: None,
         }];
 
-        let recorded = make(Some("12"));
+        let recorded = make(Some(12));
         let report = render(CompletedSpillRenderInput {
             context: ctx.clone(),
             rows: &[CompletedSpillRuntimeRow { reference: &reference, sample: &recorded }],
@@ -390,7 +387,7 @@ mod tests {
         assert_eq!(report.entries[0].state, CompletedSpillState::RecordedSpills);
         assert_eq!(report.entries[0].statement_binding, CompletedSpillStatementBinding::NotRequested);
 
-        let zero = make(Some("0"));
+        let zero = make(Some(0));
         let zero_report = render(CompletedSpillRenderInput {
             context: ctx.clone(),
             rows: &[CompletedSpillRuntimeRow { reference: &reference, sample: &zero }],

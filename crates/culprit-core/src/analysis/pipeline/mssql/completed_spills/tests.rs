@@ -7,7 +7,7 @@ use culprit_protocol::CollectionTarget;
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    let mut read = fixture::Evidence::runtime(Some("9007199254740993")).runtime_read();
+    let mut read = fixture::Evidence::runtime(Some(9_007_199_254_740_993)).runtime_read();
     read.description.target = snapshot.database_identity().into();
     crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot

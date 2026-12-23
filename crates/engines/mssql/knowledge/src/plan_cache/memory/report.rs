@@ -185,14 +185,14 @@ fn render(observation_key: &str, entry: &MssqlCacheEntryMemory) -> CacheEntryMem
             )
         ),
         metrics: vec![
-            Metric::said_text(key!("view.cache_entry_memory.metric.bytes"), format::digits(entry.size_bytes.clone())),
+            Metric::said_text(key!("view.cache_entry_memory.metric.bytes"), format::digits(entry.size_bytes.into())),
             Metric::said_text(
                 key!("view.cache_entry_memory.metric.lookups"),
-                format::digits(entry.lookup_count.clone()),
+                format::digits(entry.lookup_count.into()),
             ),
             Metric::said_text(
                 key!("view.cache_entry_memory.metric.references"),
-                format::digits(entry.reference_count.clone()),
+                format::digits(entry.reference_count.into()),
             ),
         ],
         investigation,
@@ -296,6 +296,7 @@ mod tests {
         memory::CacheKeyAttribute,
         runtime::{CachedStatementContext, CachedStatementIdentity},
     };
+    use culprit_model::Counter;
     use culprit_model::{
         DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceId,
         plan::DefinitionPayload, workload::StatementOrigin,
@@ -322,11 +323,11 @@ mod tests {
             observed_at: "2026-01-01T00:00:00Z".into(),
             plan_handle: plan_handle.into(),
             sql_handle: "0x0304".into(),
-            size_bytes: "8192".into(),
+            size_bytes: Counter::new(8192),
             cache_object_type: "Compiled Plan".into(),
             object_type: "Adhoc".into(),
-            lookup_count: "2".into(),
-            reference_count: "1".into(),
+            lookup_count: Counter::new(2),
+            reference_count: Counter::new(1),
             cache_keys: vec![CacheKeyAttribute {
                 name: "set_options".into(),
                 native_type: Some("int".into()),
@@ -346,7 +347,7 @@ mod tests {
                     query_hash: None,
                     origin: StatementOrigin::Application,
                     monitoring_template_id: None,
-                    source_text_bytes: Some("14".into()),
+                    source_text_bytes: Some(Counter::new(14)),
                     source_text_complete: true,
                 },
                 statement: DefinitionPayload::sql_with_grammar("SELECT 1", culprit_mssql_portable::PROFILE.grammar()),

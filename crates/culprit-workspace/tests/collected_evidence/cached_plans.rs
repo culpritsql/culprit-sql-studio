@@ -8,6 +8,7 @@ use culprit_core::{CachedPlanIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::Counter;
 use culprit_model::plan::facts::RelationalInputKind;
 use culprit_model::{MeasurementScope, coverage::SourceState, plan::PlanKind};
 use culprit_model::{
@@ -51,7 +52,7 @@ fn payload(raw: &str) -> MssqlCachedPayload {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     MssqlCachedPayload {
-        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(raw.as_bytes())),
         payload: culprit_plans::redact::plan_in(raw, mssql_payload_owner.plan_policy()),
     }
@@ -318,7 +319,7 @@ async fn retained_native_input_proofs_restore_exact_archived_join_kinds_and_inde
                 culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
             )) => {
                 assert!(originals.insert(native.relational_input_proof.as_ref().unwrap().input_sha256.clone()));
-                assert_eq!(native.statement_executions.as_deref(), Some("9007199254740993"));
+                assert_eq!(native.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(plan.kind, PlanKind::Actual);
                 assert_eq!(plan.root.children[0].facts().access_rows.unwrap().actual_total, Some(20000.0));
                 assert_eq!(plan.root.children[0].act_rows, Some(10000.0));

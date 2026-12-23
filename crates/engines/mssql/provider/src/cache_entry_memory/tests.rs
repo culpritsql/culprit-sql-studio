@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql_knowledge::plan_cache::memory::CacheEntryMemoryFocus;
 use culprit_protocol::CollectionBudget;
@@ -80,8 +81,8 @@ async fn the_selected_multi_statement_entry_is_counted_once_and_cache_lookups_ar
     let point = read(&mut reader, &focus, &CollectionBudget::default()).await.unwrap();
     assert_eq!(point.entries.len(), 1);
     let entry = &point.entries[0];
-    assert_eq!(entry.size_bytes, "32768");
-    assert_eq!(entry.lookup_count, "1");
+    assert_eq!(entry.size_bytes, Counter::new(32_768));
+    assert_eq!(entry.lookup_count, Counter::new(1));
     assert_eq!(entry.statements.len(), 2);
     assert!(entry.statements.iter().all(|statement| statement.statement.is_available()));
     assert_eq!(reader.calls.len(), 1);
@@ -196,7 +197,7 @@ async fn available_sql_never_expands_beyond_the_retained_native_prefix_or_caller
     let bytes = (batch.encode_utf16().count() * 2) as i64;
     let mut selected = focus.clone();
     for context in &mut selected.statements {
-        context.source_text_bytes = Some(bytes.to_string());
+        context.source_text_bytes = Some(Counter::new(bytes as u64));
     }
     for row in &mut rows[1..=2] {
         *row = replace(row, &[("source_text_bytes", Val::Int(bytes)), ("text_prefix", Val::Text(batch.clone()))]);

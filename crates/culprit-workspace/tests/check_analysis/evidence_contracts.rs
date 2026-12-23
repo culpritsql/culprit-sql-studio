@@ -1,6 +1,7 @@
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::evidence::requirements::Requirement;
 use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
+use culprit_model::Counter;
 use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{
     CollectorNote,
@@ -1512,10 +1513,10 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some("0".into());
-    row.last_used_kibibytes = Some("0".into());
-    row.min_grant_kibibytes = Some("0".into());
-    row.min_used_kibibytes = Some("0".into());
+    row.last_grant_kibibytes = Some(Counter::new(0));
+    row.last_used_kibibytes = Some(Counter::new(0));
+    row.min_grant_kibibytes = Some(Counter::new(0));
+    row.min_used_kibibytes = Some(Counter::new(0));
     assert_eq!(
         verify(&{
             let snapshot = snapshot.clone();
@@ -1528,10 +1529,10 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         "one balanced last execution cannot erase native lifetime imbalance"
     );
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.total_grant_kibibytes = Some("0".into());
-    row.total_used_kibibytes = Some("0".into());
-    row.max_grant_kibibytes = Some("0".into());
-    row.max_used_kibibytes = Some("0".into());
+    row.total_grant_kibibytes = Some(Counter::new(0));
+    row.total_used_kibibytes = Some(Counter::new(0));
+    row.max_grant_kibibytes = Some(Counter::new(0));
+    row.max_used_kibibytes = Some(Counter::new(0));
     let after = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

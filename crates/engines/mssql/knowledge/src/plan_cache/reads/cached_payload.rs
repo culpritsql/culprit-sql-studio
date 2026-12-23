@@ -2,6 +2,7 @@
 use crate::plan_cache::definitions::MssqlCachedPayload;
 use crate::query_store::reads::payload::Payload;
 use crate::row::{NativeRow, invalid_data, optional_integer};
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 pub fn columns(expression: &str, bytes_alias: &str, value_alias: &str, limit: &str) -> String {
@@ -36,8 +37,11 @@ pub fn from_raw(
         }
         Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
     };
-    let value =
-        MssqlCachedPayload { source_utf16_bytes: bytes.map(|value: usize| value.to_string()), native_sha256, payload };
+    let value = MssqlCachedPayload {
+        source_utf16_bytes: bytes.map(|bytes| Counter::new(bytes as u64)),
+        native_sha256,
+        payload,
+    };
     if !value.is_valid() {
         return Err(invalid_data());
     }

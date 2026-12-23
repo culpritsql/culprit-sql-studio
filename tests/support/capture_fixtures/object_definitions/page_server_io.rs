@@ -4,6 +4,7 @@ use super::{
     CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
     cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
+use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_protocol::SourcePartition;
@@ -70,7 +71,7 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
     let mut context = cached_definition().context;
     context.identity.plan_handle = "0x5041474553".into();
     context.identity.sql_handle = "0x534552564552".into();
-    context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+    context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
     let native = MssqlRetainedPlanDefinition {
         context,
         statement: cached_payload_sql(&sql),
@@ -79,7 +80,7 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
         relational_input_proof: None,
         parameter_context_proof: None,
         // This is independent cache history, deliberately different from ActualExecutions in the XML.
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: Some("2020-01-01T11:59:00.003".into()),
         database_last_query_plan_stats: Some(true),
         batch_plan: if case == PageServerIoCase::PayloadUnavailable {

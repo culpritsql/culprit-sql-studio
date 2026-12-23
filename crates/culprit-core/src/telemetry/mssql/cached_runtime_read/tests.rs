@@ -2,6 +2,7 @@ use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset, SourceObs
 use crate::telemetry::NativeDataset;
 use crate::telemetry::StateSnapshotDescription;
 use crate::telemetry::suspect_page_observation;
+use culprit_model::Counter;
 use culprit_model::error::ErrorCode;
 use culprit_model::{CaptureIdentity, plan::digest, valid_digest};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -41,17 +42,17 @@ fn read() -> CachedRuntimeRead {
             source_text_complete: false,
         },
         query_plan_hash: None,
-        executions: Some("17".into()),
+        executions: Some(Counter::new(17)),
         counters: CachedRuntimeMetric::ALL
             .into_iter()
             .map(|metric| {
                 (
                     metric,
                     CachedCounterDistribution {
-                        total: "9007199254740993".into(),
-                        last: "3".into(),
-                        minimum: "0".into(),
-                        maximum: "4".into(),
+                        total: Counter::new(9_007_199_254_740_993),
+                        last: Counter::new(3),
+                        minimum: Counter::new(0),
+                        maximum: Counter::new(4),
                     },
                 )
             })
@@ -102,7 +103,7 @@ fn exact_cache_entry_values_and_native_context_survive_without_an_archive_receip
     else {
         panic!()
     };
-    assert_eq!(runtime.counters[&CachedRuntimeMetric::SpilledPages].total, "9007199254740993");
+    assert_eq!(runtime.counters[&CachedRuntimeMetric::SpilledPages].total, Counter::new(9_007_199_254_740_993));
     assert_ne!(
         decoded.description.source, decoded.observations[0].source,
         "logical and native namespaces are independent"
@@ -265,7 +266,7 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
     else {
         panic!()
     };
-    runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "9007199254740994".into();
+    runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = Counter::new(9_007_199_254_740_994);
     assert_eq!(
         changed.read_key().unwrap(),
         key,

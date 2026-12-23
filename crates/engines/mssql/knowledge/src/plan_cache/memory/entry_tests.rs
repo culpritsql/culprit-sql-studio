@@ -2,6 +2,7 @@ use super::{
     CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory,
 };
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
+use culprit_model::Counter;
 use culprit_model::{
     DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -54,11 +55,11 @@ fn entry() -> MssqlCacheEntryMemory {
         observed_at: "2020-01-01T12:00:00Z".into(),
         plan_handle: "0x0102".into(),
         sql_handle: "0x0304".into(),
-        size_bytes: "9007199254740993".into(),
+        size_bytes: Counter::new(9_007_199_254_740_993),
         cache_object_type: "Compiled Plan".into(),
         object_type: "Proc".into(),
-        lookup_count: "1".into(),
-        reference_count: "2".into(),
+        lookup_count: Counter::new(1),
+        reference_count: Counter::new(2),
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),
@@ -115,11 +116,11 @@ fn one_whole_entry_keeps_multiple_statements_without_duplicating_or_rounding_its
     let recovered: MssqlCacheEntryMemory = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(recovered, original);
     assert_eq!(recovered.statements.len(), 2);
-    assert_eq!(recovered.size_bytes, "9007199254740993");
+    assert_eq!(recovered.size_bytes, Counter::new(9_007_199_254_740_993));
     let mut changed = recovered.clone();
-    changed.lookup_count = "200".into();
-    changed.reference_count = "4".into();
-    changed.size_bytes = "9007199254740994".into();
+    changed.lookup_count = Counter::new(200);
+    changed.reference_count = Counter::new(4);
+    changed.size_bytes = Counter::new(9_007_199_254_740_994);
     assert_eq!(changed.key().unwrap(), recovered.key().unwrap(), "volatile gauges do not create another entry");
     changed.observed_at = "2020-01-01T12:00:01Z".into();
     assert_ne!(changed.key().unwrap(), recovered.key().unwrap(), "another point is not a counter lifetime");
@@ -193,9 +194,6 @@ fn native_key_unknown_values_remain_unknown_and_oversized_or_duplicate_attribute
     value = entry();
     value.cache_keys.push(value.cache_keys[0].clone());
     assert!(!value.is_valid());
-    value = entry();
-    value.lookup_count = "not-native".into();
-    assert!(!value.is_valid());
 }
 
 #[test]
@@ -205,11 +203,11 @@ fn available_sql_requires_the_original_complete_nonzero_handle_context() {
         DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders", culprit_mssql_portable::PROFILE.grammar());
     assert!(!row.is_valid());
     row.context.source_text_complete = true;
-    row.context.source_text_bytes = Some("52".into());
+    row.context.source_text_bytes = Some(Counter::new(52));
     assert!(row.is_valid());
-    row.context.source_text_bytes = Some("0".into());
+    row.context.source_text_bytes = Some(Counter::new(0));
     assert!(!row.is_valid());
-    row.context.source_text_bytes = Some("52".into());
+    row.context.source_text_bytes = Some(Counter::new(52));
     row.context.identity.sql_handle = "0x0000".into();
     assert!(!row.is_valid());
 }
@@ -234,14 +232,14 @@ fn a_focus_admits_only_original_incarnations_while_new_text_availability_stays_i
     extra.statements.push(statement(40));
     assert!(!focus.accepts_entry(&extra), "a related batch does not admit an unselected statement");
     let mut current = original.clone();
-    current.statements[0].context.source_text_bytes = Some("52".into());
+    current.statements[0].context.source_text_bytes = Some(Counter::new(52));
     current.statements[0].context.source_text_complete = true;
     current.statements[0].statement =
         DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders", culprit_mssql_portable::PROFILE.grammar());
     assert!(focus.accepts_entry(&current));
     assert!(!focus.statements[0].source_text_complete, "new metadata never rewrites original provenance");
     let mut known = focus;
-    known.statements[0].source_text_bytes = Some("52".into());
-    current.statements[0].context.source_text_bytes = Some("54".into());
+    known.statements[0].source_text_bytes = Some(Counter::new(52));
+    current.statements[0].context.source_text_bytes = Some(Counter::new(54));
     assert!(!known.accepts_entry(&current), "a changed known batch size is not new availability");
 }

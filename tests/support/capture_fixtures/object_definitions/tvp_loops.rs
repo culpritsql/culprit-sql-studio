@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
     cached_definition, cached_payload_plan, cached_payload_sql, qualified_source,
 };
+use culprit_model::Counter;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
@@ -91,7 +92,7 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
         current_type_schema: None,
         relational_input_proof: None,
         parameter_context_proof: None,
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: Some("2020-01-01T11:59:58.003".into()),
         database_last_query_plan_stats: Some(true),
         batch_plan: cached_payload_plan(&raw),

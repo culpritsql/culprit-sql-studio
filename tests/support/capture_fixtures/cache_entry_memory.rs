@@ -3,6 +3,7 @@ use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnap
 use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
 use culprit_core::source_id;
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -73,11 +74,11 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
         observed_at: "2020-01-01T06:00:02Z".into(),
         plan_handle: grant.context.identity.plan_handle.clone(),
         sql_handle: grant.context.identity.sql_handle.clone(),
-        size_bytes: "9007199254740993".into(),
+        size_bytes: Counter::new(9_007_199_254_740_993),
         cache_object_type: "Compiled Plan".into(),
         object_type: "Prepared".into(),
-        lookup_count: "40".into(),
-        reference_count: "0".into(),
+        lookup_count: Counter::new(40),
+        reference_count: Counter::new(0),
         cache_keys: if case == CacheEntryMemoryCase::UnknownCacheKeys {
             vec![CacheKeyAttribute { name: "set_options".into(), native_type: None, value: None }]
         } else {
@@ -158,7 +159,7 @@ fn paired_entry(original: &MssqlCacheEntryMemory, case: CacheEntryMemoryCase) ->
     }
     let mut entry = original.clone();
     entry.plan_handle = "0x0506".into();
-    entry.size_bytes = "131072".into();
+    entry.size_bytes = Counter::new(131_072);
     entry.cache_keys[0].value = Some(
         match case {
             CacheEntryMemoryCase::SameOptionsVariant => "1",
@@ -219,12 +220,12 @@ pub fn cache_entry_memory_comparison_evidence() -> [(CollectionDescription, Vec<
         unreachable!()
     };
     focus.statements = anchor.statements.iter().map(|statement| statement.context.clone()).collect();
-    cache_entry_point(&mut previous.0, &mut previous.1, "2020-01-01T06:00:02Z", "40");
-    cache_entry_point(&mut source, &mut rows, "2020-01-01T06:00:04Z", "42");
+    cache_entry_point(&mut previous.0, &mut previous.1, "2020-01-01T06:00:02Z", 40);
+    cache_entry_point(&mut source, &mut rows, "2020-01-01T06:00:04Z", 42);
     [previous, (source, rows)]
 }
 
-fn cache_entry_point(source: &mut CollectionDescription, rows: &mut [TelemetryRecord], at: &str, lookups: &str) {
+fn cache_entry_point(source: &mut CollectionDescription, rows: &mut [TelemetryRecord], at: &str, lookups: u64) {
     let SourceObservation::Snapshot {
         snapshot,
         scope:
@@ -247,7 +248,7 @@ fn cache_entry_point(source: &mut CollectionDescription, rows: &mut [TelemetryRe
             unreachable!()
         };
         entry.observed_at = at.into();
-        entry.lookup_count = if index == 0 { lookups } else { "1" }.into();
+        entry.lookup_count = Counter::new(if index == 0 { lookups } else { 1 });
         row.key = entry.key().expect("same valid native-shaped entry at an ordered point");
     }
     assert!(source.partition_is_consistent() && source.observation.covers_request());
@@ -283,7 +284,7 @@ fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> 
             let bytes = (text.encode_utf16().count() * 2) as u32;
             context.identity.statement_start_bytes = start;
             context.identity.statement_end_bytes = if index + 1 == count { -1 } else { (start + bytes) as i32 };
-            context.source_text_bytes = Some(batch_bytes.to_string());
+            context.source_text_bytes = Some(Counter::new(batch_bytes as u64));
             start += bytes + 4;
             let statement = if case == CacheEntryMemoryCase::MissingSql {
                 DefinitionPayload::Unavailable {

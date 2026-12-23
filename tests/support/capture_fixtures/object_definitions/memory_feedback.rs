@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
     cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
+use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 
@@ -78,7 +79,7 @@ pub fn memory_feedback_evidence(case: MemoryFeedbackCase) -> (CollectionDescript
     } else {
         STATEMENT.into()
     };
-    cached.context.source_text_bytes = Some((full_batch.encode_utf16().count() * 2).to_string());
+    cached.context.source_text_bytes = Some(Counter::new(full_batch.encode_utf16().count() as u64 * 2));
     let xml = document(case);
     assert!(xml.len() > 1024 && xml.len() < 32 * 1024, "a bounded native body exceeding warehouse previews");
     let native = MssqlRetainedPlanDefinition {
@@ -88,7 +89,7 @@ pub fn memory_feedback_evidence(case: MemoryFeedbackCase) -> (CollectionDescript
         current_type_schema: None,
         relational_input_proof: None,
         parameter_context_proof: None,
-        statement_executions: Some("7".into()),
+        statement_executions: Some(Counter::new(7)),
         last_start_without_offset: Some("2020-01-01T11:59:58.003".into()),
         database_last_query_plan_stats: Some(true),
         batch_plan: if case == MemoryFeedbackCase::PayloadUnavailable {

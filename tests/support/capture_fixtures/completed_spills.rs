@@ -4,6 +4,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
@@ -84,7 +85,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                     current_type_schema: None,
                     relational_input_proof: None,
                     parameter_context_proof: None,
-                    statement_executions: Some("17".into()),
+                    statement_executions: Some(Counter::new(17)),
                     last_start_without_offset: Some("2020-01-01T11:58:00.003".into()),
                     database_last_query_plan_stats: Some(true),
                     batch_plan: native.estimated_plan.clone(),
@@ -113,7 +114,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                     panic!()
                 };
                 native.statement = MssqlCachedPayload {
-                    source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+                    source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
                     native_sha256: Some(digest(raw.as_bytes())),
                     payload: DefinitionPayload::sql_with_grammar(
                         &raw,
@@ -263,7 +264,7 @@ fn definition(
         context: sample.context.clone(),
         query_plan_hash: sample.query_plan_hash.clone(),
         statement: MssqlCachedPayload {
-            source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+            source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
             native_sha256: Some(digest(raw.as_bytes())),
             payload: DefinitionPayload::sql_with_grammar(
                 raw,

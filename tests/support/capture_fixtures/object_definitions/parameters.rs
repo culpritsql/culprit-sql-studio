@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
     cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
+use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::plan::facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue as Issue,
@@ -82,7 +83,7 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
     let mut context = cached_definition().context;
     context.identity.sql_handle = "0x46504650".into();
     context.identity.plan_handle = "0x50465046".into();
-    context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+    context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
     let mut native = MssqlRetainedPlanDefinition {
         context,
         statement: if case == ParameterEvidenceCase::StatementUnavailable {
@@ -94,7 +95,7 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
         current_type_schema: None,
         relational_input_proof: None,
         parameter_context_proof: None,
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
         database_last_query_plan_stats: Some(true),
         batch_plan: if case == ParameterEvidenceCase::PayloadUnavailable {

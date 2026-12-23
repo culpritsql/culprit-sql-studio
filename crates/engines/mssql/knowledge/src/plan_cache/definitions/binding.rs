@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Serialize)]
 pub(super) struct PayloadBinding<'a> {
-    source_utf16_bytes: Option<&'a str>,
+    source_utf16_bytes: Option<Counter>,
     native_sha256: Option<&'a str>,
     representation: Representation<'a>,
 }
@@ -15,7 +15,7 @@ enum Representation<'a> {
 impl<'a> From<&'a MssqlCachedPayload> for PayloadBinding<'a> {
     fn from(value: &'a MssqlCachedPayload) -> Self {
         Self {
-            source_utf16_bytes: value.source_utf16_bytes.as_deref(),
+            source_utf16_bytes: value.source_utf16_bytes,
             native_sha256: value.native_sha256.as_deref(),
             representation: match &value.payload {
                 DefinitionPayload::Available { sha256, redaction_version, .. } => {

@@ -8,6 +8,7 @@ use crate::plan_cache::runtime::CachedStatementContext;
 use crate::row::{NativeRow, invalid_data, optional_signed_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
 use culprit_protocol::CollectionStop;
@@ -47,7 +48,7 @@ pub fn parameters(row: &NativeRow, context: &CachedStatementContext) -> Result<O
     if prefix.chars().count() > crate::statement_origin::PROVENANCE_PREFIX_CHARACTERS {
         return Err(invalid_data());
     }
-    let Some(source_bytes) = context.source_text_bytes.as_deref().and_then(|bytes| bytes.parse::<u64>().ok()) else {
+    let Some(source_bytes) = context.source_text_bytes.map(Counter::get) else {
         return Ok(None);
     };
     let prefix_bytes = prefix.encode_utf16().count() as u64 * 2;

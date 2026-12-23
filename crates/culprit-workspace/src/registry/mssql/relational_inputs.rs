@@ -1,6 +1,7 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
 
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
@@ -102,7 +103,7 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     definition.context.identity.statement_start_bytes = 0;
     definition.context.identity.statement_end_bytes = -1;
     definition.context.query_hash = Some("0x0123456789ABCDEF".into());
-    definition.context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+    definition.context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
     definition.context.source_text_complete = true;
     definition.module_parameters = None;
     definition.current_type_schema = None;
@@ -122,12 +123,12 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     )
     .unwrap();
     definition.statement = MssqlCachedPayload {
-        source_utf16_bytes: definition.context.source_text_bytes.clone(),
+        source_utf16_bytes: definition.context.source_text_bytes,
         native_sha256: Some(digest(sql.as_bytes())),
         payload: DefinitionPayload::sql_with_grammar(sql, culprit_mssql_portable::PROFILE.grammar()),
     };
     definition.batch_plan = MssqlCachedPayload {
-        source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(xml.as_bytes())),
         payload: culprit_plans::redact::plan_in(&xml, culprit_mssql_portable::PLAN_POLICY),
     };

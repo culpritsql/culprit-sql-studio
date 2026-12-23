@@ -1,5 +1,6 @@
 //! Native cache identity and application/export parity on an owned disposable database.
 use super::*;
+use culprit_model::Counter;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql_knowledge::plan_cache::runtime::CachedRuntimeMetric;
 mod accounting;
@@ -59,7 +60,7 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
         .iter()
         .position(|row| row.string("text_prefix").contains("grant_zero_canary"))
         .expect("the completed zero-grant query is cached");
-    assert_eq!(decoded[zero_index].total_grant_kibibytes.as_deref(), Some("0"));
+    assert_eq!(decoded[zero_index].total_grant_kibibytes, Some(Counter::new(0)));
     let hashes = vec![decoded[zero_index].context.query_hash.clone().unwrap()];
     let selected = application(&mut native, &hashes).await.unwrap().unwrap();
     // A query hash selects a population, including independently cached monitoring/application incarnations.
@@ -68,14 +69,14 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
     let mut original = selected.iter().filter(|entry| entry.context.identity == decoded[zero_index].context.identity);
     let zero = original.next().expect("the exact original zero-grant cache incarnation");
     assert!(original.next().is_none(), "an exact native cache entry cannot be duplicated");
-    assert_eq!(zero.total_grant_kibibytes.as_deref(), Some("0"));
-    assert_eq!(zero.total_used_kibibytes.as_deref(), Some("0"));
+    assert_eq!(zero.total_grant_kibibytes, Some(Counter::new(0)));
+    assert_eq!(zero.total_used_kibibytes, Some(Counter::new(0)));
     let sort_index = rows
         .iter()
         .position(|row| row.string("text_prefix").contains("FROM dbo.grant_fixture ORDER BY payload DESC"))
         .expect("the owned completed sort is cached");
     let sort = &decoded[sort_index];
-    assert!(sort.total_grant_kibibytes.as_deref().unwrap().parse::<u64>().unwrap() > 0);
+    assert!(sort.total_grant_kibibytes.unwrap().get() > 0);
     let hashes = vec![sort.context.query_hash.clone().unwrap(), zero.context.query_hash.clone().unwrap()];
     let selected = application(&mut native, &hashes).await.unwrap().unwrap();
     assert!(selected.iter().any(|grant| grant.context.identity == sort.context.identity

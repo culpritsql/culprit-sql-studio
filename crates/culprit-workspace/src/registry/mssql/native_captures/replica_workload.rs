@@ -75,7 +75,7 @@ fn assert_original_cache(
                     )),
                 ..
             }) => {
-                assert_eq!(runtime.executions.as_deref(), Some("1"));
+                assert_eq!(runtime.executions, Some(culprit_model::Counter::new(1)));
                 assert_eq!(runtime.reset, culprit_model::time::ResetMarker::Unknown);
                 assert!(runtime.measured());
             }

@@ -1,6 +1,7 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 
 use crate::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext};
 
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
@@ -33,7 +34,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             query_hash: Some("0x0123456789ABCDEF".into()),
             origin: StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some((statement.encode_utf16().count() * 2).to_string()),
+            source_text_bytes: Some(Counter::new(statement.encode_utf16().count() as u64 * 2)),
             source_text_complete: true,
         },
         statement: {
@@ -56,16 +57,16 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
         ]
         .map(str::to_string)
         .to_vec(),
-        executions: Some("40".into()),
+        executions: Some(Counter::new(40)),
         last_execution_without_offset: Some("2026-11-03T11:59:00.003".into()),
-        total_grant_kibibytes: Some((2_u64 * 1024 * 1024 * 40).to_string()),
-        total_used_kibibytes: Some((40_u64 * 1024 * 40).to_string()),
-        last_grant_kibibytes: Some((2_u64 * 1024 * 1024).to_string()),
-        last_used_kibibytes: Some((40_u64 * 1024).to_string()),
-        min_grant_kibibytes: Some((1024_u64 * 1024).to_string()),
-        min_used_kibibytes: Some((10_u64 * 1024).to_string()),
-        max_grant_kibibytes: Some((3_u64 * 1024 * 1024).to_string()),
-        max_used_kibibytes: Some((80_u64 * 1024).to_string()),
+        total_grant_kibibytes: Some(Counter::new(2_u64 * 1024 * 1024 * 40)),
+        total_used_kibibytes: Some(Counter::new(40_u64 * 1024 * 40)),
+        last_grant_kibibytes: Some(Counter::new(2_u64 * 1024 * 1024)),
+        last_used_kibibytes: Some(Counter::new(40_u64 * 1024)),
+        min_grant_kibibytes: Some(Counter::new(1024_u64 * 1024)),
+        min_used_kibibytes: Some(Counter::new(10_u64 * 1024)),
+        max_grant_kibibytes: Some(Counter::new(3_u64 * 1024 * 1024)),
+        max_used_kibibytes: Some(Counter::new(80_u64 * 1024)),
         reset: ResetMarker::Unknown,
     };
     let source = source_id::GRANTS.to_string();

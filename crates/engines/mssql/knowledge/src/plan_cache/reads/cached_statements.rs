@@ -5,7 +5,7 @@ pub mod details;
 mod statement;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 use crate::row::{
-    NativeRow, integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text,
+    NativeRow, integer, invalid_data, optional_boolean, optional_count, optional_text, signed_integer, text,
 };
 use culprit_model::Result;
 use culprit_model::dialect::GrammarProfile;
@@ -106,7 +106,7 @@ pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedSta
         query_hash: optional_text(row, "query_hash")?,
         origin: provenance.origin,
         monitoring_template_id: provenance.template_id,
-        source_text_bytes: optional_counter(row, "source_text_bytes")?,
+        source_text_bytes: optional_count(row, "source_text_bytes")?,
         source_text_complete: complete,
     };
     if !value.is_valid() {

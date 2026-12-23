@@ -4,6 +4,7 @@ use crate::telemetry::{
     ObjectDefinitionFact, ObjectDefinitionRecord, PagedSnapshotDescription, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
@@ -62,7 +63,7 @@ fn source(dataset: SnapshotDataset) -> CollectionDescription {
 }
 fn payload(raw: &str, redact: impl FnOnce(&str) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
-        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(raw.as_bytes())),
         payload: redact(raw),
     }
@@ -84,7 +85,7 @@ fn cached(roster: &culprit_model::Roster) -> MssqlCachedDefinition {
             query_hash: None,
             origin: StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some((sql.len() * 2).to_string()),
+            source_text_bytes: Some(Counter::new(sql.len() as u64 * 2)),
             source_text_complete: true,
         },
         query_plan_hash: None,
@@ -272,7 +273,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
             "redacted-plan" => {
                 changed.estimated_plan.payload = crate::telemetry::plan_in("<ShowPlanXML />", mssql.plan_policy())
             }
-            "bytes" => changed.estimated_plan.source_utf16_bytes = Some("10000".into()),
+            "bytes" => changed.estimated_plan.source_utf16_bytes = Some(Counter::new(10_000)),
             _ => changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 2,
         }
         assert!(!changed.is_valid(), "{change}");
@@ -318,7 +319,7 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
         current_type_schema: None,
         relational_input_proof: None,
         parameter_context_proof: None,
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: None,
         database_last_query_plan_stats: None,
         batch_plan: cached.estimated_plan.clone(),
@@ -332,7 +333,7 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
     let refused =
         crate::analysis::mssql_plan_capture::parse_retained_definition(&retained, &wrong_dataset).unwrap_err();
     assert_eq!(refused.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    retained.statement_executions = Some("9007199254740994".into());
+    retained.statement_executions = Some(Counter::new(9_007_199_254_740_994));
     assert!(
         retained_relational_inputs_match(&proof, &source, &retained),
         "classification does not authenticate an execution population"

@@ -1,7 +1,7 @@
 //! One native cache relation and decoder retain original statement-grant observations for scans and telemetry.
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_integer, optional_text};
+use crate::row::{count, integer, invalid_data, optional_count, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -93,14 +93,12 @@ SELECT {context},o.execution_count,CONVERT(varchar(40),o.last_execution_time,126
 pub fn decode(row: &NativeRow, layout: &Layout) -> Result<StatementGrantStatistics> {
     let context = crate::plan_cache::reads::cached_statements::context(row)?;
     let measured = context.identity.has_plan_handle();
-    let counter = |name| -> Result<Option<String>> {
-        if measured { Ok(optional_integer(row, name)?.map(|value| value.to_string())) } else { Ok(None) }
-    };
+    let counter = |name| if measured { optional_count(row, name) } else { Ok(None) };
     let value = StatementGrantStatistics {
         statement: crate::plan_capture::statement_from_prefix(&context, optional_text(row, "text_prefix")?.as_deref()),
         context,
         available_columns: layout.columns.clone(),
-        executions: measured.then(|| integer(row, "execution_count").map(|value| value.to_string())).transpose()?,
+        executions: measured.then(|| count(row, "execution_count")).transpose()?,
         last_execution_without_offset: optional_text(row, "last_execution")?
             .map(|value| crate::sql_time::native_time(&value))
             .transpose()?,

@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
@@ -50,8 +51,8 @@ async fn the_same_selected_reader_freezes_one_whole_entry_and_checks_ownership_b
     assert_eq!(frame.entries.len(), 1);
     let entry = &frame.entries[0];
     assert_eq!(entry.statements.len(), 2);
-    assert_eq!(entry.size_bytes, "32768", "the original point is not overwritten by the recheck");
-    assert_eq!(entry.lookup_count, "1");
+    assert_eq!(entry.size_bytes, Counter::new(32_768), "the original point is not overwritten by the recheck");
+    assert_eq!(entry.lookup_count, Counter::new(1));
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -178,7 +179,7 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.entries.len(), 1);
         assert_eq!(frame.entries[0].statements.len(), 2);
-        assert_eq!(frame.entries[0].size_bytes, "32768");
+        assert_eq!(frame.entries[0].size_bytes, Counter::new(32_768));
         let completion = source.verify().await;
         if total == 6 {
             assert_eq!(CollectionStop::from_error(&completion.unwrap_err()), CollectionStop::QueryLimit);

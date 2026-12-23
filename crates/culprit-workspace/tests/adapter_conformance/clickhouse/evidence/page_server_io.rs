@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::object_definitions::page_server_io::{PageServerIoCase as Case, page_server_io_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
+use culprit_model::Counter;
 use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, digest},
@@ -45,7 +46,7 @@ async fn page_server_native_xml_replays_original_scope_identity_and_unknowns_aft
         assert_eq!(restored.context.database_id, original.context.database_id);
         assert_eq!(restored.context.query_hash, original.context.query_hash);
         assert_eq!(restored.batch_plan.native_sha256, original.batch_plan.native_sha256);
-        assert_eq!(restored.statement_executions.as_deref(), Some("9007199254740993"));
+        assert_eq!(restored.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
         let encoded = serde_json::to_string(&capture.records()).unwrap();
         assert!(!encoded.contains("private-page-sql-canary"));
         if matches!(case, Case::Complete | Case::PartialSource | Case::UnqualifiedOwner) {

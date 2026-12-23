@@ -1,6 +1,7 @@
 use super::*;
 use crate::value::Rec;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_model::Counter;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql_knowledge::plan_cache::runtime::CachedRuntimeMetric;
 
@@ -41,8 +42,8 @@ fn spill_pages_preserve_completed_execution_units_zero_unknown_and_exact_distrib
     let native = row();
     let measured = decode(&native).unwrap();
     let spills = &measured.counters[&CachedRuntimeMetric::SpilledPages];
-    assert_eq!(spills.total, "9007199254740993");
-    assert_eq!(spills.last, "9007199254740993");
+    assert_eq!(spills.total, Counter::new(9_007_199_254_740_993));
+    assert_eq!(spills.last, Counter::new(9_007_199_254_740_993));
     for value in [Val::Null, Val::Int(0)] {
         let changes = STATISTICS.map(|statistic| (format!("{statistic}_spills"), value.clone()));
         let references = changes.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>();
@@ -50,7 +51,7 @@ fn spill_pages_preserve_completed_execution_units_zero_unknown_and_exact_distrib
         assert!(runtime.is_valid());
         match value {
             Val::Null => assert!(!runtime.counters.contains_key(&CachedRuntimeMetric::SpilledPages)),
-            _ => assert_eq!(runtime.counters[&CachedRuntimeMetric::SpilledPages].total, "0"),
+            _ => assert_eq!(runtime.counters[&CachedRuntimeMetric::SpilledPages].total, Counter::new(0)),
         }
         assert_eq!(runtime.context.identity, measured.context.identity);
         assert_eq!(runtime.executions, measured.executions);
@@ -68,8 +69,8 @@ pub(crate) use super::fixture::row;
 #[test]
 fn native_runtime_keeps_exact_counters_identity_and_clock_semantics() {
     let runtime = decode(&row()).unwrap();
-    assert_eq!(runtime.executions.as_deref(), Some("2"));
-    assert_eq!(runtime.counters[&CachedRuntimeMetric::WorkerMicroseconds].total, "9007199254740993");
+    assert_eq!(runtime.executions, Some(Counter::new(2)));
+    assert_eq!(runtime.counters[&CachedRuntimeMetric::WorkerMicroseconds].total, Counter::new(9_007_199_254_740_993));
     assert_eq!(runtime.context.identity.created_without_offset, "2020-01-01T10:00:00.0030000");
     assert_eq!(runtime.last_execution_without_offset.as_deref(), Some("2020-01-01T10:01:00.0070000"));
     assert_eq!(runtime.reset, culprit_model::ResetMarker::Unknown);
@@ -85,7 +86,7 @@ fn zero_native_plan_handles_never_qualify_placeholder_counters_as_measurements()
     assert!(!runtime.measured());
     assert!(runtime.executions.is_none() && runtime.counters.is_empty());
     let mut fabricated = runtime.clone();
-    fabricated.executions = Some("0".into());
+    fabricated.executions = Some(Counter::new(0));
     assert!(!fabricated.is_valid());
 }
 #[test]

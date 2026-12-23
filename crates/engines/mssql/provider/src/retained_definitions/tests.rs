@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 
 mod parameters;
@@ -39,7 +40,7 @@ fn retained_exports_share_native_decoding_and_do_not_claim_a_batch_execution_cou
     let native = decode_native(&row, &layout).unwrap();
     assert!(native.batch_plan.payload.is_available());
     assert_eq!(native.database_last_query_plan_stats, Some(false));
-    assert_eq!(native.statement_executions.as_deref(), Some("9007199254740993"));
+    assert_eq!(native.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(native.last_start_without_offset.as_deref(), Some("2020-01-01T08:00:00.0030000"));
     assert!(!serde_json::to_string(&native).unwrap().contains("private-value"));
     let unsupported = decode_native(&replace(&row, &[("plan_handle", Val::Bytes(vec![0; 64]))]), &layout).unwrap();

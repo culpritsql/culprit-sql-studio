@@ -6,11 +6,11 @@ use crate::plan_cache::definitions::{MssqlCurrentTypeSchema, MssqlModuleParamete
 use crate::plan_cache::reads::cached_statements;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::query_store::reads::payload::Payload;
-use crate::row::{integer, invalid_data, optional_integer, optional_text};
+use crate::row::{count, integer, invalid_data, optional_integer, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
+use culprit_model::{Counter, NativePlanIdentity, NativeQueryIdentity, Result};
 use culprit_protocol::RetainedActualPlanRequest;
 
 /// The existing native prefix bounds the only additional retained SQL; no statement payload is read again.
@@ -28,7 +28,7 @@ pub struct RetainedPlan {
     pub current_type_schema: Option<MssqlCurrentTypeSchema>,
     pub payload: Payload,
     pub source_utf16_bytes: Option<usize>,
-    pub executions: String,
+    pub executions: Counter,
     pub last_start_without_offset: Option<String>,
 }
 pub struct Read {
@@ -168,7 +168,7 @@ pub fn decode(
         current_type_schema,
         payload,
         source_utf16_bytes: bytes,
-        executions: integer(row, "execution_count")?.to_string(),
+        executions: count(row, "execution_count")?,
         last_start_without_offset: optional_text(row, "last_start_without_offset")?
             .map(|at| crate::sql_time::native_time(&at))
             .transpose()?,

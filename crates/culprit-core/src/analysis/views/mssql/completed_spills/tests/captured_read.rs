@@ -1,6 +1,7 @@
 use super::{Evidence, SourceState, explain_read, fixture, t};
 use crate::analysis::views::mssql::completed_spills::explain_snapshot;
 use crate::telemetry::{CachedRuntimeRead, CapturedOperationalRead};
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
 use culprit_mssql::plan_cache::runtime::spills_report::explain_captured;
@@ -44,7 +45,7 @@ fn original(read: CachedRuntimeRead) -> CapturedOperationalRead {
 
 #[test]
 fn one_shared_explanation_preserves_captured_receipts_instead_of_relabelling_local_input_native() {
-    let input = Evidence::runtime(Some("9007199254740993"));
+    let input = Evidence::runtime(Some(9_007_199_254_740_993));
     let stored = read(&input);
     let view = explain_read(&stored).unwrap();
     let direct = explain_captured(&original(stored)).unwrap();
@@ -63,7 +64,7 @@ fn one_shared_explanation_preserves_captured_receipts_instead_of_relabelling_loc
 
 #[test]
 fn an_omitted_body_never_loses_original_captured_population_or_its_partial_qualification() {
-    let input = Evidence::runtime(Some("17"));
+    let input = Evidence::runtime(Some(17));
     let mut missing = read(&input);
     missing.observations.clear();
     let CachedRuntimeReadOrigin::Captured(CapturedSnapshotOrigin { positions, .. }) = &mut missing.origin else {
@@ -83,7 +84,7 @@ fn an_omitted_body_never_loses_original_captured_population_or_its_partial_quali
 
 #[test]
 fn canonical_changed_bytes_and_foreign_source_namespace_cannot_reuse_a_captured_origin() {
-    let input = Evidence::runtime(Some("17"));
+    let input = Evidence::runtime(Some(17));
     for changed_scope in [false, true] {
         let mut changed = read(&input);
         if changed_scope {
@@ -96,7 +97,7 @@ fn canonical_changed_bytes_and_foreign_source_namespace_cannot_reuse_a_captured_
             else {
                 panic!()
             };
-            point.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "18".into();
+            point.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = Counter::new(18);
         }
         assert!(explain_read(&changed).is_err());
         assert!(explain_captured(&original(changed)).is_err());
@@ -105,7 +106,7 @@ fn canonical_changed_bytes_and_foreign_source_namespace_cannot_reuse_a_captured_
 
 #[test]
 fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_namespace() {
-    let input = Evidence::runtime(Some("17"));
+    let input = Evidence::runtime(Some(17));
     let CollectionTarget::Database(database) = &input.source.target else { panic!() };
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -115,7 +116,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input)))).unwrap();
     assert!(explain_snapshot(&snapshot).unwrap().is_some());
 
-    let mut foreign = Evidence::runtime(Some("17"));
+    let mut foreign = Evidence::runtime(Some(17));
     let CollectionTarget::Database(database) = &mut foreign.source.target else { panic!() };
     database.database = "independently-captured-other-db".into();
     database.incarnation = Some("independently-captured-other-generation".into());

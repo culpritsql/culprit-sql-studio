@@ -2,6 +2,7 @@ use super::{SourceOutcome, StatementGrantSnapshot, explain, explain_read};
 use crate::analysis::statement_grant_fixture;
 use crate::source_id;
 use crate::telemetry::SourceObservation;
+use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::SourceState, plan::DefinitionPayload};
 use culprit_model::{coverage::StateSourceCoverage, plan::PayloadUnavailable};
@@ -86,9 +87,9 @@ fn absent_totals_or_zero_executions_cannot_authorize_per_execution_means() {
         if missing_total {
             read.observations[0].total_used_kibibytes = None;
         } else {
-            read.observations[0].executions = Some("0".into());
-            read.observations[0].total_grant_kibibytes = Some("0".into());
-            read.observations[0].total_used_kibibytes = Some("0".into());
+            read.observations[0].executions = Some(Counter::new(0));
+            read.observations[0].total_grant_kibibytes = Some(Counter::new(0));
+            read.observations[0].total_used_kibibytes = Some(Counter::new(0));
         }
         let report = explain(&[read], &[]).unwrap();
         assert!(!report.entries[0].metrics.iter().any(
@@ -105,9 +106,9 @@ fn absent_totals_or_zero_executions_cannot_authorize_per_execution_means() {
 fn exact_native_counts_above_floating_point_precision_are_not_rounded() {
     let mut read = read();
     let row = &mut read.observations[0];
-    row.executions = Some("9007199254740993".into());
-    row.total_grant_kibibytes = Some(u64::MAX.to_string());
-    row.total_used_kibibytes = Some("9007199254740993".into());
+    row.executions = Some(Counter::new(9_007_199_254_740_993));
+    row.total_grant_kibibytes = Some(Counter::new(u64::MAX));
+    row.total_used_kibibytes = Some(Counter::new(9_007_199_254_740_993));
     let report = explain(&[read], &[]).unwrap();
     let metrics = &report.entries[0].metrics;
     assert_eq!(
@@ -147,7 +148,7 @@ fn unavailable_zero_handle_counters_remain_an_explicit_unmeasured_entry() {
 fn inconsistent_or_conflicting_original_reads_are_rejected_before_derived_claims() {
     let read = read();
     let mut conflicting = read.clone();
-    conflicting.observations[0].total_used_kibibytes = Some("0".into());
+    conflicting.observations[0].total_used_kibibytes = Some(Counter::new(0));
     assert_eq!(read.key().unwrap(), conflicting.key().unwrap());
     assert!(explain(&[read.clone(), conflicting], &[]).is_err());
     let mut invalid = read.clone();
@@ -177,7 +178,7 @@ fn statement_titles_are_bounded_without_changing_the_original_complete_payload()
         (format!("{first} [name_{}] FROM dbo.orders", "éaa".repeat(30)), format!("{first}…")),
     ] {
         let mut read = read();
-        read.observations[0].context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
+        read.observations[0].context.source_text_bytes = Some(Counter::new(text.encode_utf16().count() as u64 * 2));
         read.observations[0].statement = DefinitionPayload::sql_with_grammar(&text, grammar);
         let report = explain(std::slice::from_ref(&read), &[]).unwrap();
         let Message::Catalog { arguments, .. } = &report.entries[0].title else { panic!() };

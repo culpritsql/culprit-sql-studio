@@ -5,9 +5,8 @@ use super::runtime::{
     read::{valid_cache_capture, valid_cache_target},
 };
 use crate::read_sources::activity::STATEMENT_GRANTS;
-use crate::row::valid_counter;
 use culprit_model::{
-    CaptureIdentity, Result, StateSourceCoverage,
+    CaptureIdentity, Counter, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
@@ -130,16 +129,16 @@ pub struct StatementGrantStatistics {
     /// Only a complete, bounded native statement is available. Missing or module-prefix-only text stays explicit.
     pub statement: DefinitionPayload,
     pub available_columns: Vec<String>,
-    pub executions: Option<String>,
+    pub executions: Option<Counter>,
     pub last_execution_without_offset: Option<String>,
-    pub total_grant_kibibytes: Option<String>,
-    pub total_used_kibibytes: Option<String>,
-    pub last_grant_kibibytes: Option<String>,
-    pub last_used_kibibytes: Option<String>,
-    pub min_grant_kibibytes: Option<String>,
-    pub min_used_kibibytes: Option<String>,
-    pub max_grant_kibibytes: Option<String>,
-    pub max_used_kibibytes: Option<String>,
+    pub total_grant_kibibytes: Option<Counter>,
+    pub total_used_kibibytes: Option<Counter>,
+    pub last_grant_kibibytes: Option<Counter>,
+    pub last_used_kibibytes: Option<Counter>,
+    pub min_grant_kibibytes: Option<Counter>,
+    pub min_used_kibibytes: Option<Counter>,
+    pub max_grant_kibibytes: Option<Counter>,
+    pub max_used_kibibytes: Option<Counter>,
     pub reset: culprit_model::ResetMarker,
 }
 impl StatementGrantStatistics {
@@ -156,14 +155,14 @@ impl StatementGrantStatistics {
     pub fn is_valid(&self) -> bool {
         let mut columns = std::collections::BTreeSet::new();
         let counters = [
-            &self.total_grant_kibibytes,
-            &self.total_used_kibibytes,
-            &self.last_grant_kibibytes,
-            &self.last_used_kibibytes,
-            &self.min_grant_kibibytes,
-            &self.min_used_kibibytes,
-            &self.max_grant_kibibytes,
-            &self.max_used_kibibytes,
+            self.total_grant_kibibytes,
+            self.total_used_kibibytes,
+            self.last_grant_kibibytes,
+            self.last_used_kibibytes,
+            self.min_grant_kibibytes,
+            self.min_used_kibibytes,
+            self.max_grant_kibibytes,
+            self.max_used_kibibytes,
         ];
         self.context.is_valid()
             && self.statement.is_valid()
@@ -171,17 +170,11 @@ impl StatementGrantStatistics {
                 || self.context.identity.has_plan_handle()
                     && self.context.identity.has_sql_handle()
                     && self.context.source_text_complete
-                    && self
-                        .context
-                        .source_text_bytes
-                        .as_deref()
-                        .is_some_and(|bytes| bytes.parse::<u64>().is_ok_and(|bytes| bytes > 0)))
-            && self.executions.as_deref().is_none_or(valid_counter)
+                    && self.context.source_text_bytes.is_some_and(|bytes| bytes.get() > 0))
             && self.executions.is_some() == self.context.identity.has_plan_handle()
             && self.available_columns.len() <= 128
             && self.available_columns.iter().all(|name| valid_key(name) && columns.insert(name))
-            && counters.into_iter().flatten().all(|value| valid_counter(value))
-            && (self.context.identity.has_plan_handle() || counters.iter().all(|value| value.is_none()))
+            && (self.context.identity.has_plan_handle() || counters.iter().all(Option::is_none))
             && self.last_execution_without_offset.as_deref().is_none_or(valid_local_time)
             && valid_reset(&self.reset)
     }

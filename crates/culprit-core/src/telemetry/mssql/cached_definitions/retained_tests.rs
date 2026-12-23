@@ -1,4 +1,5 @@
 use crate::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
     workload::StatementOrigin,
@@ -9,7 +10,7 @@ use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 fn payload(text: &str) -> MssqlCachedPayload {
     MssqlCachedPayload {
-        source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(text.as_bytes())),
         payload: DefinitionPayload::Available {
             text: text.into(),
@@ -49,7 +50,7 @@ pub(super) fn retained() -> MssqlRetainedPlanDefinition {
             sql_handle: "0x0300".into(),
             table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
         }),
-        statement_executions: Some("9007199254740993".into()),
+        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
         last_start_without_offset: None,
         database_last_query_plan_stats: Some(true),
         batch_plan: payload(

@@ -1,5 +1,6 @@
 use super::{bind_retained_row, insights_for, mssql_owner, retained_base_row, roster};
 use culprit_core::{analysis::mssql_plan_capture::parse_retained_definition, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{
     error::ErrorDetail,
@@ -70,7 +71,7 @@ async fn original_scalar_facts_and_node_access_are_identical_interactive_and_off
     assert_eq!(offline.root.facts().access_rows, original.root.facts().access_rows);
     assert_eq!(offline.root.facts().serial_execution_count.as_deref(), Some("1"));
     assert!(offline.facts().last_run_at.is_none());
-    assert_eq!(definition.statement_executions.as_deref(), Some("9007199254740993"));
+    assert_eq!(definition.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
     let insights = insights_for(&offline);
     let context = insights.iter().find(|insight| insight.rule.as_str() == "parameter-context").unwrap();
     assert_eq!(context.nodes, vec![7]);

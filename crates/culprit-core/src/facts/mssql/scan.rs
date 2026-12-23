@@ -240,6 +240,7 @@ pub fn bind_compiler_gateway(sample: culprit_mssql::request_work::compiler::Gate
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::Counter;
 
     use super::bind_statement_grants;
     use culprit_model::{
@@ -278,7 +279,7 @@ mod tests {
 
     fn grant_entry(
         generation: &str,
-        total_grant_kb: &str,
+        total_grant_kb: u64,
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
     ) -> StatementGrantStatistics {
         StatementGrantStatistics {
@@ -295,21 +296,21 @@ mod tests {
                 query_hash: Some("0x0123456789ABCDEF".into()),
                 origin: StatementOrigin::Application,
                 monitoring_template_id: None,
-                source_text_bytes: Some("16".into()),
+                source_text_bytes: Some(Counter::new(16)),
                 source_text_complete: true,
             },
             statement: DefinitionPayload::sql_with_grammar("SELECT 1", grammar),
             available_columns: vec!["total_grant_kb".into(), "total_used_grant_kb".into()],
-            executions: Some("2".into()),
+            executions: Some(Counter::new(2)),
             last_execution_without_offset: Some("2020-01-01T10:01:00.0070000".into()),
-            total_grant_kibibytes: Some(total_grant_kb.into()),
-            total_used_kibibytes: Some("10".into()),
-            last_grant_kibibytes: Some("12".into()),
-            last_used_kibibytes: Some("8".into()),
-            min_grant_kibibytes: Some("8".into()),
-            min_used_kibibytes: Some("4".into()),
-            max_grant_kibibytes: Some("12".into()),
-            max_used_kibibytes: Some("8".into()),
+            total_grant_kibibytes: Some(Counter::new(total_grant_kb)),
+            total_used_kibibytes: Some(Counter::new(10)),
+            last_grant_kibibytes: Some(Counter::new(12)),
+            last_used_kibibytes: Some(Counter::new(8)),
+            min_grant_kibibytes: Some(Counter::new(8)),
+            min_used_kibibytes: Some(Counter::new(4)),
+            max_grant_kibibytes: Some(Counter::new(12)),
+            max_used_kibibytes: Some(Counter::new(8)),
             reset: ResetMarker::Unknown,
         }
     }
@@ -321,7 +322,7 @@ mod tests {
         let read = StatementGrantRead::from_selected(
             CaptureIdentity { observation_id: "grants-capture-1".into(), revision: None },
             grant_context("2020-01-01T06:02:00Z", "2020-01-01T06:02:01Z", true),
-            Some(vec![grant_entry("1", "20", grammar), grant_entry("2", "9007199254740993", grammar)]),
+            Some(vec![grant_entry("1", 20, grammar), grant_entry("2", 9_007_199_254_740_993, grammar)]),
         )
         .unwrap();
         let snapshot = bind_statement_grants(read);
@@ -332,8 +333,8 @@ mod tests {
             snapshot.observations[0].context.identity.key().unwrap(),
             snapshot.observations[1].context.identity.key().unwrap()
         );
-        assert_eq!(snapshot.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
-        assert_eq!(snapshot.observations[1].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(snapshot.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
+        assert_eq!(snapshot.observations[1].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
         let coverage = &snapshot.description.observation.snapshot().unwrap().sources[0];
         assert_eq!(coverage.state, SourceState::Partial);
         assert!(!coverage.complete_scope);
@@ -343,7 +344,7 @@ mod tests {
             StatementGrantRead::from_selected(
                 CaptureIdentity { observation_id: "grants-equal-1".into(), revision: None },
                 grant_context("2020-01-01T06:02:00Z", "2020-01-01T06:02:00Z", true),
-                Some(vec![grant_entry("1", "20", grammar)]),
+                Some(vec![grant_entry("1", 20, grammar)]),
             )
             .unwrap(),
         );
@@ -351,7 +352,7 @@ mod tests {
             StatementGrantRead::from_selected(
                 CaptureIdentity { observation_id: "grants-equal-2".into(), revision: None },
                 grant_context("2020-01-01T06:02:00Z", "2020-01-01T06:02:00Z", true),
-                Some(vec![grant_entry("1", "20", grammar)]),
+                Some(vec![grant_entry("1", 20, grammar)]),
             )
             .unwrap(),
         );
@@ -381,13 +382,13 @@ mod tests {
             StatementGrantRead::from_selected(
                 CaptureIdentity { observation_id: "grants-unqualified".into(), revision: None },
                 grant_context("2020-01-01T06:02:00Z", "2020-01-01T06:02:00Z", false),
-                Some(vec![grant_entry("1", "20", grammar)]),
+                Some(vec![grant_entry("1", 20, grammar)]),
             )
             .unwrap(),
         );
         assert!(!unqualified.description.partition.is_qualified());
         assert_eq!(unqualified.observations.len(), 1);
-        assert_eq!(unqualified.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
+        assert_eq!(unqualified.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
         assert_eq!(unqualified.description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
     }
 }

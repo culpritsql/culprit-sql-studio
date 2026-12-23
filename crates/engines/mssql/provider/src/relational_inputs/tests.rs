@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{Error, ErrorCode, plan::RelationalInputKind, workload::StatementOrigin};
 use culprit_mssql_knowledge::plan_cache::{definitions::MssqlModuleParameters, runtime::CachedStatementContext};
 use culprit_mssql_knowledge::{
@@ -30,7 +31,7 @@ fn context() -> CachedStatementContext {
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some((HEADER.len() * 2).to_string()),
+        source_text_bytes: Some(Counter::new(HEADER.len() as u64 * 2)),
         source_text_complete: true,
     }
 }
@@ -56,7 +57,7 @@ fn original_header_readonly_parameter_and_same_type_local_remain_distinct_withou
         ),
     ] {
         let mut context = context();
-        context.source_text_bytes = Some((header.encode_utf16().count() * 2).to_string());
+        context.source_text_bytes = Some(Counter::new(header.encode_utf16().count() as u64 * 2));
         let parameters = parameters(&header_row(header), &context).unwrap().unwrap();
         assert_eq!(parameters.input(&context, "@rows").is_some(), known);
         assert!(parameters.input(&context, "@Rows").is_none(), "native spelling is not universally case-folded");
@@ -141,7 +142,7 @@ fn hidden_foreign_encrypted_truncated_dynamic_or_unqualified_headers_do_not_beco
     ] {
         let mut context = context.clone();
         context.source_text_complete = false;
-        context.source_text_bytes = Some("4096".into());
+        context.source_text_bytes = Some(Counter::new(4096));
         assert!(parameters(&header_row(prefix), &context).unwrap().is_none());
     }
 }

@@ -1,6 +1,7 @@
 //! The controlled originals reproduce the real 98/314/316 native byte offsets. They establish parser and
 //! content-proof behavior; only the separately owned native case establishes server compatibility.
 use super::*;
+use culprit_model::Counter;
 use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterContext};
 use culprit_mssql_knowledge::{
     plan_cache::runtime::CachedStatementContext,
@@ -83,7 +84,7 @@ fn native_98_314_316_full_module_selects_only_its_exact_complete_source_fragment
     assert_eq!(original.fragment.chars().count(), 109);
     assert_eq!(context.identity.statement_start_bytes, 98);
     assert_eq!(context.identity.statement_end_bytes, 314);
-    assert_eq!(context.source_text_bytes.as_deref(), Some("316"));
+    assert_eq!(context.source_text_bytes, Some(Counter::new(316)));
     let facts = original.captured_evidence(&original.full, &context).unwrap();
     assert_eq!(facts.parameters[0].comparison, PlanParameterComparison::DifferentRepresentation);
     assert_eq!(facts.parameters[0].integer_values_equal, Some(false));
@@ -128,7 +129,7 @@ fn partial_wrong_length_and_invalid_native_ranges_cannot_supply_parameter_eviden
     value.source_text_complete = false;
     variants.push(value);
     let mut value = context.clone();
-    value.source_text_bytes = Some("318".into());
+    value.source_text_bytes = Some(Counter::new(318));
     variants.push(value);
     let mut value = context.clone();
     value.identity.statement_start_bytes = 99;

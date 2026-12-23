@@ -1,6 +1,7 @@
 use super::{MemoryGrantCheck, Snapshot, memory_grant, source_id};
 use crate::analysis::{checks::KitCheck, statement_grant_fixture, statement_grants};
 use crate::telemetry::SourceObservation;
+use culprit_model::Counter;
 use culprit_model::Severity;
 use culprit_model::finding::Actionability;
 use culprit_model::{
@@ -104,7 +105,7 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
     let mut snapshot = snapshot();
     let first = snapshot.pressure.as_ref().unwrap().native.grants[0].clone();
     let mut conflicting = first.clone();
-    conflicting.observations[0].total_grant_kibibytes = Some("90000000".into());
+    conflicting.observations[0].total_grant_kibibytes = Some(Counter::new(90_000_000));
     assert_eq!(first.key().unwrap(), conflicting.key().unwrap());
     assert!(first.is_valid() && conflicting.is_valid());
 
@@ -190,9 +191,9 @@ fn a_later_balanced_execution_or_quiet_matching_query_does_not_erase_recorded_im
     let mut snapshot = snapshot();
     let expected = memory_grant(&snapshot).remove(0);
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some("102400".into());
-    row.last_used_kibibytes = Some("61440".into());
-    row.min_grant_kibibytes = Some("102400".into());
+    row.last_grant_kibibytes = Some(Counter::new(102_400));
+    row.last_used_kibibytes = Some(Counter::new(61_440));
+    row.min_grant_kibibytes = Some(Counter::new(102_400));
     snapshot.workload.as_mut().unwrap().queries[0].last_seen = Some("2020-01-01T00:00:00Z".into());
     let finding = memory_grant(&snapshot).remove(0);
     assert_eq!(finding.id, expected.id);
@@ -218,9 +219,9 @@ fn a_later_balanced_execution_or_quiet_matching_query_does_not_erase_recorded_im
 fn imbalance_thresholds_use_exact_native_totals_and_do_not_pair_extrema() {
     let mut snapshot = snapshot();
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.executions = Some("5".into());
-    row.total_grant_kibibytes = Some("256000".into());
-    row.total_used_kibibytes = Some("64000".into());
+    row.executions = Some(Counter::new(5));
+    row.total_grant_kibibytes = Some(Counter::new(256_000));
+    row.total_used_kibibytes = Some(Counter::new(64_000));
     row.last_grant_kibibytes = None;
     row.last_used_kibibytes = None;
     row.min_grant_kibibytes = None;
@@ -228,12 +229,13 @@ fn imbalance_thresholds_use_exact_native_totals_and_do_not_pair_extrema() {
     row.max_grant_kibibytes = None;
     row.max_used_kibibytes = None;
     assert_eq!(memory_grant(&snapshot).len(), 1);
-    snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0].total_used_kibibytes = Some("64001".into());
+    snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0].total_used_kibibytes =
+        Some(Counter::new(64_001));
     assert!(memory_grant(&snapshot).is_empty());
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
     row.total_used_kibibytes = None;
-    row.max_grant_kibibytes = Some("1000000".into());
-    row.min_used_kibibytes = Some("0".into());
+    row.max_grant_kibibytes = Some(Counter::new(1_000_000));
+    row.min_used_kibibytes = Some(Counter::new(0));
     assert!(memory_grant(&snapshot).is_empty(), "independent extrema cannot manufacture paired totals");
 }
 
@@ -290,7 +292,7 @@ fn registered_memory_grant_replay_keeps_the_exact_cache_receipt() {
     let mut snapshot = snapshot();
     let mut newer = snapshot.pressure.as_ref().unwrap().native.grants[0].clone();
     newer.capture.observation_id = "second-cache-read".into();
-    newer.observations[0].total_grant_kibibytes = Some("90000000".into());
+    newer.observations[0].total_grant_kibibytes = Some(Counter::new(90_000_000));
     let selected_id = newer.capture.clone();
     snapshot.pressure.as_mut().unwrap().native.grants.push(newer);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
