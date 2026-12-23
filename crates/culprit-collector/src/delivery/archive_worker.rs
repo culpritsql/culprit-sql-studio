@@ -13,8 +13,7 @@ use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase};
-use std::sync::Arc;
-use tokio::sync::Notify;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
@@ -23,7 +22,7 @@ pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub fence: Fence,
     pub contract: Contract,
     pub policy: DeliveryPolicy,
-    pub committed: Arc<Notify>,
+    pub committed: mpsc::Sender<CommittedRange<D>>,
 }
 impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     pub async fn work_once(
@@ -83,7 +82,8 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                     let committed = culprit_evidence::delivery::recovery::reopen(self.store, id).await?;
                     self.outbox.mark_archived(&committed).await?;
                     self.journal.forget_archive(&committed).await?;
-                    self.committed.notify_one();
+                    // Delivery's scan of the store finds whatever doesn't fit here.
+                    let _ = self.committed.try_send(committed);
                 }
                 report.emit(Some(&before), Ok(entry))?;
                 Ok(progress)

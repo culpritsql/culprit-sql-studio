@@ -17,8 +17,7 @@ use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
-use std::{sync::Arc, time::Duration};
-use tokio::sync::Notify;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 const WORK_PAGE: u32 = 32;
 const HISTORY_WORK_PAGE: u32 = WORK_PAGE / 2;
@@ -49,7 +48,6 @@ struct AnalyticalWorker<'a, D: RangeDomain + PartialEq> {
     fence: Fence,
     policy: DeliveryPolicy,
     after: u64,
-    committed: Arc<Notify>,
     capabilities: CommittedRangeCache<D>,
     hydration: Hydration<D>,
 }
@@ -68,7 +66,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         if fence.store_id() != recovery.id() || outbox.recovery_store_id() != Some(recovery.id()) {
             return Err(locate_error!(DeliveryProblem::Fenced.error()));
         }
-        let committed = Arc::new(Notify::new());
+        let (committed, hydration) = Hydration::new();
         Ok(Self {
             archive: ArchiveWorker {
                 outbox: Box::new(outbox),
@@ -77,7 +75,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 fence: fence.clone(),
                 contract,
                 policy,
-                committed: committed.clone(),
+                committed,
             },
             analytical: AnalyticalWorker {
                 journal: journals.analytical,
@@ -86,9 +84,8 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 fence,
                 policy,
                 after: 0,
-                committed,
                 capabilities: CommittedRangeCache::default(),
-                hydration: Hydration::default(),
+                hydration,
             },
         })
     }
@@ -124,6 +121,19 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
             Ok(())
         };
         with_background(cancellation, archive, analytical).await.map_err(Error::without_native_detail)
+    }
+    /// The two loops of `run` turn at different speeds, so a test takes their turns one at a time.
+    #[cfg(test)]
+    pub(super) async fn archive_turn(
+        &mut self,
+        now: i64,
+        cancellation: &CancellationToken,
+    ) -> Result<super::archive_driver::ArchiveProgress> {
+        self.archive.work_once(now, cancellation, &Report(&|_, result| result.map(|_| ()))).await
+    }
+    #[cfg(test)]
+    pub(super) async fn delivery_turn(&mut self, now: i64, cancellation: &CancellationToken) -> Result<()> {
+        self.analytical.work_once(now, cancellation, &Report(&|_, result| result.map(|_| ()))).await
     }
     #[cfg(any(test, feature = "test-support"))]
     pub async fn work_once(
@@ -161,8 +171,7 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
         }
         self.journal.bind_store(self.store.id()).await?;
         self.journal.compact_retired(WORK_PAGE).await?;
-        let notified = tokio::select! {biased;_=self.committed.notified()=>true,_=std::future::ready(())=>false};
-        let hydration = self.hydration.step(self.journal, self.store, self.policy, now, notified).await;
+        let hydration = self.hydration.step(self.journal, self.store, self.policy, now).await;
         if hydration.as_ref().err().is_some_and(fatal) {
             return hydration;
         }

@@ -12,6 +12,8 @@ pub mod journal;
 pub mod operation;
 pub mod recovery;
 pub mod restore;
+#[cfg(test)]
+mod scripted;
 pub mod sink;
 #[doc(hidden)]
 pub mod verification;

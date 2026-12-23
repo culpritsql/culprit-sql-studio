@@ -1,4 +1,7 @@
 //! Current observations and cold history have independent, bounded metadata admission.
+//!
+//! The archive hands each range over as it commits it, so new evidence never waits for a scan. The scans find
+//! what was committed before this process started, and what the hand-off had no room for.
 use super::driver::DeliveryPolicy;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
@@ -10,32 +13,37 @@ use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::RangeDomain;
+use tokio::sync::mpsc;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
 const CURRENT_DISCOVERY_WINDOW: u32 = 32;
+/// Manifests held in memory while delivery is busy. More than that waits for the scan.
+const MAX_COMMITTED_RANGES: usize = 64;
 
 pub(super) struct Hydration<D: RangeDomain + PartialEq> {
+    committed: mpsc::Receiver<CommittedRange<D>>,
     current: Lane<D>,
     historical: Lane<D>,
 }
-impl<D: RangeDomain + PartialEq> Default for Hydration<D> {
-    fn default() -> Self {
-        Self {
+impl<D: RangeDomain + PartialEq> Hydration<D> {
+    /// The archive's end of the hand-off never waits, because a slow warehouse must not hold up the archive.
+    pub fn new() -> (mpsc::Sender<CommittedRange<D>>, Self) {
+        let (archived, committed) = mpsc::channel(MAX_COMMITTED_RANGES);
+        let hydration = Self {
+            committed,
             current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current, CURRENT_DISCOVERY_WINDOW),
             historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical, u32::MAX),
-        }
+        };
+        (archived, hydration)
     }
-}
-impl<D: RangeDomain + PartialEq> Hydration<D> {
     pub async fn step(
         &mut self,
         journal: &DeliveryJournal,
         store: &dyn RecoveryStore<D>,
         policy: DeliveryPolicy,
         now: i64,
-        committed: bool,
     ) -> Result<()> {
-        self.current.restart_requested |= committed;
+        self.take_committed(journal).await?;
         let current = self.current.step(journal, store, policy, now).await;
         if current.as_ref().err().is_some_and(fatal) {
             return current;
@@ -45,6 +53,18 @@ impl<D: RangeDomain + PartialEq> Hydration<D> {
             return historical;
         }
         current.and(historical)
+    }
+    async fn take_committed(&mut self, journal: &DeliveryJournal) -> Result<()> {
+        while let Ok(range) = self.committed.try_recv() {
+            match journal.restore(&range, HydrationPriority::Current).await {
+                Ok(()) => (),
+                // The store still lists this range as pending, so a scan admits it once there is room.
+                Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 }
 struct Candidate<D: RangeDomain + PartialEq> {
@@ -59,22 +79,11 @@ struct Lane<D: RangeDomain + PartialEq> {
     cursor: Option<String>,
     next_scan: i64,
     next_attempt: i64,
-    restart_requested: bool,
     candidate: Option<Candidate<D>>,
 }
 impl<D: RangeDomain + PartialEq> Lane<D> {
     fn new(order: RecoveryOrder, priority: HydrationPriority, window: u32) -> Self {
-        Self {
-            order,
-            priority,
-            window,
-            remaining: 0,
-            cursor: None,
-            next_scan: 0,
-            next_attempt: 0,
-            restart_requested: false,
-            candidate: None,
-        }
+        Self { order, priority, window, remaining: 0, cursor: None, next_scan: 0, next_attempt: 0, candidate: None }
     }
     async fn step(
         &mut self,
@@ -89,13 +98,10 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
         if self.candidate.is_some() {
             return self.admit(journal, policy, now).await;
         }
-        if self.restart_requested
-            || (now >= self.next_scan && (self.remaining == 0 || self.order == RecoveryOrder::NewestFirst))
-        {
+        if now >= self.next_scan && (self.remaining == 0 || self.order == RecoveryOrder::NewestFirst) {
             self.cursor = None;
             self.remaining = self.window;
             self.next_scan = now.saturating_add(DISCOVERY_INTERVAL_MS);
-            self.restart_requested = false;
         }
         if self.remaining == 0 {
             return Ok(());
@@ -146,3 +152,6 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

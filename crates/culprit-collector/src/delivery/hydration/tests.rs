@@ -1,0 +1,122 @@
+use crate::delivery::{
+    archive_driver::ArchiveProgress,
+    driver::DeliveryPolicy,
+    journal::{DeliveryJournal, HydrationPriority},
+    scripted::{Manifest, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures, contract},
+    worker::{DeliveryJournals, DeliveryWorker},
+};
+use culprit_evidence::{analytical::test_support::FixtureDomain, delivery::recovery::reopen};
+use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
+use tokio_util::sync::CancellationToken;
+
+/// The pause between two delivery turns when nothing fails.
+const TURN_MS: i64 = 250;
+const NEVER: i64 = i64::MAX / 2;
+
+struct Machine {
+    archive: DeliveryJournal,
+    analytical: DeliveryJournal,
+}
+impl Machine {
+    fn new(root: &Path) -> Self {
+        let create = |name| DeliveryJournal::create(&root.join(name), contract()).unwrap();
+        Self { archive: create("archive"), analytical: create("analytical") }
+    }
+    fn restarted(self, root: &Path) -> Self {
+        drop(self);
+        let open = |name| DeliveryJournal::open(&root.join(name), contract()).unwrap();
+        Self { archive: open("archive"), analytical: open("analytical") }
+    }
+    /// Commits these ranges and puts them in delivery's queue, as an earlier hour would have done.
+    async fn holds(&self, store: &ScriptedStore, ranges: &[Manifest]) {
+        for range in ranges {
+            store.commit_elsewhere(range);
+            let range = reopen(store, &range.range_id).await.unwrap();
+            self.analytical.restore(&range, HydrationPriority::Current).await.unwrap();
+        }
+    }
+    fn worker<'a>(
+        &'a mut self,
+        outbox: &ScriptedOutbox,
+        store: &'a ScriptedStore,
+        warehouse: &'a ScriptedWarehouse,
+    ) -> DeliveryWorker<'a, FixtureDomain> {
+        DeliveryWorker::new(
+            outbox.clone(),
+            DeliveryJournals { archive: &mut self.archive, analytical: &mut self.analytical },
+            store,
+            warehouse,
+            store.fence(),
+            contract(),
+            DeliveryPolicy { visibility_timeout_ms: Some(360_000), ..Default::default() },
+        )
+        .unwrap()
+    }
+}
+
+/// Commits every finished capture, as the archive loop does between two delivery turns.
+async fn archive_all(worker: &mut DeliveryWorker<'_, FixtureDomain>, outbox: &ScriptedOutbox, now: i64) {
+    while !outbox.is_empty() {
+        let progress = worker.archive_turn(now, &CancellationToken::new()).await.unwrap();
+        assert!(matches!(progress, ArchiveProgress::Advanced));
+    }
+}
+
+async fn deliver(worker: &mut DeliveryWorker<'_, FixtureDomain>, warehouse: &ScriptedWarehouse, now: i64) {
+    warehouse.now.store(now, Ordering::SeqCst);
+    worker.delivery_turn(now, &CancellationToken::new()).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steady_stream_of_commits_never_holds_back_an_older_range() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+    let mut machine = Machine::new(root.path());
+    machine.holds(&store, &captures(1..=40)).await;
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let mut committed = BTreeMap::new();
+    // Each scan admits one range a turn, so the two of them can't keep up with this.
+    for (turn, commits) in captures(41..=120).chunks(4).enumerate() {
+        let now = turn as i64 * TURN_MS;
+        for range in commits {
+            committed.insert(range.capture.observation_id.clone(), (now, range.range_id.clone()));
+        }
+        outbox.finish(commits.to_vec());
+        archive_all(&mut worker, &outbox, now).await;
+        deliver(&mut worker, &warehouse, now).await;
+        for (observation, (at, range_id)) in &committed {
+            assert!(
+                now < at + 2 * TURN_MS || !warehouse.sent(range_id).is_empty(),
+                "{observation} was committed at {at} ms and still isn't sent at {now} ms"
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_never_reached_delivery_is_found_by_a_scan_and_sent_once() {
+    for restart in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let store = ScriptedStore::new();
+        let outbox = ScriptedOutbox::new(&store);
+        let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+        let mut machine = Machine::new(root.path());
+        // Delivery gets no turn while the archive commits more than the hand-off holds.
+        let ranges = captures(1..=100);
+        outbox.finish(ranges.clone());
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        archive_all(&mut worker, &outbox, 0).await;
+        if restart {
+            drop(worker);
+            machine = machine.restarted(root.path());
+            worker = machine.worker(&outbox, &store, &warehouse);
+        }
+        for turn in 0..110 {
+            deliver(&mut worker, &warehouse, turn * TURN_MS).await;
+        }
+        let times_sent = ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
+        assert_eq!(times_sent, [1; 100], "restarted: {restart}");
+    }
+}
