@@ -42,24 +42,33 @@ use culprit_protocol::connection::ConnectionSpec;
 ))]
 use std::sync::Arc;
 
+/// An engine this build can connect to: its ID, every source a scan of it reads, and how to build its provider.
+type Installed = (EngineId, &'static [Source], fn() -> Result<ProviderRegistration>);
+
+/// A new engine is one row here and a file of its own beside this one.
+const INSTALLED: &[Installed] = &[
+    #[cfg(feature = "mssql")]
+    (engine_ids::MSSQL, culprit_mssql_provider::sources::ALL, mssql_registration),
+    #[cfg(feature = "postgres")]
+    (engine_ids::POSTGRES, culprit_postgres_provider::sources::ALL, postgres_registration),
+    #[cfg(feature = "clickhouse")]
+    (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::sources::ALL, clickhouse_registration),
+    #[cfg(feature = "yugabyte")]
+    (engine_ids::YUGABYTE, culprit_yugabyte_provider::sources::ALL, yugabyte_registration),
+    #[cfg(feature = "mysql")]
+    (engine_ids::MYSQL, culprit_mysql_provider::sources::ALL, mysql_registration),
+    #[cfg(feature = "sqlite")]
+    (engine_ids::SQLITE, culprit_sqlite_provider::sources::ALL, sqlite_registration),
+];
+
+fn installed(engine: &EngineId) -> Option<&'static Installed> {
+    INSTALLED.iter().find(|(id, ..)| id == engine)
+}
+
 /// Every source a scan reads on `engine`, as its provider declares them (`<provider>/src/sources.rs`); empty for an
 /// engine this build has no provider for.
 pub fn sources(engine: EngineId) -> &'static [Source] {
-    match engine.as_str() {
-        #[cfg(feature = "mssql")]
-        "mssql" => culprit_mssql_provider::sources::ALL,
-        #[cfg(feature = "postgres")]
-        "postgres" => culprit_postgres_provider::sources::ALL,
-        #[cfg(feature = "clickhouse")]
-        "clickhouse" => culprit_clickhouse_provider::sources::ALL,
-        #[cfg(feature = "yugabyte")]
-        "yugabyte" => culprit_yugabyte_provider::sources::ALL,
-        #[cfg(feature = "mysql")]
-        "mysql" => culprit_mysql_provider::sources::ALL,
-        #[cfg(feature = "sqlite")]
-        "sqlite" => culprit_sqlite_provider::sources::ALL,
-        _ => &[],
-    }
+    installed(&engine).map_or(&[], |(_, sources, _)| sources)
 }
 
 pub fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
@@ -151,43 +160,36 @@ fn driver_owner(
 pub(crate) fn driver_registration(
     engine: &EngineId,
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
-    let registration: Option<Result<ProviderRegistration>> = match engine.as_str() {
-        #[cfg(feature = "mssql")]
-        "mssql" => Some(mssql_registration()),
-        #[cfg(feature = "postgres")]
-        "postgres" => Some(postgres_registration()),
-        #[cfg(feature = "yugabyte")]
-        "yugabyte" => Some(ProviderRegistration::new(
-            engine_ids::YUGABYTE,
-            Arc::new(|spec, context| {
-                let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
-                    spec,
-                    driver_owner(spec, &context, engine_ids::YUGABYTE)?,
-                    pgwire::observe(&context),
-                )?;
-                context.complete_reader_coverage();
-                Ok(Box::new(yugabyte::YugabyteBinding(driver)))
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            yugabyte::declarations(),
-        )),
-        #[cfg(feature = "mysql")]
-        "mysql" => Some(mysql_registration()),
-        #[cfg(feature = "clickhouse")]
-        "clickhouse" => Some(clickhouse_registration()),
-        #[cfg(feature = "sqlite")]
-        "sqlite" => Some(ProviderRegistration::new(
-            engine_ids::SQLITE,
-            Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            sqlite::recipes::declarations(),
-        )),
-        _ => None,
-    };
-    match registration {
-        Some(registration) => registration.map_err(DriverSelectionError::Registration),
-        None => Err(DriverSelectionError::NotInstalled(engine.clone())),
-    }
+    let (_, _, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
+    register().map_err(DriverSelectionError::Registration)
+}
+
+#[cfg(feature = "sqlite")]
+fn sqlite_registration() -> Result<ProviderRegistration> {
+    ProviderRegistration::new(
+        engine_ids::SQLITE,
+        Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
+        crate::ProviderConstructionPolicy::DeferredNativeWork,
+        sqlite::recipes::declarations(),
+    )
+}
+
+#[cfg(feature = "yugabyte")]
+fn yugabyte_registration() -> Result<ProviderRegistration> {
+    ProviderRegistration::new(
+        engine_ids::YUGABYTE,
+        Arc::new(|spec, context| {
+            let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
+                spec,
+                driver_owner(spec, &context, engine_ids::YUGABYTE)?,
+                pgwire::observe(&context),
+            )?;
+            context.complete_reader_coverage();
+            Ok(Box::new(yugabyte::YugabyteBinding(driver)))
+        }),
+        crate::ProviderConstructionPolicy::DeferredNativeWork,
+        yugabyte::declarations(),
+    )
 }
 
 #[cfg(feature = "clickhouse")]
