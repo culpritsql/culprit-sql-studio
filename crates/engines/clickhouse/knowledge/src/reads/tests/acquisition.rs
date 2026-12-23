@@ -93,6 +93,102 @@ fn the_held_session_remembers_only_a_single_valid_identity() {
     session.assert_drained();
 }
 
+/// Knows one failed insert, answers every other read with no rows, and remembers what was sent.
+#[derive(Default)]
+struct Sent(std::sync::Arc<Mutex<BTreeSet<&'static str>>>);
+
+impl Session for Sent {
+    fn endpoint_labels(&self) -> &str {
+        "frontend"
+    }
+    fn profiled(&self) -> bool {
+        true
+    }
+    fn remember_version(&self, _: &str) {}
+    fn shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
+
+    async fn query(&self, statement: &'static str, _: Parameters) -> Result<Vec<u8>> {
+        self.0.lock().unwrap().insert(statement);
+        let rows = if statement == IDENTITY_SQL {
+            serde_json::json!([fixture()])
+        } else if statement == RecordedExecution::READ.statements[0] {
+            let ClickHouseRequestIdentity { node, query_id, started_us, ended_us, .. } = insert(1_767_322_900_000_000);
+            serde_json::json!([ExecutionRow {
+                endpoint: None,
+                node,
+                query_id,
+                started_us,
+                ended_us,
+                family: "42".into(),
+                outcome: "ExceptionWhileProcessing".into(),
+                exception_code: 252,
+                exception_name: "TOO_MANY_PARTS".into(),
+                query_duration_ms: 10,
+                read_rows: 0,
+                read_bytes: 0,
+                written_rows: 0,
+                written_bytes: 0,
+                memory_usage: 128,
+                profile: Default::default(),
+                tables: vec!["demo.events".into()],
+            }])
+        } else {
+            serde_json::json!([])
+        };
+        Ok(serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap())
+    }
+}
+
+fn insert(started_us: i64) -> ClickHouseRequestIdentity {
+    let ended_us = started_us + 10_000;
+    ClickHouseRequestIdentity {
+        node: "node".into(),
+        database: "demo".into(),
+        query_id: "query-1".into(),
+        started_us,
+        ended_us,
+    }
+}
+
+#[test]
+fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
+    let recorded = |table: Option<&str>, earlier_request| {
+        CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
+            target: fixture().target("localhost", 8123),
+            request: insert(1_767_322_900_000_000),
+            table: table.map(Into::into),
+            earlier_request,
+        })))
+    };
+    for recipe in recipes() {
+        let selections = match recipe.kind {
+            RecipeKind::Operational => vec![CaptureSelection::Operational(None)],
+            RecipeKind::RecordedExecution => {
+                vec![recorded(Some("events"), None), recorded(None, Some(insert(1_767_322_800_000_000)))]
+            }
+            RecipeKind::NodeHealth => vec![CaptureSelection::Node(fixture().node_identity())],
+            // A question about one request sends what the poll sends, with other parameters.
+            RecipeKind::Activity | RecipeKind::CurrentRequestWork => vec![CaptureSelection::Activity(None)],
+        };
+        let sent = Sent::default().0;
+        for selection in selections {
+            let open = || Ok(Sent(sent.clone()));
+            let mut reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &recipe.budget).unwrap();
+            complete(reader.observe()).unwrap();
+            assert!(complete(reader.verify()).unwrap());
+            assert!(reader.query_count() <= recipe.budget.max_queries, "{}", recipe.id);
+        }
+        let (sent, declared) = (sent.lock().unwrap(), recipe.templates().collect());
+        assert!(sent.is_subset(&declared), "{} sends {:?}", recipe.id, sent.difference(&declared));
+        // A scan asks first whether the server keeps plans. A capture reads them, and is told when they aren't there.
+        let only_in_a_scan =
+            if recipe.kind == RecipeKind::RecordedExecution { &[PLAN_AVAILABILITY_SQL][..] } else { &[] };
+        assert_eq!(declared.difference(&sent).copied().collect::<Vec<_>>(), only_in_a_scan, "{}", recipe.id);
+    }
+}
+
 fn smallest_capture_budget() -> CollectionBudget {
     CollectionBudget { max_queries: IDENTITY_READS + 1, max_snapshot_rows: 1, ..CollectionBudget::default() }
 }
