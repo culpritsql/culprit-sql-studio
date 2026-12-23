@@ -7,9 +7,12 @@ use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
-use crate::read_sources::activity::PAGE_WAIT_TARGETS;
+use crate::platform;
+use crate::read_sources::activity::{PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::request_work::page_waits::budget;
 use crate::safety::{Admission, DeclaredSql, activity};
+use crate::scan::areas::{request_memory, task_space};
+use crate::source_read::MssqlQuestion;
 use crate::sources::{self, SCAN_SOURCES};
 use culprit_model::SharedResourceKind;
 use culprit_protocol::RecipePurpose;
@@ -41,6 +44,7 @@ pub struct CaptureRead {
 pub enum Selects {
     Dataset(MssqlDataset),
     Focused(MssqlFocusedRecipeKind),
+    Question(MssqlQuestion),
 }
 
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
@@ -50,6 +54,9 @@ pub enum Reader {
     PageHolders,
     PagePopulation,
     PageWriters,
+    RequestMemory,
+    TaskSpace,
+    WorkerStarvation,
 }
 
 impl CaptureRead {
@@ -219,6 +226,74 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |admission, _| Ok(activity::focused_tempdb_page(admission)),
         },
         reader: Reader::PagePopulation,
+    },
+    CaptureRead {
+        id: "mssql.current-request-memory",
+        version: 7,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(MssqlDataset::CurrentRequestMemory),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::CURRENT_REQUEST_MEMORY.name],
+        limit: CaptureLimit::Source(request_memory::bounded_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |_, _| Ok(activity::request_memory()),
+        },
+        reader: Reader::RequestMemory,
+    },
+    CaptureRead {
+        id: "mssql.focused-request-memory",
+        version: 7,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::RequestMemory),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::CURRENT_REQUEST_MEMORY.name],
+        limit: CaptureLimit::Source(request_memory::bounded_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |_, _| Ok(activity::request_memory()),
+        },
+        reader: Reader::RequestMemory,
+    },
+    CaptureRead {
+        id: "mssql.task-space",
+        version: 6,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(MssqlDataset::TaskSpace),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::TASK_SPACE.name],
+        limit: CaptureLimit::Source(task_space::bounded_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::TaskSpace),
+            statements: |_, _| Ok(activity::task_space()),
+        },
+        reader: Reader::TaskSpace,
+    },
+    CaptureRead {
+        id: "mssql.worker-starvation",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Question(MssqlQuestion::WorkerStarvation),
+        subjects: &[
+            RecipeSubject::Database,
+            RecipeSubject::Shared(SharedResourceKind::Instance),
+            RecipeSubject::Shared(SharedResourceKind::Node),
+        ],
+        editions: platform::CATALOG_EDITIONS,
+        sources: &[WORKER_QUEUE.id],
+        limit: CaptureLimit::Source(resources::worker_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |_, _| Ok(activity::worker_starvation()),
+        },
+        reader: Reader::WorkerStarvation,
     },
 ];
 

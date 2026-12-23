@@ -23,7 +23,8 @@ pub(super) const PORT: u16 = 1433;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Server {
-    Boxed,
+    /// With its major version.
+    Boxed(i64),
     /// With what it says about reads from page servers.
     AzureDatabase(Availability),
 }
@@ -31,9 +32,9 @@ pub(super) enum Server {
 impl Server {
     pub(super) fn admitted_by(admission: Admission) -> &'static [Self] {
         match admission {
-            Admission::Endpoint(_) => &[Self::Boxed],
+            Admission::Endpoint(_) => &[Self::Boxed(16)],
             Admission::EndpointOrAzure(_) => &[
-                Self::Boxed,
+                Self::Boxed(16),
                 Self::AzureDatabase(Availability::NotApplicable),
                 Self::AzureDatabase(Availability::Available),
                 Self::AzureDatabase(Availability::Unavailable),
@@ -45,19 +46,22 @@ impl Server {
     /// A row as this server reports it.
     pub(super) fn reports(self, row: &Rec) -> Rec {
         let page_servers = match self {
-            Self::Boxed | Self::AzureDatabase(Availability::NotApplicable) => 0,
+            Self::Boxed(_) | Self::AzureDatabase(Availability::NotApplicable) => 0,
             Self::AzureDatabase(Availability::Available) => 1,
             Self::AzureDatabase(Availability::Unknown) => 2,
             Self::AzureDatabase(Availability::Unavailable) => 3,
         };
-        let row = replace(row, &[("edition", Val::Int(self.edition()))]);
+        let mut row = replace(row, &[("edition", Val::Int(self.edition()))]);
+        if let Self::Boxed(major) = self {
+            row = replace(&row, &[("major", Val::Int(major))]);
+        }
         let columns = row.columns().map(|(name, value)| (name, value.clone()));
         Rec::new(columns.chain([("request_page_server_read_capability", Val::Int(page_servers))]))
     }
 
-    fn edition(self) -> i64 {
+    pub(super) fn edition(self) -> i64 {
         match self {
-            Self::Boxed => 3,
+            Self::Boxed(_) => 3,
             Self::AzureDatabase(_) => 5,
         }
     }
@@ -67,7 +71,7 @@ impl Server {
         let [identity, start] = AUTHORITY_CHECKS;
         if sql == identity {
             return Some(match self {
-                Self::Boxed => metadata(),
+                Self::Boxed(major) => replace(&metadata(), &[("major", Val::Text(major.to_string()))]),
                 Self::AzureDatabase(_) => platform(),
             });
         }
@@ -81,7 +85,8 @@ impl Server {
             .then(|| {
                 let row = self.reports(&database_context::tests::row(self.edition()));
                 let columns = row.columns().map(|(name, value)| (name, value.clone()));
-                Rec::new(columns.chain([("page_info_available", Val::Int(1)), ("page_permission", Val::Int(1))]))
+                let allowed = ["page_info_available", "page_permission", "task_space_permission"];
+                Rec::new(columns.chain(allowed.map(|name| (name, Val::Int(1)))))
             })
     }
 

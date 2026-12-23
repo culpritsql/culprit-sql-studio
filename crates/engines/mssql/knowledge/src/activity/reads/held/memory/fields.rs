@@ -119,23 +119,25 @@ impl Layout {
     }
 
     #[cfg(feature = "native-reads")]
-    /// The base layout uses the required columns. Adding the optional joins in inventory order
-    /// covers both their native expressions and the unavailable projections used by older servers.
-    pub(crate) fn declared_layouts() -> [Self; 4] {
-        let required = FIELDS
-            .iter()
-            .filter(|field| !field.optional)
-            .map(|field| field.name)
-            .chain(PROPERTIES.iter().map(|property| property.name))
-            .map(str::to_owned)
-            .collect();
-        let mut available: BTreeSet<_> =
-            names().map(str::to_owned).chain(resource::names().map(resource::inventory_name)).collect();
-        let resources = Self::from_inventory(available.clone(), true, false);
-        available.extend(workload_group::names().map(workload_group::inventory_name));
-        let groups = Self::from_inventory(available.clone(), true, true);
-        available.extend(workload_group::limit_names().map(workload_group::limit_inventory_name));
-        [Self::from_inventory(required, false, false), resources, groups, Self::from_inventory(available, true, true)]
+    /// A database reports only the columns of its grants. An instance adds its semaphores and, from SQL Server 2025,
+    /// its workload groups and their limits. The oldest ones don't count the workers of a grant.
+    pub(crate) fn declared_layouts() -> [Self; 6] {
+        let columns = |worker_counts: bool| {
+            let fields = FIELDS.iter().filter(move |field| worker_counts || !field.optional).map(|field| field.name);
+            fields.chain(PROPERTIES.iter().map(|property| property.name)).map(str::to_owned).collect()
+        };
+        let adding = |columns: &BTreeSet<String>, views: &[String]| columns.iter().chain(views).cloned().collect();
+        let semaphores: Vec<_> = resource::names().map(resource::inventory_name).collect();
+        let groups: Vec<_> = workload_group::names().map(workload_group::inventory_name).collect();
+        let limits: Vec<_> = workload_group::limit_names().map(workload_group::limit_inventory_name).collect();
+        let database = columns(true);
+        let instance = adding(&database, &semaphores);
+        let grouped = adding(&instance, &groups);
+        let limited = adding(&grouped, &limits);
+        let oldest = columns(false);
+        let oldest_instance = adding(&oldest, &semaphores);
+        [database, instance, grouped, limited, oldest, oldest_instance]
+            .map(|columns| Self::from_inventory(columns, true, true))
     }
     pub fn projection(&self) -> String {
         let counters = names()

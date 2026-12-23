@@ -10,11 +10,9 @@ pub use super::events::shared_budget as shared_deadlocks;
 pub use super::hyperscale_log_components::bounded_budget as hyperscale_log_components;
 pub use super::readable_secondary_recovery::bounded_budget as readable_secondary_recovery;
 pub use super::replication::bounded_budget as replication;
-pub use super::request_memory::bounded_budget as request_memory;
 pub use super::state::operational_budget as operational;
 pub use super::streamed::catalog::read_budget as catalog;
 pub use super::table_memory::bounded_budget as table_memory;
-pub use super::worker_starvation::bounded_budget as worker_starvation;
 pub use culprit_mssql_knowledge::local_point::database_counter_budget as local_point;
 pub use culprit_mssql_knowledge::plan_cache::reads::capture::retained_definitions::bounded_budget as retained_definitions;
 
@@ -44,6 +42,13 @@ pub(crate) fn approved(
         return Err(culprit_protocol::CollectionStop::SourceChanged.error());
     }
     Ok(bounded)
+}
+
+/// What a declared recipe may spend for this caller.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn bounded(id: &str, caller: &CollectionBudget) -> CollectionBudget {
+    let read = culprit_mssql_knowledge::capture_recipes::DECLARED.iter().find(|read| read.id == id).unwrap();
+    bind(read.limit, caller)
 }
 
 pub fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {

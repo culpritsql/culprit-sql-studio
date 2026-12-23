@@ -225,7 +225,8 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
         ),
         budget,
     };
-    let default_budget = culprit_mssql_provider::capture_budgets::request_memory(&CollectionBudget::default());
+    let default_budget =
+        culprit_mssql_provider::capture_budgets::bounded("mssql.focused-request-memory", &CollectionBudget::default());
 
     let peer = replace(&waiting_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
     let request = make_request(focus.clone(), default_budget.clone());

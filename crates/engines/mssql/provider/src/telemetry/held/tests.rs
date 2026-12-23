@@ -2,12 +2,16 @@
 use super::*;
 use crate::{
     activity::{fixture_metadata::waiter_row, tests::details},
+    capture_budgets::bounded,
     local_source,
     resources::test_support::FakeRead,
 };
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
-    activity::reads::held::telemetry::pages::{HolderRequest, WriterRequest},
+    activity::reads::held::telemetry::{
+        pages::{HolderRequest, WriterRequest},
+        resources::{GrantRequest, TaskSpaceRequest},
+    },
     capture_recipes::{self, DECLARED, GuardedRead},
     request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
 };
@@ -18,7 +22,10 @@ use std::panic::AssertUnwindSafe;
 
 mod compiler_admission;
 mod page_waits;
+mod request_memory;
 mod server;
+mod task_space;
+mod worker_starvation;
 
 struct Captured {
     statements: Vec<String>,
@@ -48,10 +55,6 @@ fn budget(read: &CaptureRead) -> CollectionBudget {
 
 fn row(id: &str) -> &'static CaptureRead {
     DECLARED.iter().find(|read| read.id == id).unwrap()
-}
-
-fn bounded(id: &str, requested: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(row(id).limit, requested)
 }
 
 /// Open a recipe as the installed provider does, on a pool that has no server.
@@ -107,6 +110,9 @@ async fn run(read: &CaptureRead, server: Server) -> Vec<Captured> {
         capture_recipes::Reader::PageHolders => vec![page_waits::script::page_holders(read, server).await],
         capture_recipes::Reader::PagePopulation => page_waits::script::population(read, server).await,
         capture_recipes::Reader::PageWriters => vec![page_waits::script::page_writers(read, server).await],
+        capture_recipes::Reader::RequestMemory => request_memory::script(read, server).await,
+        capture_recipes::Reader::TaskSpace => vec![task_space::script(read, server).await],
+        capture_recipes::Reader::WorkerStarvation => worker_starvation::script(read, server).await,
     }
 }
 

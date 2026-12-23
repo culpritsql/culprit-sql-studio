@@ -1,16 +1,8 @@
 use super::*;
-use crate::{
-    activity::{
-        memory::tests::{columns, context, reader_with_identity, row},
-        tests::details,
-    },
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::request_work::memory::ExecutionGrantState;
 
-fn reader(final_context: crate::value::Rec) -> GrantReader<FakeRead> {
+fn reader(final_context: Rec) -> GrantReader<FakeRead> {
     let other = replace(
         &row(),
         &[

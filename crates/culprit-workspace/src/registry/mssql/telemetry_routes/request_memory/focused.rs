@@ -31,7 +31,10 @@ async fn focused_request() -> (ActivityRequestFocus, CollectionRequest) {
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             Box::new(focus.clone()),
         ),
-        budget: culprit_mssql_provider::capture_budgets::request_memory(&CollectionBudget::default()),
+        budget: culprit_mssql_provider::capture_budgets::bounded(
+            "mssql.focused-request-memory",
+            &CollectionBudget::default(),
+        ),
     };
     (focus, request)
 }

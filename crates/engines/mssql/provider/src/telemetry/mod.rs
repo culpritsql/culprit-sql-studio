@@ -69,9 +69,6 @@ pub use replication::ReplicationCapture;
 pub(crate) use replication::open as open_replication;
 #[cfg(feature = "native-test-support")]
 pub use replication::{ReplicationQualificationHost, run_replication_qualification};
-mod request_memory;
-pub use request_memory::GrantCapture;
-pub(crate) use request_memory::open as open_request_memory;
 mod streamed;
 pub use culprit_mssql_knowledge::plan_cache::reads::capture::retained_definitions::require_retained_cache_budget;
 pub use streamed::LogicalCapture;
@@ -89,12 +86,6 @@ pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
 mod table_memory;
 pub use table_memory::TableMemoryCapture;
 pub(crate) use table_memory::open as open_table_memory;
-mod task_space;
-pub use task_space::TaskSpaceCapture;
-pub(crate) use task_space::open as open_task_space;
-mod worker_starvation;
-pub use worker_starvation::WorkerCapture;
-pub(crate) use worker_starvation::open as open_worker;
 pub(crate) mod activity;
 #[cfg(test)]
 #[path = "database_acquisition/tests.rs"]

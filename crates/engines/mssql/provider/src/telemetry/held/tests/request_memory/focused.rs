@@ -1,32 +1,12 @@
 use super::*;
-use crate::{
-    activity::memory::{
-        focus::tests::{native_row, replies},
-        tests::{context, reader_with_identity},
-    },
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
-use culprit_mssql_knowledge::request_work::memory::capture::GrantParticipants;
-use culprit_protocol::request_work::RequestOrigin;
+use crate::activity::memory::focus::tests::{native_row, replies};
 
 pub(super) async fn native_lookup(row: &Rec, with_execution: bool) -> GrantLookup {
     let mut probe =
         from_reader(reader_with_identity(replies(vec![row.clone()], true), IdentityDetail::AzureDatabase), None);
     let captured = probe.observe().await.unwrap();
     let _ = probe.close().await;
-    let original = captured.grants[0].request.as_ref().unwrap();
-    let origin = RequestOrigin {
-        target: &captured.context.target,
-        partition: &captured.context.partition,
-        database_writable: captured.context.database_writable,
-        observed_at: &captured.context.observed_until,
-        actor: &original.key,
-        statement_identity: original.statement_identity.as_ref().unwrap(),
-    }
-    .into_owned();
-    let execution = with_execution.then(|| LocalResourceReadScope::from_context(&captured.context).unwrap());
-    GrantLookup { origin, epoch: captured.context.partition.native_epoch().unwrap().to_owned(), execution }
+    lookup(&captured, with_execution)
 }
 
 async fn reader(changed_owner: bool) -> GrantReader<FakeRead> {

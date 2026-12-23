@@ -77,10 +77,6 @@ pub const CURRENT_EXECUTION_PROFILE: NativeRecipe = NativeRecipe::new("mssql.cur
     .on_editions(platform::CATALOG_EDITIONS)
     .bounded(limits::CURRENT_EXECUTION_PROFILE)
     .guarded(GuardedRead::CurrentExecutionProfile);
-pub const WORKER_STARVATION: NativeRecipe = NativeRecipe::new("mssql.worker-starvation", 1)
-    .on_editions(platform::CATALOG_EDITIONS)
-    .bounded(limits::WORKER_STARVATION)
-    .guarded(GuardedRead::WorkerStarvation);
 pub const DATABASE_PERFORMANCE_COUNTERS: NativeRecipe = NativeRecipe::new("mssql.database-performance-counters", 3)
     .on_editions(platform::BOXED_EDITIONS)
     .bounded(limits::LOCAL_POINT);
@@ -125,20 +121,12 @@ pub const BLOCKING: NativeRecipe = NativeRecipe::declared(read_sources::activity
     .on_editions(&[platform::ENGINE_EDITION_ENTERPRISE, platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(limits::BLOCKING)
     .guarded(GuardedRead::Blocking);
-pub const CURRENT_REQUEST_MEMORY: NativeRecipe = NativeRecipe::new("mssql.current-request-memory", 7)
-    .bounded(limits::REQUEST_MEMORY)
-    .guarded(GuardedRead::CurrentRequestMemory);
 pub const CURRENT_REQUEST_WORK: NativeRecipe = NativeRecipe::new("mssql.current-request-work", 2)
     .bounded(limits::CURRENT_REQUEST_WORK)
     .guarded(GuardedRead::CurrentRequestWork);
-pub const FOCUSED_REQUEST_MEMORY: NativeRecipe = NativeRecipe::new("mssql.focused-request-memory", 7)
-    .bounded(limits::REQUEST_MEMORY)
-    .guarded(GuardedRead::FocusedRequestMemory);
 pub const CACHE_ENTRY_MEMORY: NativeRecipe = NativeRecipe::new("mssql.cache-entry-memory", 3)
     .bounded(limits::CACHE_ENTRY_MEMORY)
     .guarded(GuardedRead::CacheEntryMemory);
-pub const TASK_SPACE: NativeRecipe =
-    NativeRecipe::new("mssql.task-space", 6).bounded(limits::TASK_SPACE).guarded(GuardedRead::TaskSpace);
 pub const CLEANUP: NativeRecipe = NativeRecipe::new("mssql.cleanup", 5)
     .on_editions(platform::CATALOG_EDITIONS)
     .bounded(limits::CLEANUP)
@@ -257,9 +245,10 @@ mod tests {
 
     #[test]
     fn advertised_platforms_match_the_capabilities_of_their_native_owners() {
+        let workers = DECLARED.iter().find(|read| read.id == "mssql.worker-starvation").unwrap().native();
         for code in [1, 2, 3, 4, 5, 6, 8, 11, 99] {
             let edition = EngineEdition::from_native(code).unwrap();
-            for recipe in [TABLES, INDEX_OPERATIONS, WORKER_STARVATION, CLEANUP, CURRENT_EXECUTION_PROFILE] {
+            for recipe in [TABLES, INDEX_OPERATIONS, workers, CLEANUP, CURRENT_EXECUTION_PROFILE] {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
             assert_eq!(DATABASE_PERFORMANCE_COUNTERS.advertised_on(code), edition.is_boxed());

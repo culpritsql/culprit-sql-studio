@@ -1,12 +1,39 @@
 use super::*;
 use crate::{
-    activity::worker_starvation::tests::{context_from_owner, replies, row},
+    activity::{
+        page_targets::tests::participant,
+        tests::details,
+        worker_starvation::tests::{context_from_owner, replies, row},
+    },
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_mssql_knowledge::source_read::SharedResourceReadScope;
-use culprit_protocol::source_read::SharedReadAuthority;
-use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope};
+use culprit_mssql_knowledge::{
+    request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope},
+    source_read::SharedResourceReadScope,
+};
+use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope, source_read::SharedReadAuthority};
+
+type WorkerReader<R> = Reader<R, WorkerReadScope>;
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    bounded("mssql.worker-starvation", requested)
+}
+
+pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
+    let native = row(server.edition());
+    let sources = |point: &NativeWorkerStarvationPoint| vec![point.coverage().source];
+    let mut captures = Vec::new();
+    for shared in [false, true] {
+        let session = server.answering(vec![
+            (&["@targets.nodes("], vec![participant(0, &native)]),
+            (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+            (&["sys.dm_os_workers"], vec![server.reports(&native)]),
+        ]);
+        captures.push(capture(read, scope(server.edition(), shared, true).await, session, sources).await);
+    }
+    captures
+}
 
 fn with_io(
     io: FakeRead,
@@ -86,7 +113,8 @@ async fn construction_with_setup_only_refuses_without_native_open_and_bounded_bu
     budget.max_queries = 1;
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
     let expected = scope(3, false, true).await;
-    let Err(error) = open(pool.clone(), expected, &budget, "fixture.invalid".into(), 1433, None) else {
+    let read = super::row("mssql.worker-starvation");
+    let Err(error) = open_declared(pool.clone(), read, expected, &budget, HOST.into(), PORT, None) else {
         panic!("setup-only budget must refuse without native open")
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);

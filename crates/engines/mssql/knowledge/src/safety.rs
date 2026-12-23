@@ -71,13 +71,10 @@ impl GuardedRead {
             CacheEntryMemory => snapshot::cache_entry_memory(),
             CurrentExecutionProfile => activity::execution_profile(budget),
             ReadableSecondaryRecovery => activity::recovery(),
-            FocusedRequestMemory | CurrentRequestMemory => activity::request_memory(),
             HyperscaleLogComponents => snapshot::log_components(),
             CurrentRequestWork => activity::current_work(),
             RetainedPlans => snapshot::retained_plans(budget)?,
-            TaskSpace => activity::task_space(),
             QueryCompilation => snapshot::query_compilation(),
-            WorkerStarvation => activity::worker_starvation(),
         };
         statements.extend(body);
         Ok(statements)
@@ -87,14 +84,7 @@ impl GuardedRead {
         use GuardedRead::*;
         let detail = match self {
             Declared(sql) => return sql.admission.statements(),
-            Activity
-            | Blocking
-            | CurrentRequestMemory
-            | CurrentRequestWork
-            | FocusedRequestMemory
-            | CurrentExecutionProfile
-            | WorkerStarvation => Detail::Activity,
-            TaskSpace => Detail::TaskSpace,
+            Activity | Blocking | CurrentRequestWork | CurrentExecutionProfile => Detail::Activity,
             _ => Detail::Authority,
         };
         let mut statements = vec![

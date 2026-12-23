@@ -23,7 +23,7 @@ pub use agent_capture::{bind_agent_inventory, prepare_agent_capture, require_age
 mod page_capture;
 pub use page_capture::{bind_page_wait, bind_page_wait_snapshot};
 mod task_capture;
-pub use task_capture::{bind_task_space_snapshot, prepare_task_space_capture, task_space_request};
+pub use task_capture::bind_task_space_snapshot;
 mod capture_binding;
 pub use capture_binding::CaptureBinding;
 mod compiler_capture;
@@ -34,13 +34,11 @@ pub use current_work_capture::{bind_current_work, current_work_request, prepare_
 pub use execution_capture::{execution_profile_request, prepare_execution_capture};
 pub use recovery_capture::{prepare_recovery_capture, recovery_request};
 mod grant_capture;
-mod worker_capture;
-pub use grant_capture::{grant_request, prepare_grant_capture};
-pub use worker_capture::{prepare_worker_capture, worker_request};
 mod query_store_history;
 mod query_store_source;
 #[cfg(test)]
 mod reader_work;
+mod worker_capture;
 pub use query_store_source::QueryStoreHistoryBinding;
 const STATE_RECORD_ENVELOPE_BYTES: usize = culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 mod counter_capture;

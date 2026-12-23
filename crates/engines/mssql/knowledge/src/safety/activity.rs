@@ -84,28 +84,31 @@ pub(crate) fn compiler(admission: Admission) -> Vec<String> {
     statements
 }
 
-pub(super) fn request_memory() -> Vec<String> {
-    let mut statements = vec![
+pub(crate) fn request_memory() -> Vec<String> {
+    let [database, instances @ ..] = memory::fields::Layout::declared_layouts();
+    let mut statements = projections(|identity, fields| memory::sql::observation(&database, identity, fields));
+    statements.extend(
+        instances
+            .iter()
+            .map(|layout| memory::sql::observation(layout, IdentityDetail::Endpoint, Availability::NotApplicable)),
+    );
+    statements.extend([
         memory::fields::inventory_sql(false, false),
         memory::fields::inventory_sql(true, false),
         memory::fields::inventory_sql(true, true),
-    ];
-    for layout in memory::fields::Layout::declared_layouts() {
-        statements.extend(projections(|identity, fields| memory::sql::observation(&layout, identity, fields)));
-    }
-    statements.push(sql::details(false, QueryPolicy::MemoryDiagnostic));
-    statements.push(participants::participants_sql());
+        sql::details(false, QueryPolicy::MemoryDiagnostic),
+    ]);
     statements
 }
 
-pub(super) fn task_space() -> Vec<String> {
+pub(crate) fn task_space() -> Vec<String> {
     let mut statements = projections(held::tempdb::sql::observation);
     statements.push(sql::details(false, QueryPolicy::SerialMetadata));
     statements.push(participants::participants_sql());
     statements
 }
 
-pub(super) fn worker_starvation() -> Vec<String> {
+pub(crate) fn worker_starvation() -> Vec<String> {
     let mut statements = projections(workers::observation);
     statements.push(sql::details(false, QueryPolicy::SerialMetadata));
     statements.push(participants::participants_sql());

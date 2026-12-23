@@ -182,32 +182,6 @@ impl MssqlBinding {
         Ok(bind_profiled_source(source, guard))
     }
 
-    fn task_space_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let scope = culprit_core::facts::mssql::task_space_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_task_space_capture(request)?;
-        let reader = self.0.open_task_space(scope, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn worker_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let expected = culprit_core::facts::mssql::worker_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_worker_capture(request)?;
-        let reader = self.0.open_worker(expected, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
     fn readable_secondary_source(
         &self,
         request: &CollectionRequest,
@@ -246,19 +220,6 @@ impl MssqlBinding {
         let origin = current_work_request(request)?;
         let binding = prepare_current_work_capture(request)?;
         let reader = self.0.open_current_work(origin, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn request_memory_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let lookup = culprit_core::facts::mssql::grant_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_grant_capture(request)?;
-        let reader = self.0.open_request_memory(lookup, &request.budget, guard.clone())?;
         let source = FrozenSource::from_binding(reader, binding)?;
         Ok(bind_profiled_source(source, guard))
     }
@@ -440,8 +401,6 @@ impl MssqlBinding {
             Constructor::Frozen(MssqlFrozenKind::Census) => self.census_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Blocking) => self.blocking_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Cleanup) => self.cleanup_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::TaskSpace) => self.task_space_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::WorkerStarvation) => self.worker_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery) => {
                 self.readable_secondary_source(request, admission)
             }
@@ -449,7 +408,6 @@ impl MssqlBinding {
                 self.execution_profile_source(request, admission)
             }
             Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork) => self.current_work_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::RequestMemory) => self.request_memory_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Operational) => self.operational_source(request, admission),
             // The readers below can't check a guard, so a profile never reaches them.
             _ if admission.is_some() => Err(culprit_protocol::CollectionStop::SourceChanged.error()),

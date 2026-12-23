@@ -1,7 +1,9 @@
 use super::*;
+use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_provider::GrantRequest;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn output_row() -> NativeRow {
@@ -27,7 +29,10 @@ async fn output_request() -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: culprit_mssql_provider::capture_budgets::request_memory(&CollectionBudget::default()),
+        budget: culprit_mssql_provider::capture_budgets::bounded(
+            "mssql.focused-request-memory",
+            &CollectionBudget::default(),
+        ),
     };
     request.validate().unwrap();
     request
@@ -80,7 +85,7 @@ async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_me
     };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!("expected local execution scope") };
     scope.database_writable = false;
-    assert!(culprit_core::facts::mssql::grant_request(&request).is_err());
+    assert!(GrantRequest::prepare(&request).is_err());
 
     let request = output_request().await;
     let mut replies = grant_replies(vec![output_row()], true);

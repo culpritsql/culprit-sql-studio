@@ -50,7 +50,6 @@ pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
 pub const REPLICATION: CaptureLimit = CaptureLimit::Source(crate::replication::reads::capture::bounded_budget);
 pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history);
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
-pub const REQUEST_MEMORY: CaptureLimit = CaptureLimit::Source(crate::scan::areas::request_memory::bounded_budget);
 pub const RETAINED_DEFINITIONS: CaptureLimit =
     CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
 pub const SETTINGS: CaptureLimit = CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget);
@@ -58,10 +57,7 @@ pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks
 pub const SUSPECT_PAGES: CaptureLimit = CaptureLimit::Inclusive(suspect_pages);
 pub const TABLE_MEMORY: CaptureLimit =
     CaptureLimit::Source(crate::catalog::reads::table_memory::capture::bounded_budget);
-pub const TASK_SPACE: CaptureLimit = CaptureLimit::Source(crate::scan::areas::task_space::bounded_budget);
 pub const WAIT_COUNTER: CaptureLimit = CaptureLimit::Inclusive(crate::resources::counter_capture::wait_budget);
-pub const WORKER_STARVATION: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::resources::worker_budget);
 
 fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
     // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.

@@ -108,7 +108,7 @@ pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
     assert!(focus.matches_basis(&original, &record, &execution));
     CollectionRequest {
         subject: subject.clone(),
-        budget: budgets::worker_starvation(&CollectionBudget::upper_limits()),
+        budget: budgets::bounded("mssql.worker-starvation", &CollectionBudget::upper_limits()),
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
     }
 }

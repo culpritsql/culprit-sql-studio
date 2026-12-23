@@ -1,24 +1,12 @@
 use super::*;
-use crate::{
-    activity::{
-        ReadOptions,
-        memory::{
-            focus::tests::replies,
-            tests::{context, reader_with_identity, row},
-        },
-    },
-    read::ReadError,
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
-use culprit_mssql_knowledge::request_work::memory::capture::GrantParticipants;
+use crate::{activity::memory::focus::tests::replies, read::ReadError};
 
 fn output() -> Rec {
     replace(&row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])
 }
 
 async fn output_lookup() -> GrantLookup {
-    focused_tests::native_lookup(&output(), true).await
+    focused::native_lookup(&output(), true).await
 }
 
 fn reader(lookup: GrantLookup, rows: Vec<crate::read::ReadResult<Vec<Rec>>>) -> GrantReader<FakeRead> {

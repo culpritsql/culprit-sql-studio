@@ -5,9 +5,9 @@ use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
 use culprit_mssql_provider::{
-    HeldRequest, HolderRequest, WriterRequest,
+    GrantRequest, HeldRequest, HolderRequest, TaskSpaceRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
-    request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation},
+    request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
 use culprit_read::{FrozenSource, bind_profiled_source};
 
@@ -23,6 +23,9 @@ impl MssqlBinding {
             Reader::PageHolders => self.held_source::<HolderRequest>(read, request, admission),
             Reader::PagePopulation => self.held_source::<PagePopulation>(read, request, admission),
             Reader::PageWriters => self.held_source::<WriterRequest>(read, request, admission),
+            Reader::RequestMemory => self.held_source::<GrantRequest>(read, request, admission),
+            Reader::TaskSpace => self.held_source::<TaskSpaceRequest>(read, request, admission),
+            Reader::WorkerStarvation => self.held_source::<WorkerReadScope>(read, request, admission),
         }
     }
 

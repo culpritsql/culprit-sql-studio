@@ -1,7 +1,7 @@
 //! The SQL Server catalog installs native declarations with their selectors, subjects and readers.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
+use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind};
 use culprit_protocol::{recipes::RecipeSubject, scan_sources::same_id};
 
 use super::builtin_safety;
@@ -51,9 +51,6 @@ pub(super) enum MssqlFrozenKind {
     CurrentRequestWork,
     CurrentExecutionProfile,
     ReadableSecondaryRecovery,
-    WorkerStarvation,
-    RequestMemory,
-    TaskSpace,
     Census,
     Blocking,
 }
@@ -75,6 +72,7 @@ impl Registration {
                     SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
                 )),
                 Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
+                Selects::Question(question) => SourceReadQuestion::Mssql(question).selector(),
             },
             subjects: read.subjects,
             constructor: Constructor::Declared(read),
@@ -179,16 +177,6 @@ const REGISTRATIONS: &[Registration] = &[
         Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile),
     ),
     Registration::new(
-        native::WORKER_STARVATION,
-        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector(),
-        Constructor::Frozen(MssqlFrozenKind::WorkerStarvation),
-    )
-    .shared(&[
-        RecipeSubject::Database,
-        RecipeSubject::Shared(SharedResourceKind::Instance),
-        RecipeSubject::Shared(SharedResourceKind::Node),
-    ]),
-    Registration::new(
         native::DATABASE_PERFORMANCE_COUNTERS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters,
@@ -266,33 +254,14 @@ const REGISTRATIONS: &[Registration] = &[
         Constructor::Frozen(MssqlFrozenKind::Blocking),
     ),
     Registration::new(
-        native::CURRENT_REQUEST_MEMORY,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::CurrentRequestMemory,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::RequestMemory),
-    ),
-    Registration::new(
         native::CURRENT_REQUEST_WORK,
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork),
     ),
     Registration::new(
-        native::FOCUSED_REQUEST_MEMORY,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory)),
-        Constructor::Frozen(MssqlFrozenKind::RequestMemory),
-    ),
-    Registration::new(
         native::CACHE_ENTRY_MEMORY,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
         Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory),
-    ),
-    Registration::new(
-        native::TASK_SPACE,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::TaskSpace,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::TaskSpace),
     ),
     Registration::new(
         native::CLEANUP,

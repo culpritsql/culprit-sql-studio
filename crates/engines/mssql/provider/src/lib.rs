@@ -132,6 +132,7 @@ pub use culprit_mssql_knowledge::{
     activity::reads::held::telemetry::{
         HeldRequest,
         pages::{HolderRequest, WriterRequest},
+        resources::{GrantRequest, TaskSpaceRequest},
     },
     capture_recipes,
     catalog::capture::CatalogRead,
@@ -142,8 +143,8 @@ pub use culprit_mssql_knowledge::{
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, DeclaredCapture,
-    GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
-    ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
+    HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
+    ResourceHistorySelection, require_retained_cache_budget,
 };
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
@@ -347,22 +348,6 @@ impl MssqlProvider {
         jobs::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
-    pub fn open_task_space(
-        &self,
-        scope: Option<culprit_protocol::LocalResourceReadScope>,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<TaskSpaceCapture> {
-        telemetry::open_task_space(
-            self.pool.clone(),
-            scope,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
     pub fn open_recovery(
         &self,
         origin: culprit_protocol::request_work::NativeRequestOrigin,
@@ -412,22 +397,6 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_worker(
-        &self,
-        expected: culprit_mssql_knowledge::request_work::workers::WorkerReadScope,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<WorkerCapture> {
-        telemetry::open_worker(
-            self.pool.clone(),
-            expected,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
     /// Open the held read that answers a declared recipe.
     pub fn open_declared<D: HeldRequest + 'static>(
         &self,
@@ -440,22 +409,6 @@ impl MssqlProvider {
             self.pool.clone(),
             read,
             request,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_request_memory(
-        &self,
-        lookup: Option<culprit_mssql_knowledge::request_work::memory::capture::GrantLookup>,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<GrantCapture> {
-        telemetry::open_request_memory(
-            self.pool.clone(),
-            lookup,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,

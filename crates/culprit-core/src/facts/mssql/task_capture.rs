@@ -3,14 +3,14 @@
 use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
-use super::{MssqlFact, bind_activity_point};
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::{CaptureBinding, MssqlFact, bind_activity_point};
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
-use culprit_mssql::{request_work::task_space::TaskSpaceRead, row::invalid_data};
+use culprit_mssql::{
+    activity::reads::held::telemetry::resources::TaskSpaceRequest, request_work::task_space::TaskSpaceRead,
+    row::invalid_data,
+};
 
 pub fn bind_task_space_snapshot(
     read: culprit_mssql::request_work::task_space::NativeTaskSpaceSnapshot,
@@ -25,60 +25,60 @@ pub fn bind_task_space_snapshot(
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
 
-pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_protocol::LocalResourceReadScope>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    match &request.selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
-            input: None,
-        } => Ok(None),
-        CollectionSelection::SourceRead { .. } => {
-            let (_, scope) = request.selection.local_read(QUESTION)?;
-            Ok(Some(scope.clone()))
-        }
-        _ => Err(invalid_data()),
-    }
-}
-fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let coverage = read.coverage()?;
-    let TaskSpaceRead { context, snapshot, .. } = read;
-    let description = match &request.selection {
-        CollectionSelection::SourceRead { .. } => {
-            request.selection.captured_read(&context)?.snapshot_description(QUESTION, context, coverage)?
-        }
-        CollectionSelection::Snapshot {
-            dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
-            input: None,
-        } => {
-            let header = StateSnapshotDescription::single_source(*dataset, &context, coverage)?;
-            CollectionDescription {
-                target: context.target,
-                partition: context.partition,
-                source: snapshot.source,
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::local_resource(
-                    header,
-                    context.database_writable.ok_or_else(invalid_data)?,
-                ),
+impl CaptureBinding for TaskSpaceRequest {
+    type Frame = TaskSpaceRead;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        match &request.selection {
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+                input: None,
+            } => Ok(Self(None)),
+            CollectionSelection::SourceRead { .. } => {
+                let (_, scope) = request.selection.local_read(QUESTION)?;
+                Ok(Self(Some(scope.clone())))
             }
+            _ => Err(invalid_data()),
         }
-        _ => return Err(invalid_data()),
-    };
-    let records = snapshot
-        .observations
-        .into_iter()
-        .map(|row| {
-            super::operational_capture::native_sample(
-                &description.source,
-                MssqlFact::TaskSpace(Box::new(row.map_request(bind_activity_point))),
-            )
-            .map(TelemetryRecord::Operational)
-        })
-        .collect::<Result<_>>()?;
-    Ok(FrozenObservation { description, records })
-}
-pub fn prepare_task_space_capture(request: &CollectionRequest) -> Result<FrozenBinding<TaskSpaceRead>> {
-    task_space_request(request)?;
-    Ok(FrozenBinding::new(request.clone(), bind_task_space))
+    }
+
+    fn bind(read: TaskSpaceRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        let coverage = read.coverage()?;
+        let TaskSpaceRead { context, snapshot, .. } = read;
+        let description = match &request.selection {
+            CollectionSelection::SourceRead { .. } => {
+                request.selection.captured_read(&context)?.snapshot_description(QUESTION, context, coverage)?
+            }
+            CollectionSelection::Snapshot {
+                dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+                input: None,
+            } => {
+                let header = StateSnapshotDescription::single_source(*dataset, &context, coverage)?;
+                CollectionDescription {
+                    target: context.target,
+                    partition: context.partition,
+                    source: snapshot.source,
+                    continuity: SourceContinuity::Unverified,
+                    observation: SourceObservation::local_resource(
+                        header,
+                        context.database_writable.ok_or_else(invalid_data)?,
+                    ),
+                }
+            }
+            _ => return Err(invalid_data()),
+        };
+        let records = snapshot
+            .observations
+            .into_iter()
+            .map(|row| {
+                super::operational_capture::native_sample(
+                    &description.source,
+                    MssqlFact::TaskSpace(Box::new(row.map_request(bind_activity_point))),
+                )
+                .map(TelemetryRecord::Operational)
+            })
+            .collect::<Result<_>>()?;
+        Ok(FrozenObservation { description, records })
+    }
 }

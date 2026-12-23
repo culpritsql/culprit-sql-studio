@@ -3,14 +3,14 @@ use crate::{activity::ActivityReader, value::Rec};
 use crate::{resources::test_support::replace, value::Val};
 use culprit_protocol::SourceShutdown;
 
-fn columns(stored: bool) -> Vec<Rec> {
+pub(crate) fn columns(stored: bool) -> Vec<Rec> {
     let group = names().map(|name| Rec::of(&[("name", Val::Text(inventory_name(name)))]));
     let limits =
         limit_names().filter(|_| stored).map(|name| Rec::of(&[("name", Val::Text(limit_inventory_name(name)))]));
     super::super::tests::columns().into_iter().chain(group).chain(limits).collect()
 }
 
-fn row() -> Rec {
+pub(crate) fn row() -> Rec {
     let original = super::super::tests::row();
     let mut columns = original.columns().map(|(name, value)| (name.to_owned(), value.clone())).collect::<Vec<_>>();
     for (name, value) in [

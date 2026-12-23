@@ -1,15 +1,6 @@
 use super::*;
-use crate::{
-    activity::{
-        memory::tests::{columns, context, row},
-        tests::details,
-    },
-    instance::test_support::{epoch, metadata},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
 use culprit_model::{ErrorCode, SharedResourceKind};
-use culprit_protocol::SourcePartition;
 
 fn budget() -> CollectionBudget {
     CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() }
@@ -18,7 +9,7 @@ fn budget() -> CollectionBudget {
 fn reader(replies: Vec<Vec<Rec>>) -> GrantReader<FakeRead> {
     let reader = ActivityReader::new(
         FakeRead::new(replies.into_iter().map(Ok).collect()),
-        read_options(&budget()),
+        ReadOptions { budget: bounded_budget(&budget()), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
     );
