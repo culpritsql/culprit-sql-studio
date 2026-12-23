@@ -81,7 +81,14 @@ impl<'a, Native: Clone> Graph<'a, Native> {
             })
             .filter(|c| c.waiters > 0)
             .collect();
-        chains.sort_by(|a, b| b.waiters.cmp(&a.waiters).then_with(|| a.tree.key.cmp(&b.tree.key)));
+        // Every reader shows the first chains, or only the first one. An unknown wait comes after the known ones.
+        let longest_wait = |chain: &BlockingChain<Native>| chain.longest_wait_ms.unwrap_or(f64::NEG_INFINITY);
+        chains.sort_by(|a, b| {
+            (b.status.cmp(&a.status))
+                .then_with(|| longest_wait(b).total_cmp(&longest_wait(a)))
+                .then_with(|| b.waiters.cmp(&a.waiters))
+                .then_with(|| a.tree.key.cmp(&b.tree.key))
+        });
         Some(Blocking { chains, waiting: has_parent.len() as u32 })
     }
 
@@ -446,7 +453,43 @@ mod tests {
     }
 
     #[test]
-    fn the_biggest_chain_comes_first_and_equal_chains_keep_the_order_of_their_keys() {
+    fn the_most_urgent_chain_comes_first() {
+        let waits = |id: &str, blocker: &str, wait_ms: Option<f64>| Session {
+            wait_ms,
+            elapsed_ms: None,
+            ..waiter(id, blocker)
+        };
+        let order = |sessions: &[Session]| {
+            let chains = analyze(sessions, &[], &[]).unwrap().chains;
+            chains.into_iter().map(|chain| (chain.head, chain.status)).collect::<Vec<_>>()
+        };
+        let chain = |head: &str, status| (head.to_owned(), status);
+        let (short, long) = (Some(2_000.0), Some(600_000.0));
+        assert_eq!(
+            order(&[waits("31", "30", short), waits("32", "30", short), waits("41", "40", long)]),
+            [chain("40", TileStatus::Bad), chain("30", TileStatus::Watch)],
+            "ten minutes for one before two seconds for two"
+        );
+        assert_eq!(
+            order(&[
+                waits("31", "30", Some(20.0)),
+                waits("41", "40", None),
+                waits("42", "40", None),
+                waits("51", "50", Some(900.0)),
+            ]),
+            [chain("50", TileStatus::Info), chain("30", TileStatus::Info), chain("40", TileStatus::Info)],
+            "the longest wait next, the unknown ones last"
+        );
+        let many = ["61", "62", "63", "64", "65"].map(|id| waits(id, "60", Some(20.0)));
+        assert_eq!(
+            order(&[&many[..], &[waits("51", "50", Some(900.0))]].concat()),
+            [chain("60", TileStatus::Watch), chain("50", TileStatus::Info)],
+            "five sessions waiting are worth a look before one longer wait"
+        );
+    }
+
+    #[test]
+    fn of_equally_long_waits_the_biggest_chain_comes_first_and_then_the_order_of_the_keys() {
         let sessions = [
             running("30"),
             running("40"),

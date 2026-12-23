@@ -55,7 +55,7 @@ pub fn from_activity<S: ActivitySession, L: ActivityLock + Clone>(
     Ok(Graph { children, contexts, lock_of, owners }.render(classifier))
 }
 
-// The digest is both a stable graph key and the tie-breaker for equally sized chains.
+// The digest is both a stable graph key and the tie-breaker for equally urgent chains.
 // A native display id alone cannot distinguish owners or session generations.
 fn owner_keys(edges: &[(ActivityWaitOwner, ActivityWaitOwner)]) -> Result<BTreeMap<&ActivityWaitOwner, String>> {
     let mut keys = BTreeMap::new();

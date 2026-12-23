@@ -152,7 +152,7 @@ pub struct BlockingChain<Native> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct Blocking<Native> {
-    /// Biggest chain first.
+    /// The most urgent chain first: by status, then by the longest wait, then by how many wait.
     pub chains: Vec<BlockingChain<Native>>,
     /// Distinct session identities waiting on another session, across all chains.
     pub waiting: u32,

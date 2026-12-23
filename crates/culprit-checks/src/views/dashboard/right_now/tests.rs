@@ -88,6 +88,18 @@ fn a_session_that_waits_twice_is_counted_once() {
     assert_eq!(tile.takeaway, "Session head is reported as a blocker; 1 session waits behind it.");
 }
 
+#[test]
+fn one_long_wait_leads_before_two_short_ones() {
+    let behind = |head: &str, id: &str, wait_ms| Session { blocked_by: Some(head.into()), ..blocked(id, wait_ms) };
+    let waits = [behind("short", "a", 2_000.0), behind("short", "b", 2_000.0), behind("long", "c", 600_000.0)];
+    let tile = tile_of(&waits, false);
+    assert_eq!(tile.status, TileStatus::Bad);
+    assert_eq!(tile.takeaway, "Session long is reported as a blocker; 1 session waits behind it.");
+    assert_eq!(metric(&tile, "blocked"), Some(3.0));
+    let heads = tile.items.iter().map(|item| (item.id.as_str(), item.status.unwrap()));
+    assert_eq!(heads.take(2).collect::<Vec<_>>(), [("long", TileStatus::Bad), ("short", TileStatus::Watch)]);
+}
+
 /// Ten minutes with an open transaction and nothing running needs a look.
 #[test]
 fn a_transaction_left_open_leads_after_ten_minutes() {
