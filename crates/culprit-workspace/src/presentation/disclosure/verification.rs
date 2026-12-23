@@ -19,7 +19,7 @@ pub struct VerificationIdentities {
 }
 
 impl VerificationIdentities {
-    pub(crate) fn resolve(
+    pub fn resolve(
         owner: Engine,
         before: &Report,
         after: &Report,

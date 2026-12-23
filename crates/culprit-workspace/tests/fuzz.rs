@@ -469,6 +469,7 @@ mod leak {
         },
     };
     use culprit_model::disclosure::SqlDisclosure;
+    use culprit_model::i18n::ReportText;
     use culprit_model::plan::export::ExportOptions;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
     use culprit_model::sql::redact_sql_for_grammar;
@@ -607,10 +608,14 @@ mod leak {
                 "snapshot-wire",
                 "query-progress",
                 "live",
+                "live-blocking",
                 "changes",
                 "index-advice",
                 "verification-json",
                 "verification-markdown",
+                "verification-of-two-scans",
+                "plan-insights",
+                "plan-comparison",
                 "report-markdown",
                 "report-html",
                 "share-json",
@@ -910,7 +915,7 @@ mod leak {
         };
         let session = serde_json::json!({
             "id": SESSION, "state": "running", "sql": sql, "user": LOGIN, "host": HOST, "database": DATABASE,
-            "command": VALUE,
+            "command": "SELECT",
         });
         let mut live: LiveState = serde_json::from_value(serde_json::json!({
             "sessions": [session], "notes": [VALUE], "idle_in_transaction": [SESSION], "waits": [],
@@ -925,6 +930,7 @@ mod leak {
             assert!(missing.is_empty(), "live | {label} | hid {missing:?}");
             Ok(live)
         });
+        live_blocking(hits, engine, sql);
 
         hits.project("changes", label, changes, |mut changes| {
             disclosure::changes(&mut changes, policy, &masker, roster)?;
@@ -970,6 +976,106 @@ mod leak {
             index_advice(&mut advice, policy, &masker, &[], roster)?;
             Ok(advice)
         });
+    }
+
+    /// The lock and the statements hold values, and the sentences about who waits for whom are written from both.
+    fn live_blocking(hits: &mut Hits, engine: &EngineId, sql: &str) {
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        let session = |id: &str, blocked_by: Option<&str>| {
+            serde_json::json!({
+                "id": id, "state": "running", "sql": sql, "user": LOGIN, "host": HOST, "database": DATABASE,
+                "blocked_by": blocked_by, "waiting_on_lock": blocked_by.is_some(), "wait_ms": 30_000.0,
+                "wait": blocked_by.map(|_| "LCK_M_U"), "elapsed_ms": 48_000.0, "transaction_ms": 49_000.0,
+            })
+        };
+        let sessions: Vec<culprit_protocol::Session> =
+            serde_json::from_value(serde_json::json!([session(SESSION, None), session("4218", Some(SESSION))]))
+                .unwrap();
+        let lock = culprit_core::LockWait {
+            session: "4218".into(),
+            mode: Some("U".into()),
+            resource: Some(format!("KEY: {VALUE}")),
+            object: Some(format!("{SCHEMA}.{TABLE}")),
+            index: Some(COLUMN.into()),
+            native: None,
+        };
+        let blocking = culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[lock], &[]).unwrap();
+        let told = |live: &LiveState| {
+            let chain = &live.blocking.as_ref().unwrap().chains[0];
+            let waits = chain.tree.children[0].waits_for.clone();
+            [Some(chain.headline.clone()), Some(chain.advice.clone()), waits].map(|text| text.map(|t| t.to_string()))
+        };
+        let mut live: LiveState = serde_json::from_value(serde_json::json!({
+            "sessions": sessions, "notes": [], "idle_in_transaction": [], "waits": [],
+            "taken_at": "2026-01-01T00:00:00Z", "session_actions": [], "blocking": null,
+        }))
+        .unwrap();
+        live.blocking = Some(blocking);
+        let whole = told(&live);
+        hits.project("live-blocking", engine.as_str(), live, |mut live| {
+            disclosure::live(&mut live, SqlDisclosure::redacted(owner), &IdentityMasker::unstamped());
+            assert_eq!(told(&live), whole, "{}", engine.as_str());
+            Ok(live)
+        });
+    }
+
+    /// The titles and notes of a real comparison, with a value in the one text that an engine wrote.
+    fn verification_of(hits: &mut Hits, engine: &EngineId, before: &culprit_core::Report) {
+        let owner = crate::fixture_admission::fixture_engine(engine);
+        let mut after = before.clone();
+        after.findings.pop();
+        after.findings[0].impact.label = VALUE.into();
+        let (identities, _) = disclosure::VerificationIdentities::resolve(owner, before, &after, &[], true);
+        let mut verification = culprit_core::compare_reports(before, &after, &[]);
+        disclosure::redact_verification(&mut verification, Some(&identities), &IdentityMasker::unstamped());
+        assert!(verification.findings.iter().any(|finding| finding.title.as_str() != "…"));
+        hits.output(
+            "verification-of-two-scans",
+            engine.as_str(),
+            &format!(
+                "{}\n{}",
+                serde_json::to_string(&verification).unwrap(),
+                verification_markdown(&verification, &ExportOptions::of_masked(Vec::new()))
+            ),
+        );
+    }
+
+    /// What Culprit says about a plan and about the difference between two, for every plan of the report.
+    fn plans_of(hits: &mut Hits, engine: &EngineId, report: &culprit_core::Report) {
+        use culprit_model::plan::export::{ExportFormat, ExportNote};
+        let policy = SqlDisclosure::redacted(crate::fixture_admission::fixture_engine(engine));
+        let queries = &report.snapshot.workload.as_ref().unwrap().queries;
+        let sample = crate::plan_boundary::fixture::clickhouse_sample();
+        let mut plans: Vec<_> = queries.iter().filter_map(|query| query.plan.as_ref()).collect();
+        if engine == &engine_ids::CLICKHOUSE {
+            plans.push(&sample);
+        }
+        for plan in &plans {
+            if let Some(mut insights) = plan.insights.clone() {
+                if let Some(item) = insights.items.first_mut() {
+                    item.detail = culprit_model::i18n::Message::Text { text: VALUE.into() }.into();
+                }
+                culprit_model::disclosure::project_insights(&mut insights, policy).unwrap();
+                hits.output("plan-insights", engine.as_str(), &serde_json::to_string(&insights).unwrap());
+            }
+        }
+        let mut options = ExportOptions::default();
+        options.notes.push(ExportNote { title: format!("seen for '{VALUE}'"), detail: None, fix: None, node: None });
+        // An engine's report with a single plan compares it with a run that read more rows.
+        let mut slower = plans[0].clone();
+        crate::plan_boundary::fixture::edit(&mut slower, |plan| {
+            plan.root.act_rows = Some(plan.root.act_rows.unwrap_or(1.0) * 1_000.0);
+        });
+        for (at, before) in plans.iter().enumerate() {
+            let after = plans.get(at + 1).copied().unwrap_or(&slower);
+            for format in [ExportFormat::Markdown, ExportFormat::Html] {
+                // A caller names a plan in their own words, and a value in quotes is hidden there too.
+                let caption = format!("Plan for '{VALUE}'");
+                let (before, after) = ((*before, "Before"), (after, caption.as_str()));
+                let file = crate::fixture_admission::fixture_diff_file(before, after, format, &options, "now");
+                hits.document("plan-comparison", engine.as_str(), file.map(|file| file.contents));
+            }
+        }
     }
 
     #[cfg(feature = "notify")]
@@ -1021,14 +1127,14 @@ mod leak {
             after_report_id: None,
             before_taken_at: "2026-01-01T00:00:00Z".into(),
             after_taken_at: "2026-01-02T00:00:00Z".into(),
-            summary: format!("checked {VALUE}"),
+            summary: ReportText::display_only(format!("checked {VALUE}")),
             findings: vec![VerifiedFinding {
                 id: format!("check:{TABLE}"),
-                title: format!("{TABLE} holds {VALUE}"),
+                title: ReportText::display_only(format!("{TABLE} holds {VALUE}")),
                 status: VerifyStatus::StillPresent,
-                before: Some(VALUE.into()),
+                before: Some(ReportText::display_only(VALUE)),
                 after: None,
-                note: Some(markup_probe()),
+                note: Some(ReportText::display_only(markup_probe())),
             }],
             new_findings: vec![],
         };
@@ -1043,6 +1149,8 @@ mod leak {
                 let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
                 hits.document("report-markdown", label, report_markdown_in(&admitted, &options));
                 hits.document("report-html", label, report_html_in(&admitted, &options));
+                verification_of(hits, engine, &report);
+                plans_of(hits, engine, &report);
                 hits.project("share-json", label, report, |report| {
                     let admitted = culprit_core::ResolvedReport::resolve(&report, roster)?;
                     disclosure::report(&admitted)

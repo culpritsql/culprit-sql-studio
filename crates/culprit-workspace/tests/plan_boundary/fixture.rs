@@ -13,6 +13,14 @@ pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R
     result
 }
 
+/// The ClickHouse plan of the Plans demo. ClickHouse's own demo workload has no captured plan.
+pub(crate) fn clickhouse_sample() -> Plan {
+    let samples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
+    let mut plans = samples.as_array().unwrap().iter().flat_map(|group| group["plans"].as_array().unwrap());
+    serde_json::from_value(plans.find(|plan| plan["engine"] == "clickhouse").unwrap().clone()).unwrap()
+}
+
 /// Decode names explicitly supplied by these synthetic test cases.
 pub(crate) fn relation(fixture_name: &str) -> Option<culprit_model::PlanRelationName> {
     let parts = culprit_model::sql::identifier_parts(fixture_name)?;

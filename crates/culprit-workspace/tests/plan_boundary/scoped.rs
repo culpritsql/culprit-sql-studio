@@ -29,17 +29,7 @@ fn demos() -> [Snapshot; 6] {
         include_str!("../../../../fixtures/clickhouse-demo.json"),
     ]
     .map(|wire| serde_json::from_str(wire).unwrap());
-    // ClickHouse's demo workload has no captured plan. Use the existing ClickHouse Plans demo there.
-    let samples: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
-    let clickhouse = samples
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|group| group["plans"].as_array().unwrap())
-        .find(|plan| plan["engine"] == "clickhouse")
-        .unwrap();
-    demos[5].workload.as_mut().unwrap().queries[0].plan = Some(serde_json::from_value(clickhouse.clone()).unwrap());
+    demos[5].workload.as_mut().unwrap().queries[0].plan = Some(super::fixture::clickhouse_sample());
     demos
 }
 
