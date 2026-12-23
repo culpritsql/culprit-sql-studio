@@ -803,19 +803,30 @@ fn run_statements_checked(
                 break;
             }
             StmtClass::Cut { prefix, mode } => {
-                if let Some(lead) = prefix {
-                    out.push_str(&lead);
-                    out.push_str(" …");
-                } else {
-                    out.push('…');
+                let lead = prefix.as_deref().unwrap_or_default();
+                let marker = if lead.is_empty() { "…" } else { " …" };
+                let mut shown = lead.split_whitespace().count();
+                out.push_str(lead);
+                if let Some(name) = listed_name_after(&mut scanner, lead, grammar, is_name)? {
+                    out.push(' ');
+                    out.push_str(name);
+                    shown += 1;
                 }
                 match mode {
                     CutMode::ToEof => {
                         // Raw non-SQL payload (e.g. COPY ... FROM STDIN) withholds to EOF.
+                        out.push_str(marker);
                         break;
                     }
                     CutMode::ToTerminator => {
-                        match skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)? {
+                        let (outcome, skipped) =
+                            skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)?;
+                        // The words that were shown are among the skipped ones. `COMMIT` alone hides nothing.
+                        let hidden = lead.is_empty() || skipped > shown;
+                        if hidden || matches!(outcome, SkipOutcome::Withhold) {
+                            out.push_str(marker);
+                        }
+                        match outcome {
                             SkipOutcome::Eof => break,
                             SkipOutcome::Withhold => break,
                             SkipOutcome::Semicolon => {
@@ -872,7 +883,7 @@ fn run_statements_checked(
                         match mode {
                             CutMode::ToEof => break,
                             CutMode::ToTerminator => {
-                                match skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)? {
+                                match skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)?.0 {
                                     SkipOutcome::Eof | SkipOutcome::Withhold => break,
                                     SkipOutcome::Semicolon => {
                                         out.push(';');
@@ -1410,6 +1421,24 @@ fn match_known_non_template_lead(
     }))
 }
 
+/// The name that follows the first words of a statement whose rest is hidden, as in `CREATE DATABASE shop`. It stays
+/// when the scan lists it.
+fn listed_name_after<'a>(
+    scanner: &mut MultiModeScanner<'a, '_>,
+    lead: &str,
+    grammar: &GrammarProfile,
+    is_name: &dyn Fn(&str) -> bool,
+) -> Result<Option<&'a str>, RedactLimit> {
+    let words: Vec<_> = lead.split_whitespace().collect();
+    let Some(after) = match_token_sequence(scanner, 0, &words)?.filter(|after| *after > 0) else { return Ok(None) };
+    let PeekNonTrivia::Token { tok, .. } = scanner.peek_non_trivia_from(after, 0)? else { return Ok(None) };
+    Ok(match tok.kind {
+        TokenKind::Word(name) if is_name(name) => Some(name),
+        TokenKind::QuotedIdentifier(raw) if is_name(&unquote_identifier(raw, grammar)) => Some(raw),
+        _ => None,
+    })
+}
+
 fn consume_trivia_into<'a>(
     scanner: &mut MultiModeScanner<'a, '_>,
     items: &mut Vec<StmtItem<'a>>,
@@ -1867,25 +1896,28 @@ enum SkipOutcome<'a> {
 }
 
 /// Skip tokens in a cut statement through the multi-mode scanner until `;` or a standalone batch terminator (`GO`),
-/// preserving S8 cross-semicolon withholding and `MAX_REDACT_TOKENS` accounting.
+/// preserving S8 cross-semicolon withholding and `MAX_REDACT_TOKENS` accounting. Also says how many tokens it skipped,
+/// without the white space.
 fn skip_until_terminator<'a>(
     scanner: &mut MultiModeScanner<'a, '_>,
     grammar: &GrammarProfile,
     prev_was_line_start: &mut bool,
-) -> Result<SkipOutcome<'a>, RedactLimit> {
+) -> Result<(SkipOutcome<'a>, usize), RedactLimit> {
     let mut pending_nl_ws: &'a str = "";
+    let mut skipped = 0usize;
     let mut paren_depth = 0usize;
     loop {
         if is_peek_standalone_batch_terminator(scanner, grammar, *prev_was_line_start)? {
             let RawStep::Token(Token { kind: TokenKind::Word(w) }) = scanner.pop()? else { unreachable!() };
             let ws = if pending_nl_ws.is_empty() { "\n" } else { pending_nl_ws };
-            return Ok(SkipOutcome::BatchTerminator(ws, w));
+            return Ok((SkipOutcome::BatchTerminator(ws, w), skipped));
         }
         match scanner.pop()? {
-            RawStep::Eof => return Ok(SkipOutcome::Eof),
-            RawStep::Withhold => return Ok(SkipOutcome::Withhold),
-            RawStep::Token(Token { kind: TokenKind::Semicolon }) => return Ok(SkipOutcome::Semicolon),
+            RawStep::Eof => return Ok((SkipOutcome::Eof, skipped)),
+            RawStep::Withhold => return Ok((SkipOutcome::Withhold, skipped)),
+            RawStep::Token(Token { kind: TokenKind::Semicolon }) => return Ok((SkipOutcome::Semicolon, skipped)),
             RawStep::Token(Token { kind: TokenKind::Punct("(") }) => {
+                skipped += 1;
                 paren_depth += 1;
                 if paren_depth > MAX_REDACT_PAREN_DEPTH {
                     return Err(RedactLimit::NestingTooDeep);
@@ -1894,6 +1926,7 @@ fn skip_until_terminator<'a>(
                 pending_nl_ws = "";
             }
             RawStep::Token(Token { kind: TokenKind::Punct(")") }) => {
+                skipped += 1;
                 paren_depth = paren_depth.saturating_sub(1);
                 *prev_was_line_start = false;
                 pending_nl_ws = "";
@@ -1905,6 +1938,7 @@ fn skip_until_terminator<'a>(
                 }
             }
             RawStep::Token(_) => {
+                skipped += 1;
                 *prev_was_line_start = false;
                 pending_nl_ws = "";
             }

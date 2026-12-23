@@ -203,7 +203,7 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
                 source.query_count()
             );
             let templates = serde_json::to_string(&metrics).unwrap();
-            for statement in ["PRAGMA …", "BEGIN …", "ROLLBACK …"] {
+            for statement in ["PRAGMA …", "BEGIN …", "\"ROLLBACK\""] {
                 assert!(templates.contains(statement), "{statement}: {templates}");
             }
             // A reader retained while destination paging stalls must not hold up a rollback-journal commit.
