@@ -1,4 +1,5 @@
 use super::*;
+use crate::presentation::sections::BRIEF_ENTRY_LIMIT;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::ResolvedSnapshot;
 use culprit_core::{Report, telemetry::*};
@@ -35,7 +36,7 @@ fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
 
 fn publish(output: &mut Value, report: &Report) -> culprit_model::error::Result<()> {
     let admitted = crate::resolve_report(report, crate::fixture_admission::fixture_roster())?;
-    ReportSections::retained(&admitted)?.write_json(output, Some(JOB_ENTRY_LIMIT));
+    ReportSections::retained(&admitted)?.write_json(output, true);
     Ok(())
 }
 
@@ -197,8 +198,8 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
     let report = report();
     let mut output = json!({});
     publish(&mut output, &report).unwrap();
-    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), JOB_ENTRY_LIMIT);
-    assert_eq!(output["job_rows"], json!({"available": 9, "presented": JOB_ENTRY_LIMIT}));
+    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), BRIEF_ENTRY_LIMIT);
+    assert_eq!(output["job_rows"], json!({"available": 9, "presented": BRIEF_ENTRY_LIMIT}));
     assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
     assert_eq!(output["job_section"]["header"]["status"], "partial");
     assert!(output["job_section"]["header"]["provenance"]["database"].is_null());
@@ -225,10 +226,8 @@ fn a_shared_section_names_the_job_in_both_saved_arguments_and_rendered_words() {
     let snapshot = resolved(&report);
     let admitted = crate::resolve_report(&report, snapshot.roster()).unwrap();
     let mut output = json!({});
-    ReportSections::retained(&admitted)
-        .unwrap()
-        .projected(SqlDisclosure::redacted(snapshot.engine()), &IdentityMasker::unstamped())
-        .write_json(&mut output, Some(JOB_ENTRY_LIMIT));
+    let shared = crate::presentation::disclosure::report(&admitted).unwrap();
+    publish(&mut output, &shared).unwrap();
     let rows: Vec<JobEntryRow> = serde_json::from_value(output["job_section"]["rows"].clone()).unwrap();
     let failed = rows.iter().find(|row| row.source.as_str() == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
     let job = failed.job_id.as_deref().unwrap();

@@ -1,7 +1,7 @@
 //! Configured limits keep the scope each one is measured in and the integer the engine reported.
 
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
-use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, Error, GenericSection, Result, SectionBody, SectionEntry, SectionValue, SourceOutcome, SourceState,
     UtcInstant, catalog_key,
@@ -16,7 +16,6 @@ pub const SECTION: GenericDecl = GenericDecl {
     title: SectionTitle::new(catalog_key!("view.configured_log_rates.title")),
     invalid: catalog_key!("view.configured_log_rates.invalid"),
     fields: &["source_rows", "observed_at", "bytes_per_second"],
-    reach: Reach::Answers,
 };
 
 pub fn explain_for_namespace(

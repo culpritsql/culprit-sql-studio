@@ -4,7 +4,7 @@
 export_bindings!(SectionSet, ReportSection,);
 
 use crate::SnapshotDraft;
-use culprit_check_kit::sections::{DetailSection, Reach};
+use culprit_check_kit::sections::DetailSection;
 use culprit_checks::views::sections as checks;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
@@ -86,14 +86,12 @@ impl ReportSection {
     }
 }
 
-/// How far its owner lets a labelled section go. One that no owner declares, such as a plug-in's, may go anywhere.
-pub fn section_reach(section: &GenericSection) -> Reach {
+/// Whether the section's engine declares it, with the keys that its values may have. A section that comes from an
+/// extension has no such declaration.
+pub fn is_declared_section(section: &GenericSection) -> bool {
     crate::engines::native_spec_for_id(&section.header.provenance.engine)
         .sections()
-        .generic_sections()
-        .iter()
-        .find(|declared| declared.id == section.header.id)
-        .map_or(Reach::Published, |declared| declared.reach)
+        .claims_generic_section(&section.header.id)
 }
 
 impl SnapshotDraft {
@@ -130,11 +128,6 @@ impl SectionSet {
             ReportSection::Generic(value) => Some(value.as_ref()),
             _ => None,
         })
-    }
-
-    /// The labelled sections that a terminal and an agent's answer show too.
-    pub fn answers(&self) -> impl Iterator<Item = &GenericSection> {
-        self.generic().filter(|section| section_reach(section) != Reach::Report)
     }
 
     pub fn jobs(&self) -> Option<&JobsSection<JobEntryRow>> {

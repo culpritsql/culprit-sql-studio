@@ -1,10 +1,15 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
-use crate::{NativeDetail, ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
+use crate::{
+    JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail, SnapshotDraft as Snapshot,
+};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
 use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::{EngineId, EngineOwners, EngineRefusal, GenericSection, Result, SectionProvenance};
+use culprit_model::{
+    Engine, EngineId, EngineOwners, EngineRefusal, GenericSection, JobEntryRow, JobsSection, Result, Roster,
+    SectionProvenance,
+};
 use std::sync::LazyLock;
 
 pub(super) struct ReportPreparation<'a> {
@@ -139,6 +144,34 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<S
         step(&mut preparation);
     }
     SectionSet::collect(preparation.sections)
+}
+
+/// The history of the jobs, and then their rows.
+pub(super) fn add_jobs(
+    sections: &mut SectionSet,
+    snapshot: &Snapshot,
+    history: Option<JobsReport>,
+    rows: Option<JobsSection<JobEntryRow>>,
+) -> Result<()> {
+    if let Some(history) = history {
+        sections.insert(SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?)?;
+    }
+    if let Some(rows) = rows {
+        sections.insert(ReportSection::Jobs(Box::new(rows)))?;
+    }
+    Ok(())
+}
+
+/// The sections of a shared report. They are read from the shared snapshot, so what is hidden there is hidden here too.
+/// A section that an extension supplied isn't in a snapshot, and the caller adds it.
+pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) -> Result<SectionSet> {
+    let access = EngineAccess::admitted(owner);
+    let mut sections = explain(shared, access)?;
+    let history = super::jobs::explain(shared, access, roster)?;
+    let rows =
+        crate::analysis::jobs::project_snapshot(ResolvedSnapshot::open(shared, roster, owner)?, history.as_ref())?;
+    add_jobs(&mut sections, shared, history, rows)?;
+    Ok(sections)
 }
 
 #[cfg(test)]

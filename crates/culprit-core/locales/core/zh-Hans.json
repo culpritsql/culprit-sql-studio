@@ -384,6 +384,7 @@
   "core.io.recorded.maximum_no_growth": "文件上限设置：不允许自动增长。",
   "core.io.recorded.maximum_unlimited": "未配置固定文件上限；存储、数据库及平台层面的上限仍然适用。",
   "core.io.replica": "副本 {replica}。",
+  "core.redact.section_omitted": "共享报告省略了此部分的内容。添加此部分的扩展没有声明其中包含什么。",
   "core.resource_io.compute_local_ssd.label": "本地 SSD I/O",
   "core.resource_io.compute_local_ssd.meaning": "该原生百分比涵盖来自 RBPEX 和 tempdb 的本地 SSD I/O，不含页服务器 I/O。",
   "core.resource_io.data_files.label": "数据文件 I/O",

@@ -1349,7 +1349,7 @@ mod tests {
                     native: culprit_model::identity::NativeIdentity::new("5:1:42"),
                 },
                 title: "memory-page wait".into(),
-                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+                blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
                 explanation: ReportText::display_only("private detailed explanation"),
                 investigation: ReportText::display_only("resource investigation"),
                 verify: ReportText::display_only("equivalent load"),

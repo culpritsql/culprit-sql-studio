@@ -1,5 +1,5 @@
 //! Informational current native pool configuration, independent of demand, historical samples and member SLOs.
-use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, Error, GenericSection, Result, SectionBody, SectionCell, SectionValue, SensitiveKind, SourceOutcome,
     SourceState, StateSourceCoverage, Unit, UtcInstant, catalog_key,
@@ -29,7 +29,6 @@ pub const SECTION: GenericDecl = GenericDecl {
         "max_memory",
         "pool_max_io",
     ],
-    reach: Reach::Answers,
 };
 
 pub fn explain_read(

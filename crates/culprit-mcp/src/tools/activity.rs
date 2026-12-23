@@ -97,9 +97,8 @@ impl ToolRead<'_> {
     pub(super) fn saved_waits(&self, window: Option<u32>, report_id: Option<&str>) -> Result<Disclosed<Value>> {
         let report = self.report(window, report_id)?;
         let report = culprit_workspace::resolve_report(&report, self.server.roster())?;
-        let masker = IdentityMasker::for_report(report.wire());
         let projected = self.disclose_scan(&report, |policy| {
-            let mut answer = wire::report_in_with(&report, policy, &masker)?;
+            let mut answer = wire::report_in(&report, policy)?;
             for part in ["waits", "pressure"] {
                 records::shorten(&mut answer[part], policy, view::TEXT_SHORT);
             }

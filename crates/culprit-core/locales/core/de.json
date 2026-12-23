@@ -391,6 +391,7 @@
   "core.io.recorded.maximum_no_growth": "Konfigurierte maximale Dateigröße: kein Wachstum zulässig.",
   "core.io.recorded.maximum_unlimited": "Für die Datei ist keine feste Maximalgröße konfiguriert; Speicher-, Datenbank- und Plattformgrenzen gelten weiterhin.",
   "core.io.replica": "Replikat {replica}.",
+  "core.redact.section_omitted": "Der geteilte Bericht lässt den Inhalt dieses Abschnitts weg. Die Erweiterung, die ihn hinzugefügt hat, gibt nicht an, was er enthält.",
   "core.resource_io.compute_local_ssd.label": "E/A der lokalen SSD",
   "core.resource_io.compute_local_ssd.meaning": "Der native Prozentwert umfasst lokale SSD-E/A von RBPEX und tempdb. E/A der Seitenserver ist ausgeschlossen.",
   "core.resource_io.data_files.label": "E/A der Datendateien",

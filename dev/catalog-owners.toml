@@ -1883,6 +1883,7 @@ keys = [
   "core.changes.unavailable",
   "core.redact.capability_omitted",
   "core.redact.collection_omitted",
+  "core.redact.section_omitted",
   "core.sql.no_statement",
   "core.sql.several_statements",
   "core.sql.several_statements_hint",
@@ -2575,7 +2576,6 @@ keys = [
   "view.waits.note.accumulated_totals",
   "view.waits.note.independent_totals",
   "view.waits.note.observed_attribution",
-  "view.waits.query",
   "view.waits.source.sampled",
   "view.waits.source.unavailable",
 ]

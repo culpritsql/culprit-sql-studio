@@ -341,10 +341,7 @@ fn section_headers_name_the_database_and_the_admitted_source() {
         "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
     )))
     .unwrap();
-    let roster = culprit_portable_roster::builtin_roster();
-    let admitted = culprit_workspace::resolve_report(&scan, &roster).unwrap();
-    let published = disclosure::report(&admitted).unwrap();
-    let output = serde_json::to_value(report_json(&published, None)).unwrap();
+    let output = serde_json::to_value(report_json(&scan, None)).unwrap();
     let golden: Value = serde_json::from_str(include_str!("../../tests/said/sections.json")).unwrap();
     assert_eq!(json!({ "sections": output["sections"], "job_section": output["job_section"] }), golden);
     for (path, header) in [
@@ -1051,13 +1048,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let md_out = markdown_report(&published);
     let text_out = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
 
-    let names = [
-        "canary-app-task",
-        "canary-user-task",
-        "canary-host-task.invalid",
-        "canary-baseline-host.invalid",
-        "canary-baseline-db",
-    ];
+    assert!(published.sections.task_space().is_none(), "a section that the shared scan has no evidence for");
+    let names = ["canary-baseline-host.invalid", "canary-baseline-db"];
     assert_eq!(names.into_iter().filter(|name| !json_out.contains(name)).collect::<Vec<_>>(), [""; 0]);
     // Raw words and the evidence behind a report stay out.
     let canaries = [
@@ -1309,7 +1301,7 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
     r.rebind_section_provenance();
     r.set_generic(vec![GenericSection {
         header: SectionHeader {
-            id: "custom_section".into(),
+            id: "suspect_pages".into(),
             title: LocalizedText::engine("CANARY_UNCATALOGED_SECTION_TITLE"),
             provenance: SectionProvenance {
                 engine: r.snapshot.server.engine.clone(),
@@ -1829,7 +1821,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         assert_rejected_detail_title(&r, id, title);
     }
     let published = disclosure::report(&admitted).unwrap();
-    assert_eq!(published.sections.page_server_reads().unwrap().entries.len(), 1);
+    // The shared scan has no evidence for the planted sections.
+    for id in ["task_space", "page_waits", "query_compilation", "page_server_reads"] {
+        assert!(published.sections.section(id).is_none(), "{id}");
+    }
 
     let raw_json = serde_json::to_string(&published).unwrap();
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
@@ -1839,34 +1834,6 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();
 
-    let names = [
-        "canary-ts-obs-key",
-        "canary_ts_session",
-        "canary_ts_request",
-        "canary_ts_ecid",
-        "canary-ts-act-sess",
-        "canary-ts-act-gen",
-        "canary-ts-act-req",
-        "canary-ts-act-req-gen",
-        "canary-pw-obs-key",
-        "canary-pw-sess",
-        "canary-pw-sess-gen",
-        "canary-pw-tx",
-        "0xCANARY_TASK_ADDR",
-        "canary-pw-resource-id",
-        "canary-pw-resource-qual",
-        "canary-pw-ctx-sess",
-        "canary-pw-ctx-gen",
-        "canary-pw-ctx-stmt",
-        "canary-pw-ctx-handle",
-        "canary-qc-obs-key",
-        "canary-qc-query-id",
-        "canary-qc-qualifier",
-        "canary-qc-template-id",
-        "canary-psr-template-id",
-        "canary-psr-source",
-    ];
-    assert_eq!(names.into_iter().filter(|name| !raw_json.contains(name)).collect::<Vec<_>>(), [""; 0]);
     // A shared copy makes its own summary, and leaves out the evidence behind a report.
     let withdrawn = [
         "canary_note_schema",

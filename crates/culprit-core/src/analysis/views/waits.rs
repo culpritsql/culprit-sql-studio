@@ -1,92 +1,43 @@
 //! Core adapter binding `SnapshotDraft` and engine wait notes/activity to `culprit_checks::views::waits`.
 
 use crate::SnapshotDraft as Snapshot;
+use culprit_checks::views::waits::WaitsInput;
 #[cfg(test)]
 use culprit_checks::views::waits::mean_recorded_ms;
-use culprit_checks::views::waits::{WaitReading, WaitsInput};
 use culprit_model::wait_categories::category_info_in;
 use culprit_model::waits::{ActivityReport, WaitsReport};
-use culprit_model::waits::{WaitClass, WaitMechanism};
 #[cfg(test)]
-use culprit_model::{WaitScope, t};
-
-/// The measured class comes from the observation. The native label requires clearance.
-struct DisplayWait<'a> {
-    observed: &'a crate::WaitStat,
-    display: &'a crate::WaitStat,
-}
-
-impl WaitReading for DisplayWait<'_> {
-    fn measured_wait_ms(&self) -> Option<f64> {
-        self.observed.measured_wait_ms()
-    }
-
-    fn wait_class(&self) -> WaitClass {
-        self.observed.wait_class()
-    }
-
-    fn wait_type(&self) -> Option<&str> {
-        self.display.wait_type()
-    }
-
-    fn wait_mechanism(&self) -> Option<WaitMechanism> {
-        self.observed.wait_mechanism()
-    }
-}
+use culprit_model::{WaitScope, t, waits::WaitClass};
 
 impl crate::ResolvedSnapshot<'_> {
     /// Interpret this snapshot's waits with the engine admitted for that same input.
     pub fn waits(&self) -> Option<WaitsReport> {
-        explain_observations(self, self.wire(), &self.wire().waits)
+        let snapshot = self.wire();
+        let engine = self.engine();
+        let profile = engine.spec();
+        let spec = crate::native_spec(engine);
+        let rules = spec.wait_rules();
+        let report_notes = spec.waits().report_notes;
+        culprit_checks::views::waits::explain(WaitsInput {
+            engine,
+            server: &snapshot.server,
+            waits: &snapshot.waits,
+            workload: snapshot.workload.as_ref(),
+            pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
+            native_wait_mechanism: &|native_type| rules.mechanism(native_type),
+            plan_rules: self.policies().plan_for_engine(engine),
+            activity: activity(snapshot, profile),
+            engine_notes: &|scope| {
+                report_notes(culprit_check_kit::wait_policy::WaitReportInput {
+                    server: &snapshot.server,
+                    settings: &snapshot.settings,
+                    sources: &snapshot.sources,
+                    waits: &snapshot.waits,
+                    scope,
+                })
+            },
+        })
     }
-
-    /// Build display labels and a wait report from the same admitted observations.
-    /// The display snapshot must never decide whether a statement belongs to the workload.
-    pub fn shared_waits(&self) -> culprit_model::error::Result<(Snapshot, Option<WaitsReport>)> {
-        let display = crate::redact::redact_snapshot_in(self)?;
-        let waits = self
-            .wire()
-            .waits
-            .iter()
-            .zip(&display.waits)
-            .map(|(observed, display)| DisplayWait { observed, display })
-            .collect::<Vec<_>>();
-        let report = explain_observations(self, &display, &waits);
-        Ok((display, report))
-    }
-}
-
-fn explain_observations(
-    source: &crate::ResolvedSnapshot<'_>,
-    display: &Snapshot,
-    waits: &[impl WaitReading],
-) -> Option<WaitsReport> {
-    let snapshot = source.wire();
-    let engine = source.engine();
-    let profile = engine.spec();
-    let spec = crate::native_spec(engine);
-    let rules = spec.wait_rules();
-    let report_notes = spec.waits().report_notes;
-    culprit_checks::views::waits::explain(WaitsInput {
-        engine,
-        server: &snapshot.server,
-        waits,
-        workload: snapshot.workload.as_ref(),
-        display_workload: display.workload.as_ref(),
-        pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
-        native_wait_mechanism: &|native_type| rules.mechanism(native_type),
-        plan_rules: source.policies().plan_for_engine(engine),
-        activity: activity(display, profile),
-        engine_notes: &|scope| {
-            report_notes(culprit_check_kit::wait_policy::WaitReportInput {
-                server: &display.server,
-                settings: &display.settings,
-                sources: &display.sources,
-                waits: &snapshot.waits,
-                scope,
-            })
-        },
-    })
 }
 
 fn activity(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Option<ActivityReport> {
@@ -385,10 +336,6 @@ mod tests {
         assert_eq!(category.queries.len(), 1);
         assert_eq!(category.queries[0].text, "SELECT id FROM dbo.Orders");
         assert!(category.detail.as_deref().unwrap().contains("Orders"));
-        let (display, shared) = source.shared_waits().unwrap();
-        let shared = shared.unwrap();
-        assert_eq!(shared.categories[0].queries[0].text, display.queries()[1].text);
-        assert!(!shared.categories[0].queries[0].text.contains("EXPLAIN"));
     }
 
     #[test]

@@ -176,7 +176,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     // job projection. Both front doors must recover it from the recorded facts.
     let mut original = json!({});
     culprit_workspace::presentation::sections::ReportSections::prepared(&report.sections)
-        .write_json(&mut original, None);
+        .write_json(&mut original, false);
     // A replayed observation owns its clock even when the enclosing scan started earlier.
     original["job_section"]["header"]["provenance"]["taken_at"] =
         json!(source.observation.snapshot().unwrap().observed_until);
@@ -194,7 +194,15 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert_eq!(mcp["connection_outcomes_unavailable"], cli["connection_outcomes_unavailable"]);
     assert!(cli.get("connection_outcomes").is_none());
     assert!(mcp.get("connection_outcomes").is_none());
-    assert_eq!(mcp["sections"], cli["sections"]);
+    // An agent gets the first entries of a section and their count.
+    let with_counts = |sections: &Value| {
+        let mut sections = sections.clone();
+        for section in sections.as_array_mut().unwrap() {
+            section["entries"] = json!({"available": 0, "presented": 0});
+        }
+        sections
+    };
+    assert_eq!(mcp["sections"], with_counts(&cli["sections"]));
     let history =
         cli["sections"].as_array().unwrap().iter().find(|section| section["header"]["id"] == "suspect_pages").unwrap();
     assert_eq!(history["header"]["status"], "unavailable");
@@ -228,7 +236,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert_eq!(query["job_rows"], mcp["job_rows"]);
     assert_eq!(query["job_section"]["rows"], json!(original_rows[..presented]));
     assert_eq!(query["job_section"]["header"], original["job_section"]["header"]);
-    assert_eq!(query["sections"], original["sections"]);
+    assert_eq!(query["sections"], with_counts(&original["sections"]));
     for (original, shared) in original_rows.iter().zip(rows) {
         for field in ["state", "occurred_at", "observation_key", "job_id"] {
             assert_eq!(shared[field], original[field], "{field}");
@@ -310,7 +318,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
                 requested_end: "2026-10-01T10:00:00Z".into(),
                 scope: culprit_model::workload::CounterScope::Node,
                 nodes: vec![],
-                visibility: culprit_model::LocalizedText::engine("Login scope"),
+                visibility: culprit_model::message!("provider.yugabyte.terminations.complete_visibility").into(),
                 partial: false,
                 notes: vec![],
                 events: vec![],
@@ -338,6 +346,8 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         ws.set_agent_access(name, AgentAccess::Stats).unwrap();
         for key in ["node_resources", "terminations", "terminations_unavailable"] {
             assert_eq!(cli.get(key), mcp.get(key), "{key}");
+        }
+        for key in ["node_resources", "terminations"] {
             assert_eq!(granted.get(key), mcp.get(key), "{key}");
         }
         for shared in [&cli, &mcp] {
@@ -369,6 +379,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert!(cli.get("terminations_unavailable").is_none());
         } else {
             assert_eq!(cli["terminations_unavailable"], culprit_model::t!("core.redact.collection_omitted"));
+            assert_eq!(granted["terminations_unavailable"], "Native termination history unavailable.");
             assert!(text.contains(cli["terminations_unavailable"].as_str().unwrap()));
             assert!(cli.get("terminations").is_none());
         }
@@ -381,7 +392,6 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         if available {
             let history = yugabyte::termination_history(&saved.snapshot).unwrap();
             assert_eq!(history.source.text(), "Native termination buffer");
-            assert_eq!(history.visibility.text(), "Login scope");
         } else {
             assert_eq!(
                 saved.snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]).as_deref(),
@@ -389,10 +399,8 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             );
         }
         assert!(resources.to_string().contains(&private_node));
-        for public in [cli.to_string(), mcp.to_string(), granted.to_string(), text] {
-            for private in ["Login scope", "Native termination history unavailable."] {
-                assert!(!public.contains(private), "shared cluster output exposed {private}");
-            }
+        for public in [cli.to_string(), mcp.to_string(), text] {
+            assert!(!public.contains("Native termination history unavailable."), "{public}");
         }
     }
 }

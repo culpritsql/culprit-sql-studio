@@ -1,4 +1,4 @@
-use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
     SensitiveKind, SourceOutcome, catalog_key, message,
@@ -13,7 +13,6 @@ pub const SECTION: GenericDecl = GenericDecl {
     title: SectionTitle::new(catalog_key!("view.suspect_pages.title")),
     invalid: catalog_key!("view.suspect_pages.invalid"),
     fields: &["database", "native_database_id", "observed_at", "retained_rows", "active_rows", "last_active_at"],
-    reach: Reach::Published,
 };
 
 pub fn build_section(

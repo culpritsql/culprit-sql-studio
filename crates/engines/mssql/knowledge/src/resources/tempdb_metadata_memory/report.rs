@@ -1,7 +1,7 @@
 //! Native per-consumer reservation/usage points preserve unavailable values without a pressure or owner verdict.
 use std::collections::BTreeSet;
 
-use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, ErrorCode, GenericSection, LocalizedText, ObservationBounds, Result, SectionBody, SectionCell,
     SectionEntry, SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant,
@@ -30,7 +30,6 @@ pub const SECTION: GenericDecl = GenericDecl {
         "allocated_bytes",
         "used_bytes",
     ],
-    reach: Reach::Report,
 };
 
 pub fn validate_header(

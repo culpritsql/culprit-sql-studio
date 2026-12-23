@@ -335,7 +335,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
                     native: NativeIdentity::new("5:1:42"),
                 },
                 title: "Observed task wait".into(),
-                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+                blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
                 explanation: ReportText::display_only("Coordinator context is separate."),
                 investigation: ReportText::display_only("Inspect qualified participants."),
                 verify: ReportText::display_only("Compare representative load."),
@@ -634,7 +634,7 @@ fn native_compilation_preview_requires_its_query_grant() {
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(&data, &roster).unwrap();
     let engine = report.snapshot().engine();
-    let stats = report_in(&report, SqlDisclosure::redacted(engine)).unwrap();
+    let stats = redacted_sections(&data);
     let query = report_in(&report, SqlDisclosure::at_publication(engine, &QueryGrant)).unwrap();
     let stats = &stats["query_compilation"]["entries"][0];
     let mut query = query["query_compilation"]["entries"][0].clone();
@@ -1169,27 +1169,6 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     };
     use culprit_postgres_knowledge::retention::CleanupHorizon;
     let mut data = compilation_report_data(2);
-    let pool_ev = crate::capture_fixtures::pool_settings::pool_settings_evidence(
-        crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
-    );
-    let pool_rows = pool_ev
-        .1
-        .iter()
-        .map(|r| {
-            let TelemetryRecord::Setting(row) = r else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    data.set_generic(vec![
-        culprit_core::analysis::pool_settings::explain(culprit_core::analysis::pool_settings::PoolSettingsEvidence {
-            source: &pool_ev.0,
-            observations: &pool_rows,
-            read_complete: true,
-        })
-        .unwrap(),
-    ]);
-    // The read has its own origin. A scan puts its own there.
-    data.rebind_section_provenance();
     let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
@@ -1244,7 +1223,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
                 native: NativeIdentity::new("5:1:4242"),
             },
             title: "Observed task wait".into(),
-            blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+            blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
             explanation: ReportText::display_only("Coordinator context."),
             investigation: ReportText::display_only("Inspect."),
             verify: ReportText::display_only("Compare."),
@@ -1303,16 +1282,9 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         }],
     })));
 
-    let roster = culprit_portable_roster::builtin_roster();
-    let admitted = crate::resolve_report(&data, &roster).unwrap();
-    let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-    let response = report_in(&admitted, policy).unwrap();
+    let response = redacted_sections(&data);
 
     // Exact measurements survive redaction.
-    let pool = response["sections"][0]["body"]["values"].as_array().unwrap();
-    let cell = |key: &str| &pool.iter().find(|value| value["key"] == key).unwrap()["cell"];
-    assert_eq!(cell("min_cpu"), &json!({"kind":"number","value":0.0,"unit":"ratio"}));
-    assert_eq!(cell("member_database")["value"], "recorded-member");
     assert_eq!(response["cleanup"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
     assert_eq!(response["page_waits"]["entries"][0]["task"]["execution_context_id"], 7);
     assert_eq!(response["query_compilation"]["entries"][0]["metrics"][0]["text"], "9007199254740993");

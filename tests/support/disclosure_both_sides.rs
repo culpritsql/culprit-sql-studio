@@ -11,9 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Parts a shared report leaves out, each with its reason.
 const WITHHELD: &[(&str, &str)] = &[
     ("evidence", "the raw scan that the report was made from"),
-    ("sections[]", "native detail sections have no masked form"),
-    ("sections[].rows[].metrics[].label", "the jobs section still has a copy of its own that cuts these words"),
-    ("sections[].rows[].metrics[].text", "the jobs section still has a copy of its own that cuts these words"),
     ("snapshot.observations[].key", "an observation that doesn't confirm its key can hold any text there"),
     ("snapshot.observations[].identity*", "an observation that doesn't confirm its identity can hold any text there"),
     ("snapshot.deadlocks.deadlocks[].resources[].id", "a lock's native ID can hold the key of a row"),

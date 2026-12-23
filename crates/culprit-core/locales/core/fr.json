@@ -391,6 +391,7 @@
   "core.io.recorded.maximum_no_growth": "Taille maximale configurée du fichier : aucune croissance autorisée.",
   "core.io.recorded.maximum_unlimited": "Aucune taille maximale fixe n’est configurée pour ce fichier ; les limites de stockage, de base de données et de plateforme s’appliquent toujours.",
   "core.io.replica": "Réplica {replica}.",
+  "core.redact.section_omitted": "Le rapport partagé omet le contenu de cette section. L'extension qui l'a ajoutée ne déclare pas ce qu'elle contient.",
   "core.resource_io.compute_local_ssd.label": "E/S du SSD local",
   "core.resource_io.compute_local_ssd.meaning": "Le pourcentage natif couvre les E/S du SSD local de RBPEX et de tempdb. Les E/S des serveurs de pages sont exclues.",
   "core.resource_io.data_files.label": "E/S des fichiers de données",

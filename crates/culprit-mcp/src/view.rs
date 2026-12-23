@@ -801,7 +801,10 @@ mod tests {
         let value =
             progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();
         assert_eq!(value["page_server_reads"], "9007199254740993");
-        assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
+        // The sentences are made from the count again, so nothing that was planted beside it is left.
+        let shown = &value["page_server_reads_report"];
+        assert_eq!(shown["metrics"][0]["text"], culprit_model::format::digits("9007199254740993".into()));
+        assert!(!shown.to_string().contains("Native request evidence"));
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;

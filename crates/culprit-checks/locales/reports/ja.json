@@ -507,7 +507,6 @@
       "view.waits.note.accumulated_totals": "72f227ccbb7e78ce364fceca1d959ffef90064a4cba14c535d7ceb879f33a4bf",
       "view.waits.note.independent_totals": "c954515b8a73c8f90de78c8f047d14d026153e90b52ff51c51de43d3d1e60cf3",
       "view.waits.note.observed_attribution": "6cf2f55adbd665e4a05693b178aa8455daae559656b8b64439fb9cca9bc0f310",
-      "view.waits.query": "a3708fe270228f86b679e86173d82604bbff315fbd6afd11eed11276f5592def",
       "view.waits.source.sampled": "63e93195ef031b5dc2637c6d516c606f02b031fcfbc9d1d25054809b50559913",
       "view.waits.source.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
@@ -1018,7 +1017,6 @@
   "view.waits.note.accumulated_totals": "記録された合計値は並列ワーカー間で累積される場合があるため、1 実行あたりの平均値は実際の経過時間ではありません。",
   "view.waits.note.independent_totals": "カテゴリの合計値とクエリ別の合計値は異なる母集団を対象としている場合があるため、割合として比較することはできません。",
   "view.waits.note.observed_attribution": "クエリへの紐付けには観測された合計値が含まれます。欠落しているカテゴリは計測されたゼロではありません。",
-  "view.waits.query": "クエリ {id}",
   "view.waits.source.sampled": "{source}（保持された観測期間: {first} ～ {last}）",
   "view.waits.source.unavailable": "利用不可"
 }

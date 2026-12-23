@@ -80,7 +80,7 @@ mod provider_observation;
 mod published_resources;
 mod recipe_qualification;
 pub mod reports;
-pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail, section_reach};
+pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail, is_declared_section};
 pub mod runtime_population;
 mod snapshot_opt_in;
 mod source_acquisition;

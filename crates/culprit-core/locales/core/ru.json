@@ -384,6 +384,7 @@
   "core.io.recorded.maximum_no_growth": "Ограничение максимального размера файла: рост запрещён.",
   "core.io.recorded.maximum_unlimited": "Фиксированный максимум размера файла не задан; ограничения хранилища, базы данных и платформы по-прежнему действуют.",
   "core.io.replica": "Реплика {replica}.",
+  "core.redact.section_omitted": "В общем отчёте нет содержимого этого раздела. Расширение, которое его добавило, не сообщает, что в нём содержится.",
   "core.resource_io.compute_local_ssd.label": "Ввод-вывод локального SSD",
   "core.resource_io.compute_local_ssd.meaning": "Собственный процентный показатель охватывает ввод-вывод локального SSD от RBPEX и tempdb. Ввод-вывод серверов страниц не учитывается.",
   "core.resource_io.data_files.label": "Ввод-вывод файлов данных",

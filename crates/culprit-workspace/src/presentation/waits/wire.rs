@@ -1,6 +1,7 @@
 //! Compact JSON for the `waits` tool: categories with their meaning and top queries, and the pressure signals.
 
 use crate::presentation::{
+    disclosure,
     mask::{
         IdentityMasker, is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_native_identity,
         mask_source_outcome, project_report_text,
@@ -11,7 +12,7 @@ use crate::presentation::{
 };
 #[cfg(test)]
 use culprit_core::Report;
-use culprit_core::{ResolvedReport, ResolvedSnapshot, SnapshotDraft, WaitSample};
+use culprit_core::{ResolvedReport, SnapshotDraft, WaitSample};
 use culprit_model::i18n::ReportText;
 use culprit_model::waits::{WaitSampleCategory, WaitsReport};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
@@ -23,7 +24,6 @@ const CLEANUP_ENTRIES: usize = 5;
 const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
 const PARTICIPANT_ENTRIES: usize = 5;
 const REPLICATION_ENTRIES: usize = 16;
-const JOB_ENTRY_LIMIT: usize = 5;
 const QUERY_TEXT: usize = 160;
 
 pub mod completed_spills;
@@ -52,15 +52,7 @@ mod replication_tests;
 
 /// Bounded projections of the same prepared sections used in terminal and Markdown reports.
 pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, policy: SqlDisclosure) {
-    write_prepared_with(response, report, policy, &IdentityMasker::unstamped());
-}
-
-pub fn write_prepared_with(
-    response: &mut Value,
-    report: &culprit_core::SectionSet,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
+    let masker = &IdentityMasker::unstamped();
     use crate::presentation::native::{PreparedSection, prepared_sections};
     let mut changes = json!({});
     for section in prepared_sections(report) {
@@ -200,12 +192,10 @@ fn query_preview(
     Some(culprit_model::sql::scanner::one_line_template(&sql, policy.grammar(), limit))
 }
 
-/// Activity, cluster metadata and retained coverage always use the shared projection.
-/// A query grant applies at the specific pressure and statement publication boundaries.
+/// What a saved report says about waiting, as its reader may see it: the report itself, or its shared copy.
 pub struct RetainedWaits<'a> {
-    admitted: &'a ResolvedReport<'a>,
+    shown: &'a ResolvedReport<'a>,
     policy: SqlDisclosure,
-    display: ResolvedSnapshot<'a>,
     waits: Option<WaitsReport>,
     overview: RetainedOverview<'a>,
 }
@@ -215,29 +205,42 @@ pub fn with_retained<T>(
     policy: SqlDisclosure,
     render: impl FnOnce(RetainedWaits<'_>) -> culprit_model::error::Result<T>,
 ) -> culprit_model::error::Result<T> {
+    let policy = disclosure::policy_for(admitted, policy);
+    let retained = |shown: &ResolvedReport<'_>| {
+        let snapshot = shown.snapshot();
+        render(RetainedWaits {
+            shown,
+            policy,
+            waits: snapshot.waits(),
+            overview: RetainedOverview::from_snapshot(snapshot),
+        })
+    };
+    if policy.allows_original() {
+        return retained(admitted);
+    }
     let source = admitted.snapshot();
-    let policy = crate::presentation::disclosure::policy_for(admitted, policy);
-    let (shared, waits) = source.shared_waits()?;
-    let display = ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies());
-    let overview = RetainedOverview::from_snapshot(&display);
-    render(RetainedWaits { admitted, policy, display, waits, overview })
+    let shared = disclosure::report(admitted)?;
+    retained(&ResolvedReport::resolve(&shared, source.roster())?.with_policies(source.policies()))
 }
 
 impl RetainedWaits<'_> {
     pub fn pressure(&self) -> Option<&culprit_core::Pressure> {
-        let source = if self.policy.allows_original() { self.admitted.snapshot().wire() } else { self.display.wire() };
-        source.pressure.as_ref()
+        self.shown.snapshot().wire().pressure.as_ref()
     }
 
     pub fn overview(&self) -> &RetainedOverview<'_> {
         &self.overview
     }
 
+    pub fn sections(&self) -> culprit_model::error::Result<ReportSections<'_>> {
+        ReportSections::retained(self.shown)
+    }
+
     /// Retain the complete CLI rows, using the same proven source statement as bounded MCP rows.
     pub fn rows(&self, width: usize) -> Option<WaitsReport> {
         let mut waits = self.waits.clone()?;
         let policy = self.policy;
-        let snapshot = self.admitted.snapshot().wire();
+        let snapshot = self.shown.snapshot().wire();
         for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
             query.text = query_preview(snapshot, &query.id, Some(&query.text), width, policy).unwrap_or_default();
         }
@@ -277,21 +280,30 @@ pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_model::
     report_in(&report, SqlDisclosure::redacted(snapshot.engine()))
 }
 
+/// The planted sections of a report as the archive's answers write them for a reader without a grant.
+#[cfg(test)]
+pub(crate) fn redacted_sections(report: &Report) -> Value {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = SqlDisclosure::redacted(roster.require(&report.snapshot.server.engine).unwrap());
+    let mut response = json!({});
+    write_prepared(&mut response, &report.sections, policy);
+    let sections = &report.sections;
+    response["query_compilation"] =
+        json!(sections.query_compilation().map(|report| compilation_value(report, policy).unwrap()));
+    response["compiler_admission"] =
+        json!(sections.compiler_admission().map(|report| compiler_admission_value(report, policy)));
+    response["page_waits"] = json!(sections.page_waits().map(|report| page_waits_value(report, policy)));
+    response["task_space"] = json!(sections.task_space().map(|report| task_space_value(report, policy)));
+    response["cleanup"] = json!(sections.cleanup().map(|report| cleanup_value(report, policy)));
+    response
+}
+
 pub fn report_in(
     admitted: &culprit_core::ResolvedReport<'_>,
     policy: SqlDisclosure,
 ) -> culprit_model::error::Result<Value> {
-    let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
-    report_in_with(admitted, policy, &masker)
-}
-
-pub fn report_in_with(
-    admitted: &culprit_core::ResolvedReport<'_>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> culprit_model::error::Result<Value> {
     with_retained(admitted, policy, |view| {
-        let mut record = view.record(masker, Some(JOB_ENTRY_LIMIT))?;
+        let mut record = view.record(true)?;
         crate::presentation::records::list_waits(&mut record);
         Ok(record)
     })
@@ -299,16 +311,16 @@ pub fn report_in_with(
 
 impl RetainedWaits<'_> {
     /// What a saved scan says about waiting: the one JSON of `culprit waits` and of MCP, which cuts its longest lists.
-    pub fn record(&self, masker: &IdentityMasker<'_>, job_rows: Option<usize>) -> culprit_model::error::Result<Value> {
+    pub fn record(&self, brief: bool) -> culprit_model::error::Result<Value> {
         let mut record = json!({
-            "connection": self.admitted.wire().snapshot.connection,
+            "connection": self.shown.wire().snapshot.connection,
             "waits": self.rows(QUERY_TEXT),
             "pressure": self.pressure().map(|pressure| &pressure.base),
             "operations": self.overview.operations(),
         });
         crate::presentation::records::explain_in_words(&mut record, "/pressure/signals");
-        self.write_json(&mut record, masker)?;
-        ReportSections::retained(self.admitted)?.projected(self.policy, masker).write_json(&mut record, job_rows);
+        self.write_json(&mut record)?;
+        self.sections()?.write_json(&mut record, brief);
         let notes: Vec<_> = self.overview.notes().collect();
         if !notes.is_empty() {
             record["notes"] = json!(notes);
@@ -316,10 +328,10 @@ impl RetainedWaits<'_> {
         Ok(record)
     }
 
-    pub fn write_json(&self, response: &mut Value, masker: &IdentityMasker<'_>) -> culprit_model::error::Result<()> {
-        let admitted = self.admitted;
-        let policy = self.policy;
-        let report = admitted.wire();
+    fn write_json(&self, response: &mut Value) -> culprit_model::error::Result<()> {
+        let report = self.shown.wire();
+        let policy = disclosure::as_is(self.shown.snapshot().engine());
+        let masker = &IdentityMasker::unstamped();
         let snapshot = &report.snapshot;
         statement_work::attach(response, report)?;
         completed_spills::attach(response, report, policy, masker);
@@ -328,7 +340,7 @@ impl RetainedWaits<'_> {
         counter_ratios::attach(response, report);
         wait_counters::attach(response, report);
         performance_counters::attach(response, report);
-        write_prepared_with(response, &report.sections, policy, masker);
+        write_prepared(response, &report.sections, policy);
         source_acquisitions::attach(response, report, policy, masker);
         instance_resources::attach(response, report, policy, masker);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
@@ -342,7 +354,7 @@ impl RetainedWaits<'_> {
                 }
             }
         }
-        for detail in waits::details(admitted) {
+        for detail in waits::details(self.shown) {
             let key = detail.key();
             match detail {
                 WaitDetail::Compilation(compilation) => {

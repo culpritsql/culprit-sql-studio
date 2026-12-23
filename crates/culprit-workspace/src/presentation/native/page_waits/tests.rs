@@ -69,7 +69,7 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
             sql: original.sql,
             client: original.client,
         }),
-        blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+        blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
         title: "Observed task wait".into(),
         explanation: ReportText::display_only("The task waited on its later resource."),
         investigation: ReportText::display_only("Keep earlier context distinct."),

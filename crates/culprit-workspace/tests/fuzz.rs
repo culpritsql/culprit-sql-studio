@@ -463,8 +463,8 @@ mod leak {
         telemetry::{
             CollectionDescription, TaskSpaceSnapshot, TelemetryRecord,
             fixture::cases::{
-                CdcCase, FullTextPopulationCase, GaleraCase, GroupReplicationCase, IndexConfigurationCase,
-                IndexedViewsCase, MssqlAgentJobsCase, NumaNodeCase, TableMemoryCase,
+                CdcCase, ChangeFeedCase, FullTextPopulationCase, GaleraCase, GroupReplicationCase,
+                IndexConfigurationCase, IndexedViewsCase, MssqlAgentJobsCase, NumaNodeCase, TableMemoryCase,
             },
         },
     };
@@ -719,9 +719,16 @@ mod leak {
             {
                 area.append(snapshot, Box::new(captured_read(source, rows, sequence + 1))).unwrap();
             }
-            let (source, rows) = cdc::cdc_evidence(CdcCase::ErrorAndProgress);
-            let read = Box::new(captured_read(source, rows, 1));
-            mssql::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read).unwrap();
+            for (family, (source, rows)) in [
+                (MssqlChangeCaptureFamily::Cdc, cdc::cdc_evidence(CdcCase::ErrorAndProgress)),
+                (
+                    MssqlChangeCaptureFamily::ChangeFeed,
+                    change_feed::change_feed_evidence(ChangeFeedCase::ProgressAndError),
+                ),
+            ] {
+                let read = Box::new(captured_read(source, rows, 1));
+                mssql::append_change_capture(snapshot, family, read).unwrap();
+            }
             snapshot
                 .set_jobs_fact(jobs(mssql_agent_jobs::mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed)))
                 .unwrap();
@@ -1169,6 +1176,12 @@ mod leak {
             found.extend(hidden.iter().map(|name| format!("{}: hid {name}", engine.as_str())));
             let changed = comparison.differences(&json(&report), &shared_json);
             found.extend(changed.into_iter().map(|line| format!("{}: {line}", engine.as_str())));
+
+            let saved: culprit_core::Report = serde_json::from_value(json(&report)).unwrap();
+            let opened = culprit_core::ResolvedReport::resolve(&saved, roster).unwrap();
+            let again = json(&disclosure::report(&opened).unwrap());
+            let changed = super::disclosure_both_sides::Comparison::default().differences(&shared_json, &again);
+            found.extend(changed.into_iter().map(|line| format!("{}, saved: {line}", engine.as_str())));
         }
         for file in DEMOS {
             let path = format!("{}/../../fixtures/{file}", env!("CARGO_MANIFEST_DIR"));

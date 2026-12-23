@@ -66,16 +66,6 @@ pub(crate) type BackupHistoryReport =
 
 pub(crate) type PageTaskHolderTargetCheck =
     culprit_mssql_portable::reports::page_waits::PageTaskHolderTargetCheck<culprit_protocol::NativeReadContext>;
-pub(crate) type PageWaitActivityReference =
-    culprit_mssql_portable::reports::page_waits::PageWaitActivityReference<culprit_protocol::DiagnosticEvidenceRef>;
-pub(crate) type PageWaitBlockingContext =
-    culprit_mssql_portable::reports::page_waits::PageWaitBlockingContext<culprit_protocol::DiagnosticEvidenceRef>;
-pub(crate) type PageWaitBlockingParticipation =
-    culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation<
-        culprit_protocol::DiagnosticEvidenceRef,
-        culprit_protocol::NativeReadContext,
-        culprit_protocol::activity::ActivityWaitOwner,
-    >;
 pub(crate) type PageWaitReport = culprit_mssql_portable::reports::page_waits::PageWaitReport<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,

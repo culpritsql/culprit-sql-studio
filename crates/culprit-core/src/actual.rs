@@ -8,6 +8,11 @@ pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
 
 pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
+/// What the count of pages that a running statement read says. Nothing else goes into these sentences.
+pub fn explain_page_reads(pages: &str, engine: culprit_model::Engine) -> culprit_model::Result<RequestPageReport> {
+    crate::native_spec(engine).requests().explain_pages(pages)
+}
+
 /// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster (`W5`).
 pub fn present_query_progress_in(
     progress: QueryProgress,
@@ -113,7 +118,7 @@ pub fn present_query_progress_with(
     if progress.running != Some(true) || progress.session_context.is_some() {
         progress.page_server_reads = None;
     } else if let Some(pages) = progress.page_server_reads.as_deref() {
-        progress.page_server_reads_report = Some(Box::new(crate::native_spec(engine).requests().explain_pages(pages)?));
+        progress.page_server_reads_report = Some(Box::new(explain_page_reads(pages, engine)?));
     }
 
     let waits = crate::native_spec(engine).wait_rules();

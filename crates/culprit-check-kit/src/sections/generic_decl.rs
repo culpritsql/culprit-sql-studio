@@ -7,17 +7,6 @@ use culprit_model::{
     SourceOutcome, SourceState, UtcInstant, message,
 };
 
-/// Where a labelled section is shown besides the app and the full JSON of a report.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reach {
-    /// Also in the terminal, in an agent's answer and, masked, in a shared report.
-    Published,
-    /// Also in the terminal and in an agent's answer. A shared report leaves it out.
-    Answers,
-    /// Nowhere else. A shared report leaves it out.
-    Report,
-}
-
 pub struct GenericDecl {
     pub id: &'static str,
     pub source: &'static str,
@@ -26,7 +15,6 @@ pub struct GenericDecl {
     pub invalid: CatalogKey<'static>,
     /// The keys that a value may have. A value with another key isn't shown.
     pub fields: &'static [&'static str],
-    pub reach: Reach,
 }
 
 impl GenericDecl {

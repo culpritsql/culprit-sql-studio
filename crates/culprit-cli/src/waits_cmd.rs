@@ -14,10 +14,9 @@ use culprit_model::{
     t,
     waits::{SignalScope, WaitsReport},
 };
-use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
-use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
+use culprit_workspace::{Workspace, presentation::waits::wire};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -101,14 +100,13 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
         ReportTarget::File(_) => &original.wire().connection,
     };
     let policy = SqlDisclosure::redacted(original.engine());
-    let masker = IdentityMasker::from_snapshot(original.wire());
-    let sections = ReportSections::retained(admitted)?.projected(policy, &masker);
     wire::with_retained(admitted, policy, |view| {
         let waits = view.rows(TEXT_WIDTH);
         let pressure = view.pressure();
         let overview = view.overview();
+        let sections = view.sections()?;
         match out.format() {
-            Format::Json => out.value(&view.record(&masker, None)?),
+            Format::Json => out.value(&view.record(false)?),
             format => out.document(|writer| {
                 write_body(writer, format, &report_text(name, target, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {

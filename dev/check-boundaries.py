@@ -3072,16 +3072,9 @@ def verify_report_disclosure_exit(root, rust):
             raise RuntimeError(
                 "crates/culprit-workspace/src/presentation/disclosure.rs: missing exhaustive let Report destructuring"
             )
-        if not re.search(r"\bproject_sections\s*\(", rust_function_body(syntax, "report")):
-            raise RuntimeError("report disclosure must project its section set")
-        section_match = rust_function_body(syntax, "project_sections")
-        for family in ("ReportSection", "SharedDetail", "NativeDetail"):
-            if not re.search(rf"\b{family}\s*::", section_match):
-                raise RuntimeError(f"missing exhaustive {family} disclosure match")
-        # A new section must force an explicit decision at compile time. Reject
-        # catch-all variables as well as a bare wildcard.
-        if re.search(r"(?:\{|,|\})\s*(?:ref\s+)?(?:mut\s+)?[a-z_]\w*\s*=>", section_match):
-            raise RuntimeError("section disclosure must not use a catch-all match arm")
+        # Sections copied from the original would need a masking of their own.
+        if not re.search(r"\*\s*sections\s*=\s*shared_sections\s*\(", rust_function_body(syntax, "report")):
+            raise RuntimeError("report disclosure must read its sections from the shared snapshot")
     elif rust.strict:
         raise RuntimeError("missing crates/culprit-workspace/src/presentation/disclosure.rs")
     # rustc makes a pattern name each field. These are the ways to name one, or skip it, without a decision.

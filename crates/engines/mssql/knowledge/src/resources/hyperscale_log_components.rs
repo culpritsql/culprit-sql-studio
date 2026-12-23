@@ -2,7 +2,7 @@
 use crate::row::{
     NativeRow, count, fits_bigint, integer, invalid_data, optional_counter, optional_text, require_primary, text,
 };
-use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, Error, ErrorCode, GenericSection, OwnerVisitor, OwnerWalkResult, Result,
     SectionBody, SectionCell, SectionEntry, SectionValue, SensitiveKind, SourceOutcome, SourceState,
@@ -35,7 +35,6 @@ pub const SECTION: GenericDecl = GenericDecl {
         "catchup_rate_bps",
         "catchup_distance_bytes",
     ],
-    reach: Reach::Report,
 };
 
 const SOURCE_READ_QUERIES: u32 = 10;

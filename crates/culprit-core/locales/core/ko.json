@@ -384,6 +384,7 @@
   "core.io.recorded.maximum_no_growth": "파일 최대 크기 설정: 자동 증가 허용 안 함.",
   "core.io.recorded.maximum_unlimited": "고정된 파일 최대 크기가 구성되지 않았습니다. 단, 스토리지, 데이터베이스 및 플랫폼 한도는 여전히 적용됩니다.",
   "core.io.replica": "복제본 {replica}.",
+  "core.redact.section_omitted": "공유 보고서에는 이 섹션의 내용이 없습니다. 섹션을 추가한 확장 프로그램이 어떤 내용이 담겨 있는지 선언하지 않았습니다.",
   "core.resource_io.compute_local_ssd.label": "로컬 SSD I/O",
   "core.resource_io.compute_local_ssd.meaning": "네이티브 백분율은 RBPEX 및 tempdb의 로컬 SSD I/O를 나타냅니다. 페이지 서버 I/O는 제외됩니다.",
   "core.resource_io.data_files.label": "데이터 파일 I/O",

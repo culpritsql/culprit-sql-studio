@@ -70,7 +70,7 @@ fn compact(report: &Report) -> Value {
 }
 
 fn compact_redacted(report: &Report) -> Value {
-    crate::presentation::waits::wire::render_redacted_fixture_report(report).unwrap()["page_waits"].clone()
+    crate::presentation::waits::wire::redacted_sections(report)["page_waits"].clone()
 }
 
 fn task_report(sql: DefinitionPayload) -> Report {
@@ -99,7 +99,7 @@ fn task_report(sql: DefinitionPayload) -> Report {
                     sql: original.sql,
                     client: original.client,
                 }),
-                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+                blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
                 title: "Observed task wait".into(),
                 explanation: ReportText::display_only("The later task waited on its recorded resource."),
                 investigation: ReportText::display_only("Keep current state separate from earlier context."),

@@ -2962,13 +2962,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         projection = (
             "pub fn report(r: &mut Report) {\n"
             "    let Report { sections, snapshot } = r;\n"
-            "    project_sections(sections);\n"
-            "}\n"
-            "fn project_sections(sections: &mut SectionSet) {\n"
-            "    sections.retain_mut(|section| match section {\n"
-            "        ReportSection::Shared { header, detail } => match detail { SharedDetail::First(_) => false },\n"
-            "        ReportSection::Native { header, detail } => match detail { NativeDetail::Second(_) => false },\n"
-            "    });\n"
+            "    *sections = shared_sections(snapshot);\n"
             "}\n"
         )
         projector = self.write("crates/culprit-workspace/src/presentation/disclosure.rs", projection)
@@ -2994,12 +2988,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
         for before, after, error in (
             ("sections, snapshot", "sections, ..", "disclosure.rs:2 masking code must name every field"),
             ("sections, snapshot", "sections, snapshot: _", "disclosure.rs:2 masking code must name every field"),
-            ("header, detail", "header: _header, detail", "disclosure.rs:7 masking code must name every field"),
-            ("project_sections(sections);", "", "must project its section set"),
-            ("NativeDetail::Second(_)", "Other::Second(_)", "missing exhaustive NativeDetail"),
-            ("SharedDetail::First(_)", "Other::First(_)", "missing exhaustive SharedDetail"),
-            ("NativeDetail::Second(_)", "NativeDetail::Second(_) => true, _", "catch-all"),
-            ("SharedDetail::First(_)", "SharedDetail::First(_) => true, other", "catch-all"),
+            ("*sections = shared_sections(snapshot);", "", "must read its sections from the shared snapshot"),
+            ("shared_sections(snapshot)", "masked(sections)", "must read its sections from the shared snapshot"),
         ):
             with self.subTest(after=after):
                 projector.write_text(projection.replace(before, after))

@@ -139,7 +139,7 @@ fn a_shared_change_capture_keeps_names_and_bounds_and_withholds_free_text() {
             None,
         )],
     }]));
-    let response = crate::presentation::waits::wire::render_redacted_fixture_report(&scan).unwrap();
+    let response = super::super::redacted_sections(&scan);
     let value = &response["change_capture"]["cdc"][0];
     assert_eq!(value["sources"][0]["error_code"], json!(culprit_model::error::ErrorCode::PermissionDenied));
     assert_eq!(value["entries"][0]["observed_at"], "2020-01-01T00:00:00Z");

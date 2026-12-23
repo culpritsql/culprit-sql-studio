@@ -62,7 +62,7 @@ fn saved_waits_keep_the_acquisition_gap_without_repeating_the_recorded_failure()
     let gap = &value["source_acquisitions"][0];
     assert_eq!(gap["kind"], "unavailable");
     assert_eq!(gap["historical_context"], true);
-    assert_eq!(gap["reason"], "…");
+    assert_eq!(gap["reason"], culprit_model::t!("view.source_overhead.invalid_saved"));
     assert!(!value.to_string().contains(marker));
     let granted = render_granted_fixture_report(&report).unwrap();
     assert_eq!(granted["source_acquisitions"][0]["reason"], marker);

@@ -507,7 +507,6 @@
       "view.waits.note.accumulated_totals": "72f227ccbb7e78ce364fceca1d959ffef90064a4cba14c535d7ceb879f33a4bf",
       "view.waits.note.independent_totals": "c954515b8a73c8f90de78c8f047d14d026153e90b52ff51c51de43d3d1e60cf3",
       "view.waits.note.observed_attribution": "6cf2f55adbd665e4a05693b178aa8455daae559656b8b64439fb9cca9bc0f310",
-      "view.waits.query": "a3708fe270228f86b679e86173d82604bbff315fbd6afd11eed11276f5592def",
       "view.waits.source.sampled": "63e93195ef031b5dc2637c6d516c606f02b031fcfbc9d1d25054809b50559913",
       "view.waits.source.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
@@ -1018,7 +1017,6 @@
   "view.waits.note.accumulated_totals": "기록된 합계는 병렬 워커 간에 누적될 수 있으므로 실행당 평균값은 실제 경과 실행 시간이 아닙니다.",
   "view.waits.note.independent_totals": "범주별 합계와 쿼리별 합계는 서로 다른 모집단을 대상으로 할 수 있으므로 백분율로 직접 비교하지 않습니다.",
   "view.waits.note.observed_attribution": "쿼리 귀속 정보에는 관측된 합계만 포함되며, 누락된 범주는 측정된 0이 아닙니다.",
-  "view.waits.query": "쿼리 {id}",
   "view.waits.source.sampled": "{source}; 보존된 관측 구간 {first} ~ {last}",
   "view.waits.source.unavailable": "사용 불가"
 }

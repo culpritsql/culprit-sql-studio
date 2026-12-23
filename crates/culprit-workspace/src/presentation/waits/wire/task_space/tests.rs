@@ -149,8 +149,7 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
     assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);
     assert_eq!(value["entries"][0], entry(&report.sections.task_space().unwrap().entries[0], granted_policy()));
     assert!(!value.to_string().contains("9264"));
-    let redacted =
-        crate::presentation::waits::wire::render_redacted_fixture_report(&report).unwrap()["task_space"].clone();
+    let redacted = super::super::redacted_sections(&report)["task_space"].clone();
     assert_eq!(redacted["entries"][0], entry(&report.sections.task_space().unwrap().entries[0], redacted_policy()));
     assert!(redacted.to_string().contains("reported-client"));
 }

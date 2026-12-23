@@ -4,64 +4,30 @@
 //! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
 //! is assigned to it.
 
-use culprit_check_kit::sections::Reach;
 use culprit_model::reports::drift::{Drift, DriftItem};
 use std::collections::BTreeMap;
 
 use crate::reports::mssql::QueryStoreStatementExplanation;
-use crate::reports::mssql::{CompilationExplanation, CompilationReport};
-use crate::reports::mssql::{
-    PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
-    PageWaitReport,
-};
-use culprit_core::page_server_read_report::{PageServerReadEntry, PageServerReadEntryIdentity, PageServerReadReport};
-use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionSet, SharedDetail};
+use culprit_core::actual::explain_page_reads;
+use culprit_core::{Report, ReportSection, ResolvedReport, SectionSet, SnapshotDraft};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::engine_owners::OwnerVisitor;
-use culprit_model::i18n::ReportText;
-use culprit_model::plan::DefinitionPayload;
-use culprit_model::redact::{public, withheld};
-use culprit_model::{NativeQueryIdentity, SectionHeader, SensitiveKind};
+use culprit_model::redact::public;
+use culprit_model::{LocalizedText, SectionBody, SectionStatus, SensitiveKind};
 use culprit_model::{
     check_evidence::CheckAssessment,
     error::Result,
     finding::LockedCheck,
     refinement::{RefinementDecision, RefinementOutcome},
-    wait_resources::ObservedWaitResource,
 };
-use culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
-use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
-use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
-use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport};
 
 use crate::presentation::findings;
 use crate::presentation::mask::{
-    IdentityMasker, is_exact_measurement, mask_activity_key, mask_finding_id_str, mask_localized_text,
-    mask_native_identity, project_generic_section, project_jobs_section, project_report_text, project_section_header,
+    IdentityMasker, mask_finding_id_str, mask_localized_text, mask_native_identity, project_generic_section,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
     *value = policy.opaque(value).into();
-}
-
-/// An admitted single-source detail stores its recipes in the header. Project
-/// each recipe once, then keep the display-only wire fields in step with it.
-fn project_detail_coverage(
-    header: &mut SectionHeader,
-    title: &mut ReportText,
-    source_reason: &mut Option<ReportText>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    project_section_header(header, policy, masker);
-    *title = ReportText::from(&header.title);
-    if let Some(reason) = source_reason {
-        *reason = match (header.limitations.as_slice(), header.unavailable_reasons.as_slice()) {
-            ([limitation], []) => ReportText::from(limitation),
-            ([], [unavailable]) => ReportText::from(&unavailable.message),
-            _ => project_report_text(reason, policy, masker),
-        };
-    }
 }
 
 fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
@@ -94,31 +60,6 @@ fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
     }
 }
 
-fn project_definition(payload: &mut DefinitionPayload, policy: SqlDisclosure) {
-    match payload {
-        DefinitionPayload::Available { text, sha256, redaction_version, recompile_on_execution } => {
-            public(recompile_on_execution);
-            *text = policy.sql(text).into_owned();
-            *sha256 = culprit_model::Digest::sha256(text.as_bytes());
-            *redaction_version = culprit_model::plan::REDACTION_VERSION;
-        }
-        DefinitionPayload::Unavailable { reason } => {
-            public(reason);
-        }
-    }
-}
-
-fn project_metrics(metrics: &mut [culprit_model::Metric], policy: SqlDisclosure) {
-    for culprit_model::Metric { label, value, unit, text, key } in metrics {
-        public((value, unit, key));
-        mask_string(label, policy);
-        // A text that is only a number is a count too large for `value`, and no more private than one.
-        if !text.as_deref().is_some_and(is_exact_measurement) {
-            mask_opt_string(text, policy);
-        }
-    }
-}
-
 /// A stored prefix can end inside a quoted value or an identifier. Only a complete
 /// statement carries enough context for the redactor.
 pub(super) fn query_store_preview(statement: &QueryStoreStatementExplanation, policy: SqlDisclosure) -> Option<String> {
@@ -128,324 +69,34 @@ pub(super) fn query_store_preview(statement: &QueryStoreStatementExplanation, po
     statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned())
 }
 
-fn project_query_store_statement(
-    statement: &mut QueryStoreStatementExplanation,
+/// The sections of a shared report, read again from its own snapshot, so that one place decides what is hidden. A
+/// section that a check added isn't in the snapshot. It follows the same recipes as a finding when its engine declares
+/// it. Nobody vouches for the content of any other, so the shared report only names it.
+fn shared_sections(
+    source: &ResolvedReport<'_>,
+    shared: &mut SnapshotDraft,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) {
-    let published_preview = query_store_preview(statement, policy);
-    let QueryStoreStatementExplanation {
-        binding,
-        definition,
-        origin,
-        monitoring_template_id,
-        preview,
-        preview_truncated,
-        unavailable,
-        unavailable_explanation,
-        explanation,
-    } = statement;
-    public((binding, origin, preview_truncated, unavailable));
-    *definition = None;
-    *monitoring_template_id = masker.mask_opt(policy, SensitiveKind::NativeIdentity, monitoring_template_id.as_deref());
-    *preview = published_preview;
-    mask_opt_string(unavailable_explanation, policy);
-    mask_string(explanation, policy);
-}
-
-fn project_task_space(
-    header: &mut SectionHeader,
-    report: &mut TaskSpaceReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    let TaskSpaceReport { source_state, source_reason, title, summary, limitations, entries } = report;
-    public(source_state);
-    project_detail_coverage(header, title, source_reason, policy, masker);
-    *summary = project_report_text(summary, policy, masker);
-    for limitation in limitations {
-        *limitation = project_report_text(limitation, policy, masker);
+) -> Result<SectionSet> {
+    let snapshot = source.snapshot();
+    let mut sections = culprit_core::analysis::shared_sections(shared, snapshot.engine(), snapshot.roster())?;
+    for added in source.wire().sections.generic() {
+        if sections.section(&added.header.id).is_some() {
+            continue;
+        }
+        let mut section = added.clone();
+        project_generic_section(&mut section, policy, masker);
+        section.header.provenance = shared.section_origin()?;
+        if !culprit_core::is_declared_section(added) {
+            section.body = SectionBody::default();
+            section.header.title = LocalizedText::engine(added.header.id.clone());
+            section.header.status = SectionStatus::Unavailable;
+            section.header.observed_rows = None;
+            section.header.limitations = vec![culprit_model::message!("core.redact.section_omitted").into()];
+        }
+        sections.insert(ReportSection::Generic(Box::new(section)))?;
     }
-    for entry in entries {
-        let TaskSpaceExplanation {
-            observation_key,
-            task,
-            activity,
-            current_request,
-            title,
-            explanation,
-            investigation,
-            verify,
-        } = entry;
-        public(activity);
-        *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
-        let TaskSpaceIdentity { session_id, request_id, execution_context_id } = task;
-        *session_id = masker.mask_if(policy, SensitiveKind::SessionId, session_id);
-        *request_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, request_id);
-        *execution_context_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, execution_context_id);
-        if let Some(current) = current_request {
-            let TaskSpaceCurrentRequest { request, observed_from, observed_until, statement, client } = current;
-            public((observed_from, observed_until));
-            if let Some(client) = client {
-                client.hide_secrets();
-            }
-            *request = mask_activity_key(request, policy, masker);
-            project_definition(statement, policy);
-        }
-        *title = project_report_text(title, policy, masker);
-        *explanation = project_report_text(explanation, policy, masker);
-        *investigation = project_report_text(investigation, policy, masker);
-        *verify = project_report_text(verify, policy, masker);
-    }
-}
-
-fn project_page_waits(
-    header: &mut SectionHeader,
-    report: &mut PageWaitReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    let PageWaitReport { source_state, source_reason, title, summary, recorded_incident, limitations, entries } =
-        report;
-    public(source_state);
-    project_detail_coverage(header, title, source_reason, policy, masker);
-    mask_string(summary, policy);
-    for limitation in limitations {
-        *limitation = project_report_text(limitation, policy, masker);
-    }
-    // Recorded incidents and requests carry non-optional DiagnosticEvidenceRef (manifest_sha256,
-    // source_scope_id, native_key) alongside raw SQL and ActivityClient PII; withdraw them whole.
-    *recorded_incident = None;
-    for entry in entries {
-        let PageWaitExplanation {
-            observation_key,
-            request_key,
-            task,
-            resource,
-            recorded_request,
-            blocking,
-            title,
-            explanation,
-            investigation,
-            verify,
-        } = entry;
-        *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
-        *request_key = mask_activity_key(request_key, policy, masker);
-        if let Some(PageWaitTaskReference { task_address, execution_context_id }) = task {
-            public(execution_context_id);
-            *task_address = masker.mask_if(policy, SensitiveKind::NativeIdentity, task_address);
-        }
-        let ObservedWaitResource { kind, native } = resource;
-        public(kind);
-        *native = mask_native_identity(native, SensitiveKind::NativeIdentity, policy, masker);
-        *recorded_request = None;
-        let PageWaitBlockingParticipation { basis, reported_owners, contexts, context_count, issues } = blocking;
-        public((context_count, issues));
-        *basis = None;
-        reported_owners.clear();
-        for context in contexts {
-            let PageWaitBlockingContext { reference, scope, state, command } = context;
-            public(scope);
-            let PageWaitActivityReference { activity, statement, evidence } = reference;
-            *activity = mask_activity_key(activity, policy, masker);
-            if let Some(stmt) = statement {
-                *stmt = mask_native_identity(stmt, SensitiveKind::NativeIdentity, policy, masker);
-            }
-            *evidence = None;
-            mask_string(state, policy);
-            mask_opt_string(command, policy);
-        }
-        mask_string(title, policy);
-        *explanation = project_report_text(explanation, policy, masker);
-        *investigation = project_report_text(investigation, policy, masker);
-        *verify = project_report_text(verify, policy, masker);
-    }
-}
-
-fn project_query_compilation(
-    header: &mut SectionHeader,
-    report: &mut CompilationReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    let CompilationReport {
-        source_state,
-        source_reason,
-        title,
-        summary,
-        limitations,
-        entries,
-        definition_read,
-        comparison,
-    } = report;
-    public(source_state);
-    project_detail_coverage(header, title, source_reason, policy, masker);
-    mask_string(summary, policy);
-    for limitation in limitations {
-        *limitation = project_report_text(limitation, policy, masker);
-    }
-    *definition_read = None;
-    *comparison = None;
-    for entry in entries {
-        let CompilationExplanation {
-            observation_key,
-            identity,
-            title,
-            explanation,
-            metrics,
-            investigation,
-            verify,
-            statement,
-        } = entry;
-        *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
-        let NativeQueryIdentity { query_id, qualifiers } = identity;
-        *query_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, query_id);
-        for value in qualifiers.values_mut() {
-            *value = masker.mask_if(policy, SensitiveKind::NativeQualifierValue, value);
-        }
-        mask_string(title, policy);
-        *explanation = project_report_text(explanation, policy, masker);
-        project_metrics(metrics, policy);
-        *investigation = project_report_text(investigation, policy, masker);
-        *verify = project_report_text(verify, policy, masker);
-        if let Some(statement) = statement {
-            project_query_store_statement(statement, policy, masker);
-        }
-    }
-}
-
-fn project_page_server_reads(
-    header: &mut SectionHeader,
-    report: &mut PageServerReadReport,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    let PageServerReadReport {
-        source,
-        availability,
-        read_complete,
-        selected_rows,
-        observed_rows,
-        presentation_limited,
-        source_state,
-        source_reason,
-        title,
-        summary,
-        limitations,
-        entries,
-        runtime_read,
-        reference_coverage,
-        definition_read,
-    } = report;
-    public((availability, read_complete, selected_rows, observed_rows, presentation_limited, source_state));
-    mask_string(source, policy);
-    project_detail_coverage(header, title, source_reason, policy, masker);
-    mask_string(summary, policy);
-    mask_strings(limitations, policy);
-    *runtime_read = None;
-    *reference_coverage = None;
-    *definition_read = None;
-    entries.retain_mut(|entry| {
-        let PageServerReadEntry { identity, executions, explanation, statement } = entry;
-        match identity {
-            // A fragment always names the manifest and record it came from.
-            PageServerReadEntryIdentity::RuntimeFragment { reference, native } => {
-                withheld((reference, native));
-                return false;
-            }
-            PageServerReadEntryIdentity::RecordedPlan {
-                query_label,
-                plan_label,
-                native_plan,
-                native_fragment,
-                native_fragments,
-                execution_type,
-            } => {
-                mask_string(query_label, policy);
-                mask_string(plan_label, policy);
-                *native_plan = None;
-                *native_fragment = None;
-                mask_string(native_fragments, policy);
-                mask_opt_string(execution_type, policy);
-            }
-        }
-        mask_string(executions, policy);
-        project_page_server_read_explanation(explanation, policy);
-        if let Some(statement) = statement {
-            project_query_store_statement(statement, policy, masker);
-        }
-        true
-    });
-}
-
-fn project_page_server_read_explanation(explanation: &mut PageServerReadExplanation, policy: SqlDisclosure) {
-    let PageServerReadExplanation { availability, title, summary, metrics, limitations, investigate, verify } =
-        explanation;
-    public(availability);
-    mask_string(title, policy);
-    mask_string(summary, policy);
-    project_metrics(metrics, policy);
-    mask_strings(limitations, policy);
-    mask_string(investigate, policy);
-    mask_string(verify, policy);
-}
-
-fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    sections.retain_mut(|section| {
-        match section {
-            ReportSection::Generic(value) => {
-                if culprit_core::section_reach(value) != Reach::Published {
-                    return false;
-                }
-                project_generic_section(value, policy, masker);
-            }
-            ReportSection::Jobs(value) => project_jobs_section(value, policy, masker),
-            ReportSection::Shared { header, detail } => {
-                withheld(header);
-                match detail {
-                    SharedDetail::SourceAcquisitions(_)
-                    | SharedDetail::ProviderAcquisition(_)
-                    | SharedDetail::WaitCounters(_)
-                    | SharedDetail::StatementWork(_)
-                    | SharedDetail::NativeFailures(_)
-                    | SharedDetail::MaintenanceProgress(_)
-                    | SharedDetail::Replication(_)
-                    | SharedDetail::ConnectionOutcomes(_)
-                    | SharedDetail::Cleanup(_)
-                    | SharedDetail::JobHistory(_) => return false,
-                }
-            }
-            ReportSection::Native { header, detail } => match detail {
-                NativeDetail::TaskSpace(value) => project_task_space(header, value, policy, masker),
-                NativeDetail::PageWaits(value) => project_page_waits(header, value, policy, masker),
-                NativeDetail::QueryCompilation(value) => project_query_compilation(header, value, policy, masker),
-                NativeDetail::PageServerReads(value) => project_page_server_reads(header, value, policy, masker),
-                NativeDetail::IndexConfiguration(_)
-                | NativeDetail::CounterRatios(_)
-                | NativeDetail::IndexedViews(_)
-                | NativeDetail::NumaNodes(_)
-                | NativeDetail::TableFullText(_)
-                | NativeDetail::TableTemporal(_)
-                | NativeDetail::InstanceResources(_)
-                | NativeDetail::Storage(_)
-                | NativeDetail::PerformanceCounters(_)
-                | NativeDetail::TableMemory(_)
-                | NativeDetail::GroupReplication(_)
-                | NativeDetail::Galera(_)
-                | NativeDetail::FullTextPopulations(_)
-                | NativeDetail::DatabaseProperties(_)
-                | NativeDetail::ManagedInstanceResources(_)
-                | NativeDetail::CompletedSpills(_)
-                | NativeDetail::MemoryFailures(_)
-                | NativeDetail::RequestMemory(_)
-                | NativeDetail::SessionMemory(_)
-                | NativeDetail::CompilerAdmission(_)
-                | NativeDetail::Cdc(_)
-                | NativeDetail::ChangeFeed(_) => return false,
-            },
-        }
-        true
-    });
+    Ok(sections)
 }
 
 fn project_provenance(provenance: &mut culprit_model::analysis_provenance::AnalysisProvenance) {
@@ -517,6 +168,17 @@ pub fn policy_for(report: &ResolvedReport<'_>, policy: SqlDisclosure) -> SqlDisc
     if holds_another_engine(report.wire()) { SqlDisclosure::redacted(engine) } else { policy.for_owner(engine) }
 }
 
+/// The policy for a report that its reader may see as it is: the original, or a copy that hides what it has to.
+pub(crate) fn as_is(engine: culprit_model::Engine) -> SqlDisclosure {
+    struct Shown;
+    impl culprit_model::disclosure::QueryAccess for Shown {
+        fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
+            true
+        }
+    }
+    SqlDisclosure::at_publication(engine, &Shown)
+}
+
 /// Whether any part of the report was written by another engine than the scanned one. Each type says who owns its parts,
 /// so a new place for a plan is counted without being named here.
 pub(crate) fn holds_another_engine(report: &Report) -> bool {
@@ -576,7 +238,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     // Raw replay snapshots and recorded change events stay private to the saved report on disk.
     *evidence = None;
 
-    project_sections(sections, policy, &masker);
+    *sections = shared_sections(source, snapshot, policy, &masker)?;
 
     Ok(report)
 }
@@ -1018,9 +680,9 @@ pub fn query_progress(
     if let Some(reads) = page_server_reads {
         bound_page_server_reads(reads);
     }
-    if let Some(report) = page_server_reads_report {
-        project_page_server_read_explanation(report, policy);
-    }
+    // The count is all that these sentences are made from.
+    *page_server_reads_report =
+        page_server_reads.as_deref().and_then(|reads| explain_page_reads(reads, owner).ok()).map(Box::new);
     if let Some(sql) = statement {
         *sql = policy.sql(sql).into_owned();
     }
@@ -1159,123 +821,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_replayed_section_still_names_the_session() {
-        use culprit_model::{SectionProvenance, SourceState, UtcInstant, i18n::MessageValue, message};
-        let engine = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_roster();
-        let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
-        let origin = SectionProvenance {
-            engine,
-            scan_id: None,
-            database: None,
-            taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
+    fn a_section_from_an_extension_is_named_but_its_words_stay_out() {
+        use crate::reports::fixtures::ReportFixture;
+        use culprit_model::{Counter, GenericSection, LocalizedText, SectionValue, message};
+
+        let mut source = crate::fixture_admission::analyze_fixture(
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap(),
+        );
+        let outcome = culprit_model::SourceOutcome {
+            source: culprit_mssql::suspect_pages::SECTION.source_id(),
+            state: culprit_model::SourceState::Collected,
+            reason: None,
         };
-        let session = "731204";
-        let reason = message!("view.session_census.entry.session", session = MessageValue::Digits(session.into()));
-        for state in [SourceState::Partial, SourceState::Unavailable] {
-            let report = TaskSpaceReport {
-                source_state: Some(state),
-                source_reason: Some(reason.clone().into()),
-                title: message!("view.task_space.title").into(),
-                summary: culprit_model::i18n::ReportText::display_only(""),
-                limitations: Vec::new(),
-                entries: Vec::new(),
-            };
-            let section = NativeDetail::TaskSpace(Box::new(report)).bind(origin.clone()).unwrap();
-            let original = serde_json::to_string(&[section]).unwrap();
-            assert!(original.contains(session));
-            let mut replayed: SectionSet = serde_json::from_str(&original).unwrap();
-            project_sections(&mut replayed, policy, &IdentityMasker::unstamped());
-            assert!(replayed.task_space().is_some());
-            let projected = serde_json::to_string(&replayed).unwrap();
-            assert!(projected.contains(session), "{projected}");
-        }
+        let origin = source.snapshot.section_origin().unwrap();
+        let mut declared = culprit_mssql::suspect_pages::SECTION.without_read(origin, &outcome);
+        declared.body.values = vec![SectionValue {
+            key: "retained_rows".into(),
+            label: message!("view.suspect_pages.retained").into(),
+            cell: Counter::new(42).into(),
+        }];
+        let mut added = GenericSection { header: declared.header.clone(), body: declared.body.clone() };
+        added.header.id = "shop-orders".into();
+        added.header.title = LocalizedText::engine("Orders of Alice");
+        source.set_generic(vec![declared.clone(), added]);
+
+        let shared = report(&crate::fixture_admission::admit_report(&source)).unwrap();
+        let section = |id| shared.sections.section(id).unwrap();
+        assert_eq!(section(culprit_mssql::suspect_pages::SECTION.id).body, declared.body);
+        let named = section("shop-orders");
+        assert_eq!(named.body, SectionBody::default());
+        assert_eq!(named.header.title.text(), "shop-orders");
+        assert_eq!(named.header.limitations, [message!("core.redact.section_omitted").into()]);
+        assert!(!serde_json::to_string(&shared).unwrap().contains("Alice"));
     }
 
     #[test]
-    fn a_section_goes_no_further_than_its_owner_lets_it() {
-        use culprit_model::{SectionProvenance, SourceOutcome, SourceState, UtcInstant};
-        use culprit_mssql::{
-            resources::{hyperscale_log_components, pool::settings::report as pool_settings},
-            suspect_pages,
-        };
-
-        let engine = culprit_portable_roster::engine_ids::MSSQL;
-        let origin = SectionProvenance {
-            engine: engine.clone(),
-            scan_id: None,
-            database: None,
-            taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
-        };
-        let mut sections = SectionSet::default();
-        for declared in [&hyperscale_log_components::SECTION, &pool_settings::SECTION, &suspect_pages::SECTION] {
-            let outcome = SourceOutcome { source: declared.source_id(), state: SourceState::Unavailable, reason: None };
-            let section = declared.without_read(origin.clone(), &outcome);
-            sections.insert(ReportSection::Generic(Box::new(section))).unwrap();
-        }
-        let shown = crate::presentation::sections::ReportSections::prepared(&sections);
-        assert_eq!(shown.iter().count(), 2);
-        let roster = culprit_portable_roster::builtin_roster();
-        let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
-        project_sections(&mut sections, policy, &IdentityMasker::unstamped());
-        let kept = sections.generic().map(|section| section.header.id.as_str()).collect::<Vec<_>>();
-        assert_eq!(kept, [suspect_pages::SECTION.id]);
-    }
-
-    #[test]
-    fn reloaded_native_details_publish_the_verified_coverage_title_and_reason() {
-        use culprit_model::{
-            SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, engine_access::EngineAccess, message,
-        };
-
-        let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        for (state, reason) in [
-            (SourceState::Partial, message!("view.task_space.limit.source_partial")),
-            (SourceState::Unavailable, message!("view.task_space.limit.source_unavailable")),
-        ] {
-            let source = SourceOutcome {
-                source: SourceId::parse(culprit_core::source_id::TASK_SPACE).unwrap(),
-                state,
-                reason: Some(reason.clone().into()),
-            };
-            let report = culprit_mssql::request_work::task_space::report::explain::<
-                culprit_core::telemetry::ActivityObservation,
-            >(&[], Some(&source), EngineAccess::admitted(owner).grammar())
-            .unwrap();
-            let origin = SectionProvenance {
-                engine: owner.id(),
-                scan_id: None,
-                database: None,
-                taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
-            };
-            let original = NativeDetail::TaskSpace(Box::new(report)).bind(origin).unwrap();
-            let mut restored = SectionSet::default();
-            let wire = serde_json::to_value(original).unwrap();
-            restored.insert(serde_json::from_value(wire).unwrap()).unwrap();
-            assert!(restored.task_space().unwrap().title.source().is_none());
-            project_sections(&mut restored, SqlDisclosure::redacted(owner), &IdentityMasker::unstamped());
-            let body = restored.task_space().unwrap();
-            let title = message!("view.task_space.title");
-            assert_eq!(body.title.source(), Some(&title));
-            assert_eq!(body.title.as_str(), title.render());
-            let shown = body.source_reason.as_ref().unwrap();
-            assert_eq!(shown.source(), Some(&reason));
-            assert_eq!(shown.as_str(), reason.render());
-            let projected = restored.iter().next().unwrap();
-            assert_eq!(projected.header().title.source(), body.title.source());
-            SectionSet::default().insert(projected.clone()).unwrap();
-        }
-    }
-
-    #[test]
-    fn query_store_publication_withholds_truncated_prefixes_and_masks_complete_statements() {
+    fn a_statement_that_was_cut_is_not_shown_and_a_whole_one_loses_its_values() {
         use culprit_model::workload::StatementOrigin;
         use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 
         let roster = culprit_portable_roster::builtin_roster();
         let policy = SqlDisclosure::redacted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
-        let masker = IdentityMasker::unstamped();
         let mut statement = QueryStoreStatementExplanation {
             binding: QueryStoreStatementBinding::Captured,
             definition: None,
@@ -1287,16 +873,14 @@ mod tests {
             unavailable_explanation: None,
             explanation: String::new(),
         };
-        project_query_store_statement(&mut statement, policy, &masker);
-        assert!(statement.preview.is_none());
-        assert!(statement.preview_truncated);
+        assert!(query_store_preview(&statement, policy).is_none());
 
         let complete = "SELECT 'tenant_private_literal'";
         statement.preview = Some(complete.into());
         statement.preview_truncated = false;
-        project_query_store_statement(&mut statement, policy, &masker);
-        assert_eq!(statement.preview.as_deref(), Some(policy.sql(complete).as_ref()));
-        assert!(!statement.preview.unwrap().contains("tenant_private_literal"));
+        let shown = query_store_preview(&statement, policy).unwrap();
+        assert_eq!(shown, policy.sql(complete));
+        assert!(!shown.contains("tenant_private_literal"));
     }
 
     #[test]

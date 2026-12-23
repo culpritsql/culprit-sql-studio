@@ -40,13 +40,13 @@
       },
       "body": {
         "summary": {
-          "text": "…"
+          "text": "Retained page-error entries: 3. Still marked with an error: 0."
         },
         "values": [
           {
             "key": "database",
             "label": {
-              "text": "…"
+              "text": "Database selected for this read"
             },
             "cell": {
               "kind": "private",
@@ -57,7 +57,7 @@
           {
             "key": "retained_rows",
             "label": {
-              "text": "…"
+              "text": "All retained history entries"
             },
             "cell": {
               "kind": "counter",
@@ -67,7 +67,7 @@
           {
             "key": "active_rows",
             "label": {
-              "text": "…"
+              "text": "Entries still marked with an error"
             },
             "cell": {
               "kind": "counter",
@@ -128,10 +128,10 @@
         "occurred_at": null,
         "entry": {
           "title": {
-            "text": "…"
+            "text": "Retained SQL Server Agent execution"
           },
           "explanation": {
-            "text": "…"
+            "text": "This retained execution failed."
           },
           "values": [],
           "investigation": [],

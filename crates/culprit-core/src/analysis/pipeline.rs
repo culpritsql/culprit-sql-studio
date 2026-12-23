@@ -40,6 +40,7 @@ mod maintenance_progress;
 pub(crate) mod mssql;
 mod mysql;
 mod operational_reports;
+pub use operational_reports::shared_sections;
 pub(crate) mod postgres_cleanup;
 use culprit_protocol::capture_history as recorded_operational;
 mod replication;
@@ -355,12 +356,7 @@ impl Pipeline {
         if scan.dashboard_signals().is_some() {
             return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
         }
-        if let Some(history) = jobs_report {
-            sections.insert(crate::SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?)?;
-        }
-        if let Some(jobs) = scan.jobs() {
-            sections.insert(crate::ReportSection::Jobs(Box::new(jobs.clone())))?;
-        }
+        operational_reports::add_jobs(sections, snapshot, jobs_report, scan.jobs().cloned())?;
         for section in scan.sections() {
             sections.contribute(section.clone())?;
         }

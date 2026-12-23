@@ -14,7 +14,7 @@ pub mod failures;
 mod generic_decl;
 
 pub use detail::{DetailSection, DetailSources};
-pub use generic_decl::{GenericDecl, Reach, read_between};
+pub use generic_decl::{GenericDecl, read_between};
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 

@@ -60,7 +60,7 @@ pub use brief::{
 pub use dashboard::dashboard_in;
 pub use digest::{DigestView, digest_in, digest_since_in};
 pub use drift::{drift_in, drift_with_policies};
-pub use pipeline::{Pipeline, Prepare, PrepareContext, Refine};
+pub use pipeline::{Pipeline, Prepare, PrepareContext, Refine, shared_sections};
 pub use plan_advice::annotate_admitted_plans as annotate_plans_in;
 pub use plan_advice::{
     annotate_admitted_plans_with_policies, present_retained_plan_in, query_plan_insights_in,

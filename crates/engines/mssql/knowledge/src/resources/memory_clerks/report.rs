@@ -1,7 +1,7 @@
 //! Native allocation dimensions remain separate exact gauges, without pressure or statement ownership.
 use std::collections::BTreeSet;
 
-use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, Error, GenericSection, LocalizedText, MeasurementScope, ResetMarker, Result, SectionBody, SectionCell,
     SectionEntry, SectionProvenance, SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage,
@@ -38,7 +38,6 @@ pub const SECTION: GenericDecl = GenericDecl {
         "minimum_page_size_in_bytes",
         "maximum_page_size_in_bytes",
     ],
-    reach: Reach::Report,
 };
 
 pub const MAX_MEMORY_CLERK_ENTRIES: usize = 256;

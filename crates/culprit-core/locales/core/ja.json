@@ -384,6 +384,7 @@
   "core.io.recorded.maximum_no_growth": "ファイル最大サイズ設定: 自動拡張なし。",
   "core.io.recorded.maximum_unlimited": "固定のファイル最大サイズは設定されていません（ストレージ、データベース、プラットフォームの上限は引き続き適用されます）。",
   "core.io.replica": "レプリカ {replica}。",
+  "core.redact.section_omitted": "共有レポートではこのセクションの内容を省略しています。追加した拡張機能が、含まれる内容を宣言していないためです。",
   "core.resource_io.compute_local_ssd.label": "ローカル SSD I/O",
   "core.resource_io.compute_local_ssd.meaning": "ネイティブの割合は RBPEX と tempdb によるローカル SSD I/O を対象とします。ページサーバー I/O は含まれません。",
   "core.resource_io.data_files.label": "データファイル I/O",

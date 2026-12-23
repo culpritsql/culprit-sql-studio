@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_check_kit::{engine_policy::PlanAnalysisPolicy, statement_handle::indexed_app_queries};
+use culprit_check_kit::{engine_policy::PlanAnalysisPolicy, statement_handle::app_queries_with_profile};
 use culprit_model::{
     Engine, Profile, ServerInfo, WaitPolicyPeriod, WaitScope, format,
     resources::Pressure,
@@ -19,10 +19,9 @@ use culprit_model::{
 
 use crate::waits::{WaitTotals, wait_totals};
 
-/// Display and measurements stay paired through filtering, ranking and truncation.
+/// A statement and its measurement stay paired through filtering, ranking and truncation.
 struct WaitContributor<'a, Query> {
-    observed: &'a Query,
-    display: Option<&'a Query>,
+    query: &'a Query,
     wait_ms: f64,
 }
 
@@ -35,7 +34,7 @@ const MIN_QUERY_WEIGHT: f64 = 0.005;
 /// "Big result sets" for the network explanation.
 const BIG_RESULT_ROWS: f64 = 10_000.0;
 
-/// Borrowed wait readings used for both observed and disclosure-filtered rows.
+/// Borrowed wait readings of a server or of a statement.
 pub trait WaitReading {
     fn measured_wait_ms(&self) -> Option<f64>;
     fn wait_class(&self) -> WaitClass;
@@ -67,10 +66,7 @@ pub struct WaitsInput<'a, P, C, V, W, SW> {
     pub engine: Engine,
     pub server: &'a ServerInfo,
     pub waits: &'a [SW],
-    /// Original observations determine membership, attribution and ordering.
     pub workload: Option<&'a Workload<P, C, V, W>>,
-    /// Only this view may supply statement text and handles for publication.
-    pub display_workload: Option<&'a Workload<P, C, V, W>>,
     pub pressure: Option<&'a Pressure>,
     pub native_wait_mechanism: &'a dyn Fn(&str) -> Option<WaitMechanism>,
     pub plan_rules: &'a PlanAnalysisPolicy,
@@ -92,7 +88,7 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
         workload_hours: input.workload.and_then(Workload::measurement_hours),
         uptime_hours: input.pressure.and_then(|pressure| pressure.uptime_hours),
     };
-    let attributed = attribute(input.workload, input.display_workload, profile);
+    let attributed = attribute(input.workload, profile);
     let (scope, source) = profile.wait_report_scope_and_source(period, !attributed.is_empty())?;
     let activity = input.activity;
     if measured <= 0.0 && attributed.is_empty() {
@@ -159,9 +155,11 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
     if !attributed.is_empty() {
         notes.push(t!("view.waits.note.independent_totals"));
     }
-    if attributed.values().flatten().any(|row| {
-        !row.observed.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
-    }) {
+    if attributed
+        .values()
+        .flatten()
+        .any(|row| !row.query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid()))
+    {
         notes.push(t!("view.waits.note.observed_attribution"));
     }
     notes.extend((input.engine_notes)(scope));
@@ -211,22 +209,18 @@ fn mechanisms<SW: WaitReading>(
 fn wait_statements<'a, P, C, V, W>(
     workload: Option<&'a Workload<P, C, V, W>>,
     profile: &'a Profile,
-) -> impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W>)> + 'a {
+) -> impl Iterator<Item = &'a QueryStat<P, C, V, W>> + 'a {
     let queries = workload.map_or(&[][..], |w| w.queries.as_slice());
-    indexed_app_queries(queries, profile)
-        .filter(|(_, query)| leading_keyword(statement_body(&query.text)).as_deref() != Some("explain"))
+    app_queries_with_profile(queries, profile)
+        .filter(|query| leading_keyword(statement_body(&query.text)).as_deref() != Some("explain"))
 }
 
 fn attribute<'a, P, C, V, W: WaitReading>(
     workload: Option<&'a Workload<P, C, V, W>>,
-    display: Option<&'a Workload<P, C, V, W>>,
     profile: &'a Profile,
 ) -> AttributedWaits<'a, QueryStat<P, C, V, W>> {
     let mut out = AttributedWaits::new();
-    for (position, q) in wait_statements(workload, profile) {
-        let display = display
-            .and_then(|rows| rows.queries.get(position))
-            .filter(|row| crate::workload_evidence::same_display_key(q, row));
+    for q in wait_statements(workload, profile) {
         let mut per_key: BTreeMap<WaitClass, f64> = BTreeMap::new();
         for w in &q.waits {
             if let Some(ms) = w.measured_wait_ms() {
@@ -235,7 +229,7 @@ fn attribute<'a, P, C, V, W: WaitReading>(
         }
         for (key, ms) in per_key {
             if ms > 0.0 {
-                out.entry(key).or_default().push(WaitContributor { observed: q, display, wait_ms: ms });
+                out.entry(key).or_default().push(WaitContributor { query: q, wait_ms: ms });
             }
         }
     }
@@ -254,9 +248,9 @@ fn fill_queries<P, C, V, W>(category: &mut WaitCategory, contributors: &[WaitCon
         .filter(|(i, row)| *i == 0 || attributed <= 0.0 || row.wait_ms / attributed >= MIN_QUERY_WEIGHT)
         .map(|(_, c)| c)
         .take(MAX_QUERIES)
-        .map(|WaitContributor { observed: q, display, wait_ms: ms }| WaitQuery {
+        .map(|WaitContributor { query: q, wait_ms: ms }| WaitQuery {
             id: q.id.clone(),
-            text: display.map(|row| one_line(&row.text, 160)).unwrap_or_default(),
+            text: one_line(&q.text, 160),
             wait_ms: *ms,
             mean_recorded_ms: mean_recorded_ms(*ms, q.executions),
             executions: q.executions,
@@ -282,13 +276,8 @@ fn detail<P, C, V, W>(
     contributor: Option<&WaitContributor<'_, QueryStat<P, C, V, W>>>,
 ) -> Option<String> {
     let top = category.queries.first();
-    // Only the paired display statement can supply a label. A missing projection never reveals original text.
-    let query = |q: &WaitQuery| {
-        contributor
-            .and_then(|row| row.display)
-            .map(|display| plan_rules.query_handle_of(display, grammar).leading_words())
-            .unwrap_or_else(|| t!("view.waits.query", id = &q.id))
-    };
+    let query =
+        contributor.map(|row| plan_rules.query_handle_of(row.query, grammar).leading_words()).unwrap_or_default();
     let time = |q: &WaitQuery| format::duration(q.wait_ms);
     match category.key {
         WaitClass::Network => {
@@ -297,7 +286,7 @@ fn detail<P, C, V, W>(
             match (big.len(), top) {
                 (0, Some(q)) => Some(t!(
                     "view.waits.detail.rows_per_call",
-                    query = query(q),
+                    query = &query,
                     time = time(q),
                     rows = q.rows_per_run.map(format::count).unwrap_or_else(|| "?".into())
                 )),
@@ -313,9 +302,9 @@ fn detail<P, C, V, W>(
                 _ => None,
             }
         }
-        WaitClass::Lock => top.map(|q| t!("view.waits.detail.lock", query = query(q), time = time(q))),
+        WaitClass::Lock => top.map(|q| t!("view.waits.detail.lock", query = &query, time = time(q))),
         WaitClass::Memory => {
-            top.map(|q| t!("view.waits.detail.recorded_time", query = query(q), time = time(q))).or_else(|| {
+            top.map(|q| t!("view.waits.detail.recorded_time", query = &query, time = time(q))).or_else(|| {
                 pending_memory_grants
                     .filter(|&pending| pending > 0.0)
                     .map(|pending| t!("view.waits.detail.grants_pending", n = pending, count = format::count(pending)))
@@ -323,19 +312,19 @@ fn detail<P, C, V, W>(
         }
         WaitClass::Io => top.map(|q| {
             let reads = contributor
-                .map(|record| record.observed)
+                .map(|record| record.query)
                 .filter(|s| s.executions > 0.0)
                 .and_then(|s| s.physical_reads.map(|p| p / s.executions));
             match reads {
                 Some(r) if r >= 1.0 => {
-                    t!("view.waits.detail.disk_reads", query = query(q), time = time(q), pages = format::count(r))
+                    t!("view.waits.detail.disk_reads", query = &query, time = time(q), pages = format::count(r))
                 }
-                _ => t!("view.waits.detail.recorded_time", query = query(q), time = time(q)),
+                _ => t!("view.waits.detail.recorded_time", query = &query, time = time(q)),
             }
         }),
-        WaitClass::Parallelism => top.map(|q| t!("view.waits.detail.parallelism", query = query(q), time = time(q))),
+        WaitClass::Parallelism => top.map(|q| t!("view.waits.detail.parallelism", query = &query, time = time(q))),
         WaitClass::Compilation => match top {
-            Some(q) => Some(t!("view.waits.detail.recorded_time", query = query(q), time = time(q))),
+            Some(q) => Some(t!("view.waits.detail.recorded_time", query = &query, time = time(q))),
             None => Some(t!("view.waits.detail.compiling")),
         },
         WaitClass::Cpu
@@ -346,7 +335,7 @@ fn detail<P, C, V, W>(
         | WaitClass::Latch
         | WaitClass::Log
         | WaitClass::LogGovernance
-        | WaitClass::Other => top.map(|q| t!("view.waits.detail.recorded_time", query = query(q), time = time(q))),
+        | WaitClass::Other => top.map(|q| t!("view.waits.detail.recorded_time", query = &query, time = time(q))),
     }
 }
 

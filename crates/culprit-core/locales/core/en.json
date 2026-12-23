@@ -154,6 +154,7 @@
   "core.io.replica": "Replica {replica}.",
   "core.redact.capability_omitted": "This capability was not collected. Diagnostic details have been omitted from shared data.",
   "core.redact.collection_omitted": "Collection details omitted from shared data.",
+  "core.redact.section_omitted": "The shared report leaves out what this section says. The extension that added it doesn't declare what the section holds.",
   "core.resource_io.compute_local_ssd.label": "Local SSD I/O",
   "core.resource_io.compute_local_ssd.meaning": "The native percentage covers local SSD I/O from RBPEX and tempdb. Page-server I/O is excluded.",
   "core.resource_io.data_files.label": "Data-file I/O",

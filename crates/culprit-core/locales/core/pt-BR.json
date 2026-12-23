@@ -384,6 +384,7 @@
   "core.io.recorded.maximum_no_growth": "Configuração de tamanho máximo do arquivo: crescimento não permitido.",
   "core.io.recorded.maximum_unlimited": "Nenhum tamanho máximo fixo de arquivo está configurado; limites de armazenamento, do banco de dados e da plataforma continuam valendo.",
   "core.io.replica": "Réplica {replica}.",
+  "core.redact.section_omitted": "O relatório compartilhado omite o conteúdo desta seção. A extensão que a adicionou não declara o que ela contém.",
   "core.resource_io.compute_local_ssd.label": "I/O de SSD local",
   "core.resource_io.compute_local_ssd.meaning": "O percentual nativo cobre o I/O de SSD local do RBPEX e do tempdb. O I/O de page servers é excluído.",
   "core.resource_io.data_files.label": "I/O de arquivos de dados",

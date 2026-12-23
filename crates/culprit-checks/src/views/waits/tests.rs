@@ -79,7 +79,6 @@ fn explained(scan: &FixtureScan, activity: Option<ActivityReport>) -> Option<Wai
         server: &fields.server,
         waits: &fields.waits,
         workload: fields.workload.as_ref(),
-        display_workload: fields.workload.as_ref(),
         pressure: fields.pressure.as_ref(),
         native_wait_mechanism: &native,
         plan_rules: &PlanAnalysisPolicy::DEFAULT,
@@ -315,40 +314,6 @@ fn memory_waits_without_a_statement_say_how_many_wait_for_a_grant() {
     assert_eq!(memory(0.0), None);
     assert!(memory(1.0).unwrap().starts_with("1 query was waiting for memory"));
     assert!(memory(2.0).unwrap().starts_with("2 queries were waiting for memory"));
-}
-
-/// A redacted scan may lack the statement: its number stands for it, never its text.
-#[test]
-fn a_statement_that_may_not_be_shown_is_named_by_its_number() {
-    let scan = statement(waited(vec![wait(WaitClass::Lock, "native", 60.0)]), "q1", WaitClass::Lock, 50.0).admit();
-    let fields = scan.base().fields();
-    let mut hidden = fields.workload.clone().unwrap();
-    hidden.queries[0].id = "other".into();
-    let shown = |display: Option<&Workload>| {
-        let mut report = explain(WaitsInput {
-            engine: scan.engine(),
-            server: &fields.server,
-            waits: &fields.waits,
-            workload: fields.workload.as_ref(),
-            display_workload: display,
-            pressure: None,
-            native_wait_mechanism: &native,
-            plan_rules: &PlanAnalysisPolicy::DEFAULT,
-            activity: None,
-            engine_notes: &|_| Vec::new(),
-        })
-        .unwrap();
-        let category = report.categories.remove(0);
-        (category.queries[0].text.clone(), category.detail.unwrap())
-    };
-    for display in [None, Some(&hidden)] {
-        let (text, detail) = shown(display);
-        assert_eq!(text, "");
-        assert!(detail.starts_with("Query q1 "), "{detail}");
-    }
-    let (text, detail) = shown(fields.workload.as_ref());
-    assert!(text.starts_with("SELECT id FROM app.orders"));
-    assert!(!detail.starts_with("Query q1 "), "{detail}");
 }
 
 #[test]
