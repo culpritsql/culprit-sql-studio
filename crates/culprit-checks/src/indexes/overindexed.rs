@@ -92,7 +92,7 @@ pub(super) fn word_over_indexed(o: &OverIndexed<'_>, profile: &culprit_model::Pr
     let w = &o.writes;
     let (total, days) = (w.total, w.days);
     let writes = total / days;
-    let count = o.secondary.to_string();
+    let count = format::digits(o.secondary.to_string());
     let table_name = t.qualified();
     let mut words = Words {
         title: t!(

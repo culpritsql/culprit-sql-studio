@@ -196,7 +196,7 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
             }
         }
         ConfigCase::ForeignKeysOff { count } => {
-            let said = count.to_string();
+            let said = format::digits(count.to_string());
             Words {
                 title: t!("check.config.sqlite_foreign_keys.title"),
                 summary: t!("check.config.sqlite_foreign_keys.summary", n = count, count = &said),
@@ -212,7 +212,7 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
             }
         }
         ConfigCase::IndexStatistics { table, ref missing } => {
-            let count = missing.len().to_string();
+            let count = format::digits(missing.len().to_string());
             Words {
                 title: t!(
                     "check.config.sqlite_index_statistics.title",

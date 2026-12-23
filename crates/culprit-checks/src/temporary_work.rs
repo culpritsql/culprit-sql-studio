@@ -8,7 +8,6 @@ use culprit_check_kit::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
-    statement_handle::capitalize,
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
@@ -103,18 +102,11 @@ impl Diagnosis for TemporaryWorkDiagnosis {
 
     fn word(&self, wording: &Wording<'_>, case: &TemporaryWork<'_>) -> Words {
         let (work, mut summary, mut caveats) = temporary_work_evidence::words(&case.evidence);
-        let mut summary_messages = vec![temporary_work_evidence::summary_message(&case.evidence)];
-        let query = capitalize(&wording.query_handle_of(case.query).words());
+        let query = wording.query_handle_of(case.query).leading_words();
         if let Some(comparison) = &case.comparison {
             summary.push(' ');
             summary.push_str(&comparison.describe(&t!("check.work_comparison.blocks")));
-            summary_messages.push(comparison.describe_message(culprit_model::message!("check.work_comparison.blocks")));
         }
-        let summary_message = if summary_messages.len() == 1 {
-            summary_messages.pop()
-        } else {
-            Some(culprit_model::i18n::Message::Sequence { messages: summary_messages, separator: " ".into() })
-        };
         if let Some(workload) = case.totals {
             caveats.push(t!("check.temporary_work.totals_basis", basis = workload.window_phrase()));
         }
@@ -128,7 +120,7 @@ impl Diagnosis for TemporaryWorkDiagnosis {
                 (culprit_model::i18n::t(key, &[]), text)
             })
             .unzip();
-        let mut words = Words {
+        Words {
             title: t!("check.temporary_work.title", query = query, work = work),
             summary,
             caveats,
@@ -137,9 +129,7 @@ impl Diagnosis for TemporaryWorkDiagnosis {
             fix: Some(Fix { summary: t!("view.temporary_work.investigation"), sql: None, cost: None }),
             verify: vec![t!("view.temporary_work.verify")],
             ..Default::default()
-        };
-        words.messages.summary = summary_message;
-        words
+        }
     }
 }
 

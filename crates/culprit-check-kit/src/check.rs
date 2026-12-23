@@ -5,6 +5,7 @@ use culprit_model::{
         Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
         FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, VerificationBasis,
     },
+    i18n::MessageValue,
 };
 
 use crate::{
@@ -250,8 +251,14 @@ pub struct ImpactEvidence {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MetricValue {
-    Number { value: f64, unit: Unit },
+    Number {
+        value: f64,
+        unit: Unit,
+    },
+    /// Anything the check wrote. A shared copy withholds it, unless it was worded through the catalog.
     Text(String),
+    /// The name of an object, or a list of them. A shared copy shows it when the scan holds that name.
+    Name(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -313,7 +320,7 @@ pub struct Words {
     pub metric_texts: Vec<Option<String>>,
     /// Optional notes in the same order as the query references.
     pub query_notes: Vec<Option<String>>,
-    /// Recorded catalog messages for title, summary, or metric texts carrying typed arguments (e.g. engine error text).
+    /// The recipes a check records itself, such as an engine's error text. The kit records the others.
     pub messages: culprit_model::finding::FindingMessages,
 }
 
@@ -384,28 +391,39 @@ pub fn word_decision<'s, D: Diagnosis>(
 ) -> Result<Finding> {
     let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
     let verdict = diagnosis.verdict(&decision.case);
-    let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
-    let words = diagnosis.word(&wording, &decision.case);
-    build_finding(diagnosis.declaration(), id, decision, verdict, words)
+    let word = || {
+        let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
+        let words = diagnosis.word(&wording, &decision.case);
+        build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)
+    };
+    let mut finding = word()?;
+    let (recorded, recording) = culprit_model::i18n::record(word);
+    crate::recipes::keep_recipes(&mut finding, &recorded?, &recording);
+    Ok(finding)
 }
 
 fn build_finding<Case>(
     declaration: &CheckDecl,
     id: FindingId,
-    decision: Decision<Case>,
+    decision: &Decision<Case>,
     verdict: Verdict,
     mut words: Words,
 ) -> Result<Finding> {
-    let mut evidence = decision.evidence;
+    let mut evidence = decision.evidence.clone();
     words.apply_evidence(&mut evidence)?;
-    let mut subject = decision.subject;
+    let mut subject = decision.subject.clone();
     if let Some(name) = words.subject_name {
         subject.name = name;
     }
-    let mut facts = decision.facts;
+    let mut facts = decision.facts.clone();
     declaration.apply_facts(&mut facts);
     facts.plan_timeline = words.plan_timeline;
     facts.messages = words.messages;
+    for (index, metric) in (0..).zip(&evidence.metrics) {
+        if let MetricValue::Name(name) = &metric.value {
+            facts.messages.metric_texts.insert(index, MessageValue::Text(name.clone()));
+        }
+    }
     let metrics = evidence
         .metrics
         .into_iter()
@@ -413,7 +431,7 @@ fn build_finding<Case>(
         .map(|(metric, label)| {
             let mut result = match metric.value {
                 MetricValue::Number { value, unit } => Metric::new(label, value, unit),
-                MetricValue::Text(value) => Metric::text(label, value),
+                MetricValue::Text(value) | MetricValue::Name(value) => Metric::text(label, value),
             };
             if let Some(key) = metric.key {
                 result = result.keyed(key.as_str());

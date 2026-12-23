@@ -1443,7 +1443,7 @@
   "view.waits.note.accumulated_totals": "Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.",
   "view.waits.note.independent_totals": "Category totals and per-query totals may cover different populations; they are not compared as percentages.",
   "view.waits.note.observed_attribution": "Query attribution includes observed totals; missing categories are not measured zeroes.",
-  "view.waits.query": "query {id}",
+  "view.waits.query": "Query {id}",
   "view.waits.source.sampled": "{source}; retained observations {first} to {last}",
   "view.waits.source.unavailable": "unavailable"
 }

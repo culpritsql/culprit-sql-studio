@@ -12,7 +12,6 @@ use culprit_check_kit::{
     },
     lock_advice::{CaptureWords, LockHolder},
     query_health::{LockQuestion, row_versioning_candidate, since_start_severity, totals_basis},
-    statement_handle::capitalize,
     workload_finding::number,
 };
 use culprit_model::{
@@ -190,7 +189,7 @@ fn words(wording: &Wording<'_>, wait: &LockWait<'_>, log_waits: CaptureWords) ->
     let mut words = Words {
         title: t!(
             "check.lock_time.title.recorded",
-            handle = capitalize(&wording.query_handle_of(query).words()),
+            handle = wording.query_handle_of(query).leading_words(),
             tense = if wording.tense() == Tense::Historical { "past" } else { "present" },
             lock = &recorded
         ),

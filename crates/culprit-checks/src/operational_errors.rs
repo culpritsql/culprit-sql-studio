@@ -224,11 +224,15 @@ fn words(e: &ErrorCounter) -> Words {
     };
     let mut summary = vec![why];
     summary.push(match c.since.as_deref() {
-        Some(since) => t!("check.operational_errors.summary.since", since = since),
+        Some(since) => t!("check.operational_errors.summary.since", since = format::moment(since)),
         None => t!("check.operational_errors.summary.period_unknown"),
     });
     if let Some((from, _)) = &e.recent {
-        summary.push(t!("check.operational_errors.summary.compared", from = from, to = &e.taken_at));
+        summary.push(t!(
+            "check.operational_errors.summary.compared",
+            from = format::moment(from),
+            to = format::moment(&e.taken_at)
+        ));
     }
     summary.push(if e.shared {
         t!("check.operational_errors.summary.shared")

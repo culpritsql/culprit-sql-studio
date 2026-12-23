@@ -140,6 +140,235 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "main.orders"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "orders_fk_0"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.9887727501019123
+                }
+              },
+              "key": "support.impact.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.caveat.sqlite_key",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.9887727501019123
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "90"
+                              },
+                              "log": {
+                                "kind": "text",
+                                "value": "Rails"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 90.0
+                              }
+                            },
+                            "key": "model.window.log_minutes",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 43902.40000000001
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "main.orders"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "main.customers"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 200000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "customers"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "orders"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9887727501019123
+                  }
+                },
+                "key": "check.unindexed_fk.summary.share",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "count": {
+                    "kind": "digits",
+                    "value": "1"
+                  },
+                  "engine": {
+                    "kind": "text",
+                    "value": "SQLite"
+                  },
+                  "n": {
+                    "kind": "number",
+                    "value": 1.0
+                  }
+                },
+                "key": "refine.indexes.built_on_every_run",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "customer_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "customers"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "main.orders"
+                },
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_customer_id"
+                },
+                "n": {
+                  "kind": "number",
+                  "value": 3.0
+                },
+                "query": {
+                  "kind": "text",
+                  "value": "c1b0de997fac4faa"
+                }
+              },
+              "key": "check.unindexed_fk.sqlite.verify_explain",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "main.orders"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "main.customers"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "n": {
+                  "kind": "number",
+                  "value": 3.0
+                }
+              },
+              "key": "check.unindexed_fk.verify.workload",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -254,6 +483,127 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "main.order_items"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "order_items_fk_0"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "rows": {
+                  "kind": "count",
+                  "value": 200000.0
+                }
+              },
+              "key": "check.unindexed_fk.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.caveat.sqlite_key",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "main.order_items"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "main.products"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 200000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "products"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "order_items"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "product_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "products"
+              },
+              "table": {
+                "kind": "text",
+                "value": "order_items"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "main.order_items"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "main.products"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -344,6 +694,136 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status_again"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 3649536.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 3649536.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status_again"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "status"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "status"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.duplicate_index.summary.same_keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "main.orders"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status_again"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.duplicate_index.title.same_keys",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status_again"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "main.orders"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "main.orders"
@@ -407,6 +887,56 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.sqlite_statistics.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.metric.secondary",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "count": {
+                "kind": "digits",
+                "value": "3"
+              },
+              "n": {
+                "kind": "number",
+                "value": 3.0
+              }
+            },
+            "key": "check.config.sqlite_statistics.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.sqlite_statistics.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -452,6 +982,76 @@
       "caveats": [],
       "check": "config",
       "confidence": "high",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.sqlite_free_pages.fix.vacuum",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 49270784.0
+                }
+              },
+              "key": "check.config.sqlite_free_pages.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.metric.free_pages",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.metric.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.fix_cost.vacuum",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.sqlite_free_pages.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {
+              "share": {
+                "kind": "percent",
+                "value": 0.7079630392560767
+              },
+              "size": {
+                "kind": "bytes",
+                "value": 49270784.0
+              }
+            },
+            "key": "check.config.sqlite_free_pages.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": "VACUUM holds the write lock for its whole run and can need up to twice the original file's size in free disk space.",
         "sql": "PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;",
@@ -2713,7 +3313,7 @@
                 "arguments": {
                   "of": {
                     "kind": "keyword",
-                    "value": "database"
+                    "value": "other"
                   },
                   "share": {
                     "kind": "percent",
@@ -2852,7 +3452,7 @@
                 "arguments": {
                   "of": {
                     "kind": "keyword",
-                    "value": "database"
+                    "value": "other"
                   },
                   "share": {
                     "kind": "percent",

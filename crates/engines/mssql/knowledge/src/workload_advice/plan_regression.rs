@@ -226,11 +226,6 @@ fn finding(case: Regression<'_>) -> Decision<Regression<'_>> {
     decided
 }
 
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
 fn words(regression: &Regression<'_>) -> Words {
     let (q, best) = (regression.query, regression.best);
     let slow = if regression.stopped || regression.gone.is_some() {
@@ -246,7 +241,7 @@ fn words(regression: &Regression<'_>) -> Words {
     let mut f = Words { metric_labels: vec![t!("common.metric.fast_plan"), slow, extra], ..Default::default() };
     let factor = format::factor(regression.factor);
     f.impact_label = t!("common.impact.times_slower", factor = factor.clone());
-    f.title = t!("check.plan_regression.title", query = capitalize(&regression.handle.words()), factor = factor);
+    f.title = t!("check.plan_regression.title", query = regression.handle.leading_words(), factor = factor);
     f.summary = plan_change_sentence(regression, None);
     f.plan_timeline = Some(PlanTimelineWording {
         query: q.into(),

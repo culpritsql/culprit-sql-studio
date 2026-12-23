@@ -11,7 +11,7 @@ use culprit_check_kit::{
         requirements::{QueryMeasure, Requirement},
     },
     severity_score as base_score, share_score as score_for_share,
-    statement_handle::{Handle, capitalize},
+    statement_handle::Handle,
     workload_finding::{number, statement_evidence, workload_at_least, workload_export, workload_ran_phrase},
 };
 use culprit_model::finding::{
@@ -178,7 +178,7 @@ fn decision(case: BigResult<'_>) -> Decision<BigResult<'_>> {
 fn words(handle: Handle, case: &BigResult<'_>) -> Words {
     let BigResult { q, rows, width, export, workload, stopped, .. } = *case;
     let mut words = Words::default();
-    let handle = capitalize(&handle.words());
+    let handle = handle.leading_words();
     let bytes = width.map(|w| w * rows);
     words.title = t!(
         "check.big_result.title",

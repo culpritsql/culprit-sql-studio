@@ -1301,7 +1301,7 @@
       "view.waits.note.accumulated_totals": "72f227ccbb7e78ce364fceca1d959ffef90064a4cba14c535d7ceb879f33a4bf",
       "view.waits.note.independent_totals": "c954515b8a73c8f90de78c8f047d14d026153e90b52ff51c51de43d3d1e60cf3",
       "view.waits.note.observed_attribution": "6cf2f55adbd665e4a05693b178aa8455daae559656b8b64439fb9cca9bc0f310",
-      "view.waits.query": "e3f118fdde9942dbe5f95450cca0ae54284b860954b53a6ac15edece47e2cbdb",
+      "view.waits.query": "a3708fe270228f86b679e86173d82604bbff315fbd6afd11eed11276f5592def",
       "view.waits.source.sampled": "63e93195ef031b5dc2637c6d516c606f02b031fcfbc9d1d25054809b50559913",
       "view.waits.source.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
@@ -2606,7 +2606,7 @@
   "view.waits.note.accumulated_totals": "Les totaux enregistrés peuvent cumuler le temps des workers parallèles ; les moyennes par exécution ne sont pas des durées écoulées.",
   "view.waits.note.independent_totals": "Les totaux par catégorie et par requête peuvent couvrir des populations différentes ; ils ne sont pas comparés en pourcentage.",
   "view.waits.note.observed_attribution": "L’attribution aux requêtes inclut les totaux observés ; une catégorie absente ne constitue pas un zéro mesuré.",
-  "view.waits.query": "requête {id}",
+  "view.waits.query": "Requête {id}",
   "view.waits.source.sampled": "{source} ; observations conservées entre {first} et {last}",
   "view.waits.source.unavailable": "indisponible"
 }

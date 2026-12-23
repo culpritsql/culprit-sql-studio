@@ -3,11 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_check_kit::{
-    Scan,
-    engine_policy::PlanAnalysisPolicy,
-    statement_handle::{capitalize, indexed_app_queries},
-};
+use culprit_check_kit::{Scan, engine_policy::PlanAnalysisPolicy, statement_handle::indexed_app_queries};
 use culprit_model::{
     Engine, Profile, ServerInfo, WaitPolicyPeriod, WaitScope, format,
     resources::Pressure,
@@ -341,11 +337,10 @@ fn detail<P, C, V, W>(
     let top = category.queries.first();
     // Only the paired display statement can supply a label. A missing projection never reveals original text.
     let query = |q: &WaitQuery| {
-        let handle = contributor
+        contributor
             .and_then(|row| row.display)
-            .map(|display| plan_rules.query_handle_of(display).words())
-            .unwrap_or_else(|| t!("view.waits.query", id = &q.id));
-        capitalize(&handle)
+            .map(|display| plan_rules.query_handle_of(display).leading_words())
+            .unwrap_or_else(|| t!("view.waits.query", id = &q.id))
     };
     let time = |q: &WaitQuery| format::duration(q.wait_ms);
     match category.key {

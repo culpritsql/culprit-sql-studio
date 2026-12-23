@@ -10,7 +10,7 @@ use culprit_check_kit::{
     Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
     predicate_columns::predicate_columns,
-    statement_handle::{capitalize, mentions_word},
+    statement_handle::mentions_word,
     workload_finding::{query_impact, severity_for_statement_share},
 };
 use culprit_model::{
@@ -210,7 +210,7 @@ impl Diagnosis for HistogramDiagnosis {
                                 MetricKey::parse(key!("check.missing_histogram.metric.columns"))
                                     .expect("declared metric key"),
                             ),
-                            value: MetricValue::Text(case.columns.join(", ")),
+                            value: MetricValue::Name(case.columns.join(", ")),
                         },
                         MetricEvidence {
                             key: Some(
@@ -430,7 +430,7 @@ fn words(wording: &Wording<'_>, case: &HistogramCase<'_>, engine: &str) -> Words
     words.summary = match (histogram_strategy, statements) {
         (HistogramStrategy::AnalyzePersistent, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mariadb_one",
-            handle = capitalize(&wording.query_handle_of(one).words()),
+            handle = wording.query_handle_of(one).leading_words(),
             table = table,
             columns = &list,
             engine = engine,
@@ -446,7 +446,7 @@ fn words(wording: &Wording<'_>, case: &HistogramCase<'_>, engine: &str) -> Words
         ),
         (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mysql_one",
-            handle = capitalize(&wording.query_handle_of(one).words()),
+            handle = wording.query_handle_of(one).leading_words(),
             table = table,
             columns = &list,
             engine = engine,

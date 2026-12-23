@@ -5,6 +5,7 @@ use super::predicates::{
 };
 use super::{PlanInput, conditions};
 use culprit_model::PlanPolicy;
+use culprit_model::i18n::{Message, recipe};
 use culprit_model::plan::{NodeKind, PlanConversion, PlanConversionIssue, PlanNode, PortablePlan as Plan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,13 +18,13 @@ pub enum ConversionEffect {
 }
 
 impl ConversionEffect {
-    pub fn warning_title(self, column: &str) -> Option<String> {
+    pub fn warning_title(self, column: &str) -> Option<Message> {
         match self {
             Self::SeekObserved => {
-                Some(culprit_model::t!("insight.implicit_conversion.title.seek_observed", column = column))
+                Some(recipe(|| culprit_model::t!("insight.implicit_conversion.title.seek_observed", column = column)))
             }
             Self::OtherWarning => {
-                Some(culprit_model::t!("insight.implicit_conversion.title.other_warning", column = column))
+                Some(recipe(|| culprit_model::t!("insight.implicit_conversion.title.other_warning", column = column)))
             }
             _ => None,
         }

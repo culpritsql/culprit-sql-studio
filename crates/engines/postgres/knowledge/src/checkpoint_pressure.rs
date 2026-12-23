@@ -79,7 +79,7 @@ fn evidence(case: RequestedCheckpoints<'_>) -> Decision<RequestedCheckpoints<'_>
 }
 
 fn words(c: &RequestedCheckpoints<'_>, how: String) -> Words {
-    let percent = format!("{:.0}", c.requested);
+    let percent = format::digits(format!("{:.0}", c.requested));
     Words {
         title: t!("check.checkpoint_pressure.title", percent = &percent),
         summary: [

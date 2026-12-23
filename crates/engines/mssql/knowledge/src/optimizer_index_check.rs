@@ -559,7 +559,7 @@ fn too_small_words(
         table = &table_name,
         rows = format::count(small.rows),
         took = took,
-        n = format::digits(linked.len().to_string()),
+        n = linked.len(),
         time = format::duration(time_ms),
         window = window,
         keys = format::list(&c.keys()),
@@ -648,7 +648,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
         Some(impact) => {
             summary.push(t!(
                 "check.missing_index.summary.share",
-                n = format::digits(linked.len().to_string()),
+                n = linked.len(),
                 tense = tense,
                 share = format::percent(impact.share)
             ));
@@ -787,7 +787,7 @@ fn literal_words(
     let columns = format::list(&miss.columns());
     let literals = miss.literals();
     let lookups = c.lookups();
-    let n = linked.len().to_string();
+    let n = linked.len();
     let index_keys: Vec<_> = index.key_names().into_iter().map(str::to_owned).collect();
     let equality = miss.equality();
     let partial = !matches!(l.remainder, Remainder::Nothing);
@@ -795,8 +795,7 @@ fn literal_words(
         f.caveats.push(large.note(&c.schema, &c.table));
     }
 
-    f.title =
-        t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = &index.name);
+    f.title = t!("check.missing_index.title.literal", n = n, table = &c.table, columns = &columns, index = &index.name);
     let table = format!("{}.{}", c.schema, c.table);
     let asked = if miss.missing_range.is_empty() {
         t!(
@@ -823,7 +822,7 @@ fn literal_words(
             range = format::list(&miss.missing_range)
         )
     };
-    f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = &n, columns = &columns)].join(" ");
+    f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = n, columns = &columns)].join(" ");
     f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
     let (summary, sql) = match (&l.remainder, sql) {
         (Remainder::Index { include, .. }, Some(sql)) => {
@@ -834,7 +833,7 @@ fn literal_words(
             let mut summary = vec![t!(
                 "check.missing_index.fix.literal_index",
                 literals = &literals,
-                n = &n,
+                n = n,
                 index = &index.name,
                 equality = format::list(equality),
                 range = format::list(&miss.missing_range),
@@ -849,14 +848,14 @@ fn literal_words(
             t!(
                 "check.missing_index.fix.literal_include",
                 literals = &literals,
-                n = &n,
+                n = n,
                 index = &index.name,
                 missing = format::list(missing),
                 missing_n = missing.len()
             ),
             Some(sql),
         ),
-        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
+        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = n, index = &index.name), None),
     };
     // The write cost of "this index" only beside the SQL that creates it.
     f.fix = Some(Fix { summary, sql, cost });
@@ -865,6 +864,6 @@ fn literal_words(
     } else {
         t!("check.missing_index.verify.literal", index = &index.name)
     }];
-    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = &index.name));
+    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = n, columns = &columns, index = &index.name));
     f
 }

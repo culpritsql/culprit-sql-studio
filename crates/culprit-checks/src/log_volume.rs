@@ -18,7 +18,7 @@ use culprit_check_kit::{
     },
     query_health::ImageCompression,
     severity_score as base_score,
-    statement_handle::{Handle, capitalize, first_verb, is_write_statement},
+    statement_handle::{Handle, first_verb, is_write_statement},
     workload_finding::{
         number, share_words, statement_evidence, workload_at_least, workload_is_dated, workload_ran_phrase,
     },
@@ -420,7 +420,7 @@ fn words(
     // The log by its engine's name, as the messages' `select` reads it: WAL, or the transaction log.
     let log = if writes_wal { "wal" } else { "transaction_log" };
     let mut words = Words::default();
-    let handle = capitalize(&handle.words());
+    let handle = handle.leading_words();
     // A statement that stopped running is told in the past.
     let tense = if w.stopped { "past" } else { "present" };
     words.title = contribution.title(&handle, tense, log);

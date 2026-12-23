@@ -4,7 +4,7 @@ use crate::platform::{Deployment, ENGINE_EDITION_AZURE_SQL_DATABASE, PlatformCap
 use crate::query_store::QueryStoreReadMode;
 use crate::row::NativeRow;
 use culprit_model::{
-    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, i18n::Message, message, t,
+    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, format, i18n::Message, message, t,
 };
 use culprit_protocol::CollectionStop;
 
@@ -141,7 +141,7 @@ impl Probe {
             Some(13) => "SQL Server 2016".into(),
             Some(12) => "SQL Server 2014".into(),
             None => "SQL Server".into(),
-            Some(n) => t!("provider.mssql.product.version", version = n.to_string()),
+            Some(n) => t!("provider.mssql.product.version", version = format::digits(n.to_string())),
         }
     }
 

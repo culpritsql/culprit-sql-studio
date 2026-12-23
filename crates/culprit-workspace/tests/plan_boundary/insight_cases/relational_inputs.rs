@@ -928,7 +928,7 @@ fn neutral_conversion_verdicts_retain_proved_tvp_roles_and_their_qualified_conse
         assert_eq!(concern.detail, format!("{summary} {consequence}"));
         assert_eq!(concern.nodes, vec![2]);
         assert_eq!(concern.severity, Severity::Low);
-        assert_eq!(concern.title, effect.warning_title("i.value").unwrap());
+        assert_eq!(concern.title, effect.warning_title("i.value").unwrap().render());
         assert_eq!(concern.fix, t!("insight.implicit_conversion.fix_tvp", input = "@input", column = "r.value"));
         assert_eq!(concern.verify, t!("insight.implicit_conversion.verify_tvp"));
 

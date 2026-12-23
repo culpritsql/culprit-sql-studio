@@ -242,7 +242,8 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     let detector = external_consumer::Detector { declaration, visits: Mutex::new(Vec::new()) };
     let check: &dyn Check = &detector;
     let findings: Vec<Finding> = check.run(&scan).unwrap();
-    assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word"]);
+    // The second wording keeps the recipe of every text.
+    assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word", "word"]);
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
     assert_eq!(finding.id.as_str(), "alternate-example:orders");

@@ -354,7 +354,7 @@ fn words(case: &InsightGroup<'_>, handle: Handle, label: String) -> Words {
     let mut summary =
         vec![insight.detail.to_string(), t!("check.plan_insights.summary.seen_in", query = handle.words())];
     let mut words = Words {
-        title: insight.title.clone(),
+        title: insight.title.to_string(),
         metric_labels: metrics(case)
             .iter()
             .filter_map(|metric| metric.key.as_ref())

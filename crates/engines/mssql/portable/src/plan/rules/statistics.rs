@@ -1,5 +1,6 @@
 use super::predicates::identifiers;
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -43,11 +44,13 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
             let grammar = cx.policy.grammar();
             let formatted_columns: Vec<String> =
                 columns.iter().map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar)).collect();
-            d.title = t!(
-                "insight.missing_statistics.title",
-                named = known(!formatted_columns.is_empty()),
-                columns = formatted_columns.join(", ")
-            );
+            d.title = recipe(|| {
+                t!(
+                    "insight.missing_statistics.title",
+                    named = known(!formatted_columns.is_empty()),
+                    columns = formatted_columns.join(", ")
+                )
+            });
             d.detail = match keys_without_statistics(cx, n, columns) {
                 Some(context) => stale_index_statistics_message(&context, None),
                 None => message!("insight.missing_statistics.detail"),

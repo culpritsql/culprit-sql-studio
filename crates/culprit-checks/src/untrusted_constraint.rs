@@ -184,7 +184,7 @@ fn title(case: &UntrustedTable<'_>, count: &str) -> String {
 
 fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
     let n = case.list.len();
-    let count = n.to_string();
+    let count = format::digits(n.to_string());
     let title = title(case, &count);
     let names = format::list(&case.list.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
     let summary_key = (case.guidance.summary)(case.context);

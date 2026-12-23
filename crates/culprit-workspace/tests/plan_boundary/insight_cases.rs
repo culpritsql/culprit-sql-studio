@@ -2383,7 +2383,7 @@ fn a_cheap_plan_states_no_share() {
         fixed_weight: false,
         index_hint: None,
         nodes: vec![1],
-        title: String::new(),
+        title: ReportText::display_only(""),
         detail: ReportText::display_only(String::new()),
         fix: ReportText::display_only(String::new()),
         fix_sql: None,

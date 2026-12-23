@@ -12,7 +12,6 @@ use culprit_check_kit::{
     },
     lock_advice::CaptureWords,
     query_health::{ErrorAdvice, FailureSource, LockQuestion, NativeFailure, StatementError, per_execution},
-    statement_handle::capitalize,
     workload_finding::{number, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::{
@@ -228,12 +227,11 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     let FailingRuns { question, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
     let q = question.query;
     let (unfinished, rate, aborted, failed, timeout) = (*unfinished, *rate, *aborted, *failed, *timeout);
-    let handle = capitalize(&wording.query_handle_of(q).words());
+    let handle = wording.query_handle_of(q).leading_words();
     // How often, as the title's select reads it: on every run, or a share of the time.
     let (how_often, share) = (if every_run(rate) { "every" } else { "share" }, format::percent(rate));
     // A statement that stopped running is told in the past.
     let tense = if wording.tense() == Tense::Historical { "past" } else { "present" };
-    let mut title_message = None;
     let title = match (aborted > 0.0, failed > 0.0) {
         (true, true) => t!(
             "check.failing_query.title.fails_or_times_out",
@@ -260,19 +258,15 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
             ),
         },
         _ => match &costs.top_error {
-            Some(e) => {
-                let message = culprit_model::message!(
-                    "check.failing_query.title.fails_with",
-                    handle = &handle,
-                    tense = culprit_model::i18n::MessageValue::keyword(tense),
-                    how_often = culprit_model::i18n::MessageValue::keyword(how_often),
-                    share = culprit_model::i18n::MessageValue::Percent(rate),
-                    error = culprit_model::i18n::MessageValue::EngineError(e.clone())
-                );
-                let rendered = message.render();
-                title_message = Some(message);
-                rendered
-            }
+            Some(e) => culprit_model::message!(
+                "check.failing_query.title.fails_with",
+                handle = &handle,
+                tense = culprit_model::i18n::MessageValue::keyword(tense),
+                how_often = culprit_model::i18n::MessageValue::keyword(how_often),
+                share = culprit_model::i18n::MessageValue::Percent(rate),
+                error = culprit_model::i18n::MessageValue::EngineError(e.clone())
+            )
+            .render(),
             None => t!(
                 "check.failing_query.title.fails",
                 handle = &handle,
@@ -331,17 +325,12 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
         });
     }
     parts.push(culprit_model::message!("check.failing_query.summary.cost"));
-    let summary_message = culprit_model::i18n::Message::paragraph(parts);
     let mut f = Words {
         title,
-        summary: summary_message.render(),
+        summary: culprit_model::i18n::Message::paragraph(parts).render(),
         impact_label: t!("check.failing_query.impact", share = &share),
         ..Default::default()
     };
-    f.messages.title = title_message;
-    if failed > 0.0 && costs.top_error.is_some() {
-        f.messages.summary = Some(summary_message);
-    }
     let metrics = metrics(runs);
     if let Some(error) = &costs.top_error
         && let Some(idx) = u32::try_from(metrics.len().saturating_sub(1)).ok()

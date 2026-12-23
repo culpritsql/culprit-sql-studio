@@ -5,14 +5,16 @@ use std::collections::HashMap;
 use culprit_check_kit::evidence::ran_once;
 use culprit_check_kit::table_advice::dead_share;
 use culprit_model::finding::{FindingBloat, FindingCause, FindingLogWrite, FindingRole};
+use culprit_model::i18n::{MessageValue, recipe};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::workload::QueryStat;
-use culprit_model::{Metric, Profile, Severity, Unit, format, key, t, wire_name};
+use culprit_model::{Metric, Profile, Severity, Unit, key, message, t, wire_name};
 
 use crate::large_rows::{TableContext, restate as restate_large_rows};
 
 use super::{
-    RefinableFinding, RefineContext, RefinePlan, RefineTable, WriteTarget, admitted_query_plan, merge, table_subject,
+    PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, WriteTarget, admitted_query_plan, merge,
+    table_subject,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,16 +175,19 @@ pub fn apply<
         }
         let mut note = None;
         match d.evidence {
-            Evidence::Bloat { bloat, table } => findings[d.into].finding_mut().caveats.push(t!(
-                "refine.writes.bloat_caveat",
-                bytes = format::bytes(bloat.bytes),
-                table = &s.tables[table].table_stat().name,
-                share = format::percent(bloat.share)
-            )),
+            Evidence::Bloat { bloat, table } => {
+                let target = findings[d.into].finding_mut();
+                let caveat = target.facts.portable_mut().messages.say(message!(
+                    "refine.writes.bloat_caveat",
+                    bytes = MessageValue::Bytes(bloat.bytes),
+                    table = &s.tables[table].table_stat().name,
+                    share = MessageValue::Percent(bloat.share)
+                ));
+                target.caveats.push(caveat);
+            }
             Evidence::Cold { query, rows, log, once } => {
                 if let Some((w, q)) = s.statements.workload.zip(s.statements.query(&query)) {
-                    use culprit_model::i18n::MessageValue;
-                    let handle = cx.query_handle_of(q).leading_words();
+                    let handle = recipe(|| cx.query_handle_of(q).leading_words());
                     let sentence = match log.per_row {
                         Some(per_row) => culprit_model::message!(
                             "refine.writes.cold_per_row",
@@ -200,15 +205,13 @@ pub fn apply<
                     };
                     super::append_summary_message(&mut findings[d.into], sentence);
                     let target = findings[d.into].finding_mut();
-                    target.metrics.push(Metric::said(
-                        key!("refine.writes.metric.wal_its_update_wrote"),
-                        log.bytes,
-                        Unit::Bytes,
-                    ));
+                    let written = key!("refine.writes.metric.wal_its_update_wrote");
+                    super::add_metric(target, || Metric::said(written, log.bytes, Unit::Bytes));
                     if once {
-                        target.caveats.insert(0, t!("refine.writes.cold_once", window = w.window_phrase()));
+                        let caveat = recipe(|| t!("refine.writes.cold_once", window = w.window_phrase()));
+                        super::prepend_caveat(target, caveat);
                     }
-                    note = Some(t!("refine.writes.cold_note", bytes = format::bytes(log.bytes)));
+                    note = Some(message!("refine.writes.cold_note", bytes = MessageValue::Bytes(log.bytes)));
                 }
             }
             Evidence::Large { table } => {
@@ -236,8 +239,8 @@ pub fn apply<
         }
         let listed = s.complete_queries(f_entry).expect("complete merged query evidence");
         let facts = f_entry.facts().large_rows.clone().expect("retained large rows facts");
-        let restated = restate_large_rows(&table_context, &s.tables[table], facts, listed.clone());
-        super::replace_summary_text(f_entry, restated);
+        let restated = recipe(|| restate_large_rows(&table_context, &s.tables[table], facts.clone(), listed.clone()));
+        super::replace_summary(f_entry, restated);
         let writers: Vec<_> = listed
             .iter()
             .filter_map(|q| {
@@ -254,14 +257,15 @@ pub fn apply<
         let metric = key!("refine.writes.metric.log_written_by_its_writes");
         match f.metrics.iter_mut().find(|m| m.is(metric)) {
             Some(m) => m.value = total,
-            None => f.metrics.push(Metric::said(metric, total, Unit::Bytes)),
+            None => super::add_metric(f, || Metric::said(metric, total, Unit::Bytes)),
         }
         for (q, _, bytes) in &writers {
             if let Some(r) = f.queries.iter_mut().find(|r| r.id == q.id && r.note.is_none()) {
-                r.note = Some(match per_row(q, *bytes) {
-                    Some(b) => t!("refine.writes.note_per_row", bytes = format::bytes(b), log = log_name(profile)),
-                    None => t!("refine.writes.note", bytes = format::bytes(*bytes), log = log_name(profile)),
-                });
+                let log = log_name_message(profile);
+                r.note = Some(f.facts.portable_mut().messages.say(match per_row(q, *bytes) {
+                    Some(b) => message!("refine.writes.note_per_row", bytes = MessageValue::Bytes(b), log = log),
+                    None => message!("refine.writes.note", bytes = MessageValue::Bytes(*bytes), log = log),
+                }));
             }
         }
     }
@@ -269,10 +273,6 @@ pub fn apply<
 }
 
 /// What the engine calls its log, as a sentence names it.
-fn log_name(profile: &Profile) -> String {
-    log_name_message(profile).render()
-}
-
 fn log_name_message(profile: &Profile) -> culprit_model::i18n::Message {
     let log = profile.statement_metrics().log;
     culprit_model::message!("refine.writes.log_name", log = wire_name(&log))

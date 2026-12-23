@@ -2,6 +2,7 @@
 
 use super::*;
 use culprit_model::PlanSpillAdvice;
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -23,8 +24,8 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
     for n in cx.nodes.iter().filter(|n| n.facts().exchange_spill == Some(true)) {
         let mut d = Draft::new(PortablePlanRule::Spill.id(), InsightArea::Parallelism, cx.share(n), vec![n.id]);
         d.title = match spilled_bytes(n) {
-            Some(b) => t!("insight.spill.exchange.title_size", op = &n.op, size = format::bytes(b)),
-            None => t!("insight.spill.exchange.title", op = &n.op),
+            Some(b) => recipe(|| t!("insight.spill.exchange.title_size", op = &n.op, size = format::bytes(b))),
+            None => recipe(|| t!("insight.spill.exchange.title", op = &n.op)),
         };
         d.detail = message!("insight.spill.exchange.detail");
         d.fix = message!("insight.spill.exchange.fix");
@@ -52,17 +53,19 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 let batches = n.facts().hash_batches.map(f64::from).filter(|b| *b > 1.0);
                 let agg_batches = n.facts().hash_aggregate_batches.map(f64::from).filter(|b| *b > 1.0);
                 d.title = match (disk_kb, batches, agg_batches, spilled_bytes(n)) {
-                    (Some(kb), _, _, _) => t!("insight.spill.work_mem.title_sort", size = format::bytes(kb * 1024.0)),
+                    (Some(kb), _, _, _) => {
+                        recipe(|| t!("insight.spill.work_mem.title_sort", size = format::bytes(kb * 1024.0)))
+                    }
                     (None, Some(b), _, _) => {
-                        t!("insight.spill.work_mem.title_hash", n = b, batches = format::count(b))
+                        recipe(|| t!("insight.spill.work_mem.title_hash", n = b, batches = format::count(b)))
                     }
                     (None, None, _, Some(bytes)) => {
-                        t!("insight.spill.work_mem.title_files", op = &n.op, size = format::bytes(bytes))
+                        recipe(|| t!("insight.spill.work_mem.title_files", op = &n.op, size = format::bytes(bytes)))
                     }
-                    (None, None, Some(b), None) => {
+                    (None, None, Some(b), None) => recipe(|| {
                         t!("insight.spill.work_mem.title_groups", op = &n.op, n = b, batches = format::count(b))
-                    }
-                    (None, None, None, None) => t!("insight.spill.work_mem.title", op = &n.op),
+                    }),
+                    (None, None, None, None) => recipe(|| t!("insight.spill.work_mem.title", op = &n.op)),
                 };
                 let mut detail = vec![message!("insight.spill.work_mem.detail")];
                 if underestimated {
@@ -76,10 +79,10 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
             Some(PlanSpillAdvice::SortMergePasses) => {
                 let passes = n.facts().sort_merge_passes.filter(|passes| *passes > 0).map(f64::from);
                 d.title = match passes {
-                    Some(passes) => {
+                    Some(passes) => recipe(|| {
                         t!("insight.spill.sort_buffer.title", n = plural_n(passes), count = rows_text(passes))
-                    }
-                    None => t!("insight.spill.sort_buffer.title_unknown", op = &n.op),
+                    }),
+                    None => recipe(|| t!("insight.spill.sort_buffer.title_unknown", op = &n.op)),
                 };
                 let mut detail = vec![if passes.is_some() {
                     message!("insight.spill.sort_buffer.detail")
@@ -99,10 +102,10 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
             }
             Some(PlanSpillAdvice::StatementMemoryGrant) => {
                 d.title = match culprit_model::plan::spill_pages(n) {
-                    Some(pages) => {
+                    Some(pages) => recipe(|| {
                         t!("insight.spill.tempdb.title_size", op = &n.op, size = format::bytes(pages * 8192.0))
-                    }
-                    None => t!("insight.spill.tempdb.title", op = &n.op),
+                    }),
+                    None => recipe(|| t!("insight.spill.tempdb.title", op = &n.op)),
                 };
                 let mut detail = vec![message!("insight.spill.tempdb.detail", op = &n.op)];
                 if underestimated {
@@ -167,13 +170,26 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
         let mut d =
             Draft::new(PortablePlanRule::ParallelSkew.id(), InsightArea::Parallelism, cx.share(n) * 0.3, vec![n.id]);
         d.cap = if has_top || total < 100_000.0 { Severity::Low } else { Severity::Medium };
-        let (workers, share) = (format::digits(workers.to_string()), format::percent(max / total));
         if rows.unit == ParallelWorkerUnit::Processes {
-            d.title = t!("insight.parallel_skew.title_process", workers = workers, share = share, op = &n.op);
+            d.title = recipe(|| {
+                t!(
+                    "insight.parallel_skew.title_process",
+                    workers = format::digits(workers.to_string()),
+                    share = format::percent(max / total),
+                    op = &n.op
+                )
+            });
             d.detail = message!("insight.parallel_skew.detail_process");
             d.verify = message!("insight.parallel_skew.verify_process");
         } else {
-            d.title = t!("insight.parallel_skew.title_thread", workers = workers, share = share, op = &n.op);
+            d.title = recipe(|| {
+                t!(
+                    "insight.parallel_skew.title_thread",
+                    workers = format::digits(workers.to_string()),
+                    share = format::percent(max / total),
+                    op = &n.op
+                )
+            });
             d.detail = message!("insight.parallel_skew.detail_thread");
             d.verify = message!("insight.parallel_skew.verify_thread");
         }

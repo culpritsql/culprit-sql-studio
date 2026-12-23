@@ -331,7 +331,7 @@ fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
 /// Since when the changes were counted: the count and the date said together are one statistic's, the most changed
 /// one, with the others' beside it.
 fn since_updated(s: &StaleStatistics) -> String {
-    let date = |at: &Option<String>| at.as_deref().map(|iso| iso.get(..10).unwrap_or(iso).to_owned());
+    let date = |at: &Option<String>| at.as_deref().map(|iso| format::moment(iso.get(..10).unwrap_or(iso)));
     match s.each.as_slice() {
         [] | [_] => match date(&s.last_updated) {
             Some(date) => t!("check.stale_stats.since.table_on", date = date),

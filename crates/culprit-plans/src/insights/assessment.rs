@@ -241,7 +241,7 @@ mod tests {
             impact: 0.6,
             fixed_weight: false,
             nodes: vec![1],
-            title: String::new(),
+            title: culprit_model::i18n::ReportText::display_only(""),
             detail: culprit_model::i18n::ReportText::display_only(String::new()),
             fix: culprit_model::i18n::ReportText::display_only(String::new()),
             fix_sql: Some(culprit_model::AdviceSql::from_fragment(TEST_SQL[0])),

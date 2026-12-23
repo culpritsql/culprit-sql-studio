@@ -194,7 +194,9 @@ fn metrics(case: &NearLimit<'_>) -> Vec<MetricEvidence> {
                 number(key!("check.sequence_capacity.metric.steps"), *remaining as f64, Unit::Count),
             ];
             if let Some(table) = &seq.table {
-                rows.push(text(key!("check.sequence_capacity.metric.table"), table));
+                let key = culprit_model::MetricKey::parse(key!("check.sequence_capacity.metric.table"));
+                let key = Some(key.expect("declared check metric"));
+                rows.push(MetricEvidence { key, value: MetricValue::Name(table.to_string()) });
             }
             rows
         }

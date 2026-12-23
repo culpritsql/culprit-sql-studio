@@ -798,9 +798,12 @@ fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_mod
     let (prefix, how) = if mysql_product(server.product).allows_set_persist
         && culprit_model::version_at_least(server.version, [8, 0, 0])
     {
-        (frag::SET_PERSIST, t!("core.engines.mysql.change_setting.persist", name = name, value = value.display_text()))
+        (
+            frag::SET_PERSIST,
+            t!("core.engines.mysql.change_setting.persist", setting = name, value = value.display_text()),
+        )
     } else {
-        (frag::SET_GLOBAL, t!("core.engines.mysql.change_setting.global", name = name, value = value.display_text()))
+        (frag::SET_GLOBAL, t!("core.engines.mysql.change_setting.global", setting = name, value = value.display_text()))
     };
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(prefix)

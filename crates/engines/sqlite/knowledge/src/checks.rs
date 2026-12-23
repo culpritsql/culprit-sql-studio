@@ -179,7 +179,7 @@ pub fn wal_words(wal: &LargeWal<'_>) -> Words {
         title: t!("check.sqlite_wal.title", size = format::bytes(wal.bytes)),
         summary: [
             t!("check.sqlite_wal.summary.read"),
-            match wal.before {
+            match wal.before.map(|(at, growth)| (format::moment(at), growth)) {
                 Some((at, growth)) if growth < 0.0 => {
                     t!("check.sqlite_wal.summary.shrank", size = format::bytes(growth.abs()), at = at)
                 }
@@ -213,6 +213,11 @@ enum ErrorCode {
     /// A required allocation failed, without identifying the consumer responsible for the pressure.
     Allocation,
     Unrecognized,
+}
+
+/// Whether `code` is one of SQLite's own that a finding explains.
+pub fn is_error_code(code: &str) -> bool {
+    !matches!(ErrorCode::of(code), ErrorCode::Unrecognized)
 }
 
 impl ErrorCode {
@@ -265,7 +270,7 @@ pub fn logged_error_words(error: &LoggedError<'_>) -> Words {
     let e = error.failure;
     let count = format::count(e.count);
     let dated = match &e.last_at {
-        Some(at) => t!("check.logged_errors.summary.latest", at = at.as_str()),
+        Some(at) => t!("check.logged_errors.summary.latest", at = format::moment(at.as_str())),
         None => t!("check.logged_errors.summary.undated"),
     };
     Words {

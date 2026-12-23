@@ -2,6 +2,7 @@
 //! the estimate.
 
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -77,12 +78,29 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 d.floor = Severity::Low;
                 d.cap = Severity::Low;
             }
-            let (many, count, from) = (plural_n(est), rows_text(est), &subject_leaf);
-            let (got, times) = (rows_text(act), rows_text(factor.abs()));
+            let (many, from) = (plural_n(est), &subject_leaf);
             d.title = if factor >= 0.0 {
-                t!("insight.misestimate.title_more", n = many, count = count, table = from, got = got, factor = times)
+                recipe(|| {
+                    t!(
+                        "insight.misestimate.title_more",
+                        n = many,
+                        count = rows_text(est),
+                        table = from,
+                        got = rows_text(act),
+                        factor = rows_text(factor.abs())
+                    )
+                })
             } else {
-                t!("insight.misestimate.title_fewer", n = many, count = count, table = from, got = got, factor = times)
+                recipe(|| {
+                    t!(
+                        "insight.misestimate.title_fewer",
+                        n = many,
+                        count = rows_text(est),
+                        table = from,
+                        got = rows_text(act),
+                        factor = rows_text(factor.abs())
+                    )
+                })
             };
             let cond = conditions(n);
             // Multi-column statistics only describe plain columns; a filter on an expression (id % 4, lower(x)) needs

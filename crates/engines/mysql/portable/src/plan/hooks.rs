@@ -1,6 +1,6 @@
 //! Decisions and wording for MySQL-specific index and temporary-work evidence.
 use culprit_model::{
-    i18n::{Message, MessageValue},
+    i18n::{Message, MessageValue, recipe},
     message,
 };
 use std::collections::HashMap;
@@ -185,7 +185,7 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                 .join(", ")
         }) {
             Some(keys) => {
-                d.title = t!("insight.join_buffer.title_possible", table = &leaf, how = &how);
+                d.title = recipe(|| t!("insight.join_buffer.title_possible", table = &leaf, how = &how));
                 d.detail = message!(
                     "insight.join_buffer.detail_possible",
                     keys = &keys,
@@ -214,7 +214,7 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                 if before.is_some_and(|outer| outer * 10.0 >= rows_read(n)) {
                     continue;
                 }
-                d.title = t!("insight.join_buffer.title", table = &leaf, how = &how);
+                d.title = recipe(|| t!("insight.join_buffer.title", table = &leaf, how = &how));
                 d.detail =
                     message!("insight.join_buffer.detail", table = &leaf, n = read, rows = MessageValue::Count(read));
                 d.fix = message!(
@@ -305,43 +305,54 @@ fn render(cx: &Context<'_>, case: TemporaryWork<'_>) -> InsightDraft {
     let mut draft = InsightDraft::new(MysqlPlanRule::TemporarySort.id(), area, impact.min(1.0), nodes);
     // A native strategy identifies intermediate work. Its presence does not prove harmful disk I/O or latency.
     draft.cap = Severity::Low;
-    let count = format::count(case.rows);
     let (title, detail, fix) = match case.mechanism {
         Mechanism::Grouping => (
             if case.sorting.is_some() {
-                t!("insight.temp_table_sort.group.title_sorted", n = case.rows, count = &count)
+                recipe(|| {
+                    t!("insight.temp_table_sort.group.title_sorted", n = case.rows, count = format::count(case.rows))
+                })
             } else {
-                t!("insight.temp_table_sort.group.title", n = case.rows, count = &count)
+                recipe(|| t!("insight.temp_table_sort.group.title", n = case.rows, count = format::count(case.rows)))
             },
             message!("insight.temp_table_sort.group.detail"),
             message!("insight.temp_table_sort.group.fix"),
         ),
         Mechanism::DuplicateRemoval => (
             if case.sorting.is_some() {
-                t!("insight.temp_table_sort.duplicates.title_sorted", n = case.rows, count = &count)
+                recipe(|| {
+                    t!(
+                        "insight.temp_table_sort.duplicates.title_sorted",
+                        n = case.rows,
+                        count = format::count(case.rows)
+                    )
+                })
             } else {
-                t!("insight.temp_table_sort.duplicates.title", n = case.rows, count = &count)
+                recipe(|| {
+                    t!("insight.temp_table_sort.duplicates.title", n = case.rows, count = format::count(case.rows))
+                })
             },
             message!("insight.temp_table_sort.duplicates.detail"),
             message!("insight.temp_table_sort.duplicates.fix"),
         ),
         Mechanism::Ordering => (
-            t!("insight.temp_table_sort.order.title", n = case.rows, count = &count),
+            recipe(|| t!("insight.temp_table_sort.order.title", n = case.rows, count = format::count(case.rows))),
             message!("insight.temp_table_sort.order.detail"),
             message!("insight.temp_table_sort.order.fix"),
         ),
         Mechanism::AggregateOrdering => (
-            t!("insight.temp_table_sort.groups.title"),
+            recipe(|| t!("insight.temp_table_sort.groups.title")),
             message!("insight.temp_table_sort.groups.detail"),
             message!("insight.temp_table_sort.groups.fix"),
         ),
         Mechanism::MaterializedSorting => (
-            t!("insight.temp_table_sort.materialization.title", n = case.rows, count = &count),
+            recipe(|| {
+                t!("insight.temp_table_sort.materialization.title", n = case.rows, count = format::count(case.rows))
+            }),
             message!("insight.temp_table_sort.materialization.detail"),
             message!("insight.temp_table_sort.materialization.fix"),
         ),
         Mechanism::UnknownSortedResult => (
-            t!("insight.temp_table_sort.temporary.title", n = case.rows, count = &count),
+            recipe(|| t!("insight.temp_table_sort.temporary.title", n = case.rows, count = format::count(case.rows))),
             message!("insight.temp_table_sort.temporary.detail"),
             message!("insight.temp_table_sort.temporary.fix"),
         ),
@@ -374,8 +385,9 @@ fn index_ignored(cx: &Context<'_>) -> Vec<InsightDraft> {
             .map(|name| culprit_model::plan::format_plan_ident_for_grammar(name, cx.policy.grammar()))
             .collect::<Vec<_>>()
             .join(", ");
-        d.title =
-            t!("insight.index_ignored.title", keys = keys_rendered, table = table_leaf_label(n, cx.policy.grammar()));
+        d.title = recipe(|| {
+            t!("insight.index_ignored.title", keys = &keys_rendered, table = table_leaf_label(n, cx.policy.grammar()))
+        });
         let (kept, rows, indexes) = (MessageValue::Percent(kept), MessageValue::Count(rows_read(n)), keys.len());
         d.detail = if n.act_rows.is_some() {
             message!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)

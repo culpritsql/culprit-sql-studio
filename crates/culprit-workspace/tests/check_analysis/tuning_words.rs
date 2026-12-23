@@ -566,7 +566,7 @@ verify: Re-scan: plan 47's failure count stops growing.
 
 id: tuning-advice:forced-failing:9 · Medium · High · score 24.17609125905568 · share None
 title: A forced plan for a read from order_items stopped applying 150 times (unknown reason)
-summary: Plan 49 is forced for query 9, but SQL Server could not use it 150 times, most recently because of unknown reason. Each time, it compiled a new plan instead, so the forcing gives none of the stability it was meant to. 
+summary: Plan 49 is forced for query 9, but SQL Server could not use it 150 times, most recently because of unknown reason. Each time, it compiled a new plan instead, so the forcing gives none of the stability it was meant to.
 impact: 150 failed forcings
 metric: Forcing failures: 150 Count
 metric: Last reason: unknown reason

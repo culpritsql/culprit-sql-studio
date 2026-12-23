@@ -63,14 +63,6 @@ impl Handle {
     }
 }
 
-pub fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
 pub fn mentions_word(text: &str, word: &str) -> bool {
     if word.is_empty() {
         return false;

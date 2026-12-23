@@ -192,7 +192,7 @@ mod tests {
             impact: 0.5,
             fixed_weight: false,
             nodes: vec![7],
-            title: detail.render(),
+            title: detail.clone().into(),
             detail: detail.into(),
             fix: fix.clone().into(),
             fix_sql: None,

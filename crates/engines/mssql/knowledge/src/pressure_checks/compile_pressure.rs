@@ -119,7 +119,7 @@ fn decision(case: CompileContext, database: &str) -> Decision<CompileContext> {
 
 fn words(c: &CompileContext) -> Words {
     let mut f = Words { metric_labels: super::metric_labels(&metrics(c)), ..Default::default() };
-    let percent = format!("{:.0}", c.ratio);
+    let percent = format::digits(format!("{:.0}", c.ratio));
     f.title = t!("check.compile_pressure.title", percent = &percent, per_minute = format::count(c.per_min));
     f.summary = t!(
         "check.compile_pressure.summary",

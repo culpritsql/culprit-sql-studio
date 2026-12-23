@@ -21,8 +21,8 @@ pub const ID: EngineId = EngineId::from_static("fixture-owner");
 const SHARDED_ID: EngineId = EngineId::from_static("fixture-sharded");
 const PER_NODE_ID: EngineId = EngineId::from_static("fixture-per-node");
 const QUALIFIED_ID: EngineId = EngineId::from_static("fixture-qualified");
-const KEY_TEXT: &str = "core.engines.refusal.cant";
-const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("core.engines.refusal.cant");
+const KEY_TEXT: &str = "common.impact.setting";
+const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("common.impact.setting");
 
 pub fn engine() -> Engine {
     Roster::new([&PROFILE], &[]).unwrap().require(&ID).unwrap()
@@ -167,7 +167,7 @@ static PLAN: PlanProfile = PlanProfile {
     query_work: &culprit_model::PlanQueryWork::NONE,
     unsupported_format: None,
     deadlock_retry_detail: None,
-    deadlock_limitation: None,
+    deadlock_limitation: Some(TextSpec { key: FIXTURE_KEY, args: &[] }),
     keeps_deadlock_collection_sentence: |_| false,
     dialect: &FixtureDialect,
     parent_advice_kinds: &[],

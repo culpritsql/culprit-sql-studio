@@ -367,6 +367,151 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.tier_limit.log_write.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.375
+                }
+              },
+              "key": "check.tier_limit.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.tier_limit.metric.at_limit",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.tier_limit.metric.peak",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.tier_limit.log_write.caps",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "peak": {
+                    "kind": "digits",
+                    "value": "100"
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.375
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "60"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 60.0
+                        }
+                      },
+                      "key": "model.window.last_minutes",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.tier_limit.summary.samples",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.tier_limit.log_write.effect",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.tier_limit.summary.waits",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.tier_limit.summary.not_proof",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "resource": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "check.tier_limit.log_write.name",
+                  "kind": "catalog"
+                }
+              },
+              "share": {
+                "kind": "percent",
+                "value": 0.375
+              },
+              "span": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "digits",
+                      "value": "60"
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 60.0
+                    }
+                  },
+                  "key": "model.window.last_minutes",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.tier_limit.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "dashboard": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "ui.common.view.dashboard",
+                    "kind": "catalog"
+                  }
+                },
+                "health": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "core.dashboard.tile.health",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "check.tier_limit.log_write.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "tier-limit"
@@ -460,6 +605,122 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "shop.ticket_events"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "fk_ticket_events_ticket"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "rows": {
+                  "kind": "count",
+                  "value": 800000.0
+                }
+              },
+              "key": "check.unindexed_fk.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "shop.ticket_events"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "shop.support_tickets"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 800000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "support_tickets"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "ticket_events"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "ticket_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "support_tickets"
+              },
+              "table": {
+                "kind": "text",
+                "value": "ticket_events"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "shop.ticket_events"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "shop.support_tickets"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -552,6 +813,155 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status_created"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 27795456.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                }
+              },
+              "key": "check.duplicate_index.caveat.narrower",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 27795456.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status_created"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "status, created_at"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "status"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status_created"
+                  }
+                },
+                "key": "check.duplicate_index.summary.covered",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.orders"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status_created"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.duplicate_index.title.covered",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "ix_orders_status_created"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "shop.orders"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.orders"
@@ -636,6 +1046,136 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_products_sku"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "uq_products_sku"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 663552.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 663552.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_products_sku"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "uq_products_sku"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "sku"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "sku"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.duplicate_index.summary.same_keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.products"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_products_sku"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "uq_products_sku"
+              },
+              "table": {
+                "kind": "text",
+                "value": "products"
+              }
+            },
+            "key": "check.duplicate_index.title.same_keys",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_products_sku"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "uq_products_sku"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "shop.products"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.products"
@@ -683,6 +1223,67 @@
       "caveats": [],
       "check": "config",
       "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.config.cost_threshold.fix",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "name": {
+                    "kind": "text",
+                    "value": "cost threshold for parallelism"
+                  },
+                  "value": {
+                    "kind": "digits",
+                    "value": "50"
+                  }
+                },
+                "key": "core.engines.mssql.change_setting",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.cost_threshold.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.cost_threshold.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.verify.in_effect",
+              "kind": "catalog"
+            }
+          ]
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": null,
         "sql": "EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\nEXEC sp_configure 'cost threshold for parallelism', 50;\nRECONFIGURE;",
@@ -725,6 +1326,37 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.summary.unknown",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.verify.in_effect",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },

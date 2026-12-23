@@ -657,11 +657,8 @@ fn words(e: &EscalatedTable<'_>) -> Words {
     let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
     let (title, mut summary) = counter_history(e);
     summary.push(suspect_message(e));
-    let summary = Message::paragraph(summary);
     f.title = title.render();
-    f.messages.title = Some(title);
-    f.summary = summary.render();
-    f.messages.summary = Some(summary);
+    f.summary = Message::paragraph(summary).render();
     let azure = e.server.on(Platform::AzureSqlDatabase);
     let (total, total_n) = (format::count(t.escalations), t.escalations);
     let writes = &e.writes;
@@ -699,7 +696,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
             // A read keeps its locks for a reason of its own; the loop is for a write the query history doesn't show.
             Some((_, keeps)) => t!(
                 "check.lock_escalations.fix.read",
-                session = ESCALATION_SESSION,
+                name = ESCALATION_SESSION,
                 rcsi = match e.rcsi {
                     Some(true) => "on",
                     Some(false) => "off",
@@ -708,12 +705,12 @@ fn words(e: &EscalatedTable<'_>) -> Words {
                 hint = if *keeps == Some(ReadLockEvidence::Hint) { "yes" } else { "no" }
             ),
             None if historical => {
-                t!("check.lock_escalations.fix.loop_history", table = table.as_str(), session = ESCALATION_SESSION)
+                t!("check.lock_escalations.fix.loop_history", table = table.as_str(), name = ESCALATION_SESSION)
             }
             None if e.bulk.is_some() => {
-                t!("check.lock_escalations.fix.loop_bulk", table = table.as_str(), session = ESCALATION_SESSION)
+                t!("check.lock_escalations.fix.loop_bulk", table = table.as_str(), name = ESCALATION_SESSION)
             }
-            None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), session = ESCALATION_SESSION),
+            None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), name = ESCALATION_SESSION),
         },
         sql: AdviceSql::join(example.into_iter().chain(session), sql::BLANK_LINE).map(SuggestedSql::advice),
         cost: None,

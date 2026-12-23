@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::index_findings::score_for_share;
 use culprit_model::finding::{Actionability, Impact, QueryRef, SubjectKind};
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
-use culprit_model::{Severity, UtcInstant, format, key};
+use culprit_model::{Severity, UtcInstant, key, message};
 
-use super::{RefinableFinding, RefinePlan, RefineSnapshot, RefineTable};
+use super::{PortableFacts, RefinableFinding, RefinePlan, RefineSnapshot, RefineTable};
 
 pub fn trace<F: RefinableFinding>(rule: &str, findings: &[F], from: usize, into: usize) -> RefinementDecision {
     let source = findings[from].finding();
@@ -90,14 +91,18 @@ impl<F: RefinableFinding> Absorption<F> {
         target.last_seen = self.last_seen.clone();
     }
 
-    pub fn render(&self, findings: &mut [F], note: Option<String>) {
+    pub fn render(&self, findings: &mut [F], note: Option<Message>) {
         let target = findings[self.into].finding_mut();
+        let messages = &mut target.facts.portable_mut().messages;
+        // The source's caveats, labels and notes may move here.
+        messages.other.extend_from_slice(&self.source.facts().messages.other);
         if let Some(share) = self.listed_share
             && target.impact.label_key == key!("support.impact.share")
         {
-            target.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(share));
+            let label = messages.say(message!("support.impact.share", share = MessageValue::Percent(share)));
+            target.impact.set_keyed_label(key!("support.impact.share"), label);
         }
-        if let Some(note) = note {
+        if let Some(note) = note.map(|note| messages.say(note)) {
             for q in &self.source.finding().queries {
                 if let Some(r) = target.queries.iter_mut().find(|r| r.id == q.id && r.note.is_none()) {
                     r.note = Some(note.clone());

@@ -724,7 +724,8 @@ pub struct PlanInsight {
     /// Operators this is about; the first one is the one to show.
     pub nodes: Vec<u32>,
     /// One plain sentence.
-    pub title: String,
+    #[ts(as = "String")]
+    pub title: crate::i18n::ReportText,
     /// Why it matters, with the plan's own numbers.
     #[ts(as = "String")]
     pub detail: crate::i18n::ReportText,

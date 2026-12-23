@@ -153,25 +153,39 @@ pub(crate) fn replace_title_parts(
     replacement: culprit_model::i18n::Message,
 ) {
     *title = replacement.render();
-    if messages.title.is_some() {
-        messages.title = Some(replacement);
-    }
+    messages.title = Some(replacement);
 }
 
-/// Replace a finding's summary wholesale with plain text, clearing any stale recorded summary message.
-pub(crate) fn replace_summary_text<F: RefinableFinding>(f: &mut F, replacement: String) {
+/// Replace a finding's summary and its recipe together.
+pub(crate) fn replace_summary<F: RefinableFinding>(f: &mut F, replacement: culprit_model::i18n::Message) {
     let finding = f.finding_mut();
-    finding.summary = replacement;
-    finding.facts.portable_mut().messages.summary = None;
+    finding.summary = replacement.render();
+    finding.facts.portable_mut().messages.summary = Some(replacement);
 }
 
-/// Replace a finding's fix summary with plain text, clearing any stale recorded `fix_summary`.
-pub(crate) fn replace_fix_summary_text<F: RefinableFinding>(f: &mut F, replacement: String) {
+/// Replace the summary of a finding's fix and its recipe together.
+pub(crate) fn replace_fix_summary<F: RefinableFinding>(f: &mut F, replacement: culprit_model::i18n::Message) {
     let finding = f.finding_mut();
     if let Some(fix) = finding.fix.as_mut() {
-        fix.summary = replacement;
+        fix.summary = replacement.render();
+        finding.facts.portable_mut().messages.fix_summary = Some(replacement);
     }
-    finding.facts.portable_mut().messages.fix_summary = None;
+}
+
+/// Add a caveat ahead of the others.
+pub(crate) fn prepend_caveat<Facts: PortableFacts>(finding: &mut Finding<Facts>, caveat: culprit_model::i18n::Message) {
+    let caveat = finding.facts.portable_mut().messages.say(caveat);
+    finding.caveats.insert(0, caveat);
+}
+
+/// Add a measured figure and keep its label's recipe.
+pub(crate) fn add_metric<Facts: PortableFacts>(
+    finding: &mut Finding<Facts>,
+    metric: impl Fn() -> culprit_model::Metric,
+) {
+    let label = culprit_model::i18n::recipe(|| metric().label);
+    finding.facts.portable_mut().messages.other.push(label);
+    finding.metrics.push(metric());
 }
 
 /// Wrap a finding's fix summary and recorded `fix_summary` together with a catalog envelope.
@@ -203,11 +217,11 @@ pub(crate) fn prepend_verify_message<F: RefinableFinding>(f: &mut F, lead: culpr
     }
 }
 
-/// Replace a finding's verify steps with plain text, clearing any stale recorded `messages.verify`.
-pub(crate) fn replace_verify_text<F: RefinableFinding>(f: &mut F, lines: Vec<String>) {
+/// Replace a finding's verify steps and their recipes together.
+pub(crate) fn replace_verify<F: RefinableFinding>(f: &mut F, step: culprit_model::i18n::Message) {
     let finding = f.finding_mut();
-    finding.verify = lines;
-    finding.facts.portable_mut().messages.verify.clear();
+    finding.verify = vec![step.render()];
+    finding.facts.portable_mut().messages.verify = vec![step];
 }
 
 /// Copy matching verify steps from `source` onto `target`, keeping recorded `messages.verify` aligned by index.
@@ -245,6 +259,7 @@ pub(crate) fn extend_metrics_from<F: RefinableFinding>(
     let src_finding = source.finding();
     let src_texts = &source.facts().messages.metric_texts;
     let dst_finding = target.finding_mut();
+    dst_finding.facts.portable_mut().messages.other.extend_from_slice(&source.facts().messages.other);
     for (src_idx, metric) in src_finding.metrics.iter().enumerate() {
         if !keep(metric, &dst_finding.metrics) {
             continue;

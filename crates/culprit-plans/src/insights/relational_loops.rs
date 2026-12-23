@@ -4,6 +4,7 @@ use super::{
     relational_inputs::{AccessComparison, exact_count, serial_executions},
     *,
 };
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -68,7 +69,7 @@ impl<'a> ObservedTvpLoop<'a> {
             vec![self.join.id, self.outer.id, self.inner.id],
         );
         draft.cap = Severity::Medium;
-        draft.title = t!("insight.nested_loops.tvp.title", inner = &inner);
+        draft.title = recipe(|| t!("insight.nested_loops.tvp.title", inner = &inner));
         let mut detail = vec![
             message!(
                 "insight.nested_loops.tvp.outer",

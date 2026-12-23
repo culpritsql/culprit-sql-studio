@@ -93,6 +93,23 @@ pub fn try_lint_sql_with(
     contribution: &SqlLintContribution,
     workload: &dyn SqlLintWorkload,
 ) -> std::result::Result<SqlLintOutcome, SqlLintRefusal> {
+    let lint = || lint_script(check_id, catalog, sql, profile, contribution, workload);
+    let mut outcome = lint()?;
+    let (recorded, recording) = culprit_model::i18n::record(lint);
+    for (finding, recorded) in outcome.findings.iter_mut().zip(&recorded?.findings) {
+        culprit_check_kit::recipes::keep_recipes(finding, recorded, &recording);
+    }
+    Ok(outcome)
+}
+
+fn lint_script(
+    check_id: &CheckId,
+    catalog: &SqlLintCatalog<'_>,
+    sql: &str,
+    profile: &Profile,
+    contribution: &SqlLintContribution,
+    workload: &dyn SqlLintWorkload,
+) -> std::result::Result<SqlLintOutcome, SqlLintRefusal> {
     let grammar = profile.grammar();
     let script = LintScript::parse(sql, grammar)?;
     let spans = script.spans();

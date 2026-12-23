@@ -181,7 +181,7 @@ fn fixture_insights(
             impact: 0.5,
             fixed_weight: true,
             nodes: vec![input.plan.root.id],
-            title: "Fixture access measured".into(),
+            title: culprit_model::i18n::ReportText::display_only("Fixture access measured"),
             detail: culprit_model::i18n::ReportText::display_only(format!("{} examined", facts.examined)),
             fix: culprit_model::i18n::ReportText::display_only(""),
             fix_sql: None,

@@ -256,6 +256,7 @@ pub fn finalize_and_rank_findings<T, Facts: PortableFacts>(
     for item in findings.iter_mut() {
         let f = portable_mut(item);
         f.facts.portable_mut().plan_timeline = None;
+        culprit_check_kit::recipes::drop_unused_recipes(f, |facts| &mut facts.portable_mut().messages);
         f.actionability = if f.inactive {
             Actionability::History
         } else if f.actionability == Actionability::OptionalImprovement {

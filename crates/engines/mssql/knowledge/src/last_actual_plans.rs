@@ -145,13 +145,14 @@ fn setting_words(off: SettingOff) -> Words {
                 )),
                 cost: Some(t!("check.last_actual_plans.last_query_plan_stats.fix_cost")),
             });
-            let verify_msg = culprit_model::message!(
-                "check.last_actual_plans.last_query_plan_stats.verify",
-                queries = culprit_model::message!("ui.common.view.queries"),
-                last_run = culprit_model::message!("ui.common.last_run")
-            );
-            f.verify = vec![verify_msg.render()];
-            f.messages.verify = vec![verify_msg];
+            f.verify = vec![
+                culprit_model::message!(
+                    "check.last_actual_plans.last_query_plan_stats.verify",
+                    queries = culprit_model::message!("ui.common.view.queries"),
+                    last_run = culprit_model::message!("ui.common.last_run")
+                )
+                .render(),
+            ];
         }
         SettingOff::LightweightQueryProfiling => {
             f.title = t!("check.last_actual_plans.lightweight_query_profiling.title");
@@ -163,12 +164,13 @@ fn setting_words(off: SettingOff) -> Words {
                 )),
                 cost: Some(t!("check.last_actual_plans.lightweight_query_profiling.fix_cost")),
             });
-            let verify_msg = culprit_model::message!(
-                "check.last_actual_plans.lightweight_query_profiling.verify",
-                live = culprit_model::message!("ui.common.view.live")
-            );
-            f.verify = vec![verify_msg.render()];
-            f.messages.verify = vec![verify_msg];
+            f.verify = vec![
+                culprit_model::message!(
+                    "check.last_actual_plans.lightweight_query_profiling.verify",
+                    live = culprit_model::message!("ui.common.view.live")
+                )
+                .render(),
+            ];
         }
     }
     f

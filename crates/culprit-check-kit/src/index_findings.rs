@@ -118,6 +118,11 @@ impl IndexMetric {
         Self::keyed(key, MetricValue::Text(value))
     }
 
+    /// A metric whose text is the name of an object.
+    pub fn said_name(key: culprit_model::i18n::CatalogKey<'static>, name: String) -> Self {
+        Self::keyed(key, MetricValue::Name(name))
+    }
+
     fn keyed(key: culprit_model::i18n::CatalogKey<'static>, value: MetricValue) -> Self {
         Self {
             evidence: MetricEvidence {

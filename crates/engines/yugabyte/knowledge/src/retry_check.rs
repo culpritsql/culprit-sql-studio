@@ -156,7 +156,7 @@ fn verdict(case: &RetriedStatement<'_>) -> Verdict {
 fn words(wording: &Wording<'_>, case: &RetriedStatement<'_>) -> Words {
     let (fix, verify) = retry_recommendation();
     Words {
-        title: retry_title(&capitalize(&wording.query_handle_of(case.query).words())),
+        title: retry_title(&wording.query_handle_of(case.query).leading_words()),
         summary: retry_summary(case.calls, case.retries, case.conflicts, case.read_restarts, &case.node),
         caveats: case
             .totals
@@ -168,9 +168,4 @@ fn words(wording: &Wording<'_>, case: &RetriedStatement<'_>) -> Words {
         verify: vec![verify],
         ..Default::default()
     }
-}
-
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }

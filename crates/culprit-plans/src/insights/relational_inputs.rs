@@ -1,5 +1,6 @@
 //! Discriminate native access volume from rows kept without treating operator output as parameter cardinality.
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::plan::access::{AccessMeasurement, differs_materially, exact_observed_rows};
 pub(super) use culprit_model::plan::access::{exact_count, serial_executions};
 use culprit_model::{i18n::Message, message};
@@ -170,12 +171,14 @@ fn access_concern(
         vec![node.id],
     );
     concern.cap = Severity::Medium;
-    concern.title = t!(
-        "insight.relational_input_access.title",
-        input = &input,
-        estimated = rows_text(access.measurement.estimated_accessed()),
-        actual = rows_text(access.actual_accessed())
-    );
+    concern.title = recipe(|| {
+        t!(
+            "insight.relational_input_access.title",
+            input = &input,
+            estimated = rows_text(access.measurement.estimated_accessed()),
+            actual = rows_text(access.actual_accessed())
+        )
+    });
     let mut detail = vec![access.detail()];
     detail.extend(access.output_detail());
     detail.extend(access.root_output_detail(cx, node));

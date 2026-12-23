@@ -1,5 +1,6 @@
 //! PostgreSQL-specific advice from the selected plan's typed measurements.
 
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -97,12 +98,14 @@ fn partition_filtering(
             );
             draft.fixed_weight = true;
             draft.cap = Severity::Low;
-            draft.title = t!(
-                "insight.partition_filtering.title",
-                n = count,
-                count = format::digits(count.to_string()),
-                table = display_relation(parent, grammar)
-            );
+            draft.title = recipe(|| {
+                t!(
+                    "insight.partition_filtering.title",
+                    n = count,
+                    count = format::digits(count.to_string()),
+                    table = display_relation(parent, grammar)
+                )
+            });
             draft.detail = message!(
                 "insight.partition_filtering.detail",
                 n = read,
@@ -141,7 +144,8 @@ fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<In
     );
     draft.cap = Severity::Medium;
     let table = table_label(node, input.policy.grammar());
-    draft.title = t!("insight.heap_fetches.title", table = &table, n = fetches, times = format::count(fetches));
+    draft.title =
+        recipe(|| t!("insight.heap_fetches.title", table = &table, n = fetches, times = format::count(fetches)));
     draft.detail = message!("insight.heap_fetches.detail");
     draft.fix = message!("insight.heap_fetches.fix", table = &table);
     draft.fix_sql = table_target(node).and_then(|target| {
@@ -208,9 +212,9 @@ fn lossy_bitmap(
     draft.cap = if maybe_brin { Severity::Low } else { Severity::Medium };
     let (table, pages) = (table_label(node, grammar), format::count(lossy));
     draft.title = if maybe_brin {
-        t!("insight.lossy_bitmap.title_pages", table = &table, n = lossy, pages = &pages)
+        recipe(|| t!("insight.lossy_bitmap.title_pages", table = &table, n = lossy, pages = &pages))
     } else {
-        t!("insight.lossy_bitmap.title", table = &table)
+        recipe(|| t!("insight.lossy_bitmap.title", table = &table))
     };
     let rechecked = node.facts.rows_removed_by_recheck.unwrap_or(0.0) * node.act_executions.unwrap_or(1.0).max(1.0);
     draft.detail = if rechecked > 0.0 {
@@ -246,12 +250,14 @@ fn workers_short(plan: &PortablePlan, nodes: &[&PlanNode]) -> Option<InsightDraf
     );
     draft.subtree = true;
     draft.cap = Severity::Medium;
-    draft.title = t!(
-        "insight.workers_short.title",
-        n = planned,
-        planned = format::count(planned),
-        launched = format::count(launched)
-    );
+    draft.title = recipe(|| {
+        t!(
+            "insight.workers_short.title",
+            n = planned,
+            planned = format::count(planned),
+            launched = format::count(launched)
+        )
+    });
     draft.detail = message!("insight.workers_short.detail");
     draft.fix = message!("insight.workers_short.fix");
     draft.verify = message!("insight.workers_short.verify");
@@ -273,8 +279,10 @@ fn jit(plan: &PortablePlan) -> Option<InsightDraft> {
     draft.cost_ms = Some(total);
     draft.cap = if dominates { Severity::Medium } else { Severity::Low };
     draft.title = match execution {
-        Some(elapsed) => t!("insight.jit.title_of", time = format::duration(total), ran = format::duration(elapsed)),
-        None => t!("insight.jit.title", time = format::duration(total)),
+        Some(elapsed) => {
+            recipe(|| t!("insight.jit.title_of", time = format::duration(total), ran = format::duration(elapsed)))
+        }
+        None => recipe(|| t!("insight.jit.title", time = format::duration(total))),
     };
     draft.detail = Message::paragraph(vec![
         message!("insight.jit.detail"),

@@ -22,7 +22,9 @@ use culprit_model::{
         Actionability, AdviceDisposition, Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject,
         SubjectKind,
     },
-    format, key,
+    format,
+    i18n::Message,
+    key,
     plan::{
         INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanInsight, PlanNode, PortablePlan as Plan,
         PortablePlanRule,
@@ -54,6 +56,7 @@ use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
 use idle::NOTHING_READS;
+pub(crate) use idle::is_waiting_call;
 use rewrite::narrowing_above;
 use shape::calls;
 
@@ -608,30 +611,29 @@ fn title_form<P, C, V, W>(q: &QueryStat<P, C, V, W>, kind: StatementKind, idle: 
 
 /// Restate only a share title. A title naming wasted reads is already more specific.
 pub(crate) fn title_with_cost<P, C, V, W: ExaminedWait>(
-    cost: &culprit_model::i18n::Message,
+    cost: &Message,
     query: &QueryStat<P, C, V, W>,
-    handle: &str,
+    handle: Message,
     profile: &Profile,
     input: Option<PlanInput<'_>>,
     source: WaitSource,
     stopped: bool,
-) -> Option<culprit_model::i18n::Message> {
+) -> Option<Message> {
     let kind = statement_kind(&query.text, profile, input);
     let idle = idle_time(source, query, profile.statement_metrics().reads);
     if title_form(query, kind, idle.is_some()) != TitleForm::Share {
         return None;
     }
-    let handle = culprit_check_kit::statement_handle::capitalize(handle);
     let tense = if stopped { "past" } else { "present" };
     Some(match idle {
         Some(idle) => culprit_model::message!(
             "check.heavy_query.title.cost_idle",
-            handle = &handle,
+            handle = handle,
             tense = tense,
             cost = cost,
-            idle = idle.title_tail(profile)
+            idle = culprit_model::i18n::recipe(|| idle.title_tail(profile))
         ),
-        None => culprit_model::message!("check.heavy_query.title.cost", handle = &handle, tense = tense, cost = cost),
+        None => culprit_model::message!("check.heavy_query.title.cost", handle = handle, tense = tense, cost = cost),
     })
 }
 
@@ -970,7 +972,7 @@ fn catalog<'a>(cx: &'a Context<'a>) -> RewriteCatalog<'a, impl Clone + Iterator<
 }
 
 fn query_title(cx: &Context<'_>, query: &QueryStat) -> String {
-    culprit_check_kit::statement_handle::capitalize(&cx.handle(query).words())
+    cx.handle(query).leading_words()
 }
 
 #[cfg(test)]

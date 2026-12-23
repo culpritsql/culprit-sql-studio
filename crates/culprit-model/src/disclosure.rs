@@ -286,7 +286,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
     }
     insights.note = insights.note.as_deref().map(|text| policy.opaque(text).into());
     for item in &mut insights.items {
-        item.title = policy.opaque(&item.title).into();
+        item.title = crate::i18n::ReportText::display_only(policy.opaque(&item.title));
         item.detail = crate::i18n::ReportText::display_only(policy.opaque(&item.detail));
         item.fix = crate::i18n::ReportText::display_only(policy.opaque(&item.fix));
         item.verify = crate::i18n::ReportText::display_only(policy.opaque(&item.verify));

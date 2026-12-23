@@ -91,7 +91,7 @@ fn full_reads_are_graded_by_the_time_of_the_statement_behind_them() {
 fn what_a_plan_shows_is_graded_by_the_time_of_its_statement() {
     let misestimate = |shown, total_ms, other_work| {
         let fixture = full_scan(TABLE_ROWS, total_ms, other_work).admit();
-        let said = || ReportText::display_only("");
+        let said = || ReportText::from(culprit_model::message!("check.plan_insights.verify.rescan"));
         let insight = PlanInsight {
             rule: PortablePlanRule::Misestimate.id(),
             area: InsightArea::Statistics,
@@ -99,7 +99,7 @@ fn what_a_plan_shows_is_graded_by_the_time_of_its_statement() {
             impact: 1.0,
             fixed_weight: false,
             nodes: vec![1],
-            title: String::new(),
+            title: said(),
             detail: said(),
             fix: said(),
             fix_sql: None,

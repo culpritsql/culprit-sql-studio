@@ -28,7 +28,7 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
     let top = &summary.top;
     let touched = summary.impact.share.unwrap_or_default();
     let n = summary.opportunities;
-    let count_str = n.to_string();
+    let count_str = format::digits(n.to_string());
     let takeaway = if n == 0 {
         match workload.map(window_phrase) {
             Some(span) => t!("view.dashboard.findings.nothing_over", span = span),
@@ -89,7 +89,7 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
         ));
         let behind = summary.stopped;
         let one = behind.statements + behind.unnamed == 1;
-        let count_str = stopped.to_string();
+        let count_str = format::digits(stopped.to_string());
         tile.detail = Some(match (one, behind.by_first_scan) {
             (true, true) => t!("view.dashboard.findings.stopped.one_by_first_scan", n = stopped, count = count_str),
             (false, true) => t!("view.dashboard.findings.stopped.many_by_first_scan", n = stopped, count = count_str),

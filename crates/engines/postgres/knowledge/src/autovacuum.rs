@@ -158,6 +158,12 @@ pub(crate) fn disabled_options(options: TableOptions<'_>) -> impl Iterator<Item 
     })
 }
 
+/// Whether `word` is a table's switch for autovacuum, or the option that turns it off.
+pub fn is_switch(word: &str) -> bool {
+    [MAIN_ENABLED, TOAST_ENABLED].contains(&word)
+        || disabled_options(TableOptions::new(&[word.to_owned()])).next().is_some()
+}
+
 pub(crate) fn table_disabled(options: TableOptions<'_>) -> bool {
     disabled_options(options).any(|(target, _)| target == VacuumTarget::Main)
 }

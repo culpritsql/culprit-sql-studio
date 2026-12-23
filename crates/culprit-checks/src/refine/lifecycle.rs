@@ -7,10 +7,11 @@ use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::workload_finding::slow_log_only;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, FindingRole, FixActionKind, NothingToCheck};
+use culprit_model::i18n::{Message, MessageValue, recipe};
 use culprit_model::refinement::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
 use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 use culprit_model::workload::QueryStat;
-use culprit_model::{Fix, Severity, UtcInstant, format, t};
+use culprit_model::{Fix, Severity, UtcInstant, format, message, t};
 
 use super::{
     MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefineLimitation, RefinePlan, RefineSnapshot,
@@ -313,6 +314,11 @@ pub fn apply_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: R
     (trace, limitations)
 }
 
+/// A yes-or-no branch of a message.
+fn yes(yes: bool) -> &'static str {
+    if yes { "yes" } else { "no" }
+}
+
 impl Decision {
     pub fn record<F: RefinableFinding>(&self, policy: Policy, finding: &F) -> RefinementDecision {
         use Change::*;
@@ -407,76 +413,81 @@ impl Decision {
         let f = f_entry.finding_mut();
         let successor = |id: &Option<String>, creation: bool| {
             id.as_deref().and_then(|id| s.statements.query(id)).map(|q| {
-                let handle = cx.query_handle(q);
+                let handle = recipe(|| cx.query_handle(q));
                 if creation {
-                    t!("refine.lifecycle.successor_took_its_place", query = &q.id, handle = handle)
+                    message!("refine.lifecycle.successor_took_its_place", query = &q.id, handle = handle)
                 } else {
-                    t!("refine.lifecycle.successor_still_runs", query = &q.id, handle = handle)
+                    message!("refine.lifecycle.successor_still_runs", query = &q.id, handle = handle)
                 }
             })
         };
-        let with_successor = |sentence: String, next: &Option<String>, creation: bool| match successor(next, creation) {
-            Some(next) => [sentence, next].join(" "),
+        let with_successor = |sentence: Message, next: &Option<String>, creation: bool| match successor(next, creation)
+        {
+            Some(next) => Message::append_paragraph(sentence, next),
             None => sentence,
         };
         match &self.change {
             Change::SourceHistory | Change::LastSeen(_) | Change::MissingQueries(_) => {}
             Change::Once { one, slow_log } => {
-                let window = s.statements.workload.map(|w| w.window_phrase()).unwrap_or_default();
-                let one = if *one { "yes" } else { "no" };
-                let caveat = if *slow_log {
-                    t!("refine.lifecycle.logged_once", one = one, window = window)
-                } else {
-                    t!("refine.lifecycle.ran_once", one = one, window = window)
-                };
-                f.caveats.insert(0, caveat);
+                let caveat = recipe(|| {
+                    let window = s.statements.workload.map(|w| w.window_phrase()).unwrap_or_default();
+                    if *slow_log {
+                        t!("refine.lifecycle.logged_once", one = yes(*one), window = window)
+                    } else {
+                        t!("refine.lifecycle.ran_once", one = yes(*one), window = window)
+                    }
+                });
+                super::prepend_caveat(f, caveat);
                 f.facts.portable_mut().nothing_to_check = None;
                 super::prepend_verify_message(f_entry, culprit_model::message!("refine.lifecycle.ran_once_verify"));
             }
             Change::Quiet { seconds, last, one, by_first_scan } => {
-                let (span, when) = (format::duration(seconds * 1000.0), format::short_when(last));
-                let one = if *one { "yes" } else { "no" };
-                let caveat = if *by_first_scan {
-                    t!("refine.lifecycle.quiet_since_first_scan", one = one, span = span, when = when)
-                } else {
-                    t!("refine.lifecycle.quiet", one = one, span = span, when = when)
-                };
-                f.caveats.insert(0, caveat);
+                let caveat = recipe(|| {
+                    let (span, when) = (format::duration(seconds * 1000.0), format::short_when(last));
+                    if *by_first_scan {
+                        t!("refine.lifecycle.quiet_since_first_scan", one = yes(*one), span = span, when = when)
+                    } else {
+                        t!("refine.lifecycle.quiet", one = yes(*one), span = span, when = when)
+                    }
+                });
+                super::prepend_caveat(f, caveat);
             }
             Change::Stopped { seconds, last, one, by_first_scan, successor: next } => {
-                let span = format::duration(seconds * 1000.0);
-                let one = if *one { "yes" } else { "no" };
-                let caveat = if *by_first_scan {
-                    t!(
-                        "refine.lifecycle.stopped_since_first_scan",
-                        one = one,
-                        span = span,
-                        when = format::short_when(last)
-                    )
-                } else {
-                    t!(
-                        "refine.lifecycle.stopped",
-                        one = one,
-                        last = last.get(..16).unwrap_or(last).replace('T', " "),
-                        span = span
-                    )
-                };
-                f.caveats.insert(0, with_successor(caveat, next, false));
+                let caveat = recipe(|| {
+                    let span = format::duration(seconds * 1000.0);
+                    if *by_first_scan {
+                        t!(
+                            "refine.lifecycle.stopped_since_first_scan",
+                            one = yes(*one),
+                            span = span,
+                            when = format::short_when(last)
+                        )
+                    } else {
+                        t!(
+                            "refine.lifecycle.stopped",
+                            one = yes(*one),
+                            last = format::moment(&last.get(..16).unwrap_or(last).replace('T', " ")),
+                            span = span
+                        )
+                    }
+                });
+                super::prepend_caveat(f, with_successor(caveat, next, false));
             }
             Change::Gone => {
                 f.facts.portable_mut().advice.running_totals_explained = false;
                 f.facts.portable_mut().nothing_to_check = Some(NothingToCheck::Gone);
-                super::replace_fix_summary_text(
+                let tables = MessageValue::list(&self.tables);
+                super::replace_fix_summary(
                     f_entry,
-                    t!("refine.lifecycle.gone_fix", n = self.tables.len(), tables = format::list(&self.tables)),
+                    message!("refine.lifecycle.gone_fix", n = self.tables.len(), tables = tables),
                 );
-                super::replace_verify_text(f_entry, vec![t!("refine.lifecycle.gone_verify")]);
+                super::replace_verify(f_entry, message!("refine.lifecycle.gone_verify"));
             }
             Change::Creation { one, successor: next } => {
                 if f.fix.is_some() {
-                    let nothing = t!("refine.lifecycle.nothing_to_create", one = if *one { "yes" } else { "no" });
-                    let replacement = with_successor(nothing, next, true);
-                    super::replace_fix_summary_text(f_entry, replacement);
+                    let one = MessageValue::keyword(yes(*one));
+                    let nothing = message!("refine.lifecycle.nothing_to_create", one = one);
+                    super::replace_fix_summary(f_entry, with_successor(nothing, next, true));
                 }
             }
             Change::IndexWork => {
@@ -487,7 +498,7 @@ impl Decision {
                     |candidate| t!("refine.lifecycle.index_candidate", candidate = candidate),
                     |candidate| culprit_model::message!("refine.lifecycle.index_candidate", candidate = candidate),
                 );
-                super::replace_verify_text(f_entry, vec![t!("refine.lifecycle.index_candidate_verify")]);
+                super::replace_verify(f_entry, message!("refine.lifecycle.index_candidate_verify"));
             }
             Change::Verification => {
                 if matches!(
@@ -500,13 +511,13 @@ impl Decision {
                 f.facts.portable_mut().advice.running_totals_explained = false;
                 let line = if f.queries.is_empty() && f.facts.portable().refine_role == Some(FindingRole::MissingIndex)
                 {
-                    t!("refine.lifecycle.verify_if_asked_again")
+                    message!("refine.lifecycle.verify_if_asked_again")
                 } else if f.queries.len() <= 1 {
-                    t!("refine.lifecycle.verify_if_it_runs_again")
+                    message!("refine.lifecycle.verify_if_it_runs_again")
                 } else {
-                    t!("refine.lifecycle.verify_if_they_run_again")
+                    message!("refine.lifecycle.verify_if_they_run_again")
                 };
-                super::replace_verify_text(f_entry, vec![line]);
+                super::replace_verify(f_entry, line);
             }
         }
     }

@@ -364,7 +364,7 @@ fn words(
             when = server.started_at.as_deref().map(when_phrase).unwrap_or_default()
         ));
     }
-    let query = capitalize(&wording.query_handle_of(q).words());
+    let query = wording.query_handle_of(q).leading_words();
     words.title = match &regression.plan {
         Some(_) => t!("check.regression.title.plan_changed", query = query, factor = factor, when = when.clone()),
         None => t!("check.regression.title", query = query, factor = factor, when = when.clone()),
@@ -557,14 +557,6 @@ fn hours_phrase_message(hours: f64) -> culprit_model::i18n::Message {
         culprit_model::message!("check.regression.span.hours", n = hours.round())
     } else {
         culprit_model::message!("check.regression.span.minutes", n = (hours * 60.0).round().max(1.0))
-    }
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
     }
 }
 

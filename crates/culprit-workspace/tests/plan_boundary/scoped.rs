@@ -65,7 +65,7 @@ fn unrelated_insight(node_id: u32) -> PlanInsight {
         impact: 0.6,
         fixed_weight: false,
         nodes: vec![node_id],
-        title: String::new(),
+        title: culprit_model::i18n::ReportText::display_only(""),
         detail: culprit_model::i18n::ReportText::display_only(String::new()),
         fix: culprit_model::i18n::ReportText::display_only(String::new()),
         fix_sql: None,

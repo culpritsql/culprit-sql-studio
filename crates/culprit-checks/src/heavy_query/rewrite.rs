@@ -231,7 +231,7 @@ where
                 impact: 0.0,
                 fixed_weight: true,
                 nodes: vec![node.id],
-                title: t!("check.heavy_query.rewrite.title"),
+                title: message!("check.heavy_query.rewrite.title").into(),
                 detail: ReportText::from(message!("check.heavy_query.rewrite.detail", table = table)),
                 fix: fix.into(),
                 fix_sql: None,

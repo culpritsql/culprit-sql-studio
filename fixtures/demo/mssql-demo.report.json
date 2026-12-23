@@ -477,6 +477,400 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "runs": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "times": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "count",
+                                "value": 4.0
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 4.0
+                              }
+                            },
+                            "key": "support.times",
+                            "kind": "catalog"
+                          }
+                        },
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.span.hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.runs.in",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "support.lock_holder.few_runs",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "support.lock_holder.mssql",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.heavy_query.fix.idle.locks",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.average_duration",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.pages_read_per_run",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "core.engines.write_rows.rows",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.cpu_share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "of": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "share": {
+                  "kind": "percent",
+                  "value": 0.34120252699679854
+                },
+                "span": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "5"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 5.0
+                      }
+                    },
+                    "key": "model.window.last_hours",
+                    "kind": "catalog"
+                  }
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 114972.03
+                }
+              },
+              "key": "support.cost.time_over",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.34120252699679854
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 114972.03
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "mean": {
+                    "kind": "duration",
+                    "value": 28743.0075
+                  },
+                  "of": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "time": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "of": {
+                                "kind": "keyword",
+                                "value": "other"
+                              }
+                            },
+                            "key": "queries.time_noun",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "check.heavy_query.summary.of_all",
+                      "kind": "catalog"
+                    }
+                  },
+                  "runs": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "times": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "count",
+                                "value": 4.0
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 4.0
+                              }
+                            },
+                            "key": "support.times",
+                            "kind": "catalog"
+                          }
+                        },
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.span.hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.runs.in",
+                      "kind": "catalog"
+                    }
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.34120252699679854
+                  },
+                  "when": {
+                    "kind": "text",
+                    "value": ""
+                  },
+                  "window": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "5"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 5.0
+                        }
+                      },
+                      "key": "model.window.last_hours",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.heavy_query.summary.ran_on_average",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "cpu_time": {
+                    "kind": "duration",
+                    "value": 4.487
+                  },
+                  "source": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {},
+                      "key": "provider.mssql.source.query_store",
+                      "kind": "catalog"
+                    }
+                  },
+                  "wait": {
+                    "kind": "text",
+                    "value": "Lock"
+                  },
+                  "wait_time": {
+                    "kind": "duration",
+                    "value": 114966.0
+                  }
+                },
+                "key": "check.heavy_query.idle.evidence.recorded_wait",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "cost": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "of": {
+                      "kind": "keyword",
+                      "value": "other"
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.34120252699679854
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "5"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 5.0
+                          }
+                        },
+                        "key": "model.window.last_hours",
+                        "kind": "catalog"
+                      }
+                    },
+                    "time": {
+                      "kind": "duration",
+                      "value": 114972.03
+                    }
+                  },
+                  "key": "support.cost.time_over",
+                  "kind": "catalog"
+                }
+              },
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "orders"
+                    }
+                  },
+                  "key": "support.handle.update",
+                  "kind": "catalog"
+                }
+              },
+              "idle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "wait": {
+                      "kind": "text",
+                      "value": "Lock"
+                    },
+                    "wait_time": {
+                      "kind": "duration",
+                      "value": 114966.0
+                    }
+                  },
+                  "key": "check.heavy_query.idle.title.recorded_wait",
+                  "kind": "catalog"
+                }
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.heavy_query.title.cost_idle",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.heavy_query.verify.recorded_wait",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "heavy-query"
@@ -563,6 +957,205 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "seconds": {
+                "kind": "digits",
+                "value": "15"
+              }
+            },
+            "key": "check.failing_query.fix.timeout_seen",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 1.0
+                }
+              },
+              "key": "check.failing_query.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.runs",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.failing_query.metric.unfinished",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.failing_query.metric.cancelled",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.failing_query.metric.cancelled_after",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.2673650901995407
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 90091.675
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 6.0
+                  },
+                  "ran": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.signals.window.in",
+                      "kind": "catalog"
+                    }
+                  },
+                  "runs": {
+                    "kind": "count",
+                    "value": 6.0
+                  }
+                },
+                "key": "check.failing_query.summary.none_finished",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "after": {
+                    "kind": "duration",
+                    "value": 15015.279166666667
+                  },
+                  "cancelled": {
+                    "kind": "count",
+                    "value": 6.0
+                  }
+                },
+                "key": "check.failing_query.summary.cancelled_timeout",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.failing_query.summary.cost",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "order_items"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "how_often": {
+                "kind": "keyword",
+                "value": "every"
+              },
+              "seconds": {
+                "kind": "digits",
+                "value": "15"
+              },
+              "share": {
+                "kind": "percent",
+                "value": 1.0
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.failing_query.title.times_out",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.failing_query.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "signal_slot": "failing-query"
@@ -653,6 +1246,191 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.failing_query.fix.capture_errors",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.25
+                }
+              },
+              "key": "check.failing_query.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.runs",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.failing_query.metric.unfinished",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.failing_query.metric.errors",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 2.7041685060225765e-05
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 9.112
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 50.0
+                  },
+                  "ran": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.signals.window.in",
+                      "kind": "catalog"
+                    }
+                  },
+                  "runs": {
+                    "kind": "count",
+                    "value": 200.0
+                  },
+                  "unfinished": {
+                    "kind": "count",
+                    "value": 50.0
+                  }
+                },
+                "key": "check.failing_query.summary.unfinished",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "failed": {
+                    "kind": "count",
+                    "value": 50.0
+                  }
+                },
+                "key": "check.failing_query.summary.errors",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.failing_query.summary.cost",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "orders"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "how_often": {
+                "kind": "keyword",
+                "value": "other"
+              },
+              "share": {
+                "kind": "percent",
+                "value": 0.25
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.failing_query.title.fails",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.failing_query.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "signal_slot": "failing-query"
@@ -731,6 +1509,169 @@
           "versioning_candidate": false
         },
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "lead": {
+                "kind": "message",
+                "value": {
+                  "kind": "sequence",
+                  "messages": [
+                    {
+                      "arguments": {
+                        "runs": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "times": {
+                                "kind": "message",
+                                "value": {
+                                  "arguments": {
+                                    "count": {
+                                      "kind": "count",
+                                      "value": 4.0
+                                    },
+                                    "n": {
+                                      "kind": "number",
+                                      "value": 4.0
+                                    }
+                                  },
+                                  "key": "support.times",
+                                  "kind": "catalog"
+                                }
+                              },
+                              "window": {
+                                "kind": "message",
+                                "value": {
+                                  "arguments": {
+                                    "count": {
+                                      "kind": "digits",
+                                      "value": "5"
+                                    },
+                                    "n": {
+                                      "kind": "number",
+                                      "value": 5.0
+                                    }
+                                  },
+                                  "key": "model.span.hours",
+                                  "kind": "catalog"
+                                }
+                              }
+                            },
+                            "key": "support.runs.in",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.lock_holder.few_runs",
+                      "kind": "catalog"
+                    },
+                    {
+                      "arguments": {},
+                      "key": "support.lock_holder.mssql",
+                      "kind": "catalog"
+                    }
+                  ],
+                  "separator": " "
+                }
+              }
+            },
+            "key": "check.lock_time.fix.holders",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "lock": {
+                  "kind": "duration",
+                  "value": 114966.0
+                }
+              },
+              "key": "check.lock_time.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_time.caveat.partial",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_time.metric.lock_wait",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_time.metric.per_run",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "lock": {
+                "kind": "duration",
+                "value": 114966.0
+              },
+              "period": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "digits",
+                      "value": "5"
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 5.0
+                    }
+                  },
+                  "key": "model.window.last_hours",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.lock_time.summary.waited",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "orders"
+                    }
+                  },
+                  "key": "support.handle.update",
+                  "kind": "catalog"
+                }
+              },
+              "lock": {
+                "kind": "duration",
+                "value": 114966.0
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.lock_time.title.recorded",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.lock_time.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "lock-time"
@@ -800,6 +1741,210 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "insight.nested_loops.fix.hint",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.2673650901995407
+                }
+              },
+              "key": "support.impact.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.plan_insights.caveat.estimated",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "insight.nested_loops.rule",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.plan_insights.metric.plan_share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.average_duration",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.2673650901995407
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 90091.675
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "inner": {
+                    "kind": "text",
+                    "value": "order_items"
+                  },
+                  "n": {
+                    "kind": "number",
+                    "value": 999.0
+                  },
+                  "op": {
+                    "kind": "text",
+                    "value": "Table Spool"
+                  },
+                  "outer": {
+                    "kind": "text",
+                    "value": "order_items"
+                  },
+                  "predicate": {
+                    "kind": "text",
+                    "value": "Expr1003 = Expr1004"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 999.0
+                  }
+                },
+                "key": "insight.nested_loops.detail.replays",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9993578861120198
+                  }
+                },
+                "key": "insight.work_share",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "insight.nested_loops.forced",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "query": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "position": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "table": {
+                          "kind": "text",
+                          "value": "order_items"
+                        }
+                      },
+                      "key": "support.handle.read",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.plan_insights.summary.seen_in",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "n": {
+                "kind": "number",
+                "value": 1500001.0
+              },
+              "op": {
+                "kind": "text",
+                "value": "Table Spool"
+              },
+              "outer": {
+                "kind": "text",
+                "value": "order_items"
+              },
+              "pairs": {
+                "kind": "count",
+                "value": 1498500999.0
+              },
+              "replayed": {
+                "kind": "count",
+                "value": 999.0
+              },
+              "rows": {
+                "kind": "count",
+                "value": 1500001.0
+              }
+            },
+            "key": "insight.nested_loops.title.pairs",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "insight.nested_loops.verify.hint",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.plan_insights.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "plan-insights",
@@ -879,6 +2024,153 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "insight.parallelism_blocked.fix.maxdop_hint",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.2673650901995407
+                }
+              },
+              "key": "support.impact.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.plan_insights.caveat.estimated",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "insight.parallelism_blocked.rule",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.average_duration",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.2673650901995407
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 90091.675
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "common": {
+                    "kind": "digits",
+                    "value": "50"
+                  },
+                  "cost": {
+                    "kind": "digits",
+                    "value": "7152"
+                  },
+                  "threshold": {
+                    "kind": "digits",
+                    "value": "5"
+                  }
+                },
+                "key": "insight.parallelism_blocked.detail.default_threshold",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "query": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "position": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "table": {
+                          "kind": "text",
+                          "value": "order_items"
+                        }
+                      },
+                      "key": "support.handle.read",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.plan_insights.summary.seen_in",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {},
+            "key": "insight.parallelism_blocked.title.maxdop_hint",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "insight.parallelism_blocked.verify",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.plan_insights.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "plan-insights",
@@ -949,6 +2241,400 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "runs": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "times": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "count",
+                                "value": 3.0
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 3.0
+                              }
+                            },
+                            "key": "support.times",
+                            "kind": "catalog"
+                          }
+                        },
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.span.hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.runs.in",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "support.lock_holder.few_runs",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "support.lock_holder.mssql",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.heavy_query.fix.idle.locks",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.average_duration",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.pages_read_per_run",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_returned_per_run",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.cpu_share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "of": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "share": {
+                  "kind": "percent",
+                  "value": 0.21278048143517983
+                },
+                "span": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "5"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 5.0
+                      }
+                    },
+                    "key": "model.window.last_hours",
+                    "kind": "catalog"
+                  }
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 71698.777
+                }
+              },
+              "key": "support.cost.time_over",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.21278048143517983
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 71698.777
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "mean": {
+                    "kind": "duration",
+                    "value": 23899.592333333338
+                  },
+                  "of": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "time": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "of": {
+                                "kind": "keyword",
+                                "value": "other"
+                              }
+                            },
+                            "key": "queries.time_noun",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "check.heavy_query.summary.of_all",
+                      "kind": "catalog"
+                    }
+                  },
+                  "runs": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "times": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "count",
+                                "value": 3.0
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 3.0
+                              }
+                            },
+                            "key": "support.times",
+                            "kind": "catalog"
+                          }
+                        },
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.span.hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.runs.in",
+                      "kind": "catalog"
+                    }
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.21278048143517983
+                  },
+                  "when": {
+                    "kind": "text",
+                    "value": ""
+                  },
+                  "window": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "5"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 5.0
+                        }
+                      },
+                      "key": "model.window.last_hours",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.heavy_query.summary.ran_on_average",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "cpu_time": {
+                    "kind": "duration",
+                    "value": 5.919
+                  },
+                  "source": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {},
+                      "key": "provider.mssql.source.query_store",
+                      "kind": "catalog"
+                    }
+                  },
+                  "wait": {
+                    "kind": "text",
+                    "value": "Lock"
+                  },
+                  "wait_time": {
+                    "kind": "duration",
+                    "value": 71692.0
+                  }
+                },
+                "key": "check.heavy_query.idle.evidence.recorded_wait",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "cost": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "of": {
+                      "kind": "keyword",
+                      "value": "other"
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.21278048143517983
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "5"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 5.0
+                          }
+                        },
+                        "key": "model.window.last_hours",
+                        "kind": "catalog"
+                      }
+                    },
+                    "time": {
+                      "kind": "duration",
+                      "value": 71698.777
+                    }
+                  },
+                  "key": "support.cost.time_over",
+                  "kind": "catalog"
+                }
+              },
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "orders"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "idle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "wait": {
+                      "kind": "text",
+                      "value": "Lock"
+                    },
+                    "wait_time": {
+                      "kind": "duration",
+                      "value": 71692.0
+                    }
+                  },
+                  "key": "check.heavy_query.idle.title.recorded_wait",
+                  "kind": "catalog"
+                }
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.heavy_query.title.cost_idle",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.heavy_query.verify.recorded_wait",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "heavy-query"
@@ -1039,6 +2725,169 @@
           "versioning_candidate": true
         },
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "lead": {
+                "kind": "message",
+                "value": {
+                  "kind": "sequence",
+                  "messages": [
+                    {
+                      "arguments": {
+                        "runs": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "times": {
+                                "kind": "message",
+                                "value": {
+                                  "arguments": {
+                                    "count": {
+                                      "kind": "count",
+                                      "value": 3.0
+                                    },
+                                    "n": {
+                                      "kind": "number",
+                                      "value": 3.0
+                                    }
+                                  },
+                                  "key": "support.times",
+                                  "kind": "catalog"
+                                }
+                              },
+                              "window": {
+                                "kind": "message",
+                                "value": {
+                                  "arguments": {
+                                    "count": {
+                                      "kind": "digits",
+                                      "value": "5"
+                                    },
+                                    "n": {
+                                      "kind": "number",
+                                      "value": 5.0
+                                    }
+                                  },
+                                  "key": "model.span.hours",
+                                  "kind": "catalog"
+                                }
+                              }
+                            },
+                            "key": "support.runs.in",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.lock_holder.few_runs",
+                      "kind": "catalog"
+                    },
+                    {
+                      "arguments": {},
+                      "key": "support.lock_holder.mssql",
+                      "kind": "catalog"
+                    }
+                  ],
+                  "separator": " "
+                }
+              }
+            },
+            "key": "check.lock_time.fix.versioning",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "lock": {
+                  "kind": "duration",
+                  "value": 71692.0
+                }
+              },
+              "key": "check.lock_time.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_time.caveat.partial",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_time.metric.lock_wait",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_time.metric.per_run",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "lock": {
+                "kind": "duration",
+                "value": 71692.0
+              },
+              "period": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "digits",
+                      "value": "5"
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 5.0
+                    }
+                  },
+                  "key": "model.window.last_hours",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.lock_time.summary.waited",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "orders"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "lock": {
+                "kind": "duration",
+                "value": 71692.0
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.lock_time.title.recorded",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.lock_time.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "lock-time"
@@ -1108,6 +2957,307 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.chatty_query.fix.read",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "check.chatty_query.caveat.read",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.chatty_query.metric.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.average_duration",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "of": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "share": {
+                  "kind": "percent",
+                  "value": 0.002440152984950049
+                },
+                "span": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "5"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 5.0
+                      }
+                    },
+                    "key": "model.window.last_hours",
+                    "kind": "catalog"
+                  }
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 822.237
+                }
+              },
+              "key": "support.cost.time_over",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.002440152984950049
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 822.237
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "rows": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "count",
+                          "value": 1.0
+                        }
+                      },
+                      "key": "check.chatty_query.rows.one",
+                      "kind": "catalog"
+                    }
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.8400302410886792
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.chatty_query.summary.share.returns",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "share": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.002440152984950049
+                        },
+                        "time": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "of": {
+                                "kind": "keyword",
+                                "value": "other"
+                              }
+                            },
+                            "key": "queries.time_noun",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "check.chatty_query.share",
+                      "kind": "catalog"
+                    }
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.chatty_query.summary.read",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "query": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "products"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "runs": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "times": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "count",
+                            "value": 60000.0
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60000.0
+                          }
+                        },
+                        "key": "support.times",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "5"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 5.0
+                          }
+                        },
+                        "key": "model.span.hours",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "support.runs.in",
+                  "kind": "catalog"
+                }
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.chatty_query.title.read",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "between": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "check.chatty_query.between.read",
+                    "kind": "catalog"
+                  }
+                },
+                "runs": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "times": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "count": {
+                              "kind": "count",
+                              "value": 60000.0
+                            },
+                            "n": {
+                              "kind": "number",
+                              "value": 60000.0
+                            }
+                          },
+                          "key": "support.times",
+                          "kind": "catalog"
+                        }
+                      },
+                      "window": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "count": {
+                              "kind": "digits",
+                              "value": "5"
+                            },
+                            "n": {
+                              "kind": "number",
+                              "value": 5.0
+                            }
+                          },
+                          "key": "model.span.hours",
+                          "kind": "catalog"
+                        }
+                      }
+                    },
+                    "key": "support.runs.in",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "check.chatty_query.verify.ran_then",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "chatty-query"
@@ -1175,6 +3325,181 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "column": {
+                "kind": "text",
+                "value": "customers.email"
+              },
+              "named": {
+                "kind": "keyword",
+                "value": "true"
+              },
+              "target": {
+                "kind": "text",
+                "value": "nvarchar(200)"
+              }
+            },
+            "key": "insight.implicit_conversion.fix_unicode",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "2": {
+              "kind": "text",
+              "value": "customers.email"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.06577964676947273
+                }
+              },
+              "key": "support.impact.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "core.plan.warning.implicit_conversion",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.average_duration",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.plan_warnings.metric.column",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.06577964676947273
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 22165.192
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "column": {
+                    "kind": "text",
+                    "value": "customers.email"
+                  },
+                  "expression": {
+                    "kind": "text",
+                    "value": "CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)=[@P1]"
+                  }
+                },
+                "key": "check.plan_warnings.summary.convert_expression",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.plan_warnings.summary.blocks_seek",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parameters": {
+                    "kind": "text",
+                    "value": "@P1 nvarchar(4000)"
+                  }
+                },
+                "key": "check.plan_warnings.summary.parameters_unicode",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "column": {
+                "kind": "text",
+                "value": "customers.email"
+              },
+              "query": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "other"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "customers"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.plan_warnings.title.conversion_stops_seek",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.plan_warnings.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "workload_dependency": "current-statements"
@@ -1262,6 +3587,248 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "include": {
+                "kind": "text",
+                "value": ""
+              },
+              "included": {
+                "kind": "keyword",
+                "value": "other"
+              },
+              "keys": {
+                "kind": "text",
+                "value": "order_id"
+              }
+            },
+            "key": "check.missing_index.fix.create",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "check.missing_index.caveat.per_query",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.missing_index.metric.lookups",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.missing_index.metric.improvement",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "of": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "share": {
+                  "kind": "percent",
+                  "value": 0.06033893214724244
+                },
+                "span": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "5"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 5.0
+                      }
+                    },
+                    "key": "model.window.last_hours",
+                    "kind": "catalog"
+                  }
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 20331.882
+                }
+              },
+              "key": "support.cost.time_over",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.06033893214724244
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 20331.882
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "keys": {
+                    "kind": "text",
+                    "value": "order_id"
+                  },
+                  "lookups": {
+                    "kind": "count",
+                    "value": 300.0
+                  },
+                  "since": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {},
+                      "key": "support.since.unknown",
+                      "kind": "catalog"
+                    }
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.order_items"
+                  }
+                },
+                "key": "check.missing_index.summary.asked",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "counted": {
+                    "kind": "keyword",
+                    "value": "yes"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 1500000.0
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.order_items"
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.missing_index.summary.reads_more",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "percent": {
+                    "kind": "digits",
+                    "value": "99"
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.missing_index.summary.estimate",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 2.0
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.06033893214724244
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.missing_index.summary.share",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "keys": {
+                "kind": "text",
+                "value": "order_id"
+              },
+              "table": {
+                "kind": "text",
+                "value": "order_items"
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.missing_index.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.missing_index.verify.candidate",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.missing_index.verify.queries_use_new",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "missing-index",
@@ -1345,6 +3912,140 @@
       ],
       "check": "config",
       "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.read_committed_snapshot.fix.investigate",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.read_committed_snapshot.caveat.readers",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.read_committed_snapshot.metric.reads_waiting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.config.read_committed_snapshot.summary.lead",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "amount": {
+                    "kind": "keyword",
+                    "value": "other"
+                  },
+                  "duration": {
+                    "kind": "duration",
+                    "value": 71692.0
+                  },
+                  "per_day": {
+                    "kind": "text",
+                    "value": ""
+                  },
+                  "reads": {
+                    "kind": "number",
+                    "value": 1.0
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.2127603693303013
+                  },
+                  "statement": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "position": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "table": {
+                          "kind": "text",
+                          "value": "orders"
+                        }
+                      },
+                      "key": "support.handle.read",
+                      "kind": "catalog"
+                    }
+                  },
+                  "statement_wait": {
+                    "kind": "text",
+                    "value": ""
+                  },
+                  "when": {
+                    "kind": "text",
+                    "value": ""
+                  },
+                  "which": {
+                    "kind": "keyword",
+                    "value": "nearly_all"
+                  },
+                  "window": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "5"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 5.0
+                        }
+                      },
+                      "key": "model.window.last_hours",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.config.read_committed_snapshot.summary.observed",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.config.read_committed_snapshot.summary.cause_unknown",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.read_committed_snapshot.title.candidate",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.read_committed_snapshot.verify.investigate",
+              "kind": "catalog"
+            }
+          ]
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": null,
         "sql": null,
@@ -1396,6 +4097,439 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "plan": {
+                "kind": "text",
+                "value": "8"
+              }
+            },
+            "key": "check.regression.fix.force",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "3": {
+              "kind": "message",
+              "value": {
+                "arguments": {
+                  "day": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "day": {
+                          "kind": "digits",
+                          "value": "11"
+                        },
+                        "month": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {},
+                            "key": "common.month.oct",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.date.month_day",
+                      "kind": "catalog"
+                    }
+                  },
+                  "time": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "hour": {
+                          "kind": "digits",
+                          "value": "10"
+                        },
+                        "minute": {
+                          "kind": "digits",
+                          "value": "45"
+                        }
+                      },
+                      "key": "common.date.hour_minute",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "common.date.short_utc",
+                "kind": "catalog"
+              }
+            },
+            "4": {
+              "kind": "message",
+              "value": {
+                "arguments": {
+                  "from": {
+                    "kind": "text",
+                    "value": "8"
+                  },
+                  "to": {
+                    "kind": "text",
+                    "value": "47"
+                  }
+                },
+                "key": "check.regression.plan_change",
+                "kind": "catalog"
+              }
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "factor": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "n": {
+                        "kind": "digits",
+                        "value": "3.4"
+                      }
+                    },
+                    "key": "common.factor",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "common.impact.times_slower",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.regression.metric.before",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.regression.metric.since_then",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.extra_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.regression.metric.started",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.regression.metric.plan_change",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.014778470818232064
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 4979.772
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "after": {
+                    "kind": "duration",
+                    "value": 32.35602150537635
+                  },
+                  "before": {
+                    "kind": "duration",
+                    "value": 9.52014492753623
+                  },
+                  "extra": {
+                    "kind": "duration",
+                    "value": 2123.736521739131
+                  },
+                  "runs": {
+                    "kind": "count",
+                    "value": 93.0
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "n": {
+                          "kind": "number",
+                          "value": 89.0
+                        }
+                      },
+                      "key": "check.regression.span.minutes",
+                      "kind": "catalog"
+                    }
+                  },
+                  "time": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        }
+                      },
+                      "key": "queries.time_noun",
+                      "kind": "catalog"
+                    }
+                  },
+                  "until": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "day": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "day": {
+                                "kind": "digits",
+                                "value": "11"
+                              },
+                              "month": {
+                                "kind": "message",
+                                "value": {
+                                  "arguments": {},
+                                  "key": "common.month.oct",
+                                  "kind": "catalog"
+                                }
+                              }
+                            },
+                            "key": "common.date.month_day",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "hour": {
+                                "kind": "digits",
+                                "value": "10"
+                              },
+                              "minute": {
+                                "kind": "digits",
+                                "value": "45"
+                              }
+                            },
+                            "key": "common.date.hour_minute",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.date.short_utc",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.regression.summary.total",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "first": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "day": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "day": {
+                                "kind": "digits",
+                                "value": "11"
+                              },
+                              "month": {
+                                "kind": "message",
+                                "value": {
+                                  "arguments": {},
+                                  "key": "common.month.oct",
+                                  "kind": "catalog"
+                                }
+                              }
+                            },
+                            "key": "common.date.month_day",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "hour": {
+                                "kind": "digits",
+                                "value": "10"
+                              },
+                              "minute": {
+                                "kind": "digits",
+                                "value": "46"
+                              }
+                            },
+                            "key": "common.date.hour_minute",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.date.on_at_utc",
+                      "kind": "catalog"
+                    }
+                  },
+                  "new": {
+                    "kind": "text",
+                    "value": "47"
+                  },
+                  "new_ms": {
+                    "kind": "duration",
+                    "value": 32.35602150537635
+                  },
+                  "old": {
+                    "kind": "text",
+                    "value": "8"
+                  },
+                  "old_ms": {
+                    "kind": "duration",
+                    "value": 9.520144927536233
+                  }
+                },
+                "key": "check.regression.summary.plan_change",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "factor": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "n": {
+                      "kind": "digits",
+                      "value": "3.4"
+                    }
+                  },
+                  "key": "common.factor",
+                  "kind": "catalog"
+                }
+              },
+              "query": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "orders"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "when": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "day": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "day": {
+                            "kind": "digits",
+                            "value": "11"
+                          },
+                          "month": {
+                            "kind": "message",
+                            "value": {
+                              "arguments": {},
+                              "key": "common.month.oct",
+                              "kind": "catalog"
+                            }
+                          }
+                        },
+                        "key": "common.date.month_day",
+                        "kind": "catalog"
+                      }
+                    },
+                    "time": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "hour": {
+                            "kind": "digits",
+                            "value": "10"
+                          },
+                          "minute": {
+                            "kind": "digits",
+                            "value": "45"
+                          }
+                        },
+                        "key": "common.date.hour_minute",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "common.date.on_at_utc",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.regression.title.plan_changed",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "before": {
+                  "kind": "duration",
+                  "value": 9.52014492753623
+                }
+              },
+              "key": "check.regression.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": {
           "from": "8",
           "to": "47"
@@ -1519,6 +4653,122 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "shop.ticket_events"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "fk_ticket_events_ticket"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "rows": {
+                  "kind": "count",
+                  "value": 800000.0
+                }
+              },
+              "key": "check.unindexed_fk.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "shop.ticket_events"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "shop.support_tickets"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 800000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "support_tickets"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "ticket_events"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "ticket_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "support_tickets"
+              },
+              "table": {
+                "kind": "text",
+                "value": "ticket_events"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "shop.ticket_events"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "shop.support_tickets"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -1593,6 +4843,248 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "include": {
+                "kind": "text",
+                "value": "total"
+              },
+              "included": {
+                "kind": "keyword",
+                "value": "yes"
+              },
+              "keys": {
+                "kind": "text",
+                "value": "shipped_at"
+              }
+            },
+            "key": "check.missing_index.fix.create",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "check.missing_index.caveat.per_query",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.share_of_db_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.missing_index.metric.lookups",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.missing_index.metric.improvement",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "of": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "share": {
+                  "kind": "percent",
+                  "value": 0.014778470818232064
+                },
+                "span": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "5"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 5.0
+                      }
+                    },
+                    "key": "model.window.last_hours",
+                    "kind": "catalog"
+                  }
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 4979.772
+                }
+              },
+              "key": "support.cost.time_over",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.014778470818232064
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 4979.772
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "keys": {
+                    "kind": "text",
+                    "value": "shipped_at"
+                  },
+                  "lookups": {
+                    "kind": "count",
+                    "value": 150.0
+                  },
+                  "since": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {},
+                      "key": "support.since.unknown",
+                      "kind": "catalog"
+                    }
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.orders"
+                  }
+                },
+                "key": "check.missing_index.summary.asked",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "counted": {
+                    "kind": "keyword",
+                    "value": "yes"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 1000000.0
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.orders"
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.missing_index.summary.reads_more",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "percent": {
+                    "kind": "digits",
+                    "value": "81"
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.missing_index.summary.estimate",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 1.0
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.014778470818232064
+                  },
+                  "tense": {
+                    "kind": "keyword",
+                    "value": "other"
+                  }
+                },
+                "key": "check.missing_index.summary.share",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "keys": {
+                "kind": "text",
+                "value": "shipped_at"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.missing_index.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.missing_index.verify.candidate",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.missing_index.verify.queries_use_new",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "missing-index",
@@ -1708,6 +5200,155 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status_created"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 27795456.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                }
+              },
+              "key": "check.duplicate_index.caveat.narrower",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 27795456.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status_created"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "status, created_at"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "status"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status_created"
+                  }
+                },
+                "key": "check.duplicate_index.summary.covered",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.orders"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status_created"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.duplicate_index.title.covered",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "ix_orders_status_created"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "shop.orders"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.orders"
@@ -1792,6 +5433,136 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_products_sku"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "uq_products_sku"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 663552.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 663552.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_products_sku"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "uq_products_sku"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "sku"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "sku"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.duplicate_index.summary.same_keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.products"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_products_sku"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "uq_products_sku"
+              },
+              "table": {
+                "kind": "text",
+                "value": "products"
+              }
+            },
+            "key": "check.duplicate_index.title.same_keys",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_products_sku"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "uq_products_sku"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "shop.products"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.products"
@@ -1848,6 +5619,201 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.big_result.fix.return_used",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "n": {
+                  "kind": "number",
+                  "value": 20000.0
+                },
+                "rows": {
+                  "kind": "count",
+                  "value": 20000.0
+                }
+              },
+              "key": "check.big_result.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.big_result.metric.rows_per_run",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.runs",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.0009765751996705851
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 329.068
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "n": {
+                    "kind": "number",
+                    "value": 20000.0
+                  },
+                  "ran": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.signals.window.in",
+                      "kind": "catalog"
+                    }
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 20000.0
+                  },
+                  "runs": {
+                    "kind": "count",
+                    "value": 25.0
+                  },
+                  "runs_n": {
+                    "kind": "number",
+                    "value": 25.0
+                  },
+                  "total": {
+                    "kind": "count",
+                    "value": 500000.0
+                  },
+                  "total_n": {
+                    "kind": "number",
+                    "value": 500000.0
+                  }
+                },
+                "key": "check.big_result.summary.sends",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.big_result.summary.too_many",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "order_items"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "sends": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "n": {
+                      "kind": "number",
+                      "value": 20000.0
+                    },
+                    "rows": {
+                      "kind": "count",
+                      "value": 20000.0
+                    }
+                  },
+                  "key": "check.big_result.sends",
+                  "kind": "catalog"
+                }
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.big_result.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.big_result.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -1932,6 +5898,92 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "n": {
+                "kind": "number",
+                "value": 2.0
+              }
+            },
+            "key": "check.untrusted_constraint.fix.check",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "count": {
+                  "kind": "digits",
+                  "value": "2"
+                },
+                "n": {
+                  "kind": "number",
+                  "value": 2.0
+                }
+              },
+              "key": "check.untrusted_constraint.impact.untrusted",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.untrusted_constraint.metric.constraints",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.untrusted_constraint.fix.cost_reads",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "n": {
+                "kind": "number",
+                "value": 2.0
+              },
+              "names": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "first": {
+                      "kind": "text",
+                      "value": "fk_child_parent"
+                    },
+                    "last": {
+                      "kind": "text",
+                      "value": "ck_child_amount"
+                    }
+                  },
+                  "key": "common.list.pair",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.untrusted_constraint.summary.nocheck",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {
+              "count": {
+                "kind": "digits",
+                "value": "2"
+              },
+              "table": {
+                "kind": "text",
+                "value": "child"
+              }
+            },
+            "key": "check.untrusted_constraint.title.untrusted_many",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.untrusted_constraint.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -1977,6 +6029,67 @@
       "caveats": [],
       "check": "config",
       "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.config.cost_threshold.fix",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "name": {
+                    "kind": "text",
+                    "value": "cost threshold for parallelism"
+                  },
+                  "value": {
+                    "kind": "digits",
+                    "value": "50"
+                  }
+                },
+                "key": "core.engines.mssql.change_setting",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.cost_threshold.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.cost_threshold.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.verify.in_effect",
+              "kind": "catalog"
+            }
+          ]
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": null,
         "sql": "EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\nEXEC sp_configure 'cost threshold for parallelism', 50;\nRECONFIGURE;",
@@ -2019,6 +6132,63 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "count": {
+                "kind": "count",
+                "value": 16.0
+              },
+              "n": {
+                "kind": "number",
+                "value": 16.0
+              },
+              "window": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "digits",
+                      "value": "5"
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 5.0
+                    }
+                  },
+                  "key": "model.window.last_hours",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.config.query_store_capture.summary.quiet",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.verify.in_effect",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -2064,6 +6234,44 @@
         "lock_wait": null,
         "log_write": null,
         "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.last_actual_plans.last_query_plan_stats.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "check.last_actual_plans.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.last_actual_plans.last_query_plan_stats.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.last_actual_plans.last_query_plan_stats.summary",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.last_actual_plans.last_query_plan_stats.trace_flag",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.last_actual_plans.last_query_plan_stats.title",
+            "kind": "catalog"
+          },
           "verify": [
             {
               "arguments": {
@@ -2137,11 +6345,76 @@
         "lock_wait": null,
         "log_write": null,
         "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "view.temporary_work.investigation",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "view.temporary_work.space.limit",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "view.temporary_work.limit.cause",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "view.temporary_work.usage_pages",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "view.temporary_work.page_bytes",
+              "kind": "catalog"
+            }
+          ],
           "summary": {
             "arguments": {},
             "key": "view.temporary_work.space.summary",
             "kind": "catalog"
-          }
+          },
+          "title": {
+            "arguments": {
+              "query": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "order_items"
+                    }
+                  },
+                  "key": "support.handle.read",
+                  "kind": "catalog"
+                }
+              },
+              "work": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "view.temporary_work.space.title",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.temporary_work.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "view.temporary_work.verify",
+              "kind": "catalog"
+            }
+          ]
         },
         "plan_change": null,
         "recommended_plan": null
@@ -2219,6 +6492,213 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.hot_rows.fix.no_change",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "time": {
+                  "kind": "message",
+                  "value": {
+                    "kind": "sequence",
+                    "messages": [
+                      {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "3"
+                          }
+                        },
+                        "key": "common.duration.min",
+                        "kind": "catalog"
+                      },
+                      {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "7"
+                          }
+                        },
+                        "key": "common.duration.s",
+                        "kind": "catalog"
+                      }
+                    ],
+                    "separator": " "
+                  }
+                }
+              },
+              "key": "check.hot_rows.impact.waiting",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.hot_rows.caveat.since_loaded",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "orders"
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 114966.0
+                }
+              },
+              "key": "check.hot_rows.query_context",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "orders"
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 71692.0
+                }
+              },
+              "key": "check.hot_rows.query_context",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "orders"
+                },
+                "time": {
+                  "kind": "duration",
+                  "value": 2400.0
+                }
+              },
+              "key": "check.hot_rows.query_context",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.hot_rows.metric.historical_waits",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.hot_rows.metric.historical_time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.hot_rows.metric.historical_average",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "average": {
+                    "kind": "duration",
+                    "value": 37332.0
+                  },
+                  "index": {
+                    "kind": "text",
+                    "value": "pk_orders"
+                  },
+                  "n": {
+                    "kind": "number",
+                    "value": 5.0
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "orders"
+                  },
+                  "total": {
+                    "kind": "message",
+                    "value": {
+                      "kind": "sequence",
+                      "messages": [
+                        {
+                          "arguments": {
+                            "n": {
+                              "kind": "digits",
+                              "value": "3"
+                            }
+                          },
+                          "key": "common.duration.min",
+                          "kind": "catalog"
+                        },
+                        {
+                          "arguments": {
+                            "n": {
+                              "kind": "digits",
+                              "value": "7"
+                            }
+                          },
+                          "key": "common.duration.s",
+                          "kind": "catalog"
+                        }
+                      ],
+                      "separator": " "
+                    }
+                  },
+                  "waits": {
+                    "kind": "count",
+                    "value": 5.0
+                  }
+                },
+                "key": "check.hot_rows.summary.waited_on_index",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.hot_rows.summary.causes",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.hot_rows.summary.no_earlier",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "n": {
+                "kind": "number",
+                "value": 5.0
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              },
+              "waits": {
+                "kind": "count",
+                "value": 5.0
+              }
+            },
+            "key": "check.hot_rows.title.historical",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "orders"
+                }
+              },
+              "key": "check.hot_rows.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.orders",
@@ -2324,6 +6804,78 @@
         "lock_wait": null,
         "log_write": null,
         "messages": {
+          "fix_summary": {
+            "arguments": {
+              "hint": {
+                "kind": "keyword",
+                "value": "other"
+              },
+              "name": {
+                "kind": "text",
+                "value": "culprit_lock_escalation"
+              },
+              "rcsi": {
+                "kind": "keyword",
+                "value": "off"
+              }
+            },
+            "key": "check.lock_escalations.fix.read",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "count": {
+                  "kind": "count",
+                  "value": 5.0
+                },
+                "n": {
+                  "kind": "number",
+                  "value": 5.0
+                }
+              },
+              "key": "check.lock_escalations.impact.total",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_escalations.caveat.no_new_increase",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_escalations.caveat.counted_since_loaded",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "rows": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "count",
+                        "value": 973.0
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 973.0
+                      }
+                    },
+                    "key": "check.lock_escalations.rows",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "check.lock_escalations.note.returns_prefetch",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.lock_escalations.metric.escalations",
+              "kind": "catalog"
+            }
+          ],
           "summary": {
             "kind": "sequence",
             "messages": [
@@ -2364,52 +6916,59 @@
                 "kind": "catalog"
               },
               {
-                "kind": "sequence",
-                "messages": [
-                  {
-                    "arguments": {
-                      "table": {
-                        "kind": "text",
-                        "value": "support_tickets"
-                      }
-                    },
-                    "key": "check.lock_escalations.suspects.no_writes",
-                    "kind": "catalog"
-                  },
-                  {
-                    "arguments": {},
-                    "key": "check.lock_escalations.suspects.reads",
-                    "kind": "catalog"
-                  },
-                  {
-                    "arguments": {
-                      "handle": {
-                        "kind": "text",
-                        "value": "a read from support_tickets"
-                      },
-                      "rows": {
-                        "kind": "message",
-                        "value": {
-                          "arguments": {
-                            "count": {
-                              "kind": "count",
-                              "value": 973.0
-                            },
-                            "n": {
-                              "kind": "number",
-                              "value": 973.0
-                            }
-                          },
-                          "key": "check.lock_escalations.rows",
-                          "kind": "catalog"
-                        }
-                      }
-                    },
-                    "key": "check.lock_escalations.suspects.likeliest_read_prefetch",
-                    "kind": "catalog"
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "support_tickets"
                   }
-                ],
-                "separator": " "
+                },
+                "key": "check.lock_escalations.suspects.no_writes",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.lock_escalations.suspects.reads",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "handle": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "position": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "table": {
+                          "kind": "text",
+                          "value": "support_tickets"
+                        }
+                      },
+                      "key": "support.handle.read",
+                      "kind": "catalog"
+                    }
+                  },
+                  "rows": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "count",
+                          "value": 973.0
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 973.0
+                        }
+                      },
+                      "key": "check.lock_escalations.rows",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.lock_escalations.suspects.likeliest_read_prefetch",
+                "kind": "catalog"
               }
             ],
             "separator": " "
@@ -2439,7 +6998,19 @@
             },
             "key": "check.lock_escalations.title.first",
             "kind": "catalog"
-          }
+          },
+          "verify": [
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "support_tickets"
+                }
+              },
+              "key": "check.lock_escalations.verify",
+              "kind": "catalog"
+            }
+          ]
         },
         "plan_change": null,
         "recommended_plan": null,
@@ -2512,6 +7083,100 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.last_page_insert.fix.pace_candidate",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "time": {
+                  "kind": "duration",
+                  "value": 53595.0
+                }
+              },
+              "key": "check.last_page_insert.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "column": {
+                  "kind": "text",
+                  "value": "id"
+                }
+              },
+              "key": "check.last_page_insert.caveat.insert_candidate",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "engine": {
+                  "kind": "text",
+                  "value": "SQL Server"
+                }
+              },
+              "key": "check.last_page_insert.caveat.unknown",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.last_page_insert.metric.waits",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.last_page_insert.metric.time",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.last_page_insert.metric.inserts",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "pk_hot"
+              },
+              "time": {
+                "kind": "duration",
+                "value": 53595.0
+              },
+              "waits": {
+                "kind": "count",
+                "value": 105601.0
+              }
+            },
+            "key": "check.last_page_insert.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "pk_hot"
+              }
+            },
+            "key": "check.last_page_insert.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.last_page_insert.verify.page",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.last_page_insert.verify.compare",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -2584,6 +7249,221 @@
         "log_write": {
           "bytes": 242946788.0,
           "per_row": 8098.226266666667
+        },
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.log_volume.fix.rewrite",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "bytes": {
+                  "kind": "bytes",
+                  "value": 242946788.0
+                },
+                "log": {
+                  "kind": "keyword",
+                  "value": "other"
+                }
+              },
+              "key": "check.log_volume.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.log_volume.metric.written",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.log_volume.metric.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.log_volume.metric.per_row",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "one": {
+                  "kind": "keyword",
+                  "value": "yes"
+                },
+                "window": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "5"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 5.0
+                      }
+                    },
+                    "key": "model.window.last_hours",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "refine.lifecycle.ran_once",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.0015681536081671112
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 528.407
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "bytes": {
+                    "kind": "bytes",
+                    "value": 242946788.0
+                  },
+                  "log": {
+                    "kind": "keyword",
+                    "value": "other"
+                  },
+                  "per_row": {
+                    "kind": "bytes",
+                    "value": 8098.226266666667
+                  },
+                  "ran": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "window": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "5"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 5.0
+                              }
+                            },
+                            "key": "model.window.last_hours",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.signals.window.in",
+                      "kind": "catalog"
+                    }
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.829868577958574
+                  }
+                },
+                "key": "check.log_volume.summary.wrote_per_row",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "bytes": {
+                "kind": "bytes",
+                "value": 8098.226266666667
+              },
+              "handle": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "position": {
+                      "kind": "keyword",
+                      "value": "initial"
+                    },
+                    "table": {
+                      "kind": "text",
+                      "value": "wide"
+                    }
+                  },
+                  "key": "support.handle.update",
+                  "kind": "catalog"
+                }
+              },
+              "log": {
+                "kind": "keyword",
+                "value": "other"
+              },
+              "tense": {
+                "kind": "keyword",
+                "value": "other"
+              }
+            },
+            "key": "check.log_volume.title.per_row",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "refine.lifecycle.ran_once_verify",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "log": {
+                  "kind": "keyword",
+                  "value": "other"
+                }
+              },
+              "key": "check.log_volume.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
         },
         "plan_change": null,
         "recommended_plan": null,
@@ -13186,7 +18066,7 @@
                 "arguments": {
                   "of": {
                     "kind": "keyword",
-                    "value": "database"
+                    "value": "other"
                   },
                   "share": {
                     "kind": "percent",
@@ -13563,7 +18443,7 @@
                 "arguments": {
                   "of": {
                     "kind": "keyword",
-                    "value": "database"
+                    "value": "other"
                   },
                   "share": {
                     "kind": "percent",

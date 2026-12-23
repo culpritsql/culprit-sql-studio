@@ -188,9 +188,9 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
             insight.severity = Severity::Low;
             let object = format!("{schema}.{table}");
             insight.title = if insight.rule == PortablePlanRule::ScanFilter.id() {
-                t!("view.plan_advice.index.matched_scan", table = object)
+                message!("view.plan_advice.index.matched_scan", table = object).into()
             } else {
-                t!("view.plan_advice.index.matched_request", table = object)
+                message!("view.plan_advice.index.matched_request", table = object).into()
             };
         }
         // A recommendation qualified by this scan's catalog is display-only. Retained

@@ -234,8 +234,8 @@ fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, pr
             words
         }
         Case::CompatibilityLevel { level, latest, cloud } => {
-            let level = level.to_string();
-            let latest_text = latest.to_string();
+            let level = format::digits(level.to_string());
+            let latest_text = format::digits(latest.to_string());
             let mut words = setting_words(
                 t!("check.config.compatibility_level.title", level = &level),
                 match cloud {

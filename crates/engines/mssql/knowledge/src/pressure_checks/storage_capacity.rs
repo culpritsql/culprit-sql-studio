@@ -160,7 +160,6 @@ fn words(full: &FullSpace) -> Words {
         }
     };
     f.title = title.render();
-    f.messages.title = Some(title);
     let free = full.free;
     let mut summary = vec![t!("check.storage_capacity.summary.measured", free = format::bytes(free))];
     if full.shared {

@@ -352,7 +352,9 @@ fn backlog_words(b: &Backlog<'_>) -> Words {
         LastVacuum::DaysAgo(days) => {
             t!("check.dead_rows.summary.vacuumed_ago", ago = format::duration(days * 86_400_000.0))
         }
-        LastVacuum::On(date) => t!("check.dead_rows.summary.vacuumed_on", date = date.get(..10).unwrap_or(date)),
+        LastVacuum::On(date) => {
+            t!("check.dead_rows.summary.vacuumed_on", date = format::moment(date.get(..10).unwrap_or(date)))
+        }
         LastVacuum::Never => t!("check.dead_rows.summary.never_vacuumed"),
     });
     words.summary = summary.join(" ");

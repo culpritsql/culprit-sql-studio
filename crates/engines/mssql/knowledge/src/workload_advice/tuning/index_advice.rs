@@ -713,9 +713,6 @@ pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
         counted_since = existing.reads.map(|_| period.say()).unwrap_or_default()
     );
     f.summary = summary_message.render();
-    if reason.is_some() {
-        f.messages.summary = Some(summary_message);
-    }
     f.impact_label = t!("check.tuning_advice.azure_recommended");
     if let Some(sql) = disable_sql {
         f.fix = Some(Fix { summary: t!("check.tuning_advice.drop.fix"), sql: Some(sql.clone()), cost: None });

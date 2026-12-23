@@ -12,6 +12,7 @@ use culprit_model::{
     finding::Finding,
     plan::{DefinitionPayload, PlanNode},
     resources::{Signal, SignalUnit, signal_id},
+    t,
     waits::SignalScope,
     workload::{PlanVariant, QueryStat, RuntimePopulationCatalog, RuntimePopulationMembership, StatementOrigin},
 };
@@ -150,7 +151,7 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
     }
 
     fn remedy(&self, _: IndexShape<'_>, _: &[&QueryStat], _: &AnalysisPolicies) -> IndexFix {
-        let fix = Fix { summary: "Add the index".into(), sql: None, cost: None };
+        let fix = Fix { summary: t!("check.missing_index.fix.key_order"), sql: None, cost: None };
         IndexFix { fix, widens: None, rebuilt_row: None }
     }
 

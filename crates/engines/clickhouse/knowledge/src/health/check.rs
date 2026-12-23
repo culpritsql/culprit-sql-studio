@@ -8,7 +8,10 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
-    finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
+    finding::{
+        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
+        SubjectKind,
+    },
     i18n::{Message, MessageValue},
     workload::Workload,
 };
@@ -169,6 +172,19 @@ fn select_context<P, C, V, W>(
     }
 }
 
+impl Case {
+    /// The tables this case is about, so a copy without the scan can still name them.
+    fn relations(&self) -> Vec<CatalogObjectRef> {
+        let written = match &self.point {
+            ClickHouseObservation::ViewEvent(row) => Some(row.view_target.as_str()),
+            _ => None,
+        };
+        let subject = (self.subject.kind == SubjectKind::Table).then_some(self.subject.name.as_str());
+        let named = subject.into_iter().chain(written).filter_map(|name| name.split_once('.'));
+        named.map(|(schema, table)| CatalogObjectRef::Table { schema: schema.into(), table: table.into() }).collect()
+    }
+}
+
 pub(crate) fn decision(case: Case) -> Decision<Case> {
     // Compressed counts order repeated captures without letting one noisy source dominate severity.
     let score = severity_score(verdict(&case).severity)
@@ -182,7 +198,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
             queries: case.query.iter().cloned().collect(),
             ..Default::default()
         },
-        facts: Default::default(),
+        facts: FindingFacts { catalog_refs: case.relations(), ..Default::default() },
         rate_basis: Default::default(),
         tense: Default::default(),
         case,
@@ -223,11 +239,6 @@ pub(crate) fn words(case: &Case) -> Words {
         caveats,
         fix: Some(Fix { summary: case.incident.followup().render(), sql: None, cost: None }),
         verify: vec![verify.render()],
-        messages: culprit_model::finding::FindingMessages {
-            summary: Some(summary),
-            verify: vec![verify],
-            ..Default::default()
-        },
         ..Default::default()
     }
 }
@@ -301,7 +312,7 @@ mod tests {
                 assert!(!original.words.verify.render().contains(marker), "{}", original.words.verify.render());
             }
             assert!(report.caveats.is_empty());
-            let mut summary = report.messages.summary.unwrap();
+            let mut summary = culprit_model::i18n::recipe(|| words(case).summary);
             assert_eq!(summary.render(), report.summary);
             culprit_model::redact::redact_recorded_message(&mut summary, &str::to_owned);
             let withheld = culprit_model::REDACTED_PLACEHOLDER;

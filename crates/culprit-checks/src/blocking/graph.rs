@@ -226,8 +226,10 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     let head_ms = session.and_then(|s| s.elapsed_ms);
     let transaction_ms = session.and_then(|s| s.transaction_ms);
     let behind = match lock_phrase(classifier, lock_wait, lock.as_ref()) {
-        Some(lock) => t!("core.blocking.behind_on", n = waiters, count = waiters.to_string(), lock = lock),
-        None => t!("core.blocking.behind", n = waiters, count = waiters.to_string()),
+        Some(lock) => {
+            t!("core.blocking.behind_on", n = waiters, count = format::digits(waiters.to_string()), lock = lock)
+        }
+        None => t!("core.blocking.behind", n = waiters, count = format::digits(waiters.to_string())),
     };
     let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
     let (headline, advice) = if let Some(ActivityWaitOwner::Transaction { owner, .. }) = &tree.owner {

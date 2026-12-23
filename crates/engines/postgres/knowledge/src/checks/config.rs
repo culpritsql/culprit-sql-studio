@@ -543,7 +543,7 @@ fn statements_evicted_words<P, C, V, W>(
     let mine = workload.map(|w| w.query_count).filter(|n| *n > 0.0);
     let others = mine.zip(max).filter(|(n, limit)| *n * 4.0 <= *limit).map(|(n, _)| n);
     let fills = mine.zip(max).is_some_and(|(n, limit)| n * 4.0 > limit);
-    let max_said = max.map(|m| format!("{m:.0}")).unwrap_or_default();
+    let max_said = max.map(|m| format::digits(format!("{m:.0}"))).unwrap_or_default();
     let per_day = workload.and_then(|w| w.per_day_measured(entries)).filter(|_| !over_scans);
     // The rounds since Culprit's scan: (rounds, entries, when), and the sentence that says them.
     let recent = recent_rounds(since).map(|window| {

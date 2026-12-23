@@ -427,7 +427,9 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
             impact: 1.0,
             fixed_weight: false,
             nodes: vec![0],
-            title: "SQL Server builds a temporary index on orders every time this runs".into(),
+            title: culprit_model::i18n::ReportText::display_only(
+                "SQL Server builds a temporary index on orders every time this runs",
+            ),
             detail: culprit_model::i18n::ReportText::display_only(concat!(
                 "The Index Spool copies 100 rows of orders into a temporary index in tempdb on each run ",
                 "and drops it afterwards, because no index fits the lookup on customer_id."

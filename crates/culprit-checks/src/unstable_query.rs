@@ -15,7 +15,6 @@ use culprit_check_kit::{
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
     recorded_waits::IntervalHistoryPolicy,
-    statement_handle::capitalize,
     workload_finding::{number, query_impact, rate_per_day_of},
 };
 use culprit_model::{
@@ -318,7 +317,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
     let tense = if case.stopped { "past" } else { "present" };
     f.title = t!(
         "check.unstable_query.title",
-        query = capitalize(&wording.query_handle_of(q).words()),
+        query = wording.query_handle_of(q).leading_words(),
         tense = tense,
         mean = format::duration(workload.statement_mean_ms(q)),
         max = format::duration(case.max)

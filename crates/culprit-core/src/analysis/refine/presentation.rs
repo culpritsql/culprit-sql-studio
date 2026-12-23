@@ -33,9 +33,7 @@ mod tests {
             assert_eq!(measured.title != original.title, replace_title, "{text}");
             assert_eq!(measured.impact.db_time_share, original.impact.db_time_share);
             assert_ne!(measured.summary, original.summary);
-            // Direct check output has display text only. Refinement must also
-            // replace the recorded title when the caller supplied a message.
-            assert_eq!(measured.facts.base.messages.title.is_some(), original.facts.base.messages.title.is_some());
+            assert_eq!(measured.facts.base.messages.title.as_ref().unwrap().render(), measured.title);
             let mut recorded = vec![original.clone()];
             recorded[0].facts.base.messages.title = Some(culprit_model::i18n::Message::from(original.title.as_str()));
             Rule(Policy::AbsoluteCost).refine_fixture(&snapshot, &mut recorded);

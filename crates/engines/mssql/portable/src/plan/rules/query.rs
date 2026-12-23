@@ -1,5 +1,6 @@
 use super::predicates::MismatchAdvice;
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -27,7 +28,7 @@ pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
     let expression = format::predicate(text);
     if blocks_seek {
         d.floor = Severity::Medium;
-        d.title = t!("insight.implicit_conversion.title.blocks_seek", named = named, column = &col);
+        d.title = recipe(|| t!("insight.implicit_conversion.title.blocks_seek", named = named, column = &col));
         d.detail = message!(
             "insight.implicit_conversion.detail.blocks_seek",
             named = MessageValue::keyword(named),
@@ -52,7 +53,7 @@ pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
         ]);
     } else if effect == ConversionEffect::Estimates {
         d.cap = Severity::Low;
-        d.title = t!("insight.implicit_conversion.title.estimates", named = named, column = &col);
+        d.title = recipe(|| t!("insight.implicit_conversion.title.estimates", named = named, column = &col));
         d.detail = message!(
             "insight.implicit_conversion.detail.estimates",
             named = MessageValue::keyword(named),
@@ -63,7 +64,7 @@ pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
         );
     } else {
         d.cap = Severity::Low;
-        d.title = t!("insight.implicit_conversion.title.per_row", named = named, column = &col);
+        d.title = recipe(|| t!("insight.implicit_conversion.title.per_row", named = named, column = &col));
         d.detail = message!(
             "insight.implicit_conversion.detail.per_row",
             named = MessageValue::keyword(named),
@@ -106,9 +107,9 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
             d.floor = Severity::Medium;
         }
         d.title = if in_seek {
-            t!("insight.scalar_udf.title.per_seek", names = &names, n = calls, calls = format::count(calls))
+            recipe(|| t!("insight.scalar_udf.title.per_seek", names = &names, n = calls, calls = format::count(calls)))
         } else {
-            t!("insight.scalar_udf.title.per_row", names = &names, n = calls, calls = format::count(calls))
+            recipe(|| t!("insight.scalar_udf.title.per_row", names = &names, n = calls, calls = format::count(calls)))
         };
         d.detail = Message::paragraph(vec![
             if blocks_parallel {
@@ -134,7 +135,7 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
         d.fixed_weight = true;
         d.subtree = true;
         d.floor = Severity::Medium;
-        d.title = t!("insight.scalar_udf.serial.title");
+        d.title = recipe(|| t!("insight.scalar_udf.serial.title"));
         d.detail = message!("insight.scalar_udf.serial.detail");
         d.fix = message!("insight.scalar_udf.serial.fix");
         d.verify = message!("insight.scalar_udf.serial.verify");
@@ -156,12 +157,12 @@ pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
         d.cap = Severity::Low;
         let (title, detail, fix) = match limit {
             OptimizationLimit::SearchBudget => (
-                t!("insight.optimizer_timeout.title"),
+                recipe(|| t!("insight.optimizer_timeout.title")),
                 message!("insight.optimizer_timeout.detail.search_budget"),
                 message!("insight.optimizer_timeout.fix.search_budget"),
             ),
             OptimizationLimit::CompilerMemory => (
-                t!("insight.optimizer_timeout.title_memory"),
+                recipe(|| t!("insight.optimizer_timeout.title_memory")),
                 message!("insight.optimizer_timeout.detail.compiler_memory"),
                 message!("insight.optimizer_timeout.fix.compiler_memory"),
             ),
@@ -179,7 +180,7 @@ pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
         d.fixed_weight = true;
         d.subtree = true;
         d.cap = Severity::Low;
-        d.title = t!("insight.legacy_ce.title");
+        d.title = recipe(|| t!("insight.legacy_ce.title"));
         d.detail = message!("insight.legacy_ce.detail");
         d.fix = message!("insight.legacy_ce.fix");
         d.verify = message!("insight.legacy_ce.verify");
@@ -217,14 +218,16 @@ pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
             let writes = ["Remote Insert", "Remote Update", "Remote Delete"].contains(&n.op.as_str());
             if writes {
                 let rows = n.children.first().map_or_else(|| rows_out(n), rows_out);
-                d.title =
-                    t!("insight.remote_query.writes.title", n = plural_n(rows), count = rows_text(rows), op = &n.op);
+                d.title = recipe(|| {
+                    t!("insight.remote_query.writes.title", n = plural_n(rows), count = rows_text(rows), op = &n.op)
+                });
                 d.detail = message!("insight.remote_query.writes.detail");
                 d.fix = message!("insight.remote_query.writes.fix");
                 d.verify = message!("insight.remote_query.writes.verify");
             } else {
                 let rows = rows_out(n);
-                d.title = t!("insight.remote_query.reads.title", n = plural_n(rows), count = rows_text(rows));
+                d.title =
+                    recipe(|| t!("insight.remote_query.reads.title", n = plural_n(rows), count = rows_text(rows)));
                 d.detail = message!("insight.remote_query.reads.detail");
                 d.fix = message!("insight.remote_query.reads.fix");
                 d.verify = message!("insight.remote_query.reads.verify");
@@ -295,23 +298,23 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
     d.floor = d.cap;
     d.title = match reason {
         "MaxDOPSetToOne" => match maxdop {
-            Maxdop::Hint => t!("insight.parallelism_blocked.title.maxdop_hint"),
-            Maxdop::Database => t!("insight.parallelism_blocked.title.maxdop_database"),
-            Maxdop::Server => t!("insight.parallelism_blocked.title.maxdop_server"),
-            Maxdop::Elsewhere => t!("insight.parallelism_blocked.title.maxdop_elsewhere"),
-            Maxdop::Unknown => t!("insight.parallelism_blocked.title.maxdop_unknown"),
+            Maxdop::Hint => recipe(|| t!("insight.parallelism_blocked.title.maxdop_hint")),
+            Maxdop::Database => recipe(|| t!("insight.parallelism_blocked.title.maxdop_database")),
+            Maxdop::Server => recipe(|| t!("insight.parallelism_blocked.title.maxdop_server")),
+            Maxdop::Elsewhere => recipe(|| t!("insight.parallelism_blocked.title.maxdop_elsewhere")),
+            Maxdop::Unknown => recipe(|| t!("insight.parallelism_blocked.title.maxdop_unknown")),
         },
-        "EstimatedDOPIsOne" => t!("insight.parallelism_blocked.title.one_cpu"),
-        "NoParallelPlansInDesktopOrExpressEdition" => t!("insight.parallelism_blocked.title.edition"),
-        "CouldNotGenerateValidParallelPlan" => t!("insight.parallelism_blocked.title.no_valid_plan"),
-        "NonParallelizableIntrinsicFunction" => t!("insight.parallelism_blocked.title.intrinsic_function"),
+        "EstimatedDOPIsOne" => recipe(|| t!("insight.parallelism_blocked.title.one_cpu")),
+        "NoParallelPlansInDesktopOrExpressEdition" => recipe(|| t!("insight.parallelism_blocked.title.edition")),
+        "CouldNotGenerateValidParallelPlan" => recipe(|| t!("insight.parallelism_blocked.title.no_valid_plan")),
+        "NonParallelizableIntrinsicFunction" => recipe(|| t!("insight.parallelism_blocked.title.intrinsic_function")),
         "TableVariableTransactionsDoNotSupportParallelNestedTransaction" => {
-            t!("insight.parallelism_blocked.title.table_variable")
+            recipe(|| t!("insight.parallelism_blocked.title.table_variable"))
         }
-        "NoParallelForMemoryOptimizedTables" => t!("insight.parallelism_blocked.title.memory_optimized"),
-        "UpdatingWritebackVariable" => t!("insight.parallelism_blocked.title.writeback_variable"),
-        "CLRUserDefinedFunctionRequiresDataAccess" => t!("insight.parallelism_blocked.title.clr_function"),
-        _ => t!("insight.parallelism_blocked.title.reported", reason = reason),
+        "NoParallelForMemoryOptimizedTables" => recipe(|| t!("insight.parallelism_blocked.title.memory_optimized")),
+        "UpdatingWritebackVariable" => recipe(|| t!("insight.parallelism_blocked.title.writeback_variable")),
+        "CLRUserDefinedFunctionRequiresDataAccess" => recipe(|| t!("insight.parallelism_blocked.title.clr_function")),
+        _ => recipe(|| t!("insight.parallelism_blocked.title.reported", reason = reason)),
     };
     // The plan's estimated cost and the thresholds, as whole numbers.
     let whole = |v: f64| MessageValue::Digits(format!("{v:.0}"));

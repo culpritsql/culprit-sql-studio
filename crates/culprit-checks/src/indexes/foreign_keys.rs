@@ -359,7 +359,7 @@ fn type_mismatch_finding_decision(m: &TypeMismatch<'_>) -> IndexDecision {
         key!("check.unindexed_fk.metric.parent_column"),
         format!("{}.{} ({})", fk.ref_table, p_col.name, p_col.data_type),
     ));
-    decision.metrics.push(IndexMetric::said_text(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
+    decision.metrics.push(IndexMetric::said_name(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
     decision
 }
 
@@ -737,7 +737,7 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     decision.facts.advice.disappears_after_rescan = true;
     decision.facts.advice.running_totals_explained = !k.slowed.is_empty() && k.between_scans.applies();
     decision.metrics.push(IndexMetric::said(key!("common.metric.rows_in_table"), k.rows, Unit::Rows));
-    decision.metrics.push(IndexMetric::said_text(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
+    decision.metrics.push(IndexMetric::said_name(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
     if let Some(rule) = fk.delete_rule.as_deref() {
         decision
             .metrics
@@ -1018,13 +1018,13 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
         })
         .collect::<Vec<_>>();
     let elsewhere = [
-        (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = format::digits(p.big.to_string()))),
-        (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = format::digits(p.unknown.to_string()))),
+        (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = p.big)),
+        (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = p.unknown)),
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>();
-    let small = p.small.len().to_string();
+    let small = format::digits(p.small.len().to_string());
     let listed = if p.small.len() <= 4 { "all" } else { "largest" };
     let mut summary = vec![
         if elsewhere.is_empty() {

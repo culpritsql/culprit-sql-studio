@@ -11,7 +11,7 @@ use culprit_check_kit::{
         severity_for_recent_time,
     },
     severity_score, share_score,
-    statement_handle::{Handle, capitalize},
+    statement_handle::Handle,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::waits::WaitClass;
@@ -180,7 +180,7 @@ fn decision(wait: NetworkWait<'_>) -> Decision<NetworkWait<'_>> {
 fn words(wait: &NetworkWait<'_>, handle: Handle) -> Words {
     let query = wait.query;
     let mut words = Words::default();
-    let handle = capitalize(&handle.words());
+    let handle = handle.leading_words();
     let recorded = format::duration(wait.recorded_ms);
     words.title = match (wait.rows_per_execution.filter(|rows| *rows >= LARGE_RECORDED_ROWS), wait.stopped) {
         (Some(rows), false) => {

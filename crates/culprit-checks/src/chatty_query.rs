@@ -10,7 +10,6 @@ use culprit_check_kit::{
         requirements::{QueryMeasure, Requirement},
     },
     query_health::totals_basis,
-    statement_handle::capitalize,
     workload_finding::{QueryImpact, at_least_per_day, number, query_impact, runs_of},
 };
 use culprit_model::{
@@ -283,7 +282,7 @@ fn words(wording: &Wording<'_>, chatty: &ChattyQuery<'_>, history: IntervalHisto
     let profile = wording.profile();
     let server_name = profile.server_name(wording.server());
     let workload = chatty.workload;
-    let query = capitalize(&wording.query_handle_of(q).words());
+    let query = wording.query_handle_of(q).leading_words();
     let runs = runs_of(Some(workload), q);
     let tense = if chatty.past { "past" } else { "present" };
     let share = t!(

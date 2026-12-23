@@ -478,7 +478,11 @@ fn total_wait(ms: f64) -> String {
         return format::duration(ms);
     }
     let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
-    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
+    let minutes = t!("common.duration.min", n = format::digits(format!("{minutes:.0}")));
+    if rest == 0.0 {
+        return minutes;
+    }
+    [minutes, t!("common.duration.s", n = format::digits(format!("{rest:.0}")))].join(" ")
 }
 
 pub fn stopped_replica_advice() -> String {

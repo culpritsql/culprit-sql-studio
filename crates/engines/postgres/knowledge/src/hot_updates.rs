@@ -176,7 +176,7 @@ fn words(cold: &ColdUpdates<'_>) -> Words {
     let t = cold.table;
     let mut words = Words::default();
     let ratio = format::percent(cold.ratio);
-    let fillfactor = format!("{:.0}", cold.fillfactor);
+    let fillfactor = format::digits(format!("{:.0}", cold.fillfactor));
     words.title = if cold.hot < 1.0 {
         t!("check.hot_updates.title.none", table = &t.name)
     } else {

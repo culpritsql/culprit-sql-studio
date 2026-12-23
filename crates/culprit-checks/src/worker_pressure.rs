@@ -235,7 +235,7 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
     }
     let mut words = Words { metric_labels: labels, ..Default::default() };
     if let WorkerPressure::Connections { used, peak, peak_ago } = input.case {
-        let percent = format!("{used:.0}");
+        let percent = format::digits(format!("{used:.0}"));
         words.title = match peak_ago {
             _ if used >= NEAR_CONNECTION_LIMIT => t!("check.worker_pressure.title.connections", percent = &percent),
             Some(s) => {

@@ -2,13 +2,45 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use culprit_model::{Error, Severity, finding::Finding};
+use culprit_model::finding::{
+    Actionability, Category, Confidence, Finding, FindingFacts, FindingMessages, Impact, Subject, SubjectKind,
+    VerificationBasis,
+};
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::redact::redact_message_with;
+use culprit_model::{CheckId, Error, FindingId, Severity};
 
 use super::{
     FixtureScan,
     measurements::{MAY_SHOW_AS_LOW, SETTING},
 };
 use crate::Check;
+use crate::recipes::NAMES;
+
+/// A finding that says nothing yet, for a test to word.
+pub fn unworded_finding() -> Finding {
+    Finding {
+        id: FindingId::parse("fixture:private").unwrap(),
+        check: CheckId::parse("fixture").unwrap(),
+        category: Category::Queries,
+        severity: Severity::Low,
+        actionability: Actionability::NeedsAttention,
+        confidence: Confidence::High,
+        title: String::new(),
+        summary: String::new(),
+        subject: Subject { kind: SubjectKind::Setting, name: "private".into() },
+        impact: Impact::default(),
+        metrics: Vec::new(),
+        queries: Vec::new(),
+        fix: None,
+        verify: Vec::new(),
+        verification_basis: VerificationBasis::Rescan,
+        caveats: Vec::new(),
+        last_seen: None,
+        inactive: false,
+        facts: FindingFacts::default(),
+    }
+}
 
 /// What a check says about a scan that production would admit. It also gets the same scan without each thing that was
 /// measured, and may not say more about that one: a rule that reads a missing value as zero fails here.
@@ -32,6 +64,13 @@ pub fn findings_prepared(fixture: &FixtureScan, prepare: impl Fn(&FixtureScan) -
     }
     assert!(ran, "a check that is bound to one scan's rows is run by `findings_prepared`");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+    for finding in &full.found {
+        let messages = &finding.facts.messages;
+        let unsorted = unsorted_arguments(messages, |_| false);
+        assert!(unsorted.is_empty(), "{}: {unsorted:?}", finding.id);
+        let lost = without_a_recipe(finding, messages);
+        assert!(lost.is_empty(), "{}: a shared copy withholds these texts whole: {lost:?}", finding.id);
+    }
     full.found
 }
 
@@ -67,6 +106,69 @@ fn unfounded(more: &Run, less: &Run, lost: &str) -> impl Iterator<Item = String>
     });
     let gone = more.found.iter().filter(move |before| less.looked && find(less, before).is_none());
     said_more.chain(gone.map(|before| format!("{} counts as fixed", before.id)))
+}
+
+/// Texts a finding shows that a shared copy withholds as a whole, because they did not all come from a catalog.
+pub fn without_a_recipe<Facts>(finding: &Finding<Facts>, messages: &FindingMessages) -> Vec<String> {
+    let fix = finding.fix.as_ref();
+    let own = [
+        ("title", Some(&finding.title), messages.title.as_ref()),
+        ("summary", Some(&finding.summary), messages.summary.as_ref()),
+        ("fix", fix.map(|fix| &fix.summary), messages.fix_summary.as_ref()),
+        ("cost", fix.and_then(|fix| fix.cost.as_ref()), None),
+        ("impact", Some(&finding.impact.label), None),
+    ];
+    let verify = (0..).zip(&finding.verify).map(|(at, text)| ("verify", Some(text), messages.verify.get::<usize>(at)));
+    let others = (finding.caveats.iter().map(|text| ("caveat", text)))
+        .chain(finding.queries.iter().filter_map(|query| Some(("note", query.note.as_ref()?))))
+        .chain(finding.metrics.iter().map(|metric| ("metric", &metric.label)))
+        .map(|(field, text)| (field, Some(text), None));
+    let recorded = |text: &str, own: Option<&Message>| {
+        own.into_iter().chain(&messages.other).any(|recipe| recipe.matches_rendering(text))
+    };
+    (own.into_iter().chain(verify).chain(others))
+        .filter_map(|(field, text, own)| Some((field, text.filter(|text| !text.is_empty())?, own)))
+        .filter(|(_, text, own)| !recorded(text, *own))
+        .map(|(field, text, _)| format!("{field}: {text:?}"))
+        .collect()
+}
+
+/// Text arguments that a shared copy withholds, and why. Every other argument is a name or has a type.
+pub const WITHHELD_ARGUMENTS: &[(&str, &str)] = &[
+    ("database", "a database's name is private"),
+    ("expression", "an expression can hold a value"),
+    ("label", "a file's name is private"),
+    ("node", "a server's name is private"),
+    ("parameters", "a statement's parameters can hold a value"),
+    ("predicate", "a condition can hold a value"),
+    ("request", "a request is someone's own"),
+    ("sample", "a statement can hold a value"),
+    ("session", "a session is someone's own"),
+    ("statement", "a statement can hold a value"),
+    ("subject", "a database's name is private"),
+];
+
+/// Text arguments nobody sorted into [`NAMES`] and [`WITHHELD_ARGUMENTS`], and numbers without a type. A shared copy
+/// withholds them, and nobody would notice. `is_id` knows the IDs of queries and plans, which are no measurements.
+pub fn unsorted_arguments(messages: &FindingMessages, is_id: impl Fn(&str) -> bool) -> Vec<String> {
+    let texts = messages.metric_texts.values().filter_map(|value| match value {
+        MessageValue::Message(message) => Some(&**message),
+        _ => None,
+    });
+    let own = [&messages.title, &messages.summary, &messages.fix_summary].into_iter().flatten();
+    let mut unsorted = Vec::new();
+    for recipe in own.chain(&messages.verify).chain(&messages.other).chain(texts) {
+        redact_message_with(&mut recipe.clone(), &mut |name, value| {
+            let withheld = WITHHELD_ARGUMENTS.iter().any(|(withheld, _)| *withheld == name);
+            if !withheld && !is_id(value) && value.replace(',', "").parse::<f64>().is_ok() {
+                unsorted.push(format!("`format::digits` gives {name} = {value} its type in {:?}", recipe.render()));
+            } else if !withheld && !value.is_empty() && !NAMES.contains(&name) {
+                unsorted.push(format!("is {name} = {value} a name or private in {:?}?", recipe.render()));
+            }
+            value.to_owned()
+        });
+    }
+    unsorted
 }
 
 /// The check reports this one finding and nothing else. [`checks_without_a_scan`] looks for these calls.

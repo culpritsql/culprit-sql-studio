@@ -169,7 +169,8 @@ fn query_family_cases<'a>(scan: &Scan<'a>, sample_split: fn(&str) -> Option<Samp
 }
 fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy) -> Words {
     let Copies { family, differ, inferred, share, .. } = copies;
-    let handle = wording.statement_handle_of((policy.statement_body)(&family.sample)).words();
+    let statement = wording.statement_handle_of((policy.statement_body)(&family.sample));
+    let handle = statement.words();
     let variants = format::count(family.variants);
     let title = match differ {
         Differ::Declarations(_) => {
@@ -177,7 +178,7 @@ fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy
         }
         Differ::Literals => t!("check.query_family.title.literals", count = &variants, statement = &handle),
         Differ::ValueLists => {
-            t!("check.query_family.title.value_lists", statement = capitalize(&handle), count = &variants)
+            t!("check.query_family.title.value_lists", statement = statement.leading_words(), count = &variants)
         }
     };
     let executions = format::count(family.executions);
@@ -322,14 +323,5 @@ fn normalized(text: &str) -> String {
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
-
 #[cfg(test)]
 mod tests;

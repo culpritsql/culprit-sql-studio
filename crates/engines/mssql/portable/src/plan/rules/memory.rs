@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -20,7 +21,7 @@ pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
         Draft::new(MssqlPlanRule::MemoryGrantFeedback.id(), InsightArea::Memory, 0.0, vec![cx.plan.root.id]);
     concern.fixed_weight = true;
     concern.cap = Severity::Low;
-    concern.title = t!("insight.memory_grant_feedback.title");
+    concern.title = recipe(|| t!("insight.memory_grant_feedback.title"));
     let mut detail = vec![message!("insight.memory_grant_feedback.detail")];
     detail.extend(feedback.previous_grant_kb.as_ref().map(|kilobytes| {
         message!("insight.memory_grant_feedback.previous_grant", kilobytes = MessageValue::Digits(kilobytes.clone()))
@@ -59,7 +60,7 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
         // A large compiled desire is plan context; actual reservation and pressure remain unproved.
         d.cap = Severity::Low;
         d.subtree = true;
-        d.title = t!("insight.memory_grant.desired.title", size = format::bytes(desired * 1024.0));
+        d.title = recipe(|| t!("insight.memory_grant.desired.title", size = format::bytes(desired * 1024.0)));
         d.detail = message!("insight.memory_grant.desired.detail");
         d.fix = message!("insight.memory_grant.desired.fix");
         d.verify = message!("insight.memory_grant.desired.verify");
@@ -70,7 +71,7 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
         d.fixed_weight = true;
         d.cost_ms = Some(wait);
         d.floor = Severity::Medium;
-        d.title = t!("insight.memory_grant.wait.title", time = format::duration(wait));
+        d.title = recipe(|| t!("insight.memory_grant.wait.title", time = format::duration(wait)));
         d.detail = message!("insight.memory_grant.wait.detail");
         d.fix = message!("insight.memory_grant.wait.fix");
         d.verify = message!("insight.memory_grant.wait.verify");
@@ -89,11 +90,13 @@ fn oversized_grant(cx: &Cx, granted: f64, used: f64) -> Draft {
     draft.fixed_weight = true;
     draft.subtree = true;
     draft.floor = if granted >= LARGE_GRANT_KIB { Severity::High } else { Severity::Medium };
-    draft.title = t!(
-        "insight.memory_grant.oversized.title",
-        granted = format::bytes(granted * 1024.0),
-        used = format::bytes(used * 1024.0)
-    );
+    draft.title = recipe(|| {
+        t!(
+            "insight.memory_grant.oversized.title",
+            granted = format::bytes(granted * 1024.0),
+            used = format::bytes(used * 1024.0)
+        )
+    });
     let mut detail = vec![message!("insight.memory_grant.oversized.detail")];
     detail.extend(
         cx.plan

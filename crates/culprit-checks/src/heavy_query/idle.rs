@@ -222,6 +222,11 @@ const APP_LOCKS: [(&str, &str); 5] = [
     ("sp_getapplock", "sp_getapplock"),
 ];
 
+/// Whether `name` is a call that waits on purpose, as a finding names it.
+pub(crate) fn is_waiting_call(name: &str) -> bool {
+    SLEEPS.iter().chain(&APP_LOCKS).any(|(_, call)| *call == name)
+}
+
 /// Runs this long or longer are worth explaining by what they wait for.
 const IDLE_MIN_MS: f64 = 100.0;
 /// Generous costs of reading: a page from a slow disk, a row examined from one (MySQL). Reads that can't take a

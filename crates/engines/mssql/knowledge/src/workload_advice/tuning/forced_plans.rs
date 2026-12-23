@@ -201,10 +201,10 @@ pub(super) fn forced_scan_words(
     let (how, forced_on) = how.said(taken_at);
     let mut summary = vec![t!(
         "check.tuning_advice.forced_scan.summary",
-        plan = &p.plan_id,
+        plan = number(&p.plan_id),
         how = how,
         date = forced_on,
-        query = &p.query_id,
+        query = number(&p.query_id),
         table = &table_name,
         rows = format::count(scan.rows),
         kept = format::percent(scan.kept),
@@ -241,7 +241,7 @@ pub(super) fn forced_scan_words(
         sql: undo.map(SuggestedSql::advice),
         cost: None,
     });
-    f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = &p.query_id, index = index)];
+    f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = number(&p.query_id), index = index)];
     if let Some(sql) = redo.and_then(super::verification_command) {
         f.verify.push(t!("check.tuning_advice.forced_scan.verify_force_again", sql = sql));
     }
@@ -301,7 +301,7 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
     let n = kept.len();
     let automatic = plans.automatic();
     let mut f = Words::default();
-    let count = n.to_string();
+    let count = format::digits(n.to_string());
     f.title = match (n, automatic) {
         (1, 1) => t!("check.tuning_advice.forced_plans.title.one_automatic"),
         (1, _) => t!("check.tuning_advice.forced_plans.title.one"),
@@ -343,10 +343,10 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
             let (how, forced_on) = p.how.said(taken_at);
             t!(
                 "check.tuning_advice.forced_plans.line",
-                query = &p.plan.query_id,
+                query = number(&p.plan.query_id),
                 named = if p.query.is_some() { "yes" } else { "no" },
                 statement = p.query.map(|query| handle(query).words()).unwrap_or_default(),
-                plan = &p.plan.plan_id,
+                plan = number(&p.plan.plan_id),
                 how = how,
                 date = forced_on,
                 quiet = if p.quiet.is_some() { "yes" } else { "no" },
@@ -363,7 +363,7 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         .iter()
         .filter(|p| p.query.is_some())
         .take(FORCED_LISTED)
-        .map(|p| Some(t!("check.tuning_advice.forced_plans.note", plan = &p.plan.plan_id)))
+        .map(|p| Some(t!("check.tuning_advice.forced_plans.note", plan = number(&p.plan.plan_id))))
         .collect();
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.forced_plans.fix"),

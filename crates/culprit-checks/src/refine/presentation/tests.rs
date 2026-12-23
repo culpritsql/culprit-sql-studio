@@ -24,6 +24,7 @@ fn measured_part(f: &Finding) -> Finding {
     f.summary.clear();
     f.caveats.clear();
     f.verify.clear();
+    f.facts.messages = Default::default();
     f.impact.label.clear();
     if let Some(fix) = &mut f.fix {
         fix.summary.clear();

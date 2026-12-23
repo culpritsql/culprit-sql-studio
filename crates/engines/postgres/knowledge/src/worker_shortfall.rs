@@ -8,12 +8,11 @@ use culprit_check_kit::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
-    statement_handle::capitalize,
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, Fix, Result, Severity, t};
+use culprit_model::{CheckId, Fix, Result, Severity, format, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
@@ -97,15 +96,13 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Shortfall<'_>) -> Words {
-        use culprit_model::i18n::{Message, MessageValue};
-        let base_summary = culprit_model::message!(
-            "check.worker_shortfall.summary",
-            requested = MessageValue::Digits(case.requested.to_string()),
-            launched = MessageValue::Digits(case.launched.to_string())
-        );
         let mut words = Words {
-            title: t!("check.worker_shortfall.title", query = capitalize(&wording.query_handle_of(case.query).words())),
-            summary: base_summary.render(),
+            title: t!("check.worker_shortfall.title", query = wording.query_handle_of(case.query).leading_words()),
+            summary: t!(
+                "check.worker_shortfall.summary",
+                requested = format::digits(case.requested.to_string()),
+                launched = format::digits(case.launched.to_string())
+            ),
             fix: Some(Fix { summary: t!("check.worker_shortfall.fix"), sql: None, cost: None }),
             verify: vec![t!("check.worker_shortfall.verify")],
             ..Default::default()
@@ -113,15 +110,6 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
         if let Some(comparison) = &case.comparison {
             words.summary.push(' ');
             words.summary.push_str(&comparison.describe(&t!("check.work_comparison.workers")));
-            words.messages.summary = Some(Message::Sequence {
-                messages: vec![
-                    base_summary,
-                    comparison.describe_message(culprit_model::message!("check.work_comparison.workers")),
-                ],
-                separator: " ".into(),
-            });
-        } else {
-            words.messages.summary = Some(base_summary);
         }
         if let Some(workload) = case.totals_window {
             words.caveats.push(t!("check.temporary_work.totals_basis", basis = workload.window_phrase()));

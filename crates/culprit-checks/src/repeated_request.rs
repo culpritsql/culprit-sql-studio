@@ -131,7 +131,7 @@ fn verdict() -> Verdict {
 
 fn words(case: &RepeatedRequest<'_>) -> Words {
     // Counts as the log reader gives them, every digit.
-    let repeated = case.repeated_requests.to_string();
+    let repeated = format::digits(case.repeated_requests.to_string());
     let mut summary = vec![
         t!(
             "check.repeated_request.summary.correlated",

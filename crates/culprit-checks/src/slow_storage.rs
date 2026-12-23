@@ -14,7 +14,9 @@ use culprit_model::{
     CheckId, FileKind, Fix, MetricKey, Platform, RedactionStamps, ResetMarker, Result, SensitiveKind, Severity,
     StorageFileGrouping, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
-    format, key,
+    format,
+    i18n::{Message, recipe},
+    key,
     resources::{FileIo, FileReference, FileScope, FileWriteOperation},
     t,
 };
@@ -373,8 +375,16 @@ pub struct StorageEvidence<'a> {
     pub stamps: &'a RedactionStamps,
 }
 
+/// What a shared copy says of a group of files, under the names the copy gives them.
+pub(crate) struct Published {
+    pub title: Message,
+    pub summary: Message,
+    pub subject_name: String,
+    pub files: Vec<FileReference>,
+}
+
 impl StorageEvidence<'_> {
-    pub(crate) fn published(&self, references: &[FileReference]) -> Option<(Words, Vec<FileReference>)> {
+    pub(crate) fn published(&self, references: &[FileReference]) -> Option<Published> {
         let stamps = self.stamps.lookup();
         let database = stamps.mask(SensitiveKind::DatabaseName, self.database);
         for group in slow_groups(self.files) {
@@ -392,15 +402,22 @@ impl StorageEvidence<'_> {
             {
                 continue;
             }
-            let labels = observation_words(
-                &file_label(self.grouping, &projected),
-                group.operation(),
-                group.avg_ms(),
-                group.ops,
-                group.avg_bytes().filter(|_| !group.write && group.bulk()),
-                Counted { files: &projected, database: &database, taken_at: self.taken_at },
-            );
-            return Some((labels, public));
+            let words = || {
+                observation_words(
+                    &file_label(self.grouping, &projected),
+                    group.operation(),
+                    group.avg_ms(),
+                    group.ops,
+                    group.avg_bytes().filter(|_| !group.write && group.bulk()),
+                    Counted { files: &projected, database: &database, taken_at: self.taken_at },
+                )
+            };
+            return Some(Published {
+                title: recipe(|| words().title),
+                summary: recipe(|| words().summary),
+                subject_name: words().subject_name.unwrap_or_default(),
+                files: public,
+            });
         }
         None
     }

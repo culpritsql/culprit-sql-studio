@@ -325,12 +325,7 @@ fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, a
             } else {
                 culprit_model::message!("check.replica_lag.summary.stopped")
             });
-            let summary_message = culprit_model::i18n::Message::paragraph(summary);
-            words.summary = summary_message.render();
-            if r.error.is_some() {
-                words.messages.summary = Some(summary_message);
-            }
-
+            words.summary = culprit_model::i18n::Message::paragraph(summary).render();
             words.fix = Some(Fix {
                 summary: advice.stopped.map_or_else(|| t!("check.replica_lag.fix.stopped"), |word| word()),
                 sql: None,

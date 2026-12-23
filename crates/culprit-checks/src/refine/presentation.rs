@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::heavy_query::ExaminedWait;
 use culprit_check_kit::workload_finding::query_cost;
 use culprit_model::finding::{FindingMessages, FindingRole, SubjectKind};
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, recipe};
 use culprit_model::refinement::{PresentationAspect, RefinementDecision, RefinementOutcome};
 use culprit_model::workload::QueryStat;
 
@@ -62,6 +62,7 @@ impl<'a> Prose<'a> {
             .into_iter()
             .flatten()
             .chain(&mut messages.verify)
+            .chain(&mut messages.other)
         {
             recorded.replace_text(prefix, replacement);
         }
@@ -116,7 +117,7 @@ impl Change {
                 };
                 prepend_summary_parts(prose.summary, prose.messages, lead);
                 if *direct {
-                    *prose.impact_label = cost.render();
+                    *prose.impact_label = prose.messages.say(cost.clone());
                 }
             }
             Self::Activity { runs, incomplete } => {
@@ -156,7 +157,7 @@ fn cost_title<F, P: RefinePlan, C, V, W: ExaminedWait, Tb: RefineTable>(
     crate::heavy_query::title_with_cost(
         cost,
         query,
-        &rules.query_handle_of(query).words(),
+        recipe(|| rules.query_handle_of(query).leading_words()),
         cx.profile,
         input,
         cx.host.history.wait_source(workload.kind()),
@@ -209,10 +210,9 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W: ExaminedWait, Tb: RefineT
                     && let [q] = queries.as_slice()
                     && let Some(activity) = w.observed_activity(q)
                 {
-                    out.push(Decision {
-                        at,
-                        change: Change::Activity { runs: activity.runs_message(), incomplete: activity.incomplete },
-                    });
+                    let runs =
+                        recipe(|| w.observed_activity(q).map(|activity| activity.runs_phrase()).unwrap_or_default());
+                    out.push(Decision { at, change: Change::Activity { runs, incomplete: activity.incomplete } });
                 }
             }
             Policy::Names if cx.profile.strips_bracketed_database_prefix() && !s.server.database.is_empty() => {

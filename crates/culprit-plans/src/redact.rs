@@ -3,7 +3,7 @@
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode, PlanParentRelationship,
-    PortablePlan as Plan, PropKeyRole, is_hex_hash, is_server_version, is_valid_decoded_plan_ident,
+    PortablePlan as Plan, PropKeyRole, is_hex_hash, is_known_operator, is_server_version, is_valid_decoded_plan_ident,
     is_valid_subplan_name, redact_json_prop_for_profile, redact_plan_expression_for_grammar, sanitize_plan_index_hint,
     sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
@@ -48,15 +48,6 @@ fn match_fact_catalog(plan: &'static PlanProfile, field: &str, value: &str) -> O
     keys.iter()
         .any(|&key| matches_catalog_phrase(key, value) || matches_catalog_signed_ints(key, value))
         .then(|| value.to_owned())
-}
-
-fn is_known_operator(op: &str, operators: &[&str]) -> bool {
-    let trimmed = op.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let candidate = trimmed.strip_prefix("Parallel ").or_else(|| trimmed.strip_prefix("Async ")).unwrap_or(trimmed);
-    operators.iter().any(|known| known.eq_ignore_ascii_case(candidate))
 }
 
 fn is_unsigned_int(s: &str) -> bool {

@@ -58,6 +58,7 @@ pub mod workload_family;
 pub mod workload_finding;
 
 mod check;
+pub mod recipes;
 mod scan;
 mod wording;
 

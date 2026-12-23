@@ -101,6 +101,11 @@ pub enum LogReuseBlocker {
     Other,
 }
 
+/// Whether `reason` is one of SQL Server's own that a finding explains.
+pub fn is_reuse_reason(reason: &str) -> bool {
+    LogReuseBlocker::from_native(reason).is_some_and(|blocker| blocker != LogReuseBlocker::Other)
+}
+
 impl LogReuseBlocker {
     fn from_native(reason: &str) -> Option<Self> {
         let normalized = reason.trim().to_ascii_uppercase();
@@ -170,20 +175,19 @@ fn words(case: &BlockedLog) -> Words {
     };
 
     let share = format::percent(case.share);
-    let title = message!(
+    f.title = message!(
         "check.log_reuse_blocked.title",
         name = name,
         share = MessageValue::Percent(case.share),
         reason = &case.reason
-    );
-    f.title = title.render();
-    f.messages.title = Some(title);
+    )
+    .render();
     let summary_tail = if case.constrained {
         message!("check.log_reuse_blocked.summary.constrained")
     } else {
         message!("check.log_reuse_blocked.summary.can_grow", reason = &case.reason)
     };
-    let summary = Message::paragraph(vec![
+    f.summary = Message::paragraph(vec![
         message!(
             "check.log_reuse_blocked.summary.base",
             name = name,
@@ -193,9 +197,8 @@ fn words(case: &BlockedLog) -> Words {
             reason = &case.reason
         ),
         summary_tail,
-    ]);
-    f.summary = summary.render();
-    f.messages.summary = Some(summary);
+    ])
+    .render();
     f.impact_label = t!("check.log_reuse_blocked.impact", share = &share, reason = &case.reason);
     let fix_summary = match case.blocker {
         LogReuseBlocker::ActiveTransaction => t!("check.log_reuse_blocked.fix.active_transaction"),

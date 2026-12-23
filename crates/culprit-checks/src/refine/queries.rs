@@ -224,6 +224,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
                 });
                 let src = source.finding();
                 let target = findings[d.into].finding_mut();
+                // `add_metrics` brought the recipes.
                 for line in &src.caveats {
                     if !target.caveats.contains(line) {
                         target.caveats.push(line.clone());
