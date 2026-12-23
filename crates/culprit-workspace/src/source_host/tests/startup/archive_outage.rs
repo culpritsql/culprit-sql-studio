@@ -1,6 +1,6 @@
 //! How long the archive can be away, at the load of a real shard: five databases in three pools, 115 schedules.
 
-use super::shard::{Reads, Shard, schedule};
+use super::shard::{Accepted, Reads, Shard, schedule};
 use super::*;
 use culprit_core::evidence::settled_diagnostic_parent;
 use culprit_protocol::CollectionStatus;
@@ -64,7 +64,10 @@ impl Log {
 
 impl ServiceReporter for Log {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        if event.status != CollectionStatus::Complete {
+        let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.code_rule());
+        if rule.is_some_and(|rule| rule.as_str() == "outbox.room.captures") {
+            // Another writer took the last slot, so this read hasn't started and stays due.
+        } else if event.status != CollectionStatus::Complete {
             let what = format!("{}: {:?} {:?} {:?}", event.schedule, event.status, event.error_code, event.diagnostic);
             self.unexpected.lock().unwrap().insert(what);
         } else if event.schedule == "activity" {
@@ -81,6 +84,12 @@ impl ServiceReporter for Log {
     }
 }
 
+impl Accepted for Log {
+    fn accepted(&self, database: &str) -> usize {
+        self.samples.lock().unwrap().get(database).map_or(0, Vec::len)
+    }
+}
+
 async fn shard(limits: OutboxLimits) -> Shard<Log> {
     let reads = Reads::recorded();
     let schedules = schedules(&reads);
@@ -92,10 +101,13 @@ impl Shard<Log> {
         Outbox::inspect(&self.config.state.join("outbox"), 1, None).await.unwrap().captures
     }
 
-    /// How long every poll was on time without the archive.
+    /// How long every poll was on time without the archive. Most reads are due every eight minutes, all at once, and
+    /// the archive goes away halfway between two of those times.
     async fn covered_without_archive(&self) -> Duration {
-        tokio::time::sleep(Duration::from_secs(420)).await;
+        tokio::time::sleep(Duration::from_secs(720)).await;
         let usual = Instant::now() - Duration::from_secs(300);
+        let unexpected = self.log.unexpected.lock().unwrap().clone();
+        assert!(unexpected.is_empty(), "{unexpected:#?}");
         assert!(self.log.longest_gap(usual) <= LONGEST_GAP, "too much for one shard");
         self.archive.answers(false);
         let gone = Instant::now();
@@ -139,30 +151,33 @@ async fn assert_nothing_was_lost(shard: &Shard<Log>) {
     assert_eq!((lost(&archived), lost(&diagnosed)), (0, 0), "of {} samples", collected.len());
 }
 
-/// An eighth of the default queue, so it has to last for an eighth of an hour.
+/// A sixteenth of the default queue, which on average lasts for six minutes at this load. All the reads that are due at
+/// once can cost so small a queue two of them.
 #[tokio::test(start_paused = true)]
 async fn polls_go_on_without_an_archive_and_nothing_that_they_saw_is_lost() {
-    let max_captures = OutboxLimits::default().max_captures / 8;
+    let max_captures = OutboxLimits::default().max_captures / 16;
     let shard = shard(OutboxLimits { max_captures, ..OutboxLimits::default() }).await;
     let (covered, emptied) =
         shard.during(async { (shard.covered_without_archive().await, shard.emptied_with_archive().await) }).await;
     println!("{max_captures} captures: {covered:?} without the archive, empty again after {emptied:?}");
     assert_nothing_was_lost(&shard).await;
-    assert!(covered > Duration::from_secs(3_600 / 8), "only {covered:?}");
+    assert!(covered > Duration::from_secs(4 * 60), "only {covered:?}");
 }
 
 /// Run it with `--ignored --nocapture` after a change to the limits, to the schedules or to what one read leaves.
 #[tokio::test(start_paused = true)]
-#[ignore = "collects more than 4,000 captures"]
+#[ignore = "collects more than 8,000 captures"]
 async fn the_default_queue_covers_more_than_an_hour_without_an_archive() {
     let (shard, clock) = (shard(OutboxLimits::default()).await, std::time::Instant::now());
     let covered = shard.during(shard.covered_without_archive()).await;
     println!("{covered:?} without the archive; the test took {:?}", clock.elapsed());
 
-    let (captures, start) = (shard.captures().await, std::time::Instant::now());
+    let full = Outbox::inspect(&shard.config.state.join("outbox"), 1, None).await.unwrap();
+    println!("{} captures take {} MiB", full.captures, full.charged_bytes >> 20);
+    let start = std::time::Instant::now();
     let mut outbox = Outbox::open(shard.local.host.capture_admission(), &shard.config.state.join("outbox")).unwrap();
     outbox.recover().await.unwrap();
-    println!("a start with {captures} waiting captures takes {:?}", start.elapsed());
+    println!("a start with them takes {:?}", start.elapsed());
     let look = std::time::Instant::now();
     outbox.status(1, None).await.unwrap();
     println!("a look at the queue takes {:?}", look.elapsed());

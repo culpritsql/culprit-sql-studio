@@ -1,7 +1,7 @@
 //! A day of the collector on a paused clock. The login has rights in its database only, the archive and the warehouse
 //! are slow, one pool is full for hours, and the service restarts twice. None of that may need an operator.
 
-use super::shard::{self, Archive, Reads, schedule};
+use super::shard::{self, Accepted, Archive, Reads, schedule};
 use super::*;
 use culprit_model::ErrorCode;
 use culprit_protocol::{CollectionStatus, HeldCaptures};
@@ -122,6 +122,12 @@ impl ServiceReporter for Diary {
     }
 }
 
+impl Accepted for Diary {
+    fn accepted(&self, database: &str) -> usize {
+        self.samples.lock().unwrap().get(database).map_or(0, Vec::len)
+    }
+}
+
 fn day_config(root: &Path) -> CollectorConfig {
     let schedules = [
         schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() }),
@@ -136,7 +142,9 @@ fn day_config(root: &Path) -> CollectorConfig {
     config
 }
 
+/// Run it with `--ignored --nocapture` before a release.
 #[tokio::test(start_paused = true)]
+#[ignore = "takes more than 20 minutes"]
 async fn a_whole_day_with_refused_reads_slow_stores_and_a_full_pool_needs_no_operator() {
     let (root, clock) = (tempfile::tempdir().unwrap(), std::time::Instant::now());
     let config = day_config(root.path());
@@ -147,29 +155,20 @@ async fn a_whole_day_with_refused_reads_slow_stores_and_a_full_pool_needs_no_ope
     let diary = Diary::default();
     let (mut most, mut stuck) = (0, Stuck::default());
     for until in [RESTARTS[0], RESTARTS[1], DAY] {
-        let cancellation = CancellationToken::new();
-        let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &diary);
-        tokio::pin!(run);
-        while day.elapsed() < until {
-            archive.answers(!NO_ARCHIVE.contains(&hour(day)));
-            archive.uploads_take(Duration::from_secs(if SLOW_ARCHIVE.contains(&hour(day)) { 5 } else { 0 }));
-            let five_minutes = async {
+        let part_of_the_day = async {
+            while day.elapsed() < until {
+                archive.answers(!NO_ARCHIVE.contains(&hour(day)));
+                archive.uploads_take(Duration::from_secs(if SLOW_ARCHIVE.contains(&hour(day)) { 5 } else { 0 }));
                 for _ in 0..20 {
                     tokio::time::sleep(LOOK).await;
                     stuck.look(config.health_listen).await;
                 }
-            };
-            tokio::select! {
-                biased;
-                result = &mut run => panic!("the collector stopped after {:?}: {result:?}", day.elapsed()),
-                () = five_minutes => {}
+                let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
+                assert_eq!(queue.held(), HeldCaptures::default(), "after {:?}", day.elapsed());
+                most = most.max(queue.captures);
             }
-            let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
-            assert_eq!(queue.held(), HeldCaptures::default(), "after {:?}", day.elapsed());
-            most = most.max(queue.captures);
-        }
-        cancellation.cancel();
-        run.await.unwrap();
+        };
+        shard::during(&runtime, &config, &diary, part_of_the_day).await;
     }
 
     println!("{most} captures at most, {stuck:?}, {} s", clock.elapsed().as_secs());

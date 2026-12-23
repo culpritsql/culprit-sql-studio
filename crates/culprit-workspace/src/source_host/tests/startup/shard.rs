@@ -8,7 +8,7 @@ use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activit
 use culprit_evidence::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
-use culprit_model::{ErrorCode, coverage::StateSourceCoverage};
+use culprit_model::{ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_portable_roster::engine_ids;
@@ -203,6 +203,10 @@ impl Reads {
                     panic!("no activity")
                 };
                 (snapshot.observed_from, snapshot.at, snapshot.observed_until) = (at(2), at(1), at(0));
+                for row in &mut rows {
+                    let TelemetryRecord::Activity(row) = row else { panic!("not activity") };
+                    row.database = Some(database.into());
+                }
             }
             CollectionSelection::DeadlockHistory { from, until } => {
                 source.observation = SourceObservation::event_history(EventHistoryDescription {
@@ -292,6 +296,36 @@ pub(super) fn runtime(
         .unwrap()
 }
 
+/// What a test has listened to.
+pub(super) trait Accepted: ServiceReporter {
+    /// How many complete samples of a database there have been.
+    fn accepted(&self, database: &str) -> usize;
+}
+
+/// The collector runs while the test does this. A run that takes no sample of a database shows nothing about it.
+pub(super) async fn during<T>(
+    runtime: &CollectorRuntime,
+    config: &CollectorConfig,
+    log: &impl Accepted,
+    script: impl Future<Output = T>,
+) -> T {
+    let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
+    let (cancellation, before) = (CancellationToken::new(), accepted());
+    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, log);
+    tokio::pin!(run);
+    let result = tokio::select! {
+        biased;
+        result = &mut run => panic!("the collector stopped: {result:?}"),
+        result = script => result,
+    };
+    cancellation.cancel();
+    run.await.unwrap();
+    let after = accepted();
+    let every = before.iter().zip(&after).all(|(before, after)| after > before);
+    assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}");
+    result
+}
+
 /// A whole collector with an archive that can go away. The test chooses what it listens to.
 pub(super) struct Shard<Log> {
     pub(super) archive: Archive,
@@ -302,7 +336,7 @@ pub(super) struct Shard<Log> {
     _root: tempfile::TempDir,
 }
 
-impl<Log: ServiceReporter + Default> Shard<Log> {
+impl<Log: Accepted + Default> Shard<Log> {
     pub(super) async fn new(
         databases: &[(&str, &str)],
         schedules: &[FleetSchedule],
@@ -321,19 +355,8 @@ impl<Log: ServiceReporter + Default> Shard<Log> {
         Self { archive, config, log: Log::default(), local, runtime, _root: root }
     }
 
-    /// The collector runs while the test does this.
     pub(super) async fn during<T>(&self, script: impl Future<Output = T>) -> T {
-        let cancellation = CancellationToken::new();
-        let run = self.runtime.run(&self.config, SourceMode::Collect, &cancellation, None, &self.log);
-        tokio::pin!(run);
-        let result = tokio::select! {
-            biased;
-            result = &mut run => panic!("the collector stopped: {result:?}"),
-            result = script => result,
-        };
-        cancellation.cancel();
-        run.await.unwrap();
-        result
+        during(&self.runtime, &self.config, &self.log, script).await
     }
 
     pub(super) async fn archived(&self) -> Vec<RangeManifest> {
@@ -354,6 +377,7 @@ impl<Log: ServiceReporter + Default> Shard<Log> {
 pub(super) struct Samples {
     pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
+    pub(super) quarantined: Mutex<Vec<(String, String)>>,
 }
 
 impl ServiceReporter for Samples {
@@ -370,8 +394,18 @@ impl ServiceReporter for Samples {
         self.refused.lock().unwrap().push((connection.into(), refusal.clone(), samples));
         Ok(())
     }
+    fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
+        self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().as_str().into()));
+        Ok(())
+    }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
         Ok(())
+    }
+}
+
+impl Accepted for Samples {
+    fn accepted(&self, database: &str) -> usize {
+        self.taken.lock().unwrap().get(database).map_or(0, Vec::len)
     }
 }
 
