@@ -36,7 +36,8 @@ use tokio::sync::Semaphore;
 pub use registration::READ;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_PARALLEL_REQUESTS: usize = 4;
+/// The collector archives as many captures side by side.
+const MAX_PARALLEL_REQUESTS: usize = 8;
 pub struct S3Transport {
     endpoint: Arc<Endpoint>,
     credentials: Arc<dyn AccessKeyProvider>,

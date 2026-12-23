@@ -323,5 +323,5 @@ async fn revoked_capture_authority_prevents_native_start_or_publication_without_
     assert_eq!(capture_at_close.manifest.status, CollectionStatus::Complete);
     assert_eq!(capture_at_close.ready, Some(0));
     let outbox = Outbox::open(fixture_admission(), &capture_at_close._root.path().join("outbox")).unwrap();
-    assert!(ArchiveOutbox::next_archive(&outbox.delivery()).await.unwrap().is_none());
+    assert!(ArchiveOutbox::next_archive(&outbox.delivery(), 1).await.unwrap().is_empty());
 }

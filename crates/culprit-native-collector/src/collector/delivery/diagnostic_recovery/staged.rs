@@ -8,7 +8,7 @@ use culprit_protocol::{
     TelemetryStream, diagnostic_revision::RevisionEvidence,
 };
 
-use crate::collector::delivery::recovery::{is_lost, is_unusable};
+use crate::collector::delivery::recovery::{is_lost, is_unusable, load_side_by_side};
 use culprit_core::telemetry::ObservationReferences;
 
 /// Validates staged evidence before the authoritative commit can release a native input.
@@ -106,6 +106,7 @@ struct StagedDiagnostics<'a> {
     store: &'a dyn RecoveryStore<NativeRange>,
     manifest: &'a RangeManifest,
     manifests: BTreeMap<String, RangeManifest>,
+    parent: Option<RangeManifest>,
     authenticated_intents: BTreeSet<String>,
     authenticated_reports: BTreeSet<String>,
     original_sources: BTreeMap<String, DiagnosticOriginalEvidence>,
@@ -169,6 +170,7 @@ impl<'a> StagedDiagnostics<'a> {
             store,
             manifest,
             manifests: BTreeMap::new(),
+            parent: None,
             authenticated_intents: BTreeSet::new(),
             authenticated_reports: BTreeSet::new(),
             original_sources: BTreeMap::new(),
@@ -187,7 +189,7 @@ impl<'a> StagedDiagnostics<'a> {
         self.authenticate_investigations(references).await?;
         self.authenticate_episode_reports(references, checkpoint).await?;
         self.authenticate_recovery_proofs(references, checkpoint).await?;
-        self.authenticate_exact_references(references, checkpoint).await?;
+        self.authenticate_exact_references(references, checkpoint, description).await?;
         self.authenticate_parent(description).await?;
         validate_original_history(self.store, self.manifest, rows, self.accepted.is_some()).await
     }
@@ -376,25 +378,19 @@ impl<'a> StagedDiagnostics<'a> {
         &mut self,
         references: &ObservationReferences,
         checkpoint: &DiagnosticCheckpoint,
+        description: &DiagnosticCaptureDescription,
     ) -> Result<()> {
-        let store = self.store;
         let manifest = self.manifest;
-        let manifests = &mut self.manifests;
-        let shared_references = &self.shared_references;
-        for (reference_key, ReferencedRow { reference, episodes }) in exact_references(references, checkpoint)? {
-            if self
-                .accepted
-                .as_ref()
-                .is_some_and(|accepted| episodes.iter().all(|episode| accepted.knows(episode, &reference_key)))
-            {
-                continue;
-            }
-            let range_id = range_id_for(&manifest.contract, &reference.capture)?;
-            if !manifests.contains_key(&range_id) {
-                ManifestUse::Reference.check_capacity(manifests.len())?;
-                manifests.insert(range_id.clone(), store.load(&range_id).await?);
-            }
-            let referenced = ManifestUse::Reference.cached(manifests, &range_id)?;
+        let mut rows = exact_references(references, checkpoint)?;
+        if let Some(accepted) = &self.accepted {
+            rows.retain(|key, row| !row.episodes.iter().all(|episode| accepted.knows(episode, key)));
+        }
+        let range_id = |capture| range_id_for(&manifest.contract, capture);
+        let ranges = rows.values().map(|row| range_id(&row.reference.capture)).collect::<Result<BTreeSet<_>>>()?;
+        self.load_side_by_side(ranges, range_id(&description.parent.capture)?).await?;
+        let (manifests, shared_references) = (&self.manifests, &self.shared_references);
+        for (reference_key, ReferencedRow { reference, episodes }) in rows {
+            let referenced = ManifestUse::Reference.cached(manifests, &range_id(&reference.capture)?)?;
             validate_reference_target(
                 &referenced.source.target,
                 &manifest.source.target,
@@ -407,17 +403,39 @@ impl<'a> StagedDiagnostics<'a> {
         Ok(())
     }
 
+    /// The archive's next commit waits for this diagnosis, and it can refer to many captures.
+    async fn load_side_by_side(&mut self, ranges: BTreeSet<String>, parent: String) -> Result<()> {
+        let missing = ranges.iter().filter(|range| !self.manifests.contains_key(*range)).cloned().collect::<Vec<_>>();
+        if let Some(others) = missing.len().checked_sub(1) {
+            ManifestUse::Reference.check_capacity(self.manifests.len() + others)?;
+        }
+        let parent_apart = (!ranges.contains(&parent)).then_some(&parent);
+        let mut loaded = load_side_by_side(self.store, missing.iter().chain(parent_apart)).await.into_iter();
+        for range in missing {
+            let Some(manifest) = loaded.next() else { break };
+            self.manifests.insert(range, manifest?);
+        }
+        self.parent = match loaded.next() {
+            Some(apart) => Some(apart?),
+            None => self.manifests.get(&parent).cloned(),
+        };
+        Ok(())
+    }
+
     async fn authenticate_parent(&mut self, description: &DiagnosticCaptureDescription) -> Result<()> {
         let store = self.store;
         let manifest = self.manifest;
         let authenticated = &mut self.authenticated_intents;
         // The capture digest is an attestation from preparation, not independently recovered raw manifest.json bytes.
-        let parent = store.load(&range_id_for(&manifest.contract, &description.parent.capture)?).await?;
-        if capture_reference(&parent)? != description.parent {
+        let parent = self
+            .parent
+            .as_ref()
+            .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.parent_manifest_present"))?;
+        if capture_reference(parent)? != description.parent {
             return Err(locate_error!(invalid(), "delivery.staged_diagnostics.parent_receipt_matches"));
         }
         if parent.source.target != manifest.source.target {
-            let intent = native_intent(&parent)?
+            let intent = native_intent(parent)?
                 .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_intent_present"))?;
             validate_foreign_parent_intent(intent, &manifest.source)?;
             // This diagnosis says that it couldn't find what the read was about, so it draws nothing from the read.

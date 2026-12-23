@@ -338,7 +338,13 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Recov
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("analysis never stages recovery objects")
     }
-    async fn commit(&self, _: &Fence, _: Option<&str>, _: &RangeManifest, _: &[StagedBatch]) -> Result<CommitReceipt> {
+    async fn earlier_commit(&self, _: &Fence, _: &RangeManifest) -> Result<Option<CommitReceipt>> {
+        panic!("analysis never commits remote recovery")
+    }
+    async fn prepare(&self, _: &RangeManifest, _: &[StagedBatch]) -> Result<()> {
+        panic!("analysis never commits remote recovery")
+    }
+    async fn commit(&self, _: &Fence, _: Option<&str>, _: &PreparedCommit<NativeRange>) -> Result<CommitReceipt> {
         panic!("analysis never commits remote recovery")
     }
 }

@@ -245,11 +245,9 @@ async fn archive(worker: &mut DeliveryWorker<'_, FixtureDomain>, outbox: &Script
 
 #[tokio::test(start_paused = true)]
 async fn a_damaged_archive_row_is_registered_again_and_keeps_its_commit() {
-    let ranges = captures(1..=2);
-    let uploads = ranges[0].payloads().count();
-    assert!(uploads > 0);
-    // One turn asks what the store has, each of the next ones uploads a file, and the last one commits.
-    for (turns, committed) in [(1, false), (1 + uploads, false), (2 + uploads, true)] {
+    let ranges = captures(1..=3);
+    let id = &ranges[0].range_id;
+    for committed in [false, true] {
         for (damage, rule) in [
             ("delivery_manifests SET sha=manifest", "delivery.journal.manifest_digest"),
             ("deliveries SET state=json_set(state,'$.unknown',1)", "delivery.journal.state_decodes"),
@@ -261,17 +259,16 @@ async fn a_damaged_archive_row_is_registered_again_and_keeps_its_commit() {
             let mut machine = Machine::new(root.path());
             outbox.finish(ranges.clone());
             outbox.loses_next_mark.store(committed, Ordering::SeqCst);
+            store.refuses_next_commit.store(!committed, Ordering::SeqCst);
             let mut worker = machine.worker(&outbox, &store, &warehouse);
-            for turn in 1..=turns {
-                let result = worker.archive_turn(0, &CancellationToken::new()).await;
-                assert_eq!(result.is_err(), committed && turn == turns);
-            }
-            assert_eq!(store.commits(), u64::from(committed));
+            assert!(worker.archive_turn(0, &CancellationToken::new()).await.is_err());
+            assert_eq!(store.commits(), u64::from(committed), "those behind the first capture wait for it");
             let journal = rusqlite::Connection::open(root.path().join("archive/delivery.sqlite3")).unwrap();
-            assert_eq!(journal.execute(&format!("UPDATE {damage}"), []).unwrap(), 1);
+            assert_eq!(journal.execute(&format!("UPDATE {damage} WHERE id=?1"), [id]).unwrap(), 1);
 
-            assert_eq!(archive(&mut worker, &outbox).await, [rule], "after {turns} turns");
-            assert_eq!(store.commits(), 2, "each capture is committed once");
+            // The outbox checks that it hears of its captures in their order.
+            assert_eq!(archive(&mut worker, &outbox).await, [rule]);
+            assert_eq!(store.commits(), 3, "each capture is committed once");
             assert!(outbox.quarantined.lock().unwrap().is_empty());
             let left: u32 = journal.query_row("SELECT count(*) FROM deliveries", [], |row| row.get(0)).unwrap();
             assert_eq!(left, 0);

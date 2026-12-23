@@ -87,7 +87,13 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for ReadP
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("planning is read only")
     }
-    async fn commit(&self, _: &Fence, _: Option<&str>, _: &RangeManifest, _: &[StagedBatch]) -> Result<CommitReceipt> {
+    async fn earlier_commit(&self, _: &Fence, _: &RangeManifest) -> Result<Option<CommitReceipt>> {
+        panic!("planning is read only")
+    }
+    async fn prepare(&self, _: &RangeManifest, _: &[StagedBatch]) -> Result<()> {
+        panic!("planning is read only")
+    }
+    async fn commit(&self, _: &Fence, _: Option<&str>, _: &PreparedCommit<NativeRange>) -> Result<CommitReceipt> {
         panic!("planning is read only")
     }
 }

@@ -365,7 +365,7 @@ async fn live_capture_is_not_recovered_by_delivery_and_unconfirmed_settlement_st
         .await
         .unwrap();
     lease.source_started().await.unwrap();
-    assert!(delivery.next_archive().await.unwrap().is_none());
+    assert!(delivery.next_archive(1).await.unwrap().is_empty());
     let status = delivery.status(10, None).await.unwrap();
     assert_eq!(status.entries[0].state, OutboxCaptureState::Capturing);
     assert_eq!(status.entries[0].source_work, SourceWorkState::Active);
@@ -410,7 +410,7 @@ async fn a_control_record_that_does_not_fit_leaves_the_archive_running() {
     let mut outbox = Outbox::open(admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let delivery = outbox.delivery();
-    assert_eq!(delivery.next_archive().await.unwrap(), Some(ready.observation_id));
+    assert_eq!(delivery.next_archive(8).await.unwrap(), [ready.observation_id]);
     let refusal = delivery.refusal().unwrap();
     assert_eq!(refusal.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::CapturesFull)));
     assert_eq!(delivery.status(10, None).await.unwrap().connection_controls_pending, 1);

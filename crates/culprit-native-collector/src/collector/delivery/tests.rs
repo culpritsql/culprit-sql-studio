@@ -27,7 +27,7 @@ pub(super) fn contract() -> Contract {
 pub(super) fn prepared(root: &std::path::Path, sequence: u64) -> PreparedRange<NativeRange> {
     prepared_database(root, sequence, "db")
 }
-fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange<NativeRange> {
+pub(super) fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
         subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::ResourceHistory {
@@ -340,10 +340,14 @@ async fn a_staged_payload_lost_before_commit_cannot_advance_the_recovery_checkpo
     let directory = home.path().join("recovery");
     let store = ObjectRecoveryStore::create(FileObjects::at(&directory), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let batch = &prepared.manifest().batches[0];
-    let staged = store.stage(&PayloadObject::from(batch), &prepared.batch_path(batch)).await.unwrap();
-    std::fs::remove_file(directory.join(&batch.object)).unwrap();
-    assert!(store.commit(&owner, None, prepared.manifest(), &[staged]).await.is_err());
+    let manifest = std::sync::Arc::new(prepared.manifest().clone());
+    let mut staged = Vec::new();
+    for batch in &manifest.batches {
+        staged.push(store.stage(&PayloadObject::from(batch), &prepared.batch_path(batch)).await.unwrap());
+    }
+    std::fs::remove_file(directory.join(&manifest.batches[0].object)).unwrap();
+    let refused = commit_staged(&store, &owner, None, manifest, &staged).await.err().unwrap();
+    assert_eq!(refused.diagnostic().and_then(|it| it.locator()), Some("delivery.object_store.payload.exists"));
     assert!(store.checkpoint_head().await.unwrap().is_none());
     assert!(store.checkpoint("db/resource-history").await.unwrap().is_none());
 }

@@ -91,6 +91,13 @@ pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
         self.diagnostic_original_groups(&keys).await?.into_one(key)
     }
 }
+/// The archive answers several requests at once, so nobody has to wait for one manifest after the other.
+pub async fn load_side_by_side<D: RangeDomain>(
+    store: &dyn RecoveryRead<D>,
+    range_ids: impl IntoIterator<Item = &String>,
+) -> Vec<Result<RangeManifest<D>>> {
+    futures_util::future::join_all(range_ids.into_iter().map(|range_id| store.load(range_id))).await
+}
 pub async fn stage_and_commit<D: RangeDomain>(
     store: &dyn RecoveryWrite<D>,
     fence: &Fence,

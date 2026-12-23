@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 use culprit_blob_s3::{S3Config, fixture_transport};
-use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
+use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
+use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::Result;
 use std::{sync::Arc, time::Duration};
 struct Keys;
@@ -99,7 +100,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     std::fs::write(&path, &bytes).unwrap();
     let payload = PayloadObject::from(&manifest.batches[0]);
     let staged = store.stage(&payload, &path).await.unwrap();
-    store.commit(&owner, None, &manifest, &[staged]).await.unwrap();
+    commit_staged(&*store, &owner, None, Arc::new(manifest.clone()), &[staged]).await.unwrap();
     let range = reopen(store.as_ref(), &manifest.range_id).await.unwrap();
     let sink = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         manifest.contract.clone(),

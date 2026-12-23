@@ -18,7 +18,7 @@ use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
 const TURN_DELAY: Duration = Duration::from_millis(250);
@@ -67,6 +67,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
             return Err(locate_error!(DeliveryProblem::Fenced.error()));
         }
         let analytical: &'a DeliveryJournal = journals.analytical;
+        let queue = Queue::default();
         Ok(Self {
             archive: ArchiveWorker {
                 outbox: Box::new(outbox),
@@ -76,7 +77,8 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 contract,
                 policy,
                 delivery: analytical,
-                registered_again: BTreeMap::new(),
+                room: queue.room(),
+                known: Default::default(),
             },
             analytical: AnalyticalWorker {
                 journal: analytical,
@@ -85,7 +87,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 fence,
                 policy,
                 capabilities: CommittedRangeCache::default(),
-                queue: Mutex::default(),
+                queue: Mutex::new(queue),
             },
             scans: Scans::new(analytical, recovery, policy),
         })

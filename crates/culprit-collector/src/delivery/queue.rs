@@ -15,8 +15,8 @@ use tokio::time::Instant;
 pub(super) const PLACES: usize = 8;
 /// Large enough that a busy worker rarely asks the journal, and small enough that nothing waits long behind it.
 const WORK_PAGE: u32 = 32;
-/// Of the saved manifests whose ranges have a place. A manifest takes about as much in memory as it does on disk, and
-/// twice that while it is read, so all places together stay below 128 MiB.
+/// Of the saved manifests whose ranges have a place, and of what the archive works on. A manifest takes about as much in
+/// memory as it does on disk, and twice that while it is read, so all places together stay below 128 MiB.
 const MAX_HELD_BYTES: u64 = 2 * MAX_MANIFEST_BYTES as u64;
 /// Smaller ranges go past one that doesn't fit for this long. Then nothing gets a place before it.
 const MAX_PASSED: Duration = Duration::from_secs(30);
@@ -38,7 +38,48 @@ pub(super) struct Queue {
 #[derive(Default)]
 struct Held {
     ranges: BTreeMap<String, u64>,
+    archive: u64,
     returned: bool,
+}
+impl Held {
+    fn bytes(&self) -> u64 {
+        self.ranges.values().sum::<u64>().saturating_add(self.archive)
+    }
+}
+/// The archive counts against the same limit, so both together don't take more.
+#[derive(Clone)]
+pub(super) struct SharedRoom(Arc<Mutex<Held>>);
+impl SharedRoom {
+    pub fn for_group(&self) -> GroupRoom {
+        GroupRoom { held: self.0.clone(), manifests: 0, payloads: 0 }
+    }
+}
+/// What one group of the archive takes, until it is dropped.
+pub(super) struct GroupRoom {
+    held: Arc<Mutex<Held>>,
+    manifests: u64,
+    payloads: u64,
+}
+impl GroupRoom {
+    /// The first of a group always gets in, or a large one would never leave. Payloads don't stay in memory, but large
+    /// ones share the connection, and each has only so much time.
+    pub fn take(&mut self, manifest: u64, payloads: u64) -> bool {
+        let mut held = lock(&self.held);
+        let too_much = |sum: u64, more: u64| sum.saturating_add(more) > MAX_HELD_BYTES;
+        if self.manifests > 0 && (too_much(held.bytes(), manifest) || too_much(self.payloads, payloads)) {
+            return false;
+        }
+        self.manifests = self.manifests.saturating_add(manifest);
+        self.payloads = self.payloads.saturating_add(payloads);
+        held.archive = held.archive.saturating_add(manifest);
+        true
+    }
+}
+impl Drop for GroupRoom {
+    fn drop(&mut self) {
+        let mut held = lock(&self.held);
+        held.archive = held.archive.saturating_sub(self.manifests);
+    }
 }
 /// Dropping it frees the place, also when its step ends halfway.
 pub(super) struct Place {
@@ -57,6 +98,9 @@ fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
 }
 
 impl Queue {
+    pub fn room(&self) -> SharedRoom {
+        SharedRoom(self.held.clone())
+    }
     pub async fn look(&mut self, journal: &DeliveryJournal, now: i64) -> Result<()> {
         let mut taken: Vec<_> = lock(&self.held).ranges.keys().cloned().collect();
         taken.extend(self.passed.iter().map(|(range, _)| range.entry.range_id.clone()));
@@ -67,7 +111,7 @@ impl Queue {
     }
     pub fn take(&mut self) -> Option<Place> {
         let mut held = lock(&self.held);
-        let bytes: u64 = held.ranges.values().sum();
+        let bytes = held.bytes();
         let alone = held.ranges.is_empty();
         let fits = |range: &DueRange| alone || bytes.saturating_add(range.manifest_bytes) <= MAX_HELD_BYTES;
         if self.passed.is_none() {

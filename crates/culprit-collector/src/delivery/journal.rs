@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
 };
 
-const JOURNAL_VERSION: i64 = 5;
+const JOURNAL_VERSION: i64 = 6;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
@@ -87,8 +87,6 @@ pub struct State {
     pub retry_at_ms: i64,
     pub retry_failures: u32,
     pub visibility_deadline_ms: Option<i64>,
-    pub expected_head: Option<String>,
-    pub head_known: bool,
     pub problem: Option<DeliveryProblem>,
     #[serde(default, deserialize_with = "NamedRule::read")]
     pub quarantine_rule: Option<NamedRule>,
@@ -105,8 +103,6 @@ impl Default for State {
             retry_at_ms: 0,
             retry_failures: 0,
             visibility_deadline_ms: None,
-            expected_head: None,
-            head_known: false,
             problem: None,
             quarantine_rule: None,
             verification: None,

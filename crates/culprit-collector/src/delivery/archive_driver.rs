@@ -1,108 +1,58 @@
 //! Native recovery advances independently of analytical credentials, requests and local target queue capacity.
-use super::driver::DeliveryPolicy;
-use super::journal::DeliveryJournal;
-use super::journal::PendingRange;
-use super::operation;
-use super::recovery::RecoveryStore;
-use culprit_evidence::delivery::mutations::Fence;
+use super::journal::{DeliveryJournal, PendingRange};
+use super::recovery::{RecoveryStore, is_lost};
+use culprit_evidence::delivery::mutations::{self, Fence, PreparedCommit};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::RangeDomain;
-use culprit_protocol::{DeliveryEntry, DeliveryPhase};
-use std::time::Duration;
+use culprit_protocol::{DeliveryPhase, RangeDomain};
 
 pub(super) enum ArchiveProgress {
     Advanced,
     Waiting,
 }
-pub(super) struct ArchiveStep<D: RangeDomain> {
-    pub entry: DeliveryEntry,
-    pub progress: ArchiveProgress,
-    /// What the store acknowledged in this step.
-    pub committed: Option<CommittedRange<D>>,
-}
 
-pub(super) struct ArchiveDriver<'a, D: RangeDomain + PartialEq> {
-    journal: &'a mut DeliveryJournal,
-    store: &'a dyn RecoveryStore<D>,
-    policy: DeliveryPolicy,
-}
-impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
-    pub fn new(
-        journal: &'a mut DeliveryJournal,
-        store: &'a dyn RecoveryStore<D>,
-        policy: DeliveryPolicy,
-    ) -> Result<Self> {
-        policy.validate()?;
-        Ok(Self { journal, store, policy })
-    }
-    pub async fn step(&mut self, mut entry: PendingRange<D>, fence: &Fence, now: i64) -> Result<ArchiveStep<D>> {
-        if entry.state.phase != DeliveryPhase::Captured || entry.state.retry_at_ms > now {
-            return Ok(ArchiveStep { entry: entry.status(), progress: ArchiveProgress::Waiting, committed: None });
-        }
-        let id = entry.id().to_owned();
-        let started = tokio::time::Instant::now();
-        let mut committed = None;
-        let result = tokio::time::timeout(Duration::from_millis(u64::from(self.policy.request_timeout_ms)), async {
-            committed = advance(self.journal, self.store, &mut entry, fence, now).await?;
-            Ok(())
-        })
-        .await;
-        let entry = operation::finish(
-            self.journal,
-            &id,
-            entry,
-            result,
-            super::operation::after_elapsed(now, started),
-            self.policy,
-        )
-        .await?;
-        Ok(ArchiveStep { entry, progress: ArchiveProgress::Advanced, committed })
-    }
-}
-
-/// Returns the range once the store has it. Committing a range that is already there is safe, so only the first step
-/// asks whether an earlier process got that far.
-pub(super) async fn advance<D: RangeDomain + PartialEq>(
+/// Uploads the next payload. Once the archive has all of them, it gives them back, and only the commit is left.
+pub(super) async fn prepare<D: RangeDomain + PartialEq>(
     journal: &DeliveryJournal,
     store: &dyn RecoveryStore<D>,
     entry: &mut PendingRange<D>,
     fence: &Fence,
-    now: i64,
-) -> Result<Option<CommittedRange<D>>> {
-    let committed = if !entry.state.head_known {
-        match culprit_evidence::delivery::recovery::reopen(store, entry.id()).await {
-            Ok(committed) => committed,
-            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
-                entry.state.expected_head = store.checkpoint_head().await?;
-                entry.state.head_known = true;
-                journal.save(entry).await?;
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        }
-    } else {
-        let payloads = entry.prepared().payloads();
-        if entry.state.staged.len() > payloads.len() {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.staged.batch_count"));
-        }
-        if let Some((payload, path)) = payloads.get(entry.state.staged.len()) {
-            let receipt = culprit_evidence::delivery::mutations::stage_payload(store, payload, path).await?;
+) -> Result<Option<PreparedCommit<D>>> {
+    let payloads = entry.prepared().payloads();
+    if entry.state.staged.len() > payloads.len() {
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.staged.batch_count"));
+    }
+    let Some((payload, path)) = payloads.get(entry.state.staged.len()) else {
+        let manifest = entry.manifest.clone();
+        return mutations::prepare_commit(store, fence, manifest, &entry.state.staged).await.map(Some);
+    };
+    match mutations::stage_payload(store, payload, path).await {
+        Ok(receipt) => {
             entry.state.staged.push(receipt);
             journal.save(entry).await?;
-            return Ok(None);
+            Ok(None)
         }
-        culprit_evidence::delivery::mutations::commit_staged(
-            store,
-            fence,
-            entry.state.expected_head.as_deref(),
-            entry.manifest.clone(),
-            &entry.state.staged,
-        )
-        .await?
-    };
+        // The archive may have had the range before its files were damaged here.
+        Err(error) if is_lost(&error) => match mutations::find_commit(store, fence, &entry.manifest).await? {
+            Some(earlier) => Ok(Some(earlier)),
+            None => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) async fn commit<D: RangeDomain + PartialEq>(
+    journal: &DeliveryJournal,
+    store: &dyn RecoveryStore<D>,
+    entry: &mut PendingRange<D>,
+    fence: &Fence,
+    expected_head: Option<&str>,
+    prepared: PreparedCommit<D>,
+    now: i64,
+) -> Result<CommittedRange<D>> {
+    let committed = mutations::commit_prepared(store, fence, expected_head, prepared).await?;
     check(entry, &committed)?;
     entry.state.staged.clear();
     entry.state.phase = DeliveryPhase::Committed;
@@ -110,7 +60,7 @@ pub(super) async fn advance<D: RangeDomain + PartialEq>(
     entry.state.problem = None;
     entry.state.verification = None;
     journal.save(entry).await?;
-    Ok(Some(committed))
+    Ok(committed)
 }
 pub(super) fn check<D: RangeDomain + PartialEq>(entry: &PendingRange<D>, range: &CommittedRange<D>) -> Result<()> {
     if range.manifest() != entry.manifest.as_ref() {

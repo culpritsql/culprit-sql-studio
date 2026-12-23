@@ -14,7 +14,7 @@ use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::RecoveryPage;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
-use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, StagedBatch};
+use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, PreparedCommit, StagedBatch};
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::PendingPage;
@@ -315,7 +315,13 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Scrip
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("no staging")
     }
-    async fn commit(&self, _: &Fence, _: Option<&str>, _: &RangeManifest, _: &[StagedBatch]) -> Result<CommitReceipt> {
+    async fn earlier_commit(&self, _: &Fence, _: &RangeManifest) -> Result<Option<CommitReceipt>> {
+        panic!("no commit")
+    }
+    async fn prepare(&self, _: &RangeManifest, _: &[StagedBatch]) -> Result<()> {
+        panic!("no commit")
+    }
+    async fn commit(&self, _: &Fence, _: Option<&str>, _: &PreparedCommit<NativeRange>) -> Result<CommitReceipt> {
         panic!("no commit")
     }
 }

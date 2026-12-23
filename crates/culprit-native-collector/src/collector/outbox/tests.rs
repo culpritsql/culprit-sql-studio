@@ -20,6 +20,7 @@ use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, RecoveredQuarantine, SourcePartition, SourceShutdown,
     TelemetryStream,
 };
+mod archive_groups;
 mod attempts;
 mod delivery_worker;
 mod discard;

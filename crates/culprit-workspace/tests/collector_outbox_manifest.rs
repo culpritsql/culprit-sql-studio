@@ -57,7 +57,7 @@ async fn sealed_success_failure_and_native_debt_are_independent_from_ready_publi
         if case != SourceAcquisitionCase::Complete {
             assert_eq!(status.entries[0].state, OutboxCaptureState::Incomplete);
             assert!(outbox.verify(&fixture.manifest.capture.observation_id).await.is_err());
-            assert!(ArchiveOutbox::next_archive(&outbox.delivery()).await.unwrap().is_none());
+            assert!(ArchiveOutbox::next_archive(&outbox.delivery(), 1).await.unwrap().is_empty());
         }
         if case == SourceAcquisitionCase::Failed {
             assert!(original.manifest().description.is_none());

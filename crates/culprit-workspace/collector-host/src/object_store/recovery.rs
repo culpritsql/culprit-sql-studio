@@ -226,13 +226,29 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             bytes: batch.bytes,
         })
     }
-    async fn commit(
+    async fn earlier_commit(
         &self,
         fence: &Fence,
-        expected_head: Option<&str>,
         manifest: &RangeManifest<P::Domain>,
-        staged: &[StagedBatch],
-    ) -> Result<CommitReceipt> {
+    ) -> Result<Option<CommitReceipt>> {
+        if !self.may_have(&manifest.range_id).await? {
+            return Ok(None);
+        }
+        // No write follows that would prove the kept root.
+        self.kept_root.lock().await.take();
+        let (root, _) = self.root().await?;
+        root.require_owner(fence)?;
+        let existing = self
+            .committed_index(&manifest.range_id, &root)
+            .await?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        if existing.manifest_digest != manifest.digest()? {
+            return Err(locate_error!(integrity(), "delivery.object_store.commit.existing_manifest_matches"));
+        }
+        self.manifest(&existing).await?;
+        Ok(Some(self.receipt(&existing)))
+    }
+    async fn prepare(&self, manifest: &RangeManifest<P::Domain>, staged: &[StagedBatch]) -> Result<()> {
         manifest.validate()?;
         if manifest.contract != *self.reader.contract() {
             return Err(locate_error!(
@@ -240,14 +256,18 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
                 "delivery.object_store.commit.contract_matches"
             ));
         }
-        let manifest_digest = manifest.digest()?;
-        // A root CAS may have succeeded although its HTTP acknowledgement was lost.
-        if self.may_have(&manifest.range_id).await? {
-            return self.earlier_commit(fence, manifest, &manifest_digest).await;
-        }
         self.verify_staged(manifest, staged).await?;
-        self.immutable(&manifest_key(&manifest_digest), encode(manifest, MAX_MANIFEST_BYTES)?).await?;
+        self.immutable(&manifest_key(&manifest.digest()?), encode(manifest, MAX_MANIFEST_BYTES)?).await
+    }
+    async fn commit(
+        &self,
+        fence: &Fence,
+        expected_head: Option<&str>,
+        range: &PreparedCommit<P::Domain>,
+    ) -> Result<CommitReceipt> {
+        let manifest = range.manifest();
         self.repair_indexes().await?;
+        // What a diagnosis refers to may have been committed just before it.
         let originals = P::validate_staged(self, manifest).await?;
         for pointer in &originals {
             let bytes = pointer.bytes()?;
@@ -261,7 +281,7 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             for pointer in &originals {
                 root.original_groups.observe(pointer)?;
             }
-            append::<P>(root, manifest, &manifest_digest)
+            append::<P>(root, manifest, range.digest())
         };
         let index = self.update_root(append).await?;
         // The root already authorizes recovery even if an index write is interrupted.
@@ -338,27 +358,6 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             .await?
             .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.original_pointer.missing"))?;
         OriginalHistoryPointer::from_bytes(&read_bytes(object, MAX_POINTER_BYTES).await?, hash)
-    }
-
-    async fn earlier_commit(
-        &self,
-        fence: &Fence,
-        manifest: &RangeManifest<P::Domain>,
-        manifest_digest: &str,
-    ) -> Result<CommitReceipt> {
-        // No write follows that would prove the kept root.
-        self.kept_root.lock().await.take();
-        let (root, _) = self.root().await?;
-        root.require_owner(fence)?;
-        let existing = self
-            .committed_index(&manifest.range_id, &root)
-            .await?
-            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
-        if existing.manifest_digest != manifest_digest {
-            return Err(locate_error!(integrity(), "delivery.object_store.commit.existing_manifest_matches"));
-        }
-        self.manifest(&existing).await?;
-        Ok(self.receipt(&existing))
     }
 
     fn receipt(&self, index: &CommitIndex) -> CommitReceipt {

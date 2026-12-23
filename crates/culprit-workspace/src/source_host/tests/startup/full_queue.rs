@@ -120,7 +120,7 @@ async fn refused_read(outbox: &mut Outbox) {
     let refused = read(&DeniedSource, request, &mut lease).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::PermissionDenied);
     lease.finish_observed(CollectorCaptureOutcome::Failed { code: ErrorCode::PermissionDenied }, 1.0).await.unwrap();
-    outbox.delivery().next_archive().await.unwrap();
+    outbox.delivery().next_archive(1).await.unwrap();
 }
 
 /// Leaves a diagnosis to do.

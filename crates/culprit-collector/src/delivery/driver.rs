@@ -1,4 +1,5 @@
 //! One bounded state transition per call; every non-idempotent intent is persisted before its side effect.
+use super::archive_driver;
 use super::committed_cache::CommittedRangeCache;
 use super::journal::DeliveryJournal;
 use super::journal::PendingRange;
@@ -102,7 +103,11 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         let started = tokio::time::Instant::now();
         match entry.state.phase {
             DeliveryPhase::Captured => {
-                super::archive_driver::advance(self.journal, self.store, entry, fence, now).await?;
+                if let Some(prepared) = archive_driver::prepare(self.journal, self.store, entry, fence).await? {
+                    let head = self.store.checkpoint_head().await?;
+                    archive_driver::commit(self.journal, self.store, entry, fence, head.as_deref(), prepared, now)
+                        .await?;
+                }
             }
             DeliveryPhase::Committed => {
                 self.sink.validate_contract(&entry.manifest.contract).await?;

@@ -419,8 +419,8 @@ impl OutboxDelivery {
         self.files.acquire().await
     }
 
-    pub(crate) async fn next_archive(&self) -> Result<Option<String>> {
-        let (next, refused) = self.files.run(|| |files| files.next_archive()).await?;
+    pub(crate) async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        let (next, refused) = self.files.run(|| move |files| files.next_archive(limit)).await?;
         if let Some(error) = refused {
             self.room.refused(&error);
         }
@@ -544,8 +544,8 @@ impl
         OutboxDelivery::recovery_store_id(self)
     }
 
-    async fn next_archive(&self) -> Result<Option<String>> {
-        OutboxDelivery::next_archive(self).await
+    async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        OutboxDelivery::next_archive(self, limit).await
     }
 
     async fn prepare_archive(
@@ -573,8 +573,8 @@ impl
             .await
     }
 
-    async fn next_eviction(&self) -> Result<Option<ArchivedCapture>> {
-        let work = |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction()?));
+    async fn next_eviction(&self, limit: u32) -> Result<Vec<ArchivedCapture>> {
+        let work = move |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction(limit)?));
         let (retired, next) = self.files.run(|| work).await?;
         if retired {
             self.room.free();

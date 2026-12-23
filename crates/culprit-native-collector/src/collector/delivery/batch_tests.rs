@@ -114,14 +114,19 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Trans
         tokio::time::sleep(Duration::from_millis(300)).await;
         self.store.stage(batch, path).await
     }
+    async fn earlier_commit(&self, fence: &Fence, manifest: &RangeManifest) -> Result<Option<CommitReceipt>> {
+        self.store.earlier_commit(fence, manifest).await
+    }
+    async fn prepare(&self, manifest: &RangeManifest, staged: &[StagedBatch]) -> Result<()> {
+        self.store.prepare(manifest, staged).await
+    }
     async fn commit(
         &self,
         fence: &Fence,
         head: Option<&str>,
-        manifest: &RangeManifest,
-        batches: &[StagedBatch],
+        range: &PreparedCommit<NativeRange>,
     ) -> Result<CommitReceipt> {
-        self.store.commit(fence, head, manifest, batches).await
+        self.store.commit(fence, head, range).await
     }
 }
 

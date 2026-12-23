@@ -31,7 +31,7 @@ pub(super) fn request(pending: &Pending) -> Result<CollectionRequest> {
     })
 }
 impl Files {
-    /// One existing delivery turn may materialize one pending control. A native lease is never recovered here.
+    /// An archive turn may materialize as many pending controls as it archives captures. A native lease is never recovered here.
     pub(in crate::collector::outbox) fn materialize_connection_control(&mut self) -> Result<Option<CaptureIdentity>> {
         if !self.local_output_mutation_ready()? {
             return Ok(None);

@@ -1,4 +1,4 @@
-use super::super::tests::{contract, prepared, problem};
+use super::super::tests::{contract, prepared, prepared_database, problem};
 pub(crate) use super::memory_fixture::MemoryBlobs;
 use super::memory_fixture::Pause;
 use super::*;
@@ -380,7 +380,7 @@ async fn a_late_commit_from_a_replaced_owner_loses_the_checkpoint_compare_and_sw
 async fn a_commit_reads_the_root_only_after_a_lost_answer_or_another_writer() {
     let temp = tempfile::TempDir::new().unwrap();
     let (blobs, store, fence) = fixture().await;
-    let ranges = [1, 2, 3, 4].map(|sequence| prepared(temp.path(), sequence));
+    let ranges = [1, 2, 3, 4, 5].map(|sequence| prepared_database(temp.path(), sequence, &format!("db-{sequence}")));
     let id = |range: usize| Some(ranges[range].manifest().range_id.as_str());
     stage_and_commit(&store, &fence, None, &ranges[0]).await.unwrap();
     let before = blobs.root_reads();
@@ -392,10 +392,15 @@ async fn a_commit_reads_the_root_only_after_a_lost_answer_or_another_writer() {
     assert_eq!(failure(stage_and_commit(&store, &fence, id(1), &ranges[2]).await), DeliveryProblem::Transport);
     stage_and_commit(&store, &fence, id(1), &ranges[2]).await.unwrap();
 
+    // Or it heard that the root has changed, which was its own write.
+    blobs.repeat_write(ROOT_KEY);
+    assert_eq!(failure(stage_and_commit(&store, &fence, id(2), &ranges[3]).await), DeliveryProblem::Conflict);
+    stage_and_commit(&store, &fence, id(2), &ranges[3]).await.unwrap();
+
     let other = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
     let owner = other.acquire().await.unwrap();
-    assert_eq!(failure(stage_and_commit(&store, &fence, id(2), &ranges[3]).await), DeliveryProblem::Fenced);
-    stage_and_commit(&store, &owner, id(2), &ranges[3]).await.unwrap();
+    assert_eq!(failure(stage_and_commit(&store, &fence, id(3), &ranges[4]).await), DeliveryProblem::Fenced);
+    stage_and_commit(&store, &owner, id(3), &ranges[4]).await.unwrap();
     assert_eq!(other.recover(None, 8).await.unwrap().ranges, ranges.each_ref().map(|range| range.manifest().clone()));
 }
 

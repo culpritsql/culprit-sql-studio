@@ -93,9 +93,6 @@ pub async fn finish<D: RangeDomain>(
             let failures = entry.state.retry_failures.max(1);
             entry.state.retry_at_ms = now.saturating_add(retry_delay_ms(id, failures, policy.retry_delay_ms, &error));
         }
-        if problem == DeliveryProblem::Conflict {
-            entry.state.head_known = false;
-        }
         journal.save(&mut entry).await?;
         return Err(problem.error().with_diagnostic_from(&error));
     }

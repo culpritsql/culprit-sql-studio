@@ -16,6 +16,8 @@ const SCHEDULES: usize = 23;
 /// A poll is due every minute and may start this much later.
 const LONGEST_GAP: Duration = Duration::from_secs(75);
 const STEP: Duration = Duration::from_secs(15);
+/// Four times what these schedules bring, so a queue of any length empties in less than its outage took.
+const ENOUGH_PER_SECOND: f64 = 5.8;
 
 fn schedules(reads: &Reads) -> Vec<FleetSchedule> {
     let mut schedules = vec![
@@ -118,10 +120,28 @@ impl Shard<Log> {
         gone.elapsed().saturating_sub(LONGEST_GAP)
     }
 
+    /// While the queue is still long.
+    async fn archived_per_second(&self) -> f64 {
+        const CAPTURES: u64 = 200;
+        let known = self.archive.commits();
+        let more_than = async |captures| {
+            while self.archive.commits() <= captures {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        more_than(known).await;
+        let first = Instant::now();
+        more_than(known + CAPTURES).await;
+        CAPTURES as f64 / first.elapsed().as_secs_f64()
+    }
+
     /// How long the queue needs to empty itself while collection goes on.
     async fn emptied_with_archive(&self) -> Duration {
         self.archive.answers(true);
         let back = Instant::now();
+        let speed = self.archived_per_second().await;
+        println!("the archive takes {speed:.1} captures a second");
+        assert!(speed >= ENOUGH_PER_SECOND, "only {speed:.1} captures a second");
         while self.captures().await > 40 {
             assert!(back.elapsed() < Duration::from_secs(4 * 3_600), "{} captures are left", self.captures().await);
             tokio::time::sleep(STEP).await;

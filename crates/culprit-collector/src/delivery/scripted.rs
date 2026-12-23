@@ -17,7 +17,7 @@ use culprit_evidence::{
     delivery::{
         contract::Contract,
         heads::DiagnosticHeadPage,
-        mutations::{CommitReceipt, Fence, RecoveryWrite, StagedBatch},
+        mutations::{CommitReceipt, Fence, PreparedCommit, RecoveryWrite, StagedBatch},
         originals::OriginalHistoryLookup,
         pending::PendingRanges,
         receipts::ReceiptPage,
@@ -64,8 +64,9 @@ pub struct ScriptedStore {
     pub replaced: AtomicBool,
     /// Manifests that the store answers for, but can't give back.
     pub lost: BTreeMap<String, DeliveryProblem>,
-    /// How often a manifest was opened.
+    /// How often somebody opened a manifest, or looked for one.
     pub opened: AtomicUsize,
+    pub refuses_next_commit: AtomicBool,
     id: String,
     saved: Mutex<Saved>,
 }
@@ -83,6 +84,7 @@ impl ScriptedStore {
             replaced: AtomicBool::new(false),
             lost: BTreeMap::new(),
             opened: AtomicUsize::new(0),
+            refuses_next_commit: AtomicBool::new(false),
             id: digest(b"scripted store"),
             saved: Mutex::default(),
         }
@@ -93,6 +95,13 @@ impl ScriptedStore {
     /// Commits as another process would, so nothing tells this one.
     pub fn commit_elsewhere(&self, manifest: &Manifest) {
         self.saved.lock().unwrap().append(manifest);
+    }
+    fn receipt(&self, manifest: &Manifest) -> Result<CommitReceipt> {
+        Ok(CommitReceipt {
+            store_id: self.id.clone(),
+            manifest_digest: manifest.digest()?,
+            head: manifest.range_id.clone(),
+        })
     }
     pub fn commits(&self) -> u64 {
         self.saved.lock().unwrap().order
@@ -136,23 +145,30 @@ impl RecoveryWrite<FixtureDomain> for ScriptedStore {
             bytes: batch.bytes,
         })
     }
+    async fn earlier_commit(&self, _: &Fence, manifest: &Manifest) -> Result<Option<CommitReceipt>> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        let known = self.saved.lock().unwrap().ranges.contains_key(&manifest.range_id);
+        known.then(|| self.receipt(manifest)).transpose()
+    }
+    async fn prepare(&self, _: &Manifest, _: &[StagedBatch]) -> Result<()> {
+        Ok(())
+    }
     async fn commit(
         &self,
         _: &Fence,
         expected_head: Option<&str>,
-        manifest: &Manifest,
-        _: &[StagedBatch],
+        range: &PreparedCommit<FixtureDomain>,
     ) -> Result<CommitReceipt> {
+        if self.refuses_next_commit.swap(false, Ordering::SeqCst) {
+            return Err(DeliveryProblem::Transport.error());
+        }
         let mut saved = self.saved.lock().unwrap();
+        assert!(!saved.ranges.contains_key(&range.manifest().range_id), "committed twice");
         if saved.head.as_deref() != expected_head {
             return Err(DeliveryProblem::Conflict.error());
         }
-        saved.append(manifest);
-        Ok(CommitReceipt {
-            store_id: self.id.clone(),
-            manifest_digest: manifest.digest()?,
-            head: manifest.range_id.clone(),
-        })
+        saved.append(range.manifest());
+        self.receipt(range.manifest())
     }
 }
 #[async_trait]
@@ -242,12 +258,13 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     fn recovery_store_id(&self) -> Option<&str> {
         Some(&self.store_id)
     }
-    async fn next_archive(&self) -> Result<Option<String>> {
-        Ok(self.waiting.lock().unwrap().front().map(|manifest| manifest.capture.observation_id.clone()))
+    async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        let waiting = self.waiting.lock().unwrap();
+        Ok(waiting.iter().take(limit as usize).map(|manifest| manifest.capture.observation_id.clone()).collect())
     }
     async fn prepare_archive(&self, observation: &str, _: Contract) -> Result<PreparedRange<FixtureDomain>> {
-        let next = self.waiting.lock().unwrap().front().cloned().unwrap();
-        assert_eq!(next.capture.observation_id, observation);
+        let is_asked_for = |manifest: &&Manifest| manifest.capture.observation_id == observation;
+        let next = self.waiting.lock().unwrap().iter().find(is_asked_for).cloned().unwrap();
         self.check_files(&next, false)?;
         Ok(PreparedRange::for_fixture(next, "captures".into()))
     }
@@ -267,8 +284,8 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     async fn is_quarantined(&self, observation: &str) -> Result<bool> {
         Ok(self.quarantined.lock().unwrap().contains_key(observation))
     }
-    async fn next_eviction(&self) -> Result<Option<ArchivedCapture>> {
-        Ok(None)
+    async fn next_eviction(&self, _: u32) -> Result<Vec<ArchivedCapture>> {
+        Ok(vec![])
     }
     async fn evict(&self, _: &CommittedRange<FixtureDomain>) -> Result<bool> {
         unreachable!()

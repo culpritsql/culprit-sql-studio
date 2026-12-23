@@ -11,7 +11,7 @@ use culprit_protocol::{
     SourcePartition, TelemetryStream, TransactionWaitOwner, collector_fleet::ActivityPolicy,
 };
 
-fn observation() -> ActivityObservation {
+pub(super) fn observation() -> ActivityObservation {
     let mut observation: ActivityObservation = serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T05:58:00.0000000"},"request":{"id":"0","generation":"2020-01-01T05:58:01.0000000"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
     observation.statement_identity =
         Some(mssql_request_statement_identity(&"AB".repeat(64), 0, -1, 5).expect("valid synthetic native statement"));

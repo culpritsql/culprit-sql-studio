@@ -8,15 +8,20 @@ use culprit_model::locate_error;
 use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 impl Files {
     /// A control record that does not fit waits, with its refusal: archiving the rest makes room for it.
-    pub(super) fn next_archive(&mut self) -> Result<(Option<String>, Option<culprit_model::Error>)> {
-        let refused = match self.materialize_connection_control() {
-            Err(error) if OutboxProblem::refused_for_room(&error) => Some(error),
-            result => {
-                result?;
-                None
+    pub(super) fn next_archive(&mut self, limit: u32) -> Result<(Vec<String>, Option<culprit_model::Error>)> {
+        let mut refused = None;
+        for _ in 0..limit {
+            match self.materialize_connection_control() {
+                Ok(Some(_)) => (),
+                Ok(None) => break,
+                Err(error) if OutboxProblem::refused_for_room(&error) => {
+                    refused = Some(error);
+                    break;
+                }
+                Err(error) => return Err(error),
             }
-        };
-        Ok((self.journal.next_archive()?, refused))
+        }
+        Ok((self.journal.next_archive(limit)?, refused))
     }
     pub(crate) fn archive_range(&self, id: &str) -> Result<Option<String>> {
         self.journal.archive_range(id)

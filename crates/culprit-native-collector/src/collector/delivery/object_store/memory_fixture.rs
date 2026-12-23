@@ -20,7 +20,14 @@ pub(super) struct Object {
 }
 struct Fault {
     key: String,
-    after_write: bool,
+    kind: FaultKind,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum FaultKind {
+    NotWritten,
+    AnswerLost,
+    /// The answer got lost on the way, and whoever repeated the write there was told that the object has changed.
+    Repeated,
 }
 #[derive(Default)]
 pub(super) struct Memory {
@@ -46,7 +53,12 @@ impl MemoryBlobs {
     }
     #[cfg(test)]
     pub(super) fn fail(&self, key: &str, after_write: bool) {
-        self.0.lock().unwrap().fault = Some(Fault { key: key.into(), after_write });
+        let kind = if after_write { FaultKind::AnswerLost } else { FaultKind::NotWritten };
+        self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind });
+    }
+    #[cfg(test)]
+    pub(super) fn repeat_write(&self, key: &str) {
+        self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind: FaultKind::Repeated });
     }
     fn write(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         let mut state = self.0.lock().unwrap();
@@ -58,16 +70,18 @@ impl MemoryBlobs {
             return Ok(ObjectWrite::ConditionNotMet);
         }
         let fault = if state.fault.as_ref().is_some_and(|fault| fault.key == key) { state.fault.take() } else { None };
-        if fault.as_ref().is_some_and(|fault| !fault.after_write) {
+        let fault = fault.map(|fault| fault.kind);
+        if fault == Some(FaultKind::NotWritten) {
             return Err(transport_error());
         }
         state.sequence += 1;
         let etag = format!("\"{}\"", state.sequence);
         state.objects.insert(key.into(), Object { etag: etag.clone(), bytes });
-        if fault.is_some() {
-            return Err(transport_error());
+        match fault {
+            Some(FaultKind::Repeated) => Ok(ObjectWrite::ConditionNotMet),
+            Some(_) => Err(transport_error()),
+            None => Ok(ObjectWrite::Written(Some(etag))),
         }
-        Ok(ObjectWrite::Written(Some(etag)))
     }
 }
 #[async_trait]

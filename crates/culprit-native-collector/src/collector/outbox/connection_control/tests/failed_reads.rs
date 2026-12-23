@@ -29,7 +29,7 @@ impl Archive {
     }
     /// One archive turn, without the retirement that follows it.
     async fn upload(&mut self, outbox: &Outbox) -> Option<CommittedRange<culprit_core::evidence::NativeRange>> {
-        let id = outbox.delivery().next_archive().await.unwrap()?;
+        let id = outbox.delivery().next_archive(1).await.unwrap().pop()?;
         let prepared = outbox.delivery().prepare(&id, self.contract.clone(), vec![]).await.unwrap();
         let committed = stage_and_commit(&self.store, &self.fence, self.head.as_deref(), &prepared).await.unwrap();
         self.head = Some(committed.manifest().range_id.clone());
@@ -135,7 +135,7 @@ async fn a_partial_read_keeps_its_slot_and_files_until_the_archive_has_confirmed
             committed = archive.upload(&outbox).await;
         }
         outbox = archive.reopen(outbox).await;
-        assert!(outbox.delivery().next_eviction().await.unwrap().is_none());
+        assert!(outbox.delivery().next_eviction(1).await.unwrap().is_empty());
         assert_eq!(left_behind(&directory), files, "uploaded: {uploaded}");
         let status = outbox.status(10, None).await.unwrap();
         assert!(status.entries.iter().any(|entry| entry.capture == original), "uploaded: {uploaded}");
@@ -158,7 +158,7 @@ async fn an_unconfirmed_read_keeps_its_slot_until_an_operator_confirms_that_it_s
     let (mut archive, mut outbox) = Archive::new().await;
     let (original, _) = attempt(&mut outbox, Case::Unconfirmed).await;
     archive.turn(&outbox).await.unwrap();
-    assert!(outbox.delivery().next_eviction().await.unwrap().is_none());
+    assert!(outbox.delivery().next_eviction(1).await.unwrap().is_empty());
     let status = outbox.status(10, None).await.unwrap();
     assert_eq!((status.captures, status.source_debts), (1, 1));
     assert_eq!(status.entries[0].capture, original);
@@ -167,7 +167,7 @@ async fn an_unconfirmed_read_keeps_its_slot_until_an_operator_confirms_that_it_s
         Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed))
     );
     outbox.settle_source(&original.observation_id).await.unwrap();
-    assert!(outbox.delivery().next_eviction().await.unwrap().is_none());
+    assert!(outbox.delivery().next_eviction(1).await.unwrap().is_empty());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
 }
 
@@ -179,7 +179,7 @@ async fn a_failed_read_that_is_still_referred_to_leaves_on_the_turn_after_its_re
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1, "its investigation has not read it yet");
     let mut freed = outbox.room_freed();
     outbox.release_attempt(&original).await.unwrap();
-    assert!(outbox.delivery().next_eviction().await.unwrap().is_none());
+    assert!(outbox.delivery().next_eviction(1).await.unwrap().is_empty());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
     assert!(freed.has_changed().unwrap());
     freed.mark_unchanged();

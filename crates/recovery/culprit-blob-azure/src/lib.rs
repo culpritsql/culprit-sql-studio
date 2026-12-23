@@ -32,7 +32,8 @@ pub const STORAGE_AUDIENCE: &str = "https://storage.azure.com/";
 pub use registration::READ;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_PARALLEL_REQUESTS: usize = 4;
+/// The collector archives as many captures side by side.
+const MAX_PARALLEL_REQUESTS: usize = 8;
 
 #[async_trait]
 trait BlobAuthorization: Send + Sync {

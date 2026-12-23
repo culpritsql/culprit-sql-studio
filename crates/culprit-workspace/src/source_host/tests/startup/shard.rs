@@ -32,8 +32,18 @@ const ROUND_TRIP: Duration = Duration::from_millis(30);
 /// How long a request waits for a store that doesn't answer.
 const GIVEN_UP: Duration = Duration::from_secs(10);
 
+/// As many requests at once as the transports of both clouds have.
+struct Requests(tokio::sync::Semaphore);
+impl Default for Requests {
+    fn default() -> Self {
+        Self(tokio::sync::Semaphore::new(8))
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Archive {
+    requests: Arc<Requests>,
+    commits: Arc<AtomicU64>,
     blobs: Arc<MemoryBlobs>,
     silent: Arc<AtomicBool>,
     without_container: Arc<AtomicBool>,
@@ -59,7 +69,11 @@ impl Archive {
     pub(super) fn uploads_take(&self, longer: Duration) {
         self.upload_ms.store(longer.as_millis().try_into().unwrap(), Ordering::SeqCst);
     }
+    pub(super) fn commits(&self) -> u64 {
+        self.commits.load(Ordering::SeqCst)
+    }
     async fn answer(&self) -> Result<()> {
+        let _request = self.requests.0.acquire().await.unwrap();
         if self.silent.load(Ordering::SeqCst) {
             tokio::time::sleep(GIVEN_UP).await;
             return Err(DeliveryProblem::Transport.error());
@@ -90,6 +104,7 @@ impl ObjectReadTransport for Archive {
 impl ObjectTransport for Archive {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         self.take().await?;
+        self.commits.fetch_add(u64::from(key.starts_with("ranges/")), Ordering::SeqCst);
         self.blobs.put(key, bytes, condition).await
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {

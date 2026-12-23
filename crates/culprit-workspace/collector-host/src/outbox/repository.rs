@@ -1087,36 +1087,41 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     }
 
     // --- Archive and eviction capture-table mutations ---
-    pub fn next_archive(&self) -> Result<Option<String>> {
-        self.conn
-            .query_row(
-                "SELECT observation_id FROM captures WHERE state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT 1",
-                [encode(&OutboxCaptureState::Ready)?],
-                |row| row.get(0),
+    pub fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        let ready = encode(&OutboxCaptureState::Ready)?;
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT observation_id FROM captures WHERE state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT ?2",
             )
-            .optional()
-            .map_err(failed_here!())
+            .map_err(failed_here!())?;
+        let waiting = statement.query_map(params![ready, limit], |row| row.get(0)).map_err(failed_here!())?;
+        waiting.collect::<rusqlite::Result<_>>().map_err(failed_here!())
     }
 
     /// Oldest first, independently of work still waiting for its initial archive.
-    pub fn next_eviction(&self) -> Result<Option<culprit_protocol::ArchivedCapture>> {
-        self.conn
-            .query_row(
-                "SELECT observation_id, archive_range, archive_digest FROM captures AS c
+    pub fn next_eviction(&self, limit: u32) -> Result<Vec<culprit_protocol::ArchivedCapture>> {
+        let (ready, quiescent) = (encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?);
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT observation_id, archive_range, archive_digest, charged_bytes FROM captures AS c
                  WHERE state=?1 AND source_work=?2 AND archive_range IS NOT NULL
                    AND NOT EXISTS (SELECT 1 FROM diagnostic_pins AS p WHERE p.observation_id=c.observation_id)
-                 ORDER BY epoch,sequence LIMIT 1",
-                params![encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?],
-                |row| {
-                    Ok(culprit_protocol::ArchivedCapture {
-                        observation_id: row.get(0)?,
-                        range_id: row.get(1)?,
-                        manifest_sha256: row.get(2)?,
-                    })
-                },
+                 ORDER BY epoch,sequence LIMIT ?3",
             )
-            .optional()
-            .map_err(failed_here!())
+            .map_err(failed_here!())?;
+        let archived = statement
+            .query_map(params![ready, quiescent, limit], |row| {
+                Ok(culprit_protocol::ArchivedCapture {
+                    observation_id: row.get(0)?,
+                    range_id: row.get(1)?,
+                    manifest_sha256: row.get(2)?,
+                    bytes: row.get::<_, i64>(3)?.unsigned_abs(),
+                })
+            })
+            .map_err(failed_here!())?;
+        archived.collect::<rusqlite::Result<_>>().map_err(failed_here!())
     }
 
     pub fn archive_range(&self, id: &str) -> Result<Option<String>> {

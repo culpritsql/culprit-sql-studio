@@ -38,9 +38,8 @@ impl Drop for Request<'_> {
         let now = Instant::now();
         // When one of several requests fails, the others are dropped at once. That says nothing about the archive, and
         // neither does a slow request while the archive answers another one.
-        let gave_up = || {
-            now.duration_since(self.asked) >= LONG_WAIT && heard.last_answer.is_none_or(|answer| answer <= self.asked)
-        };
+        let waited_since = heard.last_answer.map_or(self.asked, |answer| answer.max(self.asked));
+        let gave_up = || now.duration_since(waited_since) >= LONG_WAIT;
         let silent = match self.answer {
             Answer::Archive => {
                 *heard = Heard { last_answer: Some(now), silence: None };
@@ -189,5 +188,15 @@ mod tests {
         let silence = watched.silence().unwrap();
         waits(1).await.err().unwrap();
         assert_eq!(watched.silence().map(|now| now.last_asked), Some(silence.last_asked), "still the same silence");
+
+        // Requests that leave together: the first gets its answer, and then the archive is gone.
+        let mut behind = watched.get("behind");
+        tokio::time::timeout(Duration::from_secs(1), &mut behind).await.err().unwrap();
+        archive.0.store(ANSWERS, Ordering::SeqCst);
+        watched.get("key").await.unwrap();
+        assert!(watched.silence().is_none());
+        tokio::time::timeout(Duration::from_secs(30), &mut behind).await.err().unwrap();
+        drop(behind);
+        assert!(watched.silence().is_some(), "nobody got an answer for half a minute");
     }
 }

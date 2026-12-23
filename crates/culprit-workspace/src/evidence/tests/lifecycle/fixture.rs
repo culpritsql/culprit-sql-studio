@@ -10,12 +10,13 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
+use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
 use culprit_model::error::Result;
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
 use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
@@ -534,7 +535,7 @@ async fn archive_capture(
         std::fs::write(&path, &bytes).unwrap();
         staged.push(archive.stage(&payload, &path).await.unwrap());
     }
-    archive.commit(&fence, expected.as_deref(), &manifest, &staged).await.unwrap();
+    commit_staged(&*archive, &fence, expected.as_deref(), Arc::new(manifest.clone()), &staged).await.unwrap();
     let range = reopen(archive.as_ref(), &manifest.range_id).await.unwrap();
     let indexes = culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects);
     let encoder = BatchEncoder::new(

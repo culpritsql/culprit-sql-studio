@@ -51,13 +51,37 @@ pub struct CommitReceipt {
 #[async_trait]
 pub trait RecoveryWrite<D: RangeDomain>: RecoveryRead<D> {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch>;
+    /// The receipt of a range that the store already has. Its commit may have been another process's, or one of this
+    /// process whose answer was lost.
+    async fn earlier_commit(&self, fence: &Fence, manifest: &RangeManifest<D>) -> Result<Option<CommitReceipt>>;
+    /// Reads every payload back and stores the manifest. Several ranges may do this at the same time, and each of them
+    /// again after a failure.
+    async fn prepare(&self, manifest: &RangeManifest<D>, staged: &[StagedBatch]) -> Result<()>;
+    /// Appends a prepared range that had no earlier commit. One range follows the other.
     async fn commit(
         &self,
         fence: &Fence,
         expected_head: Option<&str>,
-        manifest: &RangeManifest<D>,
-        staged: &[StagedBatch],
+        range: &PreparedCommit<D>,
     ) -> Result<CommitReceipt>;
+}
+/// The store has given back every payload of this range, or it had committed it before. Only `prepare_commit` and
+/// `find_commit` can say so.
+pub struct PreparedCommit<D: RangeDomain> {
+    manifest: Arc<RangeManifest<D>>,
+    digest: String,
+    earlier: Option<CommitReceipt>,
+}
+impl<D: RangeDomain> PreparedCommit<D> {
+    pub fn manifest(&self) -> &RangeManifest<D> {
+        &self.manifest
+    }
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+    pub fn was_committed(&self) -> bool {
+        self.earlier.is_some()
+    }
 }
 pub async fn stage_payload<D: RangeDomain>(
     store: &dyn RecoveryWrite<D>,
@@ -85,9 +109,29 @@ pub async fn commit_staged<D: RangeDomain>(
     manifest: Arc<RangeManifest<D>>,
     staged: &[StagedBatch],
 ) -> Result<CommittedRange<D>> {
+    let prepared = prepare_commit(store, fence, manifest, staged).await?;
+    commit_prepared(store, fence, expected_head, prepared).await
+}
+pub async fn find_commit<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
+    fence: &Fence,
+    manifest: &Arc<RangeManifest<D>>,
+) -> Result<Option<PreparedCommit<D>>> {
     manifest.validate()?;
     if store.id() != fence.store_id() {
         return Err(locate_error!(DeliveryProblem::Fenced.error()));
+    }
+    let Some(earlier) = store.earlier_commit(fence, manifest).await? else { return Ok(None) };
+    Ok(Some(PreparedCommit { manifest: manifest.clone(), digest: manifest.digest()?, earlier: Some(earlier) }))
+}
+pub async fn prepare_commit<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
+    fence: &Fence,
+    manifest: Arc<RangeManifest<D>>,
+    staged: &[StagedBatch],
+) -> Result<PreparedCommit<D>> {
+    if let Some(found) = find_commit(store, fence, &manifest).await? {
+        return Ok(found);
     }
     let payloads = manifest.payloads().collect::<Vec<_>>();
     if staged.len() != payloads.len() {
@@ -96,8 +140,22 @@ pub async fn commit_staged<D: RangeDomain>(
     for (batch, receipt) in payloads.iter().zip(staged) {
         check_staged(store.id(), batch, receipt)?;
     }
+    store.prepare(&manifest, staged).await?;
     let digest = manifest.digest()?;
-    let receipt = store.commit(fence, expected_head, &manifest, staged).await?;
+    Ok(PreparedCommit { manifest, digest, earlier: None })
+}
+/// An earlier commit counts, whatever the head is now.
+pub async fn commit_prepared<D: RangeDomain>(
+    store: &dyn RecoveryWrite<D>,
+    fence: &Fence,
+    expected_head: Option<&str>,
+    range: PreparedCommit<D>,
+) -> Result<CommittedRange<D>> {
+    let receipt = match &range.earlier {
+        Some(receipt) => receipt.clone(),
+        None => store.commit(fence, expected_head, &range).await?,
+    };
+    let PreparedCommit { manifest, digest, .. } = range;
     if receipt.store_id != store.id() || receipt.manifest_digest != digest || receipt.head != manifest.range_id {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.staged_commit.receipt_binding"));
     }

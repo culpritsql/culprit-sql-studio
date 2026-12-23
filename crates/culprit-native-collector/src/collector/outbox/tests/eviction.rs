@@ -183,7 +183,7 @@ async fn retire_a_released_baseline(lost: bool) {
     let native = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     assert!(!delivery.evict(&native).await.unwrap());
     delivery.mark_archived(&native).await.unwrap();
-    assert!(delivery.next_eviction().await.unwrap().is_none());
+    assert!(delivery.next_eviction(1).await.unwrap().is_empty());
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let derived = outbox
         .commit_diagnostics(input.clone(), super::restored_diagnostics::pending_update(&input, "initial"))
@@ -193,13 +193,16 @@ async fn retire_a_released_baseline(lost: bool) {
     let checkpoint = stage_and_commit(&store, &owner, Some(&native.manifest().range_id), &prepared).await.unwrap();
     assert!(!delivery.evict(&checkpoint).await.unwrap());
     delivery.mark_archived(&checkpoint).await.unwrap();
-    let candidate = delivery.next_eviction().await.unwrap().unwrap();
+    let candidate = delivery.next_eviction(1).await.unwrap().remove(0);
     assert_eq!(candidate.observation_id, first.capture.observation_id);
     assert_eq!(candidate.manifest_sha256, native.manifest_digest());
 
-    let second = complete(&mut outbox).await;
-    complete(&mut outbox).await;
-    assert_eq!(delivery.next_archive().await.unwrap(), Some(second.capture.observation_id));
+    // One more than the archive takes at once.
+    let mut waiting = Vec::new();
+    for _ in 0..9 {
+        waiting.push(complete(&mut outbox).await.capture.observation_id);
+    }
+    assert_eq!(delivery.next_archive(8).await.unwrap(), waiting[..8]);
     let store = std::sync::Arc::new(store);
     let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract.clone(), store.clone()).unwrap();
     let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract.clone()).unwrap();
@@ -218,8 +221,8 @@ async fn retire_a_released_baseline(lost: bool) {
     if !lost {
         worker.work_once(0, &cancellation, |_, result| result.map(|_| ())).await.unwrap();
         assert_eq!(delivery.eviction_candidate(&first.capture.observation_id).await.unwrap(), None);
-        assert!(delivery.next_archive().await.unwrap().is_some());
-        assert_eq!(outbox.status(50, None).await.unwrap().captures, 2);
+        assert_eq!(delivery.next_archive(8).await.unwrap(), waiting[8..]);
+        assert_eq!(outbox.status(50, None).await.unwrap().captures, 1);
         return;
     }
     let manifest = format!("recovery/manifests/{}.json", native.manifest_digest());
@@ -245,9 +248,9 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(id, contract, vec![]).await.unwrap();
     let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
-    assert_eq!(delivery.next_archive().await.unwrap().as_ref(), Some(id));
+    assert_eq!(delivery.next_archive(8).await.unwrap(), [id.clone()]);
     delivery.mark_archived(&committed).await.unwrap();
-    assert!(delivery.next_archive().await.unwrap().is_none());
+    assert!(delivery.next_archive(1).await.unwrap().is_empty());
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 1, "latest complete baseline stays local");
     drop(delivery);
     drop(outbox);
@@ -255,7 +258,7 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
         Outbox::open(crate::collector::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
     let delivery = outbox.delivery();
-    assert!(delivery.next_archive().await.unwrap().is_none());
+    assert!(delivery.next_archive(1).await.unwrap().is_empty());
     assert_eq!(delivery.archive_range(id).await.unwrap().as_deref(), Some(committed.manifest().range_id.as_str()));
     delivery.mark_archived(&committed).await.unwrap();
     drop(owner);
