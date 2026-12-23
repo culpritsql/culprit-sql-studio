@@ -1,6 +1,8 @@
 use culprit_check_kit::{
+    engine_policy::EngineAnalysisPolicy,
     lock_advice::LockHolder,
-    test_support::{FixtureScan, ScanFixture},
+    query_health::StatementPolicy,
+    test_support::{FixtureScan, ScanFixture, profile::PROFILE},
 };
 use culprit_model::{
     Severity,
@@ -221,4 +223,44 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
         finding.metrics.iter().find(|metric| metric.is("check.lock_time.metric.lock_wait")).unwrap().value,
         600_000.0
     );
+}
+
+#[test]
+fn a_statement_that_stopped_is_told_in_the_past() {
+    let title = |last_seen: &str| {
+        let scan = ScanFixture::healthy().query("orders", "UPDATE app.orders SET state = 1 WHERE id = 7", |query| {
+            query.spread = Some(Spread { lock_ms: Some(MINUTE), ..Default::default() });
+            query.first_seen = Some(ScanFixture::WINDOW_START.into());
+            query.last_seen = Some(last_seen.into());
+        });
+        lock_waits(&scan).remove(0).title
+    };
+    assert!(title(ScanFixture::TAKEN_AT).contains(" has at least "));
+    assert!(title("2026-10-08T12:00:00Z").contains(" had at least "));
+}
+
+/// Row versions let a read pass a write. They change nothing for a statement that writes.
+#[test]
+fn row_versioning_is_suggested_only_for_a_read() {
+    static OWNER: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        statements: StatementPolicy { read_versioning_disabled: |_| true, ..StatementPolicy::EMPTY },
+        ..EngineAnalysisPolicy::default_for(PROFILE.id)
+    };
+    let candidate = |text: &str, policies: Option<AnalysisPolicies>| {
+        let mut scan = ScanFixture::healthy()
+            .query("orders", text, |query| query.spread = Some(Spread { lock_ms: Some(MINUTE), ..Default::default() }))
+            .admit();
+        if let Some(policies) = policies {
+            scan = scan.with_policies(policies);
+        }
+        let finding = lock_waits_in(&scan).remove(0);
+        let advised = finding.fix.unwrap().summary.contains("Row versioning");
+        assert_eq!(finding.facts.lock_wait.unwrap().versioning_candidate, advised);
+        advised
+    };
+    let owner = || Some(AnalysisPolicies::new([&OWNER]).unwrap());
+    let (read, write) = ("SELECT id FROM app.orders", "UPDATE app.orders SET state = 1 WHERE id = 7");
+    assert!(candidate(read, owner()));
+    assert!(!candidate(write, owner()));
+    assert!(!candidate(read, None), "the engine already keeps row versions");
 }

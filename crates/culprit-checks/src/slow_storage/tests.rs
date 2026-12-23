@@ -1,16 +1,16 @@
 //! Which file timings are storage, and when they are enough to say that storage is slow.
-use super::{DECLARATION, SlowStorageDiagnosis};
+use super::{DECLARATION, SlowStorageDiagnosis, StorageEvidence};
 use culprit_check_kit::{
     evidence::requirements::assess_in,
     test_support::{ScanFixture, findings},
 };
 use culprit_model::{
-    FileKind, RedactionToken, Severity, Unit,
+    FileKind, RedactionToken, Severity, StorageFileGrouping, Unit,
     check_evidence::CheckEvidence,
     coverage::{SourceState, sources},
     engine_access::EngineAccess,
     finding::Finding,
-    resources::{FileIo, FileIoContext, FileScope, FileWriteOperation, IoAccounting},
+    resources::{FileIo, FileIoContext, FileReference, FileScope, FileWriteOperation, IoAccounting},
     t,
 };
 
@@ -287,4 +287,116 @@ fn native_gauge_or_governance_context_alone_never_authorizes_a_storage_finding()
     raw.read_ms = Some(120_000.0);
     raw.context.read = IoAccounting::PageServerResponse;
     assert!(slow_files(&scan(vec![raw])).is_empty(), "native facts do not change remote accounting into disk timing");
+}
+
+#[test]
+fn a_log_is_flushed_only_when_every_file_says_so() {
+    use FileWriteOperation::{Flush, Write};
+    let log = |name: &str, operation: Option<FileWriteOperation>| FileIo {
+        kind: FileKind::Log,
+        write_operation: operation,
+        ..file(name)
+    };
+    let titled = |files: Vec<FileIo>| slow_files(&scan(files)).pop().unwrap().title;
+    let flushed = titled(vec![log("one", Some(Flush)), log("two", Some(Flush))]);
+    assert!(flushed.contains("flush"), "{flushed}");
+    let mixed = titled(vec![log("one", Some(Flush)), log("two", Some(Write))]);
+    assert!(!mixed.contains("flush") && mixed.contains("write"), "{mixed}");
+}
+
+/// The threshold is the average over a kind of file, of the operations that were timed.
+#[test]
+fn storage_is_slow_from_twenty_milliseconds_a_read_and_ten_a_log_write() {
+    let slow = |kind: FileKind, mean_ms: f64, operations: f64| {
+        let mut row = file("one");
+        row.kind = kind;
+        (row.reads, row.read_ms) = (operations, Some(mean_ms * operations));
+        (row.writes, row.write_ms) = (operations, Some(mean_ms * operations));
+        !slow_files(&scan(vec![row])).is_empty()
+    };
+    assert!(slow(FileKind::Data, 20.0, 1_000.0) && !slow(FileKind::Data, 19.9, 1_000.0));
+    assert!(slow(FileKind::Log, 10.0, 1_000.0) && !slow(FileKind::Log, 9.9, 1_000.0));
+    assert!(!slow(FileKind::Data, 20.0, 999.0));
+    let mut idle = file("idle");
+    idle.reads = 0.0;
+    let both = slow_files(&scan(vec![idle, file("busy")])).pop().unwrap();
+    assert_eq!(both.metrics[0].value, 30.0, "a file nobody read adds no time");
+}
+
+#[test]
+fn a_large_read_needs_every_file_to_say_how_much_it_moved() {
+    let summary = |kilobytes: f64, second: Option<f64>| {
+        let (mut one, mut two) = (file("one"), file("two"));
+        one.read_bytes = Some(4_000.0 * kilobytes * 1_024.0);
+        two.read_bytes = second.map(|kilobytes| 4_000.0 * kilobytes * 1_024.0);
+        slow_files(&scan(vec![one, two])).pop().unwrap().summary
+    };
+    let plain = summary(8.0, Some(8.0));
+    assert_eq!(summary(127.0, Some(0.9)), plain, "64 KB on average");
+    assert_ne!(summary(128.0, Some(0.0)), plain);
+    assert_eq!(summary(512.0, None), plain);
+}
+
+#[test]
+fn a_queued_read_or_write_alone_names_governance() {
+    let governed = |read: Option<u64>, write: Option<u64>| {
+        let mut row = file("one");
+        row.queued_read_ms = read.map(culprit_model::Counter::new);
+        row.queued_write_ms = write.map(culprit_model::Counter::new);
+        let caveats = slow_files(&scan(vec![row])).pop().unwrap().caveats;
+        caveats.contains(&t!("check.slow_storage.caveat.governance"))
+    };
+    assert!(governed(Some(1), None) && governed(None, Some(1)));
+    assert!(!governed(None, None));
+}
+
+/// A saved finding is worded again only with the very files it was about, by their names or by their stand-ins.
+#[test]
+fn a_saved_finding_is_worded_again_with_its_own_files() {
+    let (one, two) = (file("one"), file("two"));
+    let scan = scan(vec![one.clone(), two.clone()]).admit();
+    let published = |files: &[FileIo], references: &[FileReference]| {
+        let evidence = StorageEvidence {
+            files,
+            database: "orders",
+            taken_at: ScanFixture::TAKEN_AT,
+            grouping: StorageFileGrouping::NamedFiles,
+            stamps: scan.file_stamps(),
+        };
+        evidence.published(references)
+    };
+    let both = [one.clone(), two.clone()];
+    let own = both.each_ref().map(FileIo::reference);
+    let (words, stand_ins) = published(&both, &own).unwrap();
+    assert!(!words.title.is_empty());
+    assert!(published(&both, &stand_ins).is_some(), "it was published before");
+    assert!(published(&both, &own[..1]).is_none());
+    assert!(published(&both, &[own[0].clone(), own[0].clone()]).is_none());
+    assert!(published(&both, &[own[1].clone(), own[1].clone()]).is_none());
+}
+
+/// The size of a request matters for reads in bulk. A log write has no such excuse.
+#[test]
+fn only_a_bulk_read_is_worded_again_with_its_size() {
+    let sized = |kind: FileKind, kilobytes: f64| {
+        let mut row = file("one");
+        row.kind = kind;
+        row.read_bytes = Some(row.reads * kilobytes * 1_024.0);
+        row.write_bytes = Some(row.writes * kilobytes * 1_024.0);
+        let files = [row];
+        let scan = scan(files.to_vec()).admit();
+        let evidence = StorageEvidence {
+            files: &files,
+            database: "orders",
+            taken_at: ScanFixture::TAKEN_AT,
+            grouping: StorageFileGrouping::NamedFiles,
+            stamps: scan.file_stamps(),
+        };
+        let (words, _) = evidence.published(&[files[0].reference()]).unwrap();
+        let size = culprit_model::format::bytes(kilobytes * 1_024.0);
+        words.summary.contains(&t!("check.slow_storage.summary.bulk", size = size))
+    };
+    assert!(sized(FileKind::Data, 64.0));
+    assert!(!sized(FileKind::Data, 63.0));
+    assert!(!sized(FileKind::Log, 64.0));
 }

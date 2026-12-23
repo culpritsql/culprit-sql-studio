@@ -213,3 +213,6 @@ fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests;

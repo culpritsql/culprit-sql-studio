@@ -349,3 +349,167 @@ fn invalid_or_unavailable_independent_reads_do_not_hide_a_good_captured_populati
         Some(culprit_model::workload::RuntimeDistributionIssue::InconsistentPopulation);
     assert!(evaluate(&snapshot(query)).is_empty());
 }
+
+/// What the check reports when the captured plan of any statement was compiled for `parameters`.
+fn compiled_for(query: QueryStat, parameters: &str) -> Finding {
+    let scan = snapshot(query);
+    let mut found = findings_prepared(&scan, |scan| {
+        let recorded = Some(parameters.to_owned());
+        run(
+            scan,
+            &ParameterSensitiveDiagnosis::bind(scan.base(), scan.policies(), move |position| {
+                assert_eq!(position, 0);
+                Ok(recorded.clone())
+            }),
+        )
+    });
+    assert_eq!(found.len(), 1);
+    found.remove(0)
+}
+
+fn caveat(finding: &Finding, text: &str) -> bool {
+    finding.caveats.iter().any(|caveat| caveat.contains(text))
+}
+
+fn has(finding: &Finding, metric: &str) -> bool {
+    finding.metrics.iter().any(|reading| reading.is(metric))
+}
+
+#[test]
+fn a_plan_without_an_id_or_with_a_negative_count_is_not_compared() {
+    let mut unnamed = query();
+    unnamed.plans[0].id = String::new();
+    assert!(evaluate(&snapshot(unnamed)).is_empty());
+    // A third plan is enough to doubt the counters of all of them.
+    let mut negative = query();
+    negative.plans.push(plan("900", -1.0, 3.0));
+    assert!(evaluate(&snapshot(negative)).is_empty());
+    let mut unread = query();
+    unread.plans.push(plan("900", 1.0, 3.0));
+    unread.plans[2].total_time_ms = f64::NAN;
+    assert!(evaluate(&snapshot(unread)).is_empty());
+}
+
+#[test]
+fn a_plan_is_compared_from_ten_runs_and_a_hundredth_of_them() {
+    let slow = |runs: f64, of: f64| {
+        let mut query = query();
+        query.executions = of;
+        query.plans = vec![plan("815", of - runs, 2.0), plan("685", runs, 3_400.0)];
+        query.total_time_ms = query.plans.iter().map(|plan| plan.total_time_ms).sum();
+        evaluate(&snapshot(query)).len()
+    };
+    assert_eq!(slow(10.0, 1_000.0), 1);
+    assert_eq!(slow(9.0, 900.0), 0, "a hundredth of the runs, but fewer than ten");
+    assert_eq!(slow(20.0, 2_000.0), 1);
+    assert_eq!(slow(19.0, 2_000.0), 0, "more than ten runs, but under a hundredth");
+}
+
+#[test]
+fn plans_differ_from_five_times_and_five_milliseconds() {
+    let differ = |fast: f64, slow: f64| {
+        let mut query = query();
+        query.plans = vec![plan("815", 500.0, fast), plan("685", 500.0, slow)];
+        query.total_time_ms = query.plans.iter().map(|plan| plan.total_time_ms).sum();
+        evaluate(&snapshot(query)).len()
+    };
+    assert_eq!(differ(10.0, 50.0), 1);
+    assert_eq!(differ(10.0, 49.0), 0);
+    assert_eq!(differ(1.0, 6.0), 1);
+    assert_eq!(differ(1.0, 5.9), 0);
+}
+
+#[test]
+fn a_statement_under_a_hundredth_of_the_time_is_left_out() {
+    let of = |share: f64| {
+        let query = query();
+        let total = query.total_time_ms / share;
+        let scan = ScanFixture::healthy().workload(|workload| {
+            workload.total_time_ms = total;
+            workload.queries = vec![query];
+        });
+        evaluate(&scan.admit()).len()
+    };
+    assert_eq!(of(0.0101), 1);
+    assert_eq!(of(0.0099), 0);
+}
+
+#[test]
+fn a_tail_says_which_runs_it_was_read_from() {
+    let summary = |change: fn(&mut culprit_model::workload::Workload)| {
+        let query = histogram();
+        let scan = ScanFixture::healthy().workload(|workload| {
+            workload.total_time_ms = query.total_time_ms;
+            workload.queries = vec![query];
+            change(workload);
+        });
+        evaluate(&scan.admit()).remove(0).summary
+    };
+    let kept = summary(|workload| workload.kind = Some(culprit_model::WorkloadKind::SlowLog));
+    assert!(kept.starts_with("Among the retained logged runs"), "{kept}");
+    for other in [summary(|_| ()), summary(|workload| workload.kind = Some(culprit_model::WorkloadKind::PlanCache))] {
+        assert!(other.starts_with("The retained runtime sample"), "{other}");
+    }
+}
+
+#[test]
+fn a_captured_plan_says_what_it_was_compiled_for() {
+    let captured = |id: Option<&str>, compiled: Option<&str>| {
+        let mut query = query();
+        query.plans.push(plan("900", 0.0, 3.0));
+        query.plan_id = id.map(Into::into);
+        query.plans.iter_mut().for_each(|plan| plan.compiled = compiled.map(Into::into));
+        compiled_for(query, "@P1 = 7")
+    };
+    for plan in ["815", "685"] {
+        let finding = captured(Some(plan), None);
+        assert!(caveat(&finding, &format!("Plan {plan} has recorded compilation context `@P1 = 7`")));
+        assert_eq!(finding.caveats.iter().filter(|caveat| caveat.contains("compilation context")).count(), 1);
+    }
+    // Neither of the two plans is the captured one, or none was captured.
+    assert!(!caveat(&captured(Some("900"), None), "compilation context"));
+    assert!(!caveat(&captured(None, None), "compilation context"));
+    // The workload's own record comes first, and an empty one says nothing.
+    let recorded = captured(Some("815"), Some("@P1 = 8"));
+    assert!(caveat(&recorded, "@P1 = 8") && !caveat(&recorded, "@P1 = 7"));
+    assert!(!caveat(&captured(Some("815"), Some(" ")), "compilation context"));
+}
+
+#[test]
+fn a_percentile_is_exact_only_when_runs_were_captured() {
+    let exact = observation(histogram());
+    assert!(has(&exact, "check.parameter_sensitive.metric.p99"));
+    assert!(has(&exact, "check.parameter_sensitive.metric.typical_run"));
+    assert!(!exact.summary.contains("not exact execution durations"), "{}", exact.summary);
+    let mut counted = histogram();
+    let distributions = &mut counted.spread.as_mut().unwrap().distributions;
+    *distributions = vec![RuntimeDistribution::native_histogram("native.buckets", distributions[0].histogram.clone())];
+    let counted = observation(counted);
+    assert!(has(&counted, "check.parameter_sensitive.metric.p99_upper"));
+    assert!(has(&counted, "check.parameter_sensitive.metric.median_upper"));
+    assert!(counted.summary.contains("not exact execution durations"), "{}", counted.summary);
+}
+
+#[test]
+fn only_a_measured_lock_time_is_said() {
+    let locked = |ms: Option<f64>| {
+        let mut query = histogram();
+        query.spread.as_mut().unwrap().lock_ms = ms;
+        let finding = observation(query);
+        let said = caveat(&finding, "does not identify which calls waited");
+        assert_eq!(said, has(&finding, "check.parameter_sensitive.metric.recorded_locks"));
+        said
+    };
+    assert!(locked(Some(0.5)));
+    assert!(!locked(Some(0.0)));
+    assert!(!locked(Some(f64::INFINITY)));
+    assert!(!locked(None));
+}
+
+#[test]
+fn forcing_is_said_only_of_a_forced_plan() {
+    assert!(!caveat(&observation(query()), "marked forced"));
+    let mut unread = query();
+    unread.plans.iter_mut().for_each(|plan| plan.is_forced = None);
+    assert!(!caveat(&observation(unread), "marked forced"));
+}

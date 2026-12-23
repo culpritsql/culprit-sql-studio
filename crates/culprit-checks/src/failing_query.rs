@@ -390,3 +390,6 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     }
     f
 }
+
+#[cfg(test)]
+mod tests;

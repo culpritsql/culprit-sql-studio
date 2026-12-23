@@ -331,3 +331,6 @@ fn words(case: &NearLimit<'_>) -> Words {
         .collect();
     words
 }
+
+#[cfg(test)]
+mod tests;

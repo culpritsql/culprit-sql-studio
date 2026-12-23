@@ -256,3 +256,6 @@ fn words(e: &ErrorCounter) -> Words {
     words.verify = vec![t!("check.operational_errors.verify")];
     words
 }
+
+#[cfg(test)]
+mod tests;

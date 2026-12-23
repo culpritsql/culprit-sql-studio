@@ -239,3 +239,6 @@ pub fn index_usage<'a, F: NativePlanFacts, C, V, W>(
     }
     uses
 }
+
+#[cfg(test)]
+mod tests;

@@ -626,3 +626,6 @@ impl<'a> WriteWaits<'a> {
         Fix { summary: summary.join(" "), sql: sql.map(culprit_model::SuggestedSql::advice), cost: None }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -376,44 +376,4 @@ fn qualifiers(text: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::refine::RefinePlan;
-    use culprit_check_kit::test_support::{ScanFixture, step};
-
-    /// An index on the scan's own filter helps while it keeps a tenth of the table. Past that only the later condition
-    /// narrows the rows.
-    #[test]
-    fn a_rewrite_is_offered_only_where_an_index_on_the_scan_would_not_help() {
-        let rewritten = |kept: f64| {
-            let fixture = ScanFixture::healthy()
-                .full_scan("orders", "orders", "state = 'open'", |query| {
-                    let root = &mut query.plan.as_mut().unwrap().root;
-                    let mut scan = std::mem::replace(root, step(NodeKind::Join, 1.0));
-                    scan.id = 2;
-                    (scan.est_rows, scan.table_rows) = (kept, Some(100_000.0));
-                    root.predicate = Some("orders.total > 100 OR customers.name = 'Ada'".into());
-                    root.children = vec![scan];
-                })
-                .admit();
-            let query = &fixture.base().queries()[0];
-            let input = query.plan.as_ref().unwrap().admitted_input(Some(fixture.plans())).unwrap();
-            let indexes = std::iter::empty();
-            let catalog = RewriteCatalog { plan: input.policy().plan, database: "orders", indexes, qualified: true };
-            catalog.late_filter_rewrite(query, input, StatementKind::Read).is_some()
-        };
-        assert!(!rewritten(100_000.0 * INDEX_KEEPS_AT_MOST));
-        assert!(rewritten(100_000.0 * INDEX_KEEPS_AT_MOST + 1.0));
-    }
-
-    #[test]
-    fn an_or_across_tables_is_told_from_one_within_a_table() {
-        assert!(or_across_tables("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))"));
-        assert!(or_across_tables(
-            "[db].[app].[messages].[tenant_id]=[@par0] OR [db].[app].[conversations].[account_id]=[@par1]"
-        ));
-        assert!(!or_across_tables("((a.status = 1) OR (a.status = 2)) AND b.id = a.owner_id"));
-        assert!(!or_across_tables("(s.label = 'black or white') AND (a.id = s.app_id)"));
-        assert!(!or_across_tables("(a.deleted_at IS NULL)"));
-    }
-}
+mod tests;

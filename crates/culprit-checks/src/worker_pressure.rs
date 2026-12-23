@@ -269,3 +269,6 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
     }
     words
 }
+
+#[cfg(test)]
+mod tests;

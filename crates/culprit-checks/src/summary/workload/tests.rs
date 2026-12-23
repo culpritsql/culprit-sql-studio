@@ -221,3 +221,82 @@ fn native_capabilities_and_sql_classification_control_display() {
     query.text = "SELECT * FROM orders".into();
     assert!(assessment_by(&TIMES_PLANNING, &scan, &[]).unwrap().statements[0].signals.is_empty());
 }
+
+/// The figures of a statement that ran 100 times for a second each.
+fn figures(text: &str, rows: Option<f64>, costs: QueryCosts) -> Vec<StatementMetric> {
+    let mut scan = snapshot();
+    let query = &mut scan.workload.as_mut().unwrap().queries[0];
+    (query.text, query.rows, query.costs) = (text.into(), rows, Some(costs));
+    (query.executions, query.total_time_ms) = (100.0, 100_000.0);
+    let mut assessed = assessment(&scan, &[]).unwrap();
+    assessed.statements.remove(0).signals.into_iter().map(|signal| signal.detail).collect()
+}
+
+const READ: &str = "SELECT * FROM orders";
+const WRITE: &str = "UPDATE orders SET state = 1";
+
+#[test]
+fn more_failures_than_runs_make_no_share() {
+    let shown =
+        |failed: f64| figures(READ, None, QueryCosts { failed: Some(failed), ..Default::default() }).into_iter().next();
+    let unfinished = |share, all| Some(StatementMetric::Unfinished { share, timeout: false, all });
+    assert_eq!(shown(100.0), unfinished(1.0, true));
+    assert_eq!(shown(50.0), unfinished(0.5, false));
+    assert_eq!(shown(101.0), None);
+}
+
+/// Up to one plan in ten may be used twice before it stops counting as planned on every run.
+#[test]
+fn a_statement_is_planned_each_run_from_nine_plans_in_ten() {
+    let each = |plans: f64| {
+        let costs = QueryCosts { plan_ms: Some(1_000.0), plans: Some(plans), ..Default::default() };
+        match figures(READ, None, costs).remove(0) {
+            StatementMetric::Planning { each, .. } => each,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(each(100.0));
+    assert!(each(90.1));
+    assert!(!each(89.0));
+}
+
+#[test]
+fn a_reads_log_is_shown_from_64_kilobytes_a_run() {
+    let shown = |text: &str, rows: Option<f64>, per_run: f64| {
+        let costs = QueryCosts { log_bytes: Some(per_run * 100.0), ..Default::default() };
+        figures(text, rows, costs).into_iter().next()
+    };
+    assert_eq!(shown(READ, None, 65_535.0), None);
+    let log = |bytes_per_run, bytes_per_row, row_takeaway| {
+        Some(StatementMetric::Log { bytes_per_run, bytes_per_row, row_takeaway })
+    };
+    assert_eq!(shown(READ, None, 65_536.0), log(65_536.0, None, false));
+    // A write shows any amount, and what each row takes once it wrote one.
+    assert_eq!(shown(WRITE, Some(0.5), 100.0), log(100.0, None, false));
+    assert_eq!(shown(WRITE, Some(1.0), 40.0), log(40.0, Some(4_000.0), false));
+    assert_eq!(shown(WRITE, Some(100.0), 4_095.0), log(4_095.0, Some(4_095.0), false));
+    assert_eq!(shown(WRITE, Some(100.0), 4_096.0), log(4_096.0, Some(4_096.0), true));
+}
+
+#[test]
+fn a_result_is_shown_from_a_thousand_rows_that_reach_the_client() {
+    let shown = |text: &str, rows: f64, row_bytes: Option<f64>| {
+        figures(text, Some(rows * 100.0), QueryCosts { row_bytes, ..Default::default() }).into_iter().next()
+    };
+    let result = |rows_per_run, bytes_per_run| Some(StatementMetric::Result { rows_per_run, bytes_per_run });
+    assert_eq!(shown(READ, 1_000.0, Some(8.0)), result(1_000.0, Some(8_000.0)));
+    assert_eq!(shown(READ, 1_000.0, Some(0.0)), result(1_000.0, None), "its width wasn't estimated");
+    assert_eq!(shown(READ, 999.0, None), None);
+    assert_eq!(shown(WRITE, 1_000.0, None), None);
+}
+
+#[test]
+fn a_statement_without_lock_waits_shows_none() {
+    let shown = |waited: f64| {
+        let mut scan = snapshot();
+        scan.workload.as_mut().unwrap().queries[0].waits = vec![lock(Some(waited))];
+        !assessment(&scan, &[]).unwrap().statements[0].signals.is_empty()
+    };
+    assert!(shown(0.1));
+    assert!(!shown(0.0));
+}

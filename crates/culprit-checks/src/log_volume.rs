@@ -487,3 +487,6 @@ fn advice(
     }
     Fix { summary: fix.join(" "), sql, cost: None }
 }
+
+#[cfg(test)]
+mod tests;

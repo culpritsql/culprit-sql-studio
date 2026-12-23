@@ -426,3 +426,6 @@ fn words(h: &HeldCleanup, wording: Option<CleanupWords>) -> Words {
     words.verify = vec![if slot { t!("check.held_cleanup.verify.slot") } else { t!("check.held_cleanup.verify.open") }];
     words
 }
+
+#[cfg(test)]
+mod tests;

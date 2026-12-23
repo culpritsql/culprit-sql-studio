@@ -374,3 +374,6 @@ fn since_updated(s: &StaleStatistics) -> String {
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,175 @@
+use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
+use culprit_model::{
+    MeasurementScope, Profile,
+    deadlock::{DeadlockFix, DeadlockFixKind},
+    finding::Finding,
+    profile::ReportingProfile,
+};
+
+use super::*;
+
+#[test]
+fn latest_graph_and_dated_count_follow_known_instants_at_native_precision() {
+    let graph = |at: &str| Deadlock::new("source", Some(at.into()), vec![], vec![]);
+    let newest = "2026-03-25T10:00:00.000000001Z";
+    let report = DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        deadlocks: vec![
+            graph(newest),
+            graph("2026-03-25T10:00:00Z"),
+            graph("2026-03-25T11:59:59+02:00"),
+            graph("unknown"),
+            Deadlock::new("source", None, vec![], vec![]),
+        ],
+        ..Default::default()
+    };
+    let observed = cases(Some(&report), "2026-03-25T12:00:00Z", false);
+    let [super::DeadlockCase::Pattern(group)] = observed.as_slice() else { panic!("expected one pattern") };
+    assert_eq!(group.latest.at.as_deref(), Some(newest));
+    assert_eq!((group.dated, group.undated), (3, 2));
+}
+
+#[test]
+fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
+    let graph = |names: &[&str]| {
+        let mut graph = Deadlock::new("source", None, vec![], vec![]);
+        graph.objects = names.iter().map(|name| (*name).to_owned()).collect();
+        graph
+    };
+    let report = DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        deadlocks: vec![
+            graph(&["shop.a+shop.b"]),
+            graph(&["shop.a", "shop.b"]),
+            graph(&[]),
+            graph(&["unknown"]),
+            graph(&[r"\unknown"]),
+            graph(&[r"shop.a\", "shop.b"]),
+        ],
+        ..Default::default()
+    };
+    let keys = cases(Some(&report), "2026-03-25T12:00:00Z", false)
+        .into_iter()
+        .map(|case| decision(case, "shop").subject_key)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(keys.len(), 6);
+    assert!(keys.contains("cycle:unknown"));
+    assert!(keys.contains("cycle:shop.a+shop.b"));
+}
+
+static KEEPS_THE_LATEST: Profile =
+    Profile { reporting: &ReportingProfile { deadlocks_keep_latest_only: true, ..*PROFILE.reporting }, ..PROFILE };
+
+const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
+
+/// A deadlock of sessions that each ran one of `statements`.
+fn graph(at: Option<&str>, statements: &[&str]) -> Deadlock {
+    let processes = statements
+        .iter()
+        .enumerate()
+        .map(|(id, text)| DeadlockProcess { id: id.to_string(), statement: Some((*text).into()), ..Default::default() })
+        .collect();
+    Deadlock::new("fixture", at.map(Into::into), processes, vec![])
+}
+
+fn reported_by(profile: &'static Profile, change: impl FnOnce(&mut DeadlockReport)) -> Finding {
+    let mut report =
+        DeadlockReport { scope: Some(MeasurementScope::Database), since_hours: 24.0, ..Default::default() };
+    change(&mut report);
+    let scan = ScanFixture::of(profile).with(|fields| fields.deadlocks = Some(report)).admit();
+    let Ok([finding]) = <[_; 1]>::try_from(findings(&scan, &DeadlocksDiagnosis)) else { panic!("one group") };
+    finding
+}
+
+fn reported(graphs: Vec<Deadlock>) -> Finding {
+    reported_by(&PROFILE, |report| report.deadlocks = graphs)
+}
+
+#[test]
+fn two_sessions_of_two_statements_are_two_queries() {
+    let title =
+        |statements: &[&[&str]]| reported(statements.iter().map(|statements| graph(AT, statements)).collect()).title;
+    assert!(title(&[&["a", "b"]]).starts_with("Two queries"));
+    assert!(title(&[&["a", "b"], &["B", " a"]]).starts_with("Two queries"), "the same two again");
+    assert!(title(&[&["a", "b"], &["a", "c"]]).starts_with("Two transactions"));
+    assert!(title(&[&["a", "b", "a"]]).starts_with("Three transactions"));
+    assert!(title(&[&["a"]]).starts_with("Two transactions"), "it takes two");
+}
+
+#[test]
+fn a_deadlock_without_a_time_is_counted_apart() {
+    let dated = reported(vec![graph(AT, &["a", "b"])]);
+    assert_eq!(dated.confidence, Confidence::High);
+    assert!(dated.title.contains("deadlocked once in the last day"), "{}", dated.title);
+    assert_eq!(dated.caveats, [""; 0]);
+    let undated = reported(vec![graph(None, &["a", "b"])]);
+    assert_eq!(undated.confidence, Confidence::Medium);
+    assert!(undated.title.contains("at an unknown time"), "{}", undated.title);
+    assert_eq!(undated.caveats.len(), 1);
+    let both = reported(vec![graph(AT, &["a", "b"]), graph(None, &["a", "b"])]);
+    assert!(both.title.contains("once in the last day, and 1 more at an unknown time"), "{}", both.title);
+    assert_eq!((both.metrics[0].value, both.impact.label.as_str()), (2.0, "2 deadlocks"));
+    let week = reported_by(&PROFILE, |report| {
+        report.deadlocks = vec![graph(AT, &["a", "b"])];
+        report.since_hours = 168.0;
+    });
+    assert!(!week.title.contains("in the last day"), "{}", week.title);
+}
+
+/// An engine that keeps only its latest deadlock says it happened at least once.
+#[test]
+fn the_latest_deadlock_is_never_a_count() {
+    let latest = |at| reported_by(&KEEPS_THE_LATEST, |report| report.deadlocks = vec![graph(at, &["a", "b"])]);
+    assert!(latest(AT).title.contains("deadlocked at least once, most recently"), "{}", latest(AT).title);
+    assert_eq!(latest(AT).impact.label, "at least 1 deadlock");
+    assert!(latest(None).title.contains("at an unknown time"), "{}", latest(None).title);
+}
+
+#[test]
+fn the_rolled_back_session_is_said_by_whatever_names_it() {
+    let rolled_back = |change: fn(&mut DeadlockProcess)| {
+        let mut graph = graph(AT, &["a", "b"]);
+        graph.processes[1].victim = true;
+        change(&mut graph.processes[1]);
+        let found = reported(vec![graph]);
+        found.metrics.into_iter().find(|metric| metric.label == "Rolled back").and_then(|metric| metric.text)
+    };
+    assert_eq!(rolled_back(|_| ()), None);
+    assert_eq!(rolled_back(|process| process.session = Some("7".into())).as_deref(), Some("session 7"));
+    assert_eq!(rolled_back(|process| process.login = Some("app".into())).as_deref(), Some("a session of login app"));
+    assert_eq!(rolled_back(|process| process.application = Some("api".into())).as_deref(), Some("a session of api"));
+    let named = rolled_back(|process| {
+        (process.session, process.login, process.application) =
+            (Some("7".into()), Some("app".into()), Some("api".into()));
+    });
+    assert_eq!(named.as_deref(), Some("session 7 (api)"));
+}
+
+/// The first fix leads. When it has nothing to run, the first one that does is offered beside it.
+#[test]
+fn a_fix_without_sql_offers_the_next_one_that_has_it() {
+    let sql = || {
+        let mut statement = culprit_model::AdviceSql::builder();
+        statement.number(7);
+        Some(statement.build())
+    };
+    let fix = |title: &str, runs: bool, kind| DeadlockFix {
+        title: title.into(),
+        sql: if runs { sql() } else { None },
+        kind: Some(kind),
+        ..Default::default()
+    };
+    let offered = |fixes: Vec<DeadlockFix>| {
+        let mut graph = graph(AT, &["a", "b"]);
+        graph.fixes = fixes;
+        let fix = reported(vec![graph]).fix.unwrap();
+        (fix.summary.contains(" Or "), fix.sql.is_some())
+    };
+    use DeadlockFixKind::{ReadCommittedSnapshot, Retry, SameOrder, WriteLock};
+    let order = |runs| fix("Same order", runs, SameOrder);
+    assert_eq!(offered(vec![order(false)]), (false, false));
+    assert_eq!(offered(vec![order(false), fix("Lock first", true, WriteLock)]), (true, true));
+    assert_eq!(offered(vec![order(false), fix("Lock first", false, WriteLock)]), (false, false));
+    assert_eq!(offered(vec![order(false), fix("Try again", true, Retry)]), (false, false));
+    assert_eq!(offered(vec![order(true), fix("Snapshot", true, ReadCommittedSnapshot)]), (false, true));
+}

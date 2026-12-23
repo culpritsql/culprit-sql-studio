@@ -290,3 +290,6 @@ fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy
     }
     words
 }
+
+#[cfg(test)]
+mod tests;

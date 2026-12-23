@@ -120,3 +120,30 @@ fn counted_rows_do_not_establish_that_a_write_sent_a_large_result() {
     assert!(findings[0].title.contains("counted rows"));
     assert!(!findings[0].title.contains("sending") && !findings[0].title.contains("returning"));
 }
+
+#[test]
+fn a_statement_that_stopped_is_told_in_the_past() {
+    let title = |last_seen: &str| {
+        let mut captured = capture(40_000.0);
+        captured.1.first_seen = captured.0.window_start.clone();
+        captured.1.last_seen = Some(last_seen.into());
+        captured.1.executions = 2_000.0;
+        network_wait(captured).remove(0).title
+    };
+    assert!(title(ScanFixture::TAKEN_AT).contains(" has at least "));
+    assert!(title("2026-10-10T14:00:00Z").contains(" had at least "));
+}
+
+/// A statement must be a hundredth of the work, and the recorded wait a quarter of its run time.
+#[test]
+fn a_small_statement_or_a_small_wait_is_not_reported() {
+    let told = |recorded_ms, all_time_ms| {
+        let mut captured = capture(recorded_ms);
+        captured.0.total_time_ms = all_time_ms;
+        !network_wait(captured).is_empty()
+    };
+    assert!(told(2_500.0, 10_000.0));
+    assert!(!told(2_499.0, 10_000.0));
+    assert!(told(2_500.0, 1_000_000.0));
+    assert!(!told(2_500.0, 1_000_100.0));
+}

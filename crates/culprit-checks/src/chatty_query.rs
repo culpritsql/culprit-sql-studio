@@ -573,3 +573,6 @@ pub fn counter_fix(server: &ServerInfo, isolated: bool, profile: &Profile) -> St
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

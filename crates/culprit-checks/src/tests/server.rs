@@ -4,17 +4,20 @@ use culprit_check_kit::{
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     test_support::profile::PROFILE,
     test_support::{ScanFixture, assert_reports, findings, severity},
+    worker_queue::WorkerQueue,
 };
 use culprit_model::{
     FileKind, Fix, MeasurementScope, RedactionToken, Severity,
     catalog::{ConstraintIssue, ConstraintKind},
-    finding::Finding,
+    finding::{Confidence, Finding},
+    format,
     measurement::CounterReading,
     plan::deadlock::{Deadlock, DeadlockProcess, DeadlockReport},
     resources::{
         FileIo, FileIoContext, FileScope, OpenTransaction, OperationalCounter, OperationalCounterKind, SignalUnit,
         signal_id,
     },
+    t,
 };
 
 use crate::{
@@ -284,4 +287,71 @@ fn server_checks_change_their_mind_at_the_stated_values() {
 
     assert_eq!(severity(constraint(false)), Some(Low));
     assert_eq!(severity(constraint(true)), Some(Medium));
+}
+
+/// A counter that stood at `count` at an earlier scan and stands at 100 now, at noon on October 11.
+fn since_scan(at: &str, count: f64) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy().admit();
+    let counter = OperationalCounter {
+        kind: OperationalCounterKind::ArchiveFailures,
+        subject: "orders".into(),
+        scope: FileScope::Database,
+        count: 100.0,
+        since: None,
+        last_event_at: None,
+        before: Some(CounterReading { at: at.into(), count, reference: None }),
+    };
+    findings(&fixture, &OperationalErrorsDiagnosis::bind(fixture.contributed(vec![counter])))
+}
+
+/// Errors are new when they came since a scan at most 30 hours ago. That none came is only said of a
+/// scan at least 19 hours and 12 minutes ago: a shorter time can't tell.
+#[test]
+fn errors_are_new_only_since_a_recent_scan() {
+    use Severity::{Low, Medium};
+    assert_eq!(severity(since_scan("2026-10-10T06:00:00Z", 90.0)), Some(Medium));
+    assert_eq!(severity(since_scan("2026-10-10T05:59:00Z", 90.0)), Some(Low));
+    assert_eq!(severity(since_scan(ScanFixture::TAKEN_AT, 90.0)), Some(Low), "no time has passed");
+    assert_eq!(severity(since_scan("2026-10-10T12:00:00Z", 101.0)), Some(Low), "the counter started again");
+    assert_eq!(severity(since_scan("2026-10-10T16:48:00Z", 100.0)), None);
+    assert_eq!(severity(since_scan("2026-10-10T16:49:00Z", 100.0)), Some(Low));
+}
+
+/// The words say what the server counted, and nothing about a value it doesn't have.
+#[test]
+fn a_worker_queue_is_told_by_what_was_seen() {
+    let queue = |waiting, total| {
+        let fixture = ScanFixture::healthy().admit();
+        let seen = WorkerQueue {
+            waiting,
+            total,
+            per_hour: total,
+            history: total.is_some(),
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+        };
+        let queue = fixture.contributed(seen);
+        findings(&fixture, &WorkerPressureDiagnosis::bind(Some(queue), WordsPolicy::NEUTRAL)).remove(0)
+    };
+    let waiting = t!("check.worker_pressure.summary.waiting", n = 3, count = format::count(3.0));
+    let both = queue(3.0, Some(60_000.0));
+    assert_eq!(both.metrics.len(), 2);
+    assert_eq!(both.title.as_str(), t!("check.worker_pressure.title.waiting", n = 3, count = format::count(3.0)));
+    assert!(both.summary.as_str().contains(&waiting));
+    let past = queue(0.0, Some(60_000.0));
+    assert_eq!(past.metrics.len(), 1);
+    assert_ne!(past.title, both.title);
+    assert!(!past.summary.as_str().contains(&t!("check.worker_pressure.summary.waiting", n = 0, count = "0")));
+    assert_eq!(queue(3.0, Some(0.0)).metrics.len(), 1, "a total of zero says nothing");
+}
+
+/// The busiest moment is said only when the connections aren't near the limit now.
+#[test]
+fn the_busiest_moment_is_said_when_it_has_passed() {
+    let summary = |used, peak| connection_limit(used, peak).remove(0).summary.to_string();
+    let lowered = |percent: &str| t!("check.worker_pressure.summary.lowered", percent = format::digits(percent.into()));
+    assert!(summary(10.0, 101.0).contains(&lowered("101")));
+    assert!(!summary(10.0, 100.0).contains(&lowered("100")), "it was at the limit, not above it");
+    assert!(!summary(85.0, 101.0).contains(&lowered("101")));
+    assert!(summary(84.0, 101.0).contains(&lowered("101")));
 }

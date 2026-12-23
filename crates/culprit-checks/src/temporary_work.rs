@@ -153,3 +153,6 @@ fn relevant_work(work: &StatementTemporaryWork) -> bool {
         _ => work.has_observed_work(),
     }
 }
+
+#[cfg(test)]
+mod tests;

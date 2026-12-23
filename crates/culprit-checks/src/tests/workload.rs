@@ -41,13 +41,24 @@ fn with_owner(fixture: FixtureScan, owner: EngineAnalysisPolicy) -> FixtureScan 
 
 /// A statement that sends `rows` rows a run. The fixture's window is ten days.
 fn big_result(runs: f64, rows: f64) -> Vec<Finding> {
+    exported(runs, rows, BTreeMap::new(), |_| {})
+}
+
+/// The same with the bytes of a row where a plan says them.
+fn exported(
+    runs: f64,
+    rows: f64,
+    widths: BTreeMap<usize, f64>,
+    change: impl FnOnce(&mut culprit_model::workload::QueryStat),
+) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .query("export", LOOKUP, |query| {
             query.executions = runs;
             query.rows = Some(runs * rows);
+            change(query);
         })
         .admit();
-    findings(&fixture, &BigResultDiagnosis::bind(fixture.contributed(BTreeMap::new())))
+    findings(&fixture, &BigResultDiagnosis::bind(fixture.contributed(widths)))
 }
 
 /// A statement whose `failed` runs out of `runs` ended in an error the source dates to its window.
@@ -205,6 +216,23 @@ fn checks_seen_in_the_demo_report() {
     assert_reports("temp-spill:report", Severity::Low, spill(1.0));
     assert_reports("stale-stats:app.orders", Severity::Medium, stale_statistics(500.0, "50", 60_000.0));
     assert_reports("replica-lag:reporting", Severity::High, replica(|replica| replica.lag_seconds = Some(600.0)));
+}
+
+/// How much a run sends is sure only once the size of a row is known.
+#[test]
+fn a_large_result_is_surer_with_the_size_of_a_row() {
+    use culprit_model::finding::Confidence::{High, Medium};
+    let sent = |widths, change: fn(&mut culprit_model::workload::QueryStat)| {
+        let finding = exported(1_000.0, 100_000.0, widths, change).remove(0);
+        (finding.confidence, finding.title.contains(" returned "))
+    };
+    assert_eq!(sent(BTreeMap::new(), |_| {}), (Medium, false));
+    assert_eq!(sent(BTreeMap::from([(0, 200.0)]), |_| {}), (High, false));
+    let stopped: fn(&mut culprit_model::workload::QueryStat) = |query| {
+        (query.first_seen, query.last_seen) =
+            (Some(ScanFixture::WINDOW_START.into()), Some("2026-10-08T12:00:00Z".into()));
+    };
+    assert_eq!(sent(BTreeMap::new(), stopped), (Medium, true));
 }
 
 /// The first value of each rule that reports, or reports worse, beside the last that doesn't.

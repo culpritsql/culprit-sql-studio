@@ -972,3 +972,6 @@ fn catalog<'a>(cx: &'a Context<'a>) -> RewriteCatalog<'a, impl Clone + Iterator<
 fn query_title(cx: &Context<'_>, query: &QueryStat) -> String {
     culprit_check_kit::statement_handle::capitalize(&cx.handle(query).words())
 }
+
+#[cfg(test)]
+mod tests;

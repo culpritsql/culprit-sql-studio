@@ -421,3 +421,6 @@ fn lost_slot_words(slot: &Replica, advice: NativeAdvice) -> Words {
 
     words
 }
+
+#[cfg(test)]
+mod tests;
