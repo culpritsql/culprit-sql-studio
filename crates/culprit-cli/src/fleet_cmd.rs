@@ -5,7 +5,6 @@ use crate::{
 use clap::Args;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
-use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
@@ -35,15 +34,13 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     inventory.validate(&args.shard)?;
     let journal = FleetJournal::open(&args.state, &inventory, &args.shard).await?;
     let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
-    let recovery = outbox.recover().await?;
-    if recovery.source_debts > 0 {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
+    outbox.recover().await?;
     let cancellation = CancellationToken::new();
     let summary = crate::collection_shutdown::run(&cancellation, async {
         ws.restore_qualifications(&outbox.delivery(), Default::default(), &cancellation).await?;
         let mut runner = FleetRunner::new(ws, &inventory, &args.shard, &journal, &mut outbox)?;
-        runner.run(&cancellation, args.max_work, |event| print(event, out)).await
+        let notice = |notice: &_| crate::service_cmd::print_notice(notice, out);
+        runner.run_reporting(&cancellation, args.max_work, |_| Ok(()), notice, |event| print(event, out)).await
     })
     .await?;
     Ok(if summary.incomplete > 0 { 2 } else { 0 })

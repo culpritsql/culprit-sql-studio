@@ -71,6 +71,33 @@ fn settled_reads_pay_at_least_the_rest_reserved_for_their_budget() {
     }
 }
 
+/// A read may still run in the pool that "a" and "b" share. Both wait, and "c" on another server keeps its pace.
+#[test]
+fn a_held_resource_starts_nothing_and_makes_no_other_wait() {
+    let mut fleet = inventory();
+    fleet.targets[2].schedules[0].collection =
+        ScheduledCollection::DeadlockHistory { window_seconds: 3600, overlap_seconds: 0 };
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    assert_eq!(scheduler.resource_of("b"), Some("shared"));
+    scheduler.hold(["shared".to_owned()].into());
+    let mut now = Duration::ZERO;
+    for _ in 0..5 {
+        assert_eq!(scheduled(scheduler.take(now).unwrap().expect("the other server is due")).connection, "c");
+        now += seconds(1);
+        scheduler.finish(now, Outcome::Complete).unwrap();
+        assert!(scheduler.take(now).unwrap().is_none());
+        now += scheduler.wait(now);
+    }
+    // Both held databases are overdue by minutes now. They still start one after the other.
+    scheduler.hold(BTreeSet::new());
+    let first = scheduled(scheduler.take(now).unwrap().unwrap());
+    assert_eq!(first.resource, "shared");
+    now += seconds(1);
+    scheduler.finish(now, Outcome::Complete).unwrap();
+    let next = scheduler.take(now).unwrap().map(scheduled);
+    assert!(next.is_none_or(|job| job.resource != "shared"), "the pool keeps its rest between two reads");
+}
+
 #[test]
 fn incident_polls_keep_their_turns_while_short_background_steps_share_the_pool() {
     let mut fleet = inventory();

@@ -28,6 +28,7 @@ use std::sync::{
 mod admission;
 mod fleet_diagnostic;
 mod shared;
+mod unsettled_fleet;
 
 #[derive(Clone)]
 struct Baseline {

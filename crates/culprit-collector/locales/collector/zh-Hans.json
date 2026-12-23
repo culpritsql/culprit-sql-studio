@@ -10,6 +10,11 @@
       "collector.quarantine.overflow": "592b761cf59da53b5ecd69fd50094cd96dfcb4da45b111dd8510102a4753370b",
       "collector.quarantine.range": "ff777784ea74519d55402bff05dce51501eeca1ed140a87ede8ef80d9fc3b72f",
       "collector.quarantine.unknown": "6e5a1afbf064d1fac636f75c257743b84c208afb7bf1aa4edbafb5e4e230c5cb",
+      "collector.source.held": "e0f4370c6e7dc21d90f539a85ce7b618cd60868c6ab6880bd6aa728f73f76d04",
+      "collector.source.held_unreadable": "37a40dfff257aa57890e48b4f3c7a239bea328824f2995be0d5e94995470d28b",
+      "collector.source.released": "344d00edcd519656ce8801741962111c8e5a6e0445b9fb86ea82669d62603d60",
+      "collector.source.unreadable": "131862934977374861a88868521b437b37b505ff93028b19e976aa8e32ae1d73",
+      "collector.source.unreadable_unknown": "881f68daa63821b88bc45b9f278c91ddeec68aa226d3f477cb1509fc08181b77",
       "fleet.assignment_changed": "f2e2ab7e9edf21edbe34779f82799f66938032c454229520dfc482efa4d557e1",
       "fleet.cli.about": "a614bba3f4452b8b610f5ce5658620f49285a600c92a09390add3267d8ba2873",
       "fleet.cli.complete": "0a5f6a45fe350ddb2699d579cedf602c8a8a9c5d8ec769aff868ffa990c53295",
@@ -43,7 +48,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
-      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
+      "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -56,6 +61,11 @@
   "collector.quarantine.overflow": "其他规则",
   "collector.quarantine.range": "范围 {range} 已隔离。规则：{rule}。",
   "collector.quarantine.unknown": "未记录规则",
+  "collector.source.held": "组 {group} 正在等待：{connection} 的早期读取可能仍在其服务器上运行。已等待 {held}，下次检查在 {next_check} 后进行。如果已核实该读取已停止，请运行 'culprit collect admission acknowledge {observation} --source-quiescent'。",
+  "collector.source.held_unreadable": "组 {group} 正在等待：{connection} 的早期读取可能仍在其服务器上运行。已等待 {held}，下次检查在 {next_check} 后进行。该读取的记录无法读取或写入，因此目前没有命令可以结束等待。请核实该读取已停止，然后删除 {file}。下次检查会写入新记录，此日志将给出相应命令。",
+  "collector.source.released": "组 {group} 继续：{connection} 的早期读取已结束。",
+  "collector.source.unreadable": "Culprit 无法读取 {connection} 的记录，因此不会读取此连接。其他连接继续工作。请核实服务器上没有该连接的早期读取仍在运行，然后删除 {file}。",
+  "collector.source.unreadable_unknown": "Culprit 无法读取早期读取记录中的 {file}，也没有与之对应的已保存连接。没有连接在等待它。如果已核实没有早期读取依赖它，请将其删除。",
   "fleet.assignment_changed": "已保存的后台分配状态与当前清单不一致；变更归属前请先排空并替换其状态。",
   "fleet.cli.about": "采集静态数据库实例群并写入持久化发件箱。",
   "fleet.cli.complete": "{connection} ({schedule}) 的后台采集已完成。",
@@ -89,6 +99,6 @@
   "outbox.recovery_required": "请在再次采集前恢复已中断的遥测捕获。",
   "outbox.source_unconfirmed": "早期捕获留有未确认的数据库作业。请核实其已停止并确认源端静默后，再重新采集。",
   "outbox.storage": "无法读取或更新遥测发件箱。",
-  "outbox.unconfirmed": "在您确认其数据库作业已停止之前一直保留在遥测发件箱中的捕获：{count} 个。`culprit collect outbox status` 可列出它们。请检查服务器，停止采集器，然后对每个捕获运行 `culprit collect outbox acknowledge`。",
+  "outbox.unconfirmed": "在确认其数据库作业已停止之前一直保留在遥测发件箱中的捕获：{count} 个。`culprit collect outbox status` 可列出它们。如果采集器无法确认，请检查服务器，然后对每个捕获运行 `culprit collect admission acknowledge OBSERVATION --source-quiescent`。",
   "outbox.unsupported_format": "此遥测发件箱或导出文件使用了不支持的格式。"
 }

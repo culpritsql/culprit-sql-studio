@@ -4,6 +4,7 @@ use super::restore::Journals;
 use crate::collector::{
     delivery::journal::DeliveryHealthReader, health::CollectorHealth, outbox::OutboxDelivery, service::ServiceReporter,
 };
+use culprit_collector::service::SourceNotice;
 use culprit_model::Result;
 use culprit_protocol::{
     DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary,
@@ -29,9 +30,11 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn synthesis(&self, turn: &crate::collector::synthesis::SynthesisTurn) -> Result<()> {
         self.delegate.synthesis(turn)
     }
-    fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
-        self.health.source_refused(error)?;
-        self.delegate.source_paused(error)
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        if let SourceNotice::Hold(hold) = notice {
+            self.health.source_hold(hold)?;
+        }
+        self.delegate.source_notice(notice)
     }
     fn outbox_full(&self, error: &culprit_model::error::Error, held: HeldCaptures) -> Result<()> {
         self.delegate.outbox_full(error, held)

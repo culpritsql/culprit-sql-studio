@@ -4,6 +4,7 @@ mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;
+use crate::service::{HoldState, SourceHold};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
@@ -46,10 +47,18 @@ struct State {
     outbox: Option<OutboxHealth>,
     backlog: Option<DeliveryBacklog>,
     archive_backlog: Option<DeliveryBacklog>,
-    source_fenced: bool,
+    /// By observation: servers that start nothing because an earlier read may still run there.
+    holds: BTreeMap<String, Hold>,
     source_enabled: bool,
     monitoring_gaps: u32,
     synthesis: Option<synthesis::SynthesisHealth>,
+}
+#[derive(Clone)]
+struct Hold {
+    /// Hashed like a schedule's label. The log carries the name and this value.
+    group: String,
+    since: Instant,
+    next_check: Instant,
 }
 #[derive(Clone)]
 struct Schedule {
@@ -165,7 +174,7 @@ impl CollectorHealth {
                 outbox: None,
                 backlog: None,
                 archive_backlog: None,
-                source_fenced: false,
+                holds: BTreeMap::new(),
                 source_enabled: true,
                 monitoring_gaps: 0,
                 synthesis: None,
@@ -197,13 +206,15 @@ impl CollectorHealth {
     pub fn initialized(&self) -> Result<()> {
         self.with(|state| state.initialized = true)
     }
-    pub fn source_paused(&self) -> Result<()> {
-        self.with(|state| state.source_fenced = true)
-    }
-    pub fn source_refused(&self, error: &culprit_model::Error) -> Result<()> {
-        self.with(|state| {
-            state.source_fenced = true;
-            state.record_failure("collection", error.diagnostic());
+    pub fn source_hold(&self, hold: &SourceHold) -> Result<()> {
+        let now = Instant::now();
+        self.with(|state| match hold.state {
+            HoldState::Held { next_check } => {
+                let since = now.checked_sub(hold.held_for).unwrap_or(state.started);
+                let held = Hold { group: hold.group_id(), since, next_check: now + next_check };
+                state.holds.insert(hold.observation_id.clone(), held);
+            }
+            HoldState::Released => _ = state.holds.remove(&hold.observation_id),
         })
     }
     pub fn source_disabled(&self) -> Result<()> {
@@ -345,8 +356,14 @@ impl CollectorHealth {
         }
         writeln!(body, "culprit_collector_delivery_steps_total {}", state.deliveries)
             .map_err(|_| locate_error!(metric_error()))?;
-        writeln!(body, "culprit_collector_source_fenced {}", u8::from(state.source_fenced))
+        writeln!(body, "culprit_collector_source_fenced {}", u8::from(!state.holds.is_empty()))
             .map_err(|_| locate_error!(metric_error()))?;
+        for (group, (held, next_check)) in state.held_groups(now) {
+            for (name, seconds) in [("held", held), ("next_check", next_check)] {
+                writeln!(body, "culprit_collector_source_{name}_seconds{{group=\"{group}\"}} {seconds}")
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
+        }
         writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled))
             .map_err(|_| locate_error!(metric_error()))?;
         for (owner, backlog) in [("archive", &state.archive_backlog), ("delivery", &state.backlog)] {
@@ -388,11 +405,30 @@ impl CollectorHealth {
         update(&mut state);
         Ok(())
     }
+    /// Why a collector that isn't ready waits, with one line for each held server.
+    pub fn holds(&self) -> Result<Vec<String>> {
+        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+        let line = |(group, (held, next_check))| {
+            format!("group {group}: an earlier read may still run, held {held}s, next check in {next_check}s\n")
+        };
+        Ok(state.held_groups(Instant::now()).into_iter().map(line).collect())
+    }
     pub fn ready(&self) -> Result<bool> {
         Ok(self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.ready(Instant::now()))
     }
 }
 impl State {
+    /// Each held group once: the seconds since its first lost read, and until the next check.
+    fn held_groups(&self, now: Instant) -> BTreeMap<&str, (u64, u64)> {
+        let mut groups = BTreeMap::new();
+        for hold in self.holds.values() {
+            let held = now.duration_since(hold.since).as_secs();
+            let next_check = hold.next_check.saturating_duration_since(now).as_secs();
+            let group: &mut (u64, u64) = groups.entry(hold.group.as_str()).or_insert((held, next_check));
+            *group = (group.0.max(held), group.1.min(next_check));
+        }
+        groups
+    }
     fn schedule(&mut self, target: &str, schedule: &str, connection: &str) -> Option<&mut Schedule> {
         self.schedules
             .get_mut(&(target.to_owned(), schedule.to_owned()))
@@ -420,7 +456,7 @@ impl State {
     fn ready(&self, now: Instant) -> bool {
         self.initialized
             && self.synthesis.as_ref().is_none_or(|synthesis| synthesis.ready(now))
-            && !self.source_fenced
+            && self.holds.is_empty()
             && self.outbox.as_ref().is_some_and(|outbox| {
                 outbox.sample.unconfirmed_sources == 0 && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
             })

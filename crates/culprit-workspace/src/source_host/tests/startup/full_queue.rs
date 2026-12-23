@@ -13,7 +13,8 @@ use culprit_native_collector::collector::{delivery::recovery::RecoveryStore as _
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ArchiveOutbox as _, CollectionStatus, HeldCaptures, OutboxCaptureState,
-    connection_control::CollectorCaptureOutcome, source_observation::SourceObservation,
+    connection_control::{AttemptPurpose, CollectorCaptureOutcome},
+    source_observation::SourceObservation,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -52,7 +53,7 @@ impl ObjectTransport for HeldUploads {
 struct Progress {
     collected: AtomicUsize,
     full: std::sync::Mutex<Vec<OutboxProblem>>,
-    paused: std::sync::Mutex<Vec<culprit_model::Error>>,
+    notices: std::sync::Mutex<Vec<SourceNotice>>,
     unconfirmed: std::sync::Mutex<Vec<u32>>,
 }
 
@@ -73,8 +74,8 @@ impl ServiceReporter for Progress {
         self.unconfirmed.lock().unwrap().push(captures);
         Ok(())
     }
-    fn source_paused(&self, error: &culprit_model::Error) -> Result<()> {
-        self.paused.lock().unwrap().push(error.clone());
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        self.notices.lock().unwrap().push(notice.clone());
         Ok(())
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
@@ -265,7 +266,7 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
     };
     let told = progress.full.lock().unwrap();
     assert!(told.iter().all(|problem| *problem == expected), "{limit:?}, {fills:?}: {told:?}");
-    assert!(progress.paused.lock().unwrap().is_empty(), "a full queue is not a fenced source");
+    assert!(progress.notices.lock().unwrap().is_empty(), "a full queue is not a fenced source");
 }
 
 async fn until<T: Future<Output = bool>>(ready: impl Fn() -> T) {
@@ -327,10 +328,13 @@ async fn a_queue_of_failed_reads_empties_itself_and_names_the_one_that_needs_an_
         outbox.recover().await.unwrap();
         let fence = local.recovery.acquire().await.unwrap();
         outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
+        let saved = local.host.store.get("fixture").unwrap();
+        let route = CaptureRoute { id: &saved.id, generation: &saved.generation };
         for _ in 0..3 {
-            failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Cancelled).await;
+            failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Cancelled, route).await;
         }
-        let unconfirmed = failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Unconfirmed).await;
+        let unconfirmed =
+            failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Unconfirmed, route).await;
         let status = outbox.status(10, None).await.unwrap();
         assert_eq!(status.captures + status.connection_controls_pending, 8, "a fifth read would have no room");
         unconfirmed
@@ -362,16 +366,15 @@ async fn a_queue_of_failed_reads_empties_itself_and_names_the_one_that_needs_an_
     cancellation.cancel();
     _ = run.await;
     assert_eq!(progress.collected.load(Ordering::SeqCst), 0);
-    let told = progress.paused.lock().unwrap().pop().expect("the operator must learn why nothing is collected");
-    assert_eq!(told.detail, CollectionStop::CancellationUnconfirmed.error().detail);
+    assert!(!progress.notices.lock().unwrap().is_empty(), "the operator must learn why nothing is collected");
     assert_eq!(*progress.unconfirmed.lock().unwrap(), [1]);
 
     let mut outbox = Outbox::open(local.host.capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let status = outbox.status(10, None).await.unwrap();
     assert_eq!((status.unconfirmed_sources, &status.entries[0].capture), (1, &unconfirmed));
-    outbox.acknowledge_source_quiescence(&unconfirmed.observation_id).await.unwrap();
     drop(outbox);
+    local.host.acknowledge_collection_quiescence(&unconfirmed.observation_id).await.unwrap();
 
     let (progress, cancellation) = (Progress::default(), CancellationToken::new());
     let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);
@@ -385,18 +388,22 @@ async fn a_queue_of_failed_reads_empties_itself_and_names_the_one_that_needs_an_
     }
     cancellation.cancel();
     run.await.unwrap();
-    assert!(progress.unconfirmed.lock().unwrap().is_empty());
+    assert!(progress.notices.lock().unwrap().is_empty());
 }
 
 async fn failed_read(
     outbox: &mut Outbox,
     source: &QualificationFixture,
     case: QualificationFixtureCase,
+    route: CaptureRoute<'_>,
 ) -> culprit_model::CaptureIdentity {
     let mut source = source.clone();
     source.case = case;
     let request = source.request();
-    let mut lease = outbox.reserve_connection("fixture", &request, &"a".repeat(64), engine_ids::MSSQL).await.unwrap();
+    let (revision, engine) = ("a".repeat(64), engine_ids::MSSQL);
+    let reserved =
+        outbox.reserve_saved_connection("fixture", &request, route, &revision, engine, AttemptPurpose::Baseline);
+    let mut lease = reserved.await.unwrap();
     let identity = lease.identity().clone();
     let outcome = match read(&source, request, &mut lease).await {
         Ok(manifest) => {

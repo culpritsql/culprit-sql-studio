@@ -183,6 +183,10 @@ impl NativeQualificationSource for QualificationFixture {
     ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a> {
         Box::new(self.clone())
     }
+    fn saved_route(&self) -> crate::collector::outbox::CaptureRoute<'_> {
+        let generation = "00000000000000000000000000000001-0000000000000001";
+        crate::collector::outbox::CaptureRoute { id: "fixture", generation }
+    }
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision> {
         self.state.assessments.fetch_add(1, Ordering::SeqCst);
         assert!(self.closed(), "source close precedes native assessment and local installation");

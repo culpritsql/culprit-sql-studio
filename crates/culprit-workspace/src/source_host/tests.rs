@@ -10,7 +10,11 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{AuthKind, Environment};
-use culprit_native_collector::collector::{health::CollectorHealth, outbox::Outbox, service::ServiceReporter};
+use culprit_native_collector::collector::{
+    health::CollectorHealth,
+    outbox::Outbox,
+    service::{HoldState, ServiceReporter, SourceNotice},
+};
 use culprit_native_collector::collector_service::{SourceMode, config::*, test_support::*};
 use culprit_protocol::{
     CollectionBudget, OutboxLimits,
@@ -296,7 +300,7 @@ fn recovery_plugins_use_the_same_runtime_registration_without_builtin_configurat
 async fn startup_opens_the_validated_recovery_transport_once_before_source_activation() {
     struct NoWork;
     impl ServiceReporter for NoWork {
-        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+        fn source_notice(&self, _: &SourceNotice) -> Result<()> {
             panic!("source work before recovery")
         }
         fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {

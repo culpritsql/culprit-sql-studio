@@ -7,6 +7,7 @@ use culprit_protocol::{
 mod admission;
 use culprit_collector_host::fleet::{admission_state, scheduler};
 mod history;
+mod holds;
 mod investigations;
 mod journal;
 pub mod onboarding;
@@ -19,14 +20,19 @@ pub mod test_support;
 mod windows;
 mod work;
 pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
+pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
 pub use journal::FleetJournal;
 
 use crate::collector::capture::CollectionAdmissionWindow;
-use crate::collector::outbox::Outbox;
+use crate::collector::outbox::{Outbox, UnsettledCapture};
 use async_trait::async_trait;
+use culprit_collector::service::SourceNotice;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
-use culprit_model::{Error, Result, error_detail::OutboxProblem};
+use culprit_model::{
+    Error, Result,
+    error_detail::{CollectionStop, OutboxProblem},
+};
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
 use schedule::{Scheduler, Work};
 use std::time::Duration;
@@ -136,6 +142,9 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         Err(FleetMetadataFailure::not_started(culprit_protocol::CollectionStop::SourceUnavailable.error()))
     }
+    /// Every read that may still run on its server, from the records written before each one started. The queue
+    /// keeps `captures` for the same answer. What this leaves out has ended, and its server may be read again.
+    async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads>;
     /// Reuse the same source admission, authentication, cancellation and outbox path as interactive collection.
     async fn capture(
         &self,
@@ -157,6 +166,7 @@ pub struct FleetRunner<'a> {
     stopped: bool,
     diagnostics: crate::collector::diagnostics::DiagnosticPolicies,
     investigations: investigations::Investigations,
+    holds: holds::Holds,
 }
 impl<'a> FleetRunner<'a> {
     pub fn new(
@@ -186,6 +196,7 @@ impl<'a> FleetRunner<'a> {
             stopped: false,
             diagnostics,
             investigations: investigations::Investigations::new(inventory, shard),
+            holds: holds::Holds::default(),
         })
     }
     pub fn with_recovery(
@@ -202,14 +213,15 @@ impl<'a> FleetRunner<'a> {
         max_work: Option<u32>,
         report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
-        self.run_reporting(cancellation, max_work, |_| Ok(()), report).await
+        self.run_reporting(cancellation, max_work, |_| Ok(()), |_| Ok(()), report).await
     }
 
-    pub(super) async fn run_reporting(
+    pub async fn run_reporting(
         &mut self,
         cancellation: &CancellationToken,
         max_work: Option<u32>,
         restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+        notice: impl FnMut(&SourceNotice) -> Result<()>,
         report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
         self.storage.validate()?;
@@ -219,7 +231,7 @@ impl<'a> FleetRunner<'a> {
         if self.stopped {
             return Err(locate_error!(admission_state::state_failed()));
         }
-        let result = self.run_ready(cancellation, max_work, restored_retry, report).await;
+        let result = self.run_ready(cancellation, max_work, restored_retry, notice, report).await;
         if result.is_err() {
             self.stopped = true;
         }
@@ -270,6 +282,7 @@ impl<'a> FleetRunner<'a> {
         cancellation: &CancellationToken,
         max_work: Option<u32>,
         restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+        mut notice: impl FnMut(&SourceNotice) -> Result<()>,
         mut report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
         let mut summary = FleetSummary::default();
@@ -277,10 +290,14 @@ impl<'a> FleetRunner<'a> {
             return Ok(summary);
         }
         self.initialize(cancellation, restored_retry).await?;
+        self.check_holds(max_work, None, &mut notice).await?;
         let mut freed = self.storage.outbox.room_freed();
         while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
             // Room freed from here on wakes whatever this turn has to leave waiting.
             freed.mark_unchanged();
+            if self.holds.is_due(self.started.elapsed()) {
+                self.check_holds(max_work, None, &mut notice).await?;
+            }
             let diagnosis_waits = self.analyze_pending(cancellation).await?;
             if cancellation.is_cancelled() {
                 break;
@@ -331,6 +348,9 @@ impl<'a> FleetRunner<'a> {
                 summary.incomplete += 1;
             }
             report(&result.event)?;
+            if result.event.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
+                self.check_holds(max_work, Some(&result.event.connection), &mut notice).await?;
+            }
             if let Some(error) = result.refused {
                 self.storage.outbox.refused_for_room(&error);
                 // Another writer took the room between the look and the read, so the next look will tell. Without
@@ -342,14 +362,29 @@ impl<'a> FleetRunner<'a> {
         Ok(summary)
     }
     fn next_delay(&self, turn: &room::Turn) -> Duration {
-        self.scheduler.wait_fitting(
-            self.started.elapsed(),
-            |job| self.investigations.route_available(job),
-            |due| turn.fits(due),
-        )
+        let now = self.started.elapsed();
+        let delay =
+            self.scheduler.wait_fitting(now, |job| self.investigations.route_available(job), |due| turn.fits(due));
+        self.holds.wait(now).map_or(delay, |check| check.min(delay))
     }
     fn take_work(&mut self, turn: &room::Turn, now: Duration) -> Result<Option<Work>> {
         self.scheduler.take_fitting(now, |job| self.investigations.route_available(job), |due| turn.fits(due))
+    }
+    /// A bounded run has nobody to come back to it, so it ends instead of waiting for a server.
+    async fn check_holds(
+        &mut self,
+        max_work: Option<u32>,
+        lost: Option<&str>,
+        notice: &mut impl FnMut(&SourceNotice) -> Result<()>,
+    ) -> Result<()> {
+        let now = self.started.elapsed();
+        for change in self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await? {
+            notice(&change)?;
+        }
+        if max_work.is_some() && !self.holds.is_empty() {
+            return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
+        }
+        Ok(())
     }
 
     async fn next_work(

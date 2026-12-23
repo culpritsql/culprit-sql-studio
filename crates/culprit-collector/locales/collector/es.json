@@ -10,6 +10,11 @@
       "collector.quarantine.overflow": "592b761cf59da53b5ecd69fd50094cd96dfcb4da45b111dd8510102a4753370b",
       "collector.quarantine.range": "ff777784ea74519d55402bff05dce51501eeca1ed140a87ede8ef80d9fc3b72f",
       "collector.quarantine.unknown": "6e5a1afbf064d1fac636f75c257743b84c208afb7bf1aa4edbafb5e4e230c5cb",
+      "collector.source.held": "e0f4370c6e7dc21d90f539a85ce7b618cd60868c6ab6880bd6aa728f73f76d04",
+      "collector.source.held_unreadable": "37a40dfff257aa57890e48b4f3c7a239bea328824f2995be0d5e94995470d28b",
+      "collector.source.released": "344d00edcd519656ce8801741962111c8e5a6e0445b9fb86ea82669d62603d60",
+      "collector.source.unreadable": "131862934977374861a88868521b437b37b505ff93028b19e976aa8e32ae1d73",
+      "collector.source.unreadable_unknown": "881f68daa63821b88bc45b9f278c91ddeec68aa226d3f477cb1509fc08181b77",
       "fleet.assignment_changed": "f2e2ab7e9edf21edbe34779f82799f66938032c454229520dfc482efa4d557e1",
       "fleet.cli.about": "a614bba3f4452b8b610f5ce5658620f49285a600c92a09390add3267d8ba2873",
       "fleet.cli.complete": "0a5f6a45fe350ddb2699d579cedf602c8a8a9c5d8ec769aff868ffa990c53295",
@@ -43,7 +48,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
-      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
+      "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -56,6 +61,11 @@
   "collector.quarantine.overflow": "reglas adicionales",
   "collector.quarantine.range": "El intervalo {range} está en cuarentena. Regla: {rule}.",
   "collector.quarantine.unknown": "sin regla registrada",
+  "collector.source.held": "El grupo {group} espera: es posible que una lectura anterior de {connection} siga ejecutándose en su servidor. Lleva esperando {held} y la próxima comprobación será en {next_check}. Si has verificado que la lectura ha terminado, ejecuta 'culprit collect admission acknowledge {observation} --source-quiescent'.",
+  "collector.source.held_unreadable": "El grupo {group} espera: es posible que una lectura anterior de {connection} siga ejecutándose en su servidor. Lleva esperando {held} y la próxima comprobación será en {next_check}. El registro de esa lectura no se puede leer ni escribir, así que ningún comando puede terminar la espera todavía. Verifica que la lectura ha terminado y elimina {file}. La próxima comprobación escribirá un registro nuevo y aquí aparecerá el comando.",
+  "collector.source.released": "El grupo {group} continúa: la lectura anterior de {connection} ha terminado.",
+  "collector.source.unreadable": "Culprit no puede leer su registro de {connection}, así que no lee esta conexión. Las demás conexiones continúan. Verifica que ninguna lectura anterior siga ejecutándose en el servidor y después elimina {file}.",
+  "collector.source.unreadable_unknown": "Culprit no puede leer {file} entre sus registros de lecturas anteriores, y no pertenece a ninguna conexión guardada. Ninguna conexión espera por él. Si has verificado que ninguna lectura anterior depende de él, elimínalo.",
   "fleet.assignment_changed": "La asignación guardada en segundo plano difiere de este inventario; espera a que termine el trabajo pendiente y reemplaza su estado antes de cambiar la propiedad.",
   "fleet.cli.about": "Recopila datos de un conjunto estático de bases de datos en una cola de salida persistente.",
   "fleet.cli.complete": "Recopilación en segundo plano completada para {connection} ({schedule}).",
@@ -89,6 +99,6 @@
   "outbox.recovery_required": "Recupera la captura de telemetría interrumpida antes de volver a recopilar datos.",
   "outbox.source_unconfirmed": "No se ha confirmado el estado del trabajo de base de datos de una captura anterior. Comprueba que se haya detenido y confírmalo antes de volver a recopilar datos.",
   "outbox.storage": "No se pudo leer o actualizar el búfer de salida de telemetría.",
-  "outbox.unconfirmed": "Capturas que permanecen en el búfer de salida de telemetría hasta que confirmes que su trabajo en la base de datos ha terminado: {count}. `culprit collect outbox status` las muestra. Comprueba el servidor, detén el recopilador y ejecuta `culprit collect outbox acknowledge` para cada una.",
+  "outbox.unconfirmed": "Capturas que permanecen en el búfer de salida de telemetría hasta que se confirme que su trabajo en la base de datos ha terminado: {count}. `culprit collect outbox status` las muestra. Si el recopilador no puede confirmarlo, comprueba el servidor y ejecuta `culprit collect admission acknowledge OBSERVATION --source-quiescent` para cada una.",
   "outbox.unsupported_format": "Este búfer de salida de telemetría o esta exportación usa un formato no compatible."
 }

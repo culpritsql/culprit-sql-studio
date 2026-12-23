@@ -93,6 +93,8 @@ mod source_host;
 #[cfg(feature = "analytical-delivery")]
 pub use source_host::CollectorRuntime;
 mod source_operation;
+#[cfg(feature = "collector")]
+mod unsettled;
 pub use culprit_protocol::{
     CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,
     ScanRecoveryStatus,

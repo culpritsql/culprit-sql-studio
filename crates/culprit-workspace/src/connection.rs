@@ -1131,6 +1131,12 @@ impl Connections<'_> {
         self.store.get_optional(name)?.map(|stored| self.capture_saved_route(name, stored)).transpose()
     }
 
+    /// The connection that did an earlier read, whatever its name is now.
+    #[cfg(feature = "collector")]
+    pub(crate) fn route_by_id(&self, id: &str) -> Result<Option<SavedRoute>> {
+        self.store.find_by_id(id)?.map(|(name, stored)| self.saved_route_from(&name, stored)).transpose()
+    }
+
     fn capture_saved_route(&self, name: &str, stored: StoredConnection) -> Result<SavedRoute> {
         #[cfg(test)]
         route_change_test::after_snapshot();

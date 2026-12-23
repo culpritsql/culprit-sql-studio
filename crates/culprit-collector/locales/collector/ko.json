@@ -10,6 +10,11 @@
       "collector.quarantine.overflow": "592b761cf59da53b5ecd69fd50094cd96dfcb4da45b111dd8510102a4753370b",
       "collector.quarantine.range": "ff777784ea74519d55402bff05dce51501eeca1ed140a87ede8ef80d9fc3b72f",
       "collector.quarantine.unknown": "6e5a1afbf064d1fac636f75c257743b84c208afb7bf1aa4edbafb5e4e230c5cb",
+      "collector.source.held": "e0f4370c6e7dc21d90f539a85ce7b618cd60868c6ab6880bd6aa728f73f76d04",
+      "collector.source.held_unreadable": "37a40dfff257aa57890e48b4f3c7a239bea328824f2995be0d5e94995470d28b",
+      "collector.source.released": "344d00edcd519656ce8801741962111c8e5a6e0445b9fb86ea82669d62603d60",
+      "collector.source.unreadable": "131862934977374861a88868521b437b37b505ff93028b19e976aa8e32ae1d73",
+      "collector.source.unreadable_unknown": "881f68daa63821b88bc45b9f278c91ddeec68aa226d3f477cb1509fc08181b77",
       "fleet.assignment_changed": "f2e2ab7e9edf21edbe34779f82799f66938032c454229520dfc482efa4d557e1",
       "fleet.cli.about": "a614bba3f4452b8b610f5ce5658620f49285a600c92a09390add3267d8ba2873",
       "fleet.cli.complete": "0a5f6a45fe350ddb2699d579cedf602c8a8a9c5d8ec769aff868ffa990c53295",
@@ -43,7 +48,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
-      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
+      "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -56,6 +61,11 @@
   "collector.quarantine.overflow": "추가 규칙",
   "collector.quarantine.range": "범위 {range}이(가) 격리되었습니다. 규칙: {rule}.",
   "collector.quarantine.unknown": "기록된 규칙 없음",
+  "collector.source.held": "그룹 {group}이(가) 대기 중입니다. {connection}의 이전 읽기가 서버에서 아직 실행 중일 수 있습니다. 대기 시간은 {held}이고 다음 확인은 {next_check} 후입니다. 읽기가 중지되었음을 확인했다면 'culprit collect admission acknowledge {observation} --source-quiescent'을(를) 실행하세요.",
+  "collector.source.held_unreadable": "그룹 {group}이(가) 대기 중입니다. {connection}의 이전 읽기가 서버에서 아직 실행 중일 수 있습니다. 대기 시간은 {held}이고 다음 확인은 {next_check} 후입니다. 해당 읽기의 기록을 읽거나 쓸 수 없어 아직 어떤 명령으로도 대기를 끝낼 수 없습니다. 읽기가 중지되었음을 확인하고 {file}을(를) 삭제하세요. 다음 확인에서 새 기록이 작성되고 이 로그에 명령이 표시됩니다.",
+  "collector.source.released": "그룹 {group}을(를) 다시 시작합니다. {connection}의 이전 읽기가 끝났습니다.",
+  "collector.source.unreadable": "Culprit이 {connection}의 기록을 읽을 수 없어 이 연결을 읽지 않습니다. 다른 연결은 계속됩니다. 이 연결의 이전 읽기가 서버에서 실행 중이 아님을 확인한 다음 {file}을(를) 삭제하세요.",
+  "collector.source.unreadable_unknown": "Culprit이 이전 읽기 기록 중 {file}을(를) 읽을 수 없으며 이에 해당하는 저장된 연결도 없습니다. 이 파일을 기다리는 연결은 없습니다. 이전 읽기가 이 파일에 의존하지 않음을 확인했다면 삭제하세요.",
   "fleet.assignment_changed": "저장된 백그라운드 할당이 이 인벤토리와 다릅니다. 소유권을 변경하기 전에 기존 상태를 드레인하고 교체하세요.",
   "fleet.cli.about": "정적 데이터베이스 플릿을 영구 아웃박스로 수집합니다.",
   "fleet.cli.complete": "{connection} ({schedule})의 백그라운드 수집을 완료했습니다.",
@@ -89,6 +99,6 @@
   "outbox.recovery_required": "다시 수집하기 전에 중단된 텔레메트리 캡처를 복구하세요.",
   "outbox.source_unconfirmed": "이전 캡처의 데이터베이스 작업 중지 여부가 확인되지 않았습니다. 작업이 중지되었는지 확인한 뒤 소스 유휴 상태(quiescence)를 승인하고 다시 수집하세요.",
   "outbox.storage": "텔레메트리 아웃박스를 읽거나 업데이트할 수 없습니다.",
-  "outbox.unconfirmed": "데이터베이스 작업의 중지를 확인할 때까지 텔레메트리 아웃박스에 남는 캡처: {count}개. `culprit collect outbox status`로 목록을 볼 수 있습니다. 서버를 확인하고 수집기를 중지한 다음 각 캡처에 대해 `culprit collect outbox acknowledge`를 실행하세요.",
+  "outbox.unconfirmed": "데이터베이스 작업의 중지가 확인될 때까지 텔레메트리 아웃박스에 남는 캡처: {count}개. `culprit collect outbox status`로 목록을 볼 수 있습니다. 수집기가 중지를 확인할 수 없으면 서버를 확인한 다음 각 캡처에 대해 `culprit collect admission acknowledge OBSERVATION --source-quiescent`를 실행하세요.",
   "outbox.unsupported_format": "이 텔레메트리 아웃박스 또는 내보내기 파일은 지원되지 않는 형식을 사용합니다."
 }

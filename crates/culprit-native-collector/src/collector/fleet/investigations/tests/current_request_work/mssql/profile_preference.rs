@@ -305,16 +305,13 @@ async fn cancelled_profile_keeps_owner_until_settlement_and_unknown_source_debt_
             current_execution_profile_result_with_input_context(focus, execution, ExecutionProfileCase::Observed);
         runtime.fixture.backend.source_read_result = Some(Frame { source, records });
         runtime.fixture.backend.focus_failure = Some(stop);
-        let result = runtime.try_execute(&job).await;
+        let result = runtime.try_execute(&job).await.unwrap();
+        assert_eq!(result.event.status, CollectionStatus::Incomplete(stop));
         if stop == CollectionStop::CancellationUnconfirmed {
-            assert_eq!(CollectionStop::from_error(&result.err().unwrap()), stop);
             assert_eq!(runtime.fixture.outbox.status(100, None).await.unwrap().unconfirmed_sources, 1);
             assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().contains(&job.key));
-        } else {
-            let result = result.unwrap();
-            assert_ne!(result.event.status, CollectionStatus::Complete);
-            runtime.finish(result.outcome).await;
         }
+        runtime.finish(result.outcome).await;
         let calls = runtime.native_calls();
         let retained_before = episode(&runtime)
             .await
@@ -324,8 +321,7 @@ async fn cancelled_profile_keeps_owner_until_settlement_and_unknown_source_debt_
             .clone();
         if stop == CollectionStop::CancellationUnconfirmed {
             assert!(runtime.scheduler.focused_state(&job.key).is_some());
-            // An unconfirmed native shutdown aborts the running owner. Resume through the real durable
-            // recovery path rather than scheduling more work on an operation that never completed.
+            // The runner holds this server from here on. A restart keeps the uncertainty.
             runtime = crate::collector::fleet::investigations::tests::source_reads::recovery::restart(runtime, 1).await;
             assert_eq!(runtime.scheduler.focused_state(&job.key).unwrap().source_work, SourceWorkState::Unconfirmed);
             runtime.reconcile().await;

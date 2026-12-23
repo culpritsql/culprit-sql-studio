@@ -10,7 +10,7 @@ use culprit_model::DatabaseIdentity;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
-    error_detail::CollectionStop,
+    error_detail::{CollectionStop, OutboxProblem},
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{SourceContinuity, TelemetryInterval},
 };
@@ -33,8 +33,30 @@ pub(super) struct Backend {
     pub(super) state_sources: Mutex<Option<Vec<StateSourceCoverage>>>,
     pub(super) reference_coverage: Mutex<ReferenceCoverage>,
     pub(super) description_override: Mutex<Option<CollectionDescription>>,
+    /// The connection of every read, in order.
+    pub(super) reads: Mutex<Vec<String>>,
+    /// The next read of this connection is lost, and nobody knows whether it still runs.
+    pub(super) loses: Mutex<Option<String>>,
+    pub(super) unsettled: Mutex<Vec<UnsettledRead>>,
+    /// The queue refuses this connection, because it remembers a lost read.
+    pub(super) refused: Mutex<Option<String>>,
 }
 impl Backend {
+    fn start(&self, connection: &str) -> Result<()> {
+        self.reads.lock().unwrap().push(connection.into());
+        if self.loses.lock().unwrap().take_if(|lost| lost == connection).is_none() {
+            return Ok(());
+        }
+        self.unsettled.lock().unwrap().push(UnsettledRead {
+            connection: connection.into(),
+            observation_id: "a".repeat(32),
+            started_unix_seconds: None,
+            // The lost read may still have its owner when the runner looks for the first time.
+            owned: true,
+            unreadable: None,
+        });
+        Err(CollectionStop::CancellationUnconfirmed.error())
+    }
     pub(super) fn new() -> Self {
         Self {
             requests: Mutex::new(vec![]),
@@ -55,6 +77,10 @@ impl Backend {
                 culprit_core::telemetry::ObservationReferences::default().coverage(true, None),
             ),
             description_override: Mutex::new(None),
+            reads: Mutex::default(),
+            loses: Mutex::default(),
+            unsettled: Mutex::default(),
+            refused: Mutex::default(),
         }
     }
 }
@@ -63,21 +89,27 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
+    async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        Ok(UnsettledReads { reads: self.unsettled.lock().unwrap().clone(), unreadable: vec![] })
+    }
     async fn discover(
         &self,
-        _: &str,
+        connection: &str,
         request: &IntervalDiscoveryRequest,
         admission: FleetSourceAdmission,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         admission.window.check_start()?;
+        self.start(connection)?;
         *self.discoveries.lock().unwrap() += 1;
+        // A run on the real clock is long after the day of these two hours, so it finds none.
+        let same_day = request.bounds()?.1 < now() + chrono::TimeDelta::days(1);
         let page = IntervalDiscoveryPage {
             partition: culprit_protocol::SourcePartition::Target,
             database: self.database.lock().unwrap().clone(),
             source: "query_store".into(),
             observed_at: "2026-11-10T12:00:00Z".into(),
             metadata_from: Some(request.from.clone()),
-            intervals: vec![interval(10), interval(11)],
+            intervals: if same_day { vec![interval(10), interval(11)] } else { vec![] },
             next_cursor: None,
         };
         assert!(page.matches_request(request));
@@ -85,7 +117,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     }
     async fn capture(
         &self,
-        _: &str,
+        connection: &str,
         request: CollectionRequest,
         _: &mut Outbox,
         _: &CancellationToken,
@@ -93,7 +125,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let result = async {
             admission.window.check_start()?;
+            self.start(connection)?;
             self.requests.lock().unwrap().push(request.clone());
+            if self.refused.lock().unwrap().as_deref() == Some(connection) {
+                return Err(OutboxProblem::SourceUnconfirmed.error());
+            }
             if let Some(failure) = self.failure.lock().unwrap().take() {
                 return Err(failure.error());
             }

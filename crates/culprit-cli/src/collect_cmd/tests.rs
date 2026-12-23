@@ -224,6 +224,9 @@ fn safety_acknowledgement_requires_an_explicit_quiescence_assertion() {
     assert!(crate::Cli::try_parse_from(arguments).is_err());
     assert!(crate::Cli::try_parse_from(arguments.into_iter().chain(["--source-quiescent"])).is_ok());
     assert!(crate::Cli::try_parse_from(["culprit", "collect", "admission", "status", "--json"]).is_ok());
+    // The queue follows the workspace's record, so it has no acknowledgement of its own.
+    let queue = ["culprit", "collect", "outbox", "acknowledge", "journal", "capture", "--source-quiescent"];
+    assert!(crate::Cli::try_parse_from(queue).is_err());
 }
 
 #[test]
@@ -233,19 +236,6 @@ fn a_capture_chooses_exactly_one_directory_or_outbox() {
     assert!(crate::Cli::try_parse_from(base).is_err());
     assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--outbox", "journal"])).is_ok());
     assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--outbox", "journal", "--output", "export"])).is_err());
-    assert!(crate::Cli::try_parse_from(["culprit", "collect", "outbox", "acknowledge", "journal", "capture"]).is_err());
-    assert!(
-        crate::Cli::try_parse_from([
-            "culprit",
-            "collect",
-            "outbox",
-            "acknowledge",
-            "journal",
-            "capture",
-            "--source-quiescent"
-        ])
-        .is_ok()
-    );
 }
 #[test]
 fn activity_is_an_instantaneous_read_and_rejects_historical_windows() {

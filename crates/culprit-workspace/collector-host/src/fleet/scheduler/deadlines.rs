@@ -153,7 +153,7 @@ impl<N: Clone + Eq> Scheduler<N> {
 
     pub(super) fn periodic_deadlines(&self) -> PeriodicDeadlines<'_> {
         let mut deadlines = PeriodicDeadlines::default();
-        for pending in &self.jobs {
+        for pending in self.jobs.iter().filter(|pending| !self.held.contains(&pending.job.resource)) {
             let due = self.periodic_ready_at(pending).max(pending.protected_deadline);
             let class = ScheduleClass::for_schedule(&pending.job.schedule);
             if pending.attempts > 0 {
@@ -178,8 +178,11 @@ impl<N: Clone + Eq> Scheduler<N> {
         now: Duration,
         deadlines: &PeriodicDeadlines,
     ) -> Option<Duration> {
-        let at = self.periodic_ready_at(pending).max(now);
         let job = &pending.job;
+        if self.held.contains(&job.resource) {
+            return None;
+        }
+        let at = self.periodic_ready_at(pending).max(now);
         if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident
             || deadlines.incidents.permits(&job.resource, at, native_reservation(&job.schedule.budget))
         {

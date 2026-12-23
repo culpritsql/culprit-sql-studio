@@ -390,7 +390,8 @@ async fn live_capture_is_not_recovered_by_delivery_and_unconfirmed_settlement_st
     assert_eq!(row.source_work, SourceWorkState::Unconfirmed);
     assert_eq!(row.connection_outcome(), CollectorConnectionOutcome::Unknown);
     assert_eq!(outbox.status(10, None).await.unwrap().source_debts, 1);
-    assert!(outbox.reserve("next-native", &original_request()).await.is_err());
+    assert!(outbox.reserve("configured-route", &original_request()).await.is_err());
+    outbox.reserve("next-native", &original_request()).await.unwrap();
 }
 #[tokio::test]
 async fn a_control_record_that_does_not_fit_leaves_the_archive_running() {

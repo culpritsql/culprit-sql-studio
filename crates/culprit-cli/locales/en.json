@@ -480,8 +480,6 @@
   "notify.cli.valid": "Notification configuration is valid.",
   "notify.cli.validate": "Validate notification routes, HTTPS origins, and credential profile references offline",
   "outbox.cli.about": "Manage durable local telemetry captures and replay.",
-  "outbox.cli.acknowledge": "Record that unconfirmed database work for a capture has stopped.",
-  "outbox.cli.acknowledged": "Recorded that database work for capture {observation} has stopped.",
   "outbox.cli.destination": "Existing local outbox to own this capture; use instead of --output.",
   "outbox.cli.discard": "Discard a failed or quarantined capture that can't leave the outbox.",
   "outbox.cli.discard_quarantined": "Confirm that you can do without the data of a quarantined capture.",

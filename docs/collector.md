@@ -205,7 +205,7 @@ an unknown original-proof state.
 A failed read frees its outbox slot when three things are true: its record is archived, its database work is
 settled and no investigation refers to it. Whatever the read wrote before it failed is archived with the record, in
 the `partial` part of the range manifest. These files are kept for inspection and are never read as evidence. A read
-whose database work is unconfirmed keeps its slot until you acknowledge that the work has stopped.
+whose database work is unconfirmed keeps its slot until its end is confirmed.
 
 SQL Server recognizes the edition check and the statements it uses to establish database identity.
 Azure SQL may deny the identity read or return no visible row for the current database. The collector
@@ -2094,13 +2094,21 @@ culprit collect service run --config collector.json --source-quiescent
 
 The flag asserts source quiescence for this activation; a Blob epoch or a missing local volume does not prove it.
 The workspace's source journal fences the saved connection ID. A rename or settings edit keeps the same fence.
-Other saved routes and draft connection tests have separate admission. An unconfirmed outbox capture still blocks
-activation of that outbox's native epoch, while archive delivery and health probes remain available. Finite
-`--max-work` runs return that outbox error. A workspace route with an existing fence is unavailable to the scheduler
-before source work starts. Do not force-delete an owner, delete its journals, or treat an expired storage lease as
-permission to resume SQL. Admission status shows the oldest pending observation, including a removed connection.
-Each acknowledgement applies to the observation shown. Follow the explicit admission/outbox acknowledgement
-commands in the [guide](guide.md#collect-native-telemetry-to-files) after verifying native quiescence.
+Other saved routes and draft connection tests have separate admission. Do not force-delete an owner, delete its
+journals, or treat an expired storage lease as permission to resume SQL.
+
+When nobody can confirm that a read has stopped, the collector holds that connection's `admission_group`: one server or
+one pool. None of its databases is read until the workspace's record says that the read has ended, also after a restart.
+Other groups, archive delivery and analysis go on. Finite `--max-work` runs end with an error instead. The log reports
+`source-held` with the group, the connection, the observation, how long it has been held and the next check, and
+`source-released` at the end. `/ready` answers 503 with one line for each hold, and `/metrics` has
+`culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds`. Both are open to the network,
+so they show the group as the `group_id` from the log. After verifying that the read has stopped, acknowledge its
+observation with the command in the [guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
+
+If the workspace's record of a connection can't be read, only that connection is refused. The log names the connection
+and the file. If the queue remembers a lost read of it as well, its group is held. Verify that no earlier read still
+runs, then delete that file. A held group gets a new record at the next check, and the acknowledgement works again.
 
 To recover and deliver data without source credentials or a source-quiescence assertion, run:
 
@@ -2369,7 +2377,8 @@ A full outbox does not stop the collector. Work that finds no room waits until a
 reports the event `outbox-full` with the limit that ran out: `captures-full`, `bytes-full` or `analysis-full`.
 Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
 have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
-not full. Check the server, stop the collector and run `culprit collect outbox acknowledge` for each of them.
+not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
+in the [guide](guide.md#collect-native-telemetry-to-files).
 
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON

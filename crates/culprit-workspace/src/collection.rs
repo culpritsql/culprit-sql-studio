@@ -303,6 +303,10 @@ impl Workspace {
                     return Err(CollectionStop::InvalidPage.error());
                 }
             }
+            if admitted.is_none() {
+                // A fleet does this for all its connections. A single capture may find what an earlier one left.
+                culprit_native_collector::collector::fleet::settle_outbox(self, outbox).await?;
+            }
             let connections = self.connections();
             let admission = connections.acquire_saved_source(&route, admitted.is_some()).await?;
             connections.require_current_route(&route)?;

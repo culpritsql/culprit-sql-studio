@@ -27,6 +27,11 @@
   "collector.quarantine.overflow": "additional rules",
   "collector.quarantine.range": "Range {range} is quarantined. Rule: {rule}.",
   "collector.quarantine.unknown": "no recorded rule",
+  "collector.source.held": "Group {group} waits: an earlier read of {connection} may still run on its server. It has waited for {held}, and the next check is in {next_check}. If you have verified that the read has stopped, run 'culprit collect admission acknowledge {observation} --source-quiescent'.",
+  "collector.source.held_unreadable": "Group {group} waits: an earlier read of {connection} may still run on its server. It has waited for {held}, and the next check is in {next_check}. The record of that read can't be read or written, so no command can end the wait yet. Verify that the read has stopped and delete {file}. The next check then writes a new record, and this log names the command.",
+  "collector.source.released": "Group {group} goes on: the earlier read of {connection} has ended.",
+  "collector.source.unreadable": "Culprit can't read its record of {connection}, so it doesn't read this connection. Other connections go on. Verify that no earlier read of it still runs on the server, and then delete {file}.",
+  "collector.source.unreadable_unknown": "Culprit can't read {file} among its records of earlier reads, and no saved connection belongs to it. No connection waits for it. If you have verified that no earlier read depends on it, delete it.",
   "fleet.assignment_changed": "The saved background assignment differs from this inventory; drain and replace its state before changing ownership.",
   "fleet.cli.about": "Collect a static database fleet into a durable outbox.",
   "fleet.cli.complete": "Background collection completed for {connection} ({schedule}).",
@@ -60,6 +65,6 @@
   "outbox.recovery_required": "Recover the interrupted telemetry capture before collecting again.",
   "outbox.source_unconfirmed": "Database work from an earlier capture is unconfirmed. Verify it has stopped, then acknowledge source quiescence before collecting again.",
   "outbox.storage": "The telemetry outbox could not be read or updated.",
-  "outbox.unconfirmed": "Captures that stay in the telemetry outbox until you confirm that their database work has stopped: {count}. `culprit collect outbox status` lists them. Check the server, stop the collector, then run `culprit collect outbox acknowledge` for each one.",
+  "outbox.unconfirmed": "Captures that stay in the telemetry outbox until it is confirmed that their database work has stopped: {count}. `culprit collect outbox status` lists them. If the collector can't confirm it, check the server, then run `culprit collect admission acknowledge OBSERVATION --source-quiescent` for each one.",
   "outbox.unsupported_format": "This telemetry outbox or export uses an unsupported format."
 }

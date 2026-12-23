@@ -439,5 +439,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::Failed => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
+    // The attempt is over here, so a read that nobody settled may still run.
+    let source_work = if source_work == SourceWorkState::Active { SourceWorkState::Unconfirmed } else { source_work };
     Ok(Outcome::FocusedRetry { reason, attempt, source_work })
 }

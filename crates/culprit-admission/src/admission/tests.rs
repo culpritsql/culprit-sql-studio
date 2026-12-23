@@ -43,6 +43,31 @@ async fn dropping_unsettled_work_preserves_debt_and_requires_the_exact_observati
 }
 
 #[tokio::test]
+async fn an_unfinished_record_says_whether_somebody_owns_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let unfinished = || async {
+        let found = SourceAdmission::unfinished_records(root.clone()).await.unwrap();
+        assert!(found.unreadable.is_empty());
+        found
+            .records
+            .into_iter()
+            .map(|found| (found.record.status.observation_id.unwrap(), found.owned))
+            .collect::<Vec<_>>()
+    };
+    assert!(!SourceAdmission::is_recorded(root.clone(), saved()).await.unwrap());
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    assert!(unfinished().await.is_empty());
+    owner.started(FIRST.into(), saved_start("production")).await.unwrap();
+    assert_eq!(unfinished().await, [(FIRST.to_owned(), true)]);
+    drop(owner);
+    assert_eq!(unfinished().await, [(FIRST.to_owned(), false)]);
+    SourceAdmission::acknowledge(root.clone(), FIRST, |_| None).await.unwrap();
+    assert!(unfinished().await.is_empty());
+    assert!(SourceAdmission::is_recorded(root.clone(), saved()).await.unwrap(), "a quiet record is still a record");
+}
+
+#[tokio::test]
 async fn a_live_owner_prevents_replacement_and_operator_acknowledgement() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
@@ -76,6 +101,35 @@ async fn corrupt_or_unsupported_safety_state_never_admits_new_work() {
         assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
         assert!(SourceAdmission::inspect(root).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn an_unreadable_record_refuses_its_own_connection_and_hides_no_other_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let bad = SourceAdmissionScope::saved("bad-id");
+    drop(SourceAdmission::acquire(root.clone(), bad.clone()).await.unwrap());
+    fs::write(bad.record_file(&root), b"not-json").unwrap();
+    let stray = root.join("stray");
+    fs::write(&stray, b"").unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    owner.started(FIRST.into(), saved_start("production")).await.unwrap();
+    drop(owner);
+
+    let found = SourceAdmission::unfinished_records(root.clone()).await.unwrap();
+    assert_eq!(found.records.len(), 1);
+    let mut expected = vec![
+        UnreadableFile { path: bad.record_file(&root), scope: Some(bad.clone()) },
+        UnreadableFile { path: stray, scope: None },
+    ];
+    expected.sort_by(|left, right| left.path.cmp(&right.path));
+    assert_eq!(found.unreadable, expected);
+    assert!(SourceAdmission::acquire(root.clone(), bad.clone()).await.is_err());
+    SourceAdmission::acknowledge(root.clone(), FIRST, |_| None).await.unwrap();
+    drop(SourceAdmission::acquire(root.clone(), saved()).await.unwrap());
+    // Deleting the file is what an operator can do after a look at the server.
+    fs::remove_file(bad.record_file(&root)).unwrap();
+    drop(SourceAdmission::acquire(root, bad).await.unwrap());
 }
 
 #[tokio::test]

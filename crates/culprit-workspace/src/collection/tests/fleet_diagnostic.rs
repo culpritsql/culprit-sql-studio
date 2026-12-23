@@ -25,7 +25,7 @@ use culprit_protocol::{
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-struct CursorProvider;
+pub(super) struct CursorProvider;
 
 impl TelemetryProvider for CursorProvider {
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {

@@ -1,8 +1,12 @@
 //! Standard policy resolves the selected native declarations into the existing fleet, without source work.
 
 use super::*;
-use crate::collector::fleet::{
-    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+use crate::collector::{
+    fleet::{
+        FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+        UnsettledReads,
+    },
+    outbox::UnsettledCapture,
 };
 use culprit_collector_host::fleet::enrollment::{self, SchedulingScope};
 use culprit_model::{
@@ -468,6 +472,9 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
         self.host.definitions(connection, request, admission).await
+    }
+    async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        self.host.unsettled_reads(captures).await
     }
     async fn capture(
         &self,

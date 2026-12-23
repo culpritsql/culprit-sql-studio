@@ -3,12 +3,14 @@ use crate::collector::delivery::worker::DeliveryWorker;
 use crate::collector::fleet::FleetRunner;
 use crate::collector::lifecycle::with_background;
 use crate::collector::outbox::Outbox;
-use culprit_collector::service::source_lifetime;
 use culprit_model::Result;
 use culprit_protocol::{FleetSummary, OutboxRecovery, RangeDomain};
 use tokio_util::sync::CancellationToken;
 
-pub use culprit_collector::service::{DeliveryJournalRole, ServiceReporter, report_saved_quarantines, run_delivery};
+pub use culprit_collector::service::{
+    DeliveryJournalRole, HoldState, ServiceReporter, SourceHold, SourceNotice, UnreadableRecord,
+    report_saved_quarantines, run_delivery,
+};
 
 /// Report the committed state once, including rows quarantined by this recovery.
 pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter) -> Result<OutboxRecovery> {
@@ -41,16 +43,12 @@ impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
         max_work: Option<u32>,
         reporter: &dyn ServiceReporter,
     ) -> Result<FleetSummary> {
-        let source = source_lifetime(
+        let source = self.source.run_reporting(
             cancellation,
-            reporter,
             max_work,
-            self.source.run_reporting(
-                cancellation,
-                max_work,
-                |retry| reporter.restored_retry(retry),
-                |event| reporter.collection(event),
-            ),
+            |retry| reporter.restored_retry(retry),
+            |notice| reporter.source_notice(notice),
+            |event| reporter.collection(event),
         );
         let delivery = run_delivery(&mut self.delivery, cancellation, reporter);
         with_background(cancellation, source, delivery).await

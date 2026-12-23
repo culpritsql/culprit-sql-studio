@@ -1,7 +1,9 @@
 use super::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_native_collector::collector::delivery::object_store::memory_fixture::MemoryBlobs;
-use culprit_native_collector::collector::{delivery::journal::DeliveryJournal, synthesis::SynthesisTurn};
+use culprit_native_collector::collector::{
+    delivery::journal::DeliveryJournal, outbox::CaptureRoute, synthesis::SynthesisTurn,
+};
 use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
@@ -43,7 +45,7 @@ impl ServiceReporter for EnrollmentReporter {
         Ok(())
     }
 
-    fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+    fn source_notice(&self, _: &SourceNotice) -> Result<()> {
         panic!("no source debt on a fresh outbox")
     }
 
@@ -168,14 +170,32 @@ fn activity() -> CollectionRequest {
     }
 }
 
-#[derive(Default)]
+/// Stops the service once it has done everything that `mode` promises. A bounded run has to stop by itself.
 struct DeliveryObserver {
     cancellation: CancellationToken,
-    pauses: AtomicUsize,
+    mode: SourceMode,
+    bounded: bool,
+    holds: AtomicUsize,
     turns: AtomicUsize,
 }
 
 impl DeliveryObserver {
+    fn new(mode: SourceMode, limit: Option<u32>) -> Self {
+        let bounded = limit.is_some();
+        Self { cancellation: CancellationToken::new(), mode, bounded, holds: 0.into(), turns: 0.into() }
+    }
+    fn holds(&self) -> bool {
+        self.holds.load(Ordering::SeqCst) > 0
+    }
+    fn turned(&self) -> bool {
+        self.turns.load(Ordering::SeqCst) > 0
+    }
+    fn count(&self, seen: &AtomicUsize) {
+        seen.fetch_add(1, Ordering::SeqCst);
+        if !self.bounded && self.turned() && (self.holds() || self.mode == SourceMode::DeliveryOnly) {
+            self.cancellation.cancel();
+        }
+    }
     async fn run_until_settled(
         &self,
         runtime: &CollectorRuntime,
@@ -202,12 +222,14 @@ impl DeliveryObserver {
 
 impl ServiceReporter for DeliveryObserver {
     fn enrollment(&self, _: &MonitoringEnrollmentSummary) -> Result<()> {
-        panic!("source enrollment during delivery")
+        Ok(())
     }
 
-    fn source_paused(&self, error: &culprit_model::Error) -> Result<()> {
-        assert_eq!(error.detail, CollectionStop::CancellationUnconfirmed.error().detail);
-        self.pauses.fetch_add(1, Ordering::SeqCst);
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        let SourceNotice::Hold(hold) = notice else { panic!("every record can be read") };
+        assert_eq!(hold.connection, "fixture");
+        assert!(matches!(hold.state, HoldState::Held { .. }));
+        self.count(&self.holds);
         Ok(())
     }
 
@@ -220,8 +242,7 @@ impl ServiceReporter for DeliveryObserver {
     }
 
     fn synthesis(&self, _: &SynthesisTurn) -> Result<()> {
-        self.turns.fetch_add(1, Ordering::SeqCst);
-        self.cancellation.cancel();
+        self.count(&self.turns);
         Ok(())
     }
 }
@@ -254,7 +275,7 @@ async fn incompatible_limits_reject_startup_before_replaying_an_interrupted_capt
 }
 
 #[tokio::test]
-async fn recovered_source_debt_blocks_bounded_capture_and_keeps_delivery_and_analysis_available() {
+async fn a_read_from_before_a_restart_holds_its_server_until_it_is_acknowledged() {
     let root = tempfile::tempdir().unwrap();
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
@@ -265,26 +286,36 @@ async fn recovered_source_debt_blocks_bounded_capture_and_keeps_delivery_and_ana
         outbox.recover().await.unwrap();
         let fence = local.recovery.acquire().await.unwrap();
         outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
-        let mut active = outbox.reserve("fixture", &activity()).await.unwrap();
+        let saved = local.host.store.get("fixture").unwrap();
+        let route = CaptureRoute { id: &saved.id, generation: &saved.generation };
+        let mut active = outbox.reserve_saved("fixture", &activity(), route).await.unwrap();
         active.source_started().await.unwrap();
         // Simulate process loss before the source reported quiescence.
     }
-    config.credentials.remove("source");
-    assert!(runtime.validate(&config).is_err(), "offline validation must still resolve every source");
+    let service = collection::ActivityService::new();
+    let runtime = service.serve(runtime);
     for (mode, limit) in [(SourceMode::Collect, Some(1)), (SourceMode::Collect, None), (SourceMode::DeliveryOnly, None)]
     {
-        let observer = DeliveryObserver::default();
+        let observer = DeliveryObserver::new(mode, limit);
         let result = observer.run_until_settled(&runtime, &config, mode, limit).await;
-        if mode == SourceMode::Collect {
-            assert_eq!(result.unwrap_err().detail, CollectionStop::CancellationUnconfirmed.error().detail);
-        } else {
-            assert_eq!(result.unwrap().attempts, 0);
+        match limit {
+            Some(_) => {
+                assert_eq!(result.unwrap_err().detail, CollectionStop::CancellationUnconfirmed.error().detail)
+            }
+            None => assert_eq!(result.unwrap().attempts, 0),
         }
-        let paused = mode == SourceMode::Collect && limit.is_none();
-        assert_eq!(observer.pauses.load(Ordering::SeqCst), usize::from(paused));
-        assert_eq!(observer.turns.load(Ordering::SeqCst), usize::from(limit.is_none()));
-        assert!(!config.state.join("fleet").exists());
+        // Delivery and analysis go on, and nothing is read from the server.
+        assert_eq!(observer.holds(), mode == SourceMode::Collect);
+        assert!(observer.turned() || limit.is_some());
+        assert_eq!(service.opens(), 0);
     }
+
+    // One command is enough: the queue follows the workspace's record.
+    let pending = local.host.collection_admission_summary().await.unwrap();
+    let observation = pending[0].status.observation_id.clone().unwrap();
+    local.host.acknowledge_collection_quiescence(&observation).await.unwrap();
+    let summary = service.run_once(runtime, &config).await.unwrap();
+    assert_eq!((summary.attempts, summary.complete, service.opens()), (1, 1, 1));
     let mut outbox = Outbox::open(local.host.capture_admission(), &config.state.join("outbox")).unwrap();
-    assert_eq!(outbox.recover().await.unwrap().source_debts, 1);
+    assert_eq!(outbox.recover().await.unwrap().source_debts, 0);
 }

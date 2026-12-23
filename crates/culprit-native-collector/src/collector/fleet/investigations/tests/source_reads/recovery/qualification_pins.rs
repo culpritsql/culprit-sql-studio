@@ -153,7 +153,7 @@ async fn unconfirmed_history_keeps_its_cost_evidence_across_restart_without_retr
                 &CancellationToken::new(),
             )
             .await;
-        assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(result.unwrap().event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
         assert_eq!(admitted.source_work(), SourceWorkState::Unconfirmed);
     }
     assert!(!runtime.fixture.outbox.delivery().evict(&cost).await.unwrap());

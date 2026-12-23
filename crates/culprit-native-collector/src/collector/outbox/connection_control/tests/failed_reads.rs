@@ -166,7 +166,7 @@ async fn an_unconfirmed_read_keeps_its_slot_until_an_operator_confirms_that_it_s
         outbox.discard_incomplete(&original.observation_id).await.unwrap_err().detail,
         Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed))
     );
-    outbox.acknowledge_source_quiescence(&original.observation_id).await.unwrap();
+    outbox.settle_source(&original.observation_id).await.unwrap();
     assert!(outbox.delivery().next_eviction().await.unwrap().is_none());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
 }

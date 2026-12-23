@@ -5,10 +5,12 @@ use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_native_collector::collector::fleet::{
-    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, UnsettledReads,
 };
 use culprit_native_collector::collector::{
-    capture::CaptureAdmission, native_capture::DeclaredCaptures, outbox::Outbox,
+    capture::CaptureAdmission,
+    native_capture::DeclaredCaptures,
+    outbox::{Outbox, UnsettledCapture},
 };
 use culprit_protocol::{
     SourceWorkState,
@@ -95,6 +97,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
         self.read_definitions_admitted(connection, request, &admission).await
+    }
+    async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        self.unsettled_reads_of(captures).await
     }
     async fn capture(
         &self,

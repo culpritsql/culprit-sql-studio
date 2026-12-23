@@ -352,7 +352,7 @@ fn releasing_a_queued_parent_never_clears_unconfirmed_native_focus_pins_or_sourc
     assert!(pin(&files, &native_owner));
     assert_eq!(files.journal.debts().unwrap(), 1);
     assert!(files.reserve("fixture", &request(question)).is_err());
-    files.acknowledge_source_quiescence(&id).unwrap();
+    files.settle_source(&id).unwrap();
     assert!(!pin(&files, &native_owner));
     assert_eq!(files.journal.debts().unwrap(), 0);
 }
@@ -429,7 +429,7 @@ fn unconfirmed_focused_work_keeps_its_parent_pin_until_explicit_quiescence_ackno
     let mut files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(files.recover().unwrap().source_debts, 1);
     assert!(pin(&files, &owner));
-    files.acknowledge_source_quiescence(&id).unwrap();
+    files.settle_source(&id).unwrap();
     assert!(!pin(&files, &owner));
     assert_eq!(files.journal.debts().unwrap(), 0);
 }

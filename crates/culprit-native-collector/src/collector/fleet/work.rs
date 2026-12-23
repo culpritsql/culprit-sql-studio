@@ -190,19 +190,20 @@ pub(super) fn failure_for(
     gap: Option<TelemetryRange>,
     source_work: Option<SourceWorkState>,
 ) -> Result<WorkResult> {
-    if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
-        && error.diagnostic().is_some()
-    {
-        return Err(CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&error));
-    }
-    if matches!(source_work, Some(SourceWorkState::Active | SourceWorkState::Unconfirmed))
+    // The queue refuses a connection whose earlier read may still run. That concerns its server, and no other one.
+    let owed = matches!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
+    let unconfirmed = owed
+        || matches!(source_work, Some(SourceWorkState::Active | SourceWorkState::Unconfirmed))
         || matches!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)))
         || error.code == ErrorCode::Timeout
             && error.detail != Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
-            && !matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
-    {
-        return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
-    }
+            && !matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent));
+    // The runner holds this server from here on. What went wrong first stays with the event.
+    let error = match (unconfirmed, error.diagnostic()) {
+        (false, _) => error,
+        (true, Some(_)) => CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&error),
+        (true, None) => locate_error!(CollectionStop::CancellationUnconfirmed.error()),
+    };
     if let Some(ErrorDetail::Outbox(problem)) = error.detail
         && problem != OutboxProblem::Capacity
         && !problem.is_full()
@@ -274,8 +275,9 @@ mod tests {
             }
             assert!(matches!(fail(code, None).unwrap().outcome, Outcome::Failed));
             for state in [SourceWorkState::Active, SourceWorkState::Unconfirmed] {
-                let error = fail(code, Some(state)).err().unwrap();
-                assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+                let held = fail(code, Some(state)).unwrap();
+                assert_eq!(held.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+                assert!(matches!(held.outcome, Outcome::Failed));
             }
             for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable] {
                 let outcome = Outcome::after_stop(stop, Some(code), Some(SourceWorkState::Quiescent));
@@ -310,8 +312,8 @@ mod tests {
                 None,
                 source_work,
             );
+            let retry = result.unwrap();
             if matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent)) {
-                let retry = result.unwrap();
                 assert!(matches!(
                     (source_work, retry.outcome),
                     (Some(SourceWorkState::NotStarted), Outcome::NotStarted)
@@ -320,29 +322,32 @@ mod tests {
                 assert_ne!(retry.event.status, CollectionStatus::Complete);
                 assert_eq!(retry.event.error_code, Some(ErrorCode::Timeout));
             } else {
-                assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
+                assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
             }
         }
     }
 
     #[test]
-    fn fencing_keeps_the_native_shutdown_rule_without_emitting_a_capture_event() {
+    fn an_unconfirmed_stop_is_an_event_that_keeps_what_went_wrong_first() {
         let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.test.shutdown_unconfirmed");
         let failure = failure_for(
-            WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
+            WorkIdentity {
+                target: "private-connection-canary",
+                connection: "private-connection-canary",
+                schedule: "private-schedule-canary",
+            },
             FleetWork::Capture,
             error,
             None,
             Some(SourceWorkState::Unconfirmed),
         )
-        .err()
         .unwrap();
-        assert_eq!(CollectionStop::from_error(&failure), CollectionStop::CancellationUnconfirmed);
-        assert_eq!(failure.diagnostic().unwrap().locator(), Some("capture.test.shutdown_unconfirmed"));
+        assert_eq!(failure.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+        let diagnostic = failure.event.diagnostic.as_ref().unwrap();
+        assert_eq!(diagnostic.locator(), Some("capture.test.shutdown_unconfirmed"));
         let health = crate::collector::health::tests::health();
-        health.source_refused(&failure).unwrap();
+        health.collection(&failure.event).unwrap();
         let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-        assert!(metrics.contains("culprit_collector_source_fenced 1\n"));
         assert!(metrics.contains("culprit_collector_failure_diagnostics_total{operation=\"collection\",locator=\"capture.test.shutdown_unconfirmed\",class=\"\"} 1\n"));
     }
 

@@ -1139,7 +1139,10 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
 #[test]
 fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconfirmed_source_debt() {
-    use culprit_native_collector::collector::health::CollectorHealth;
+    use culprit_native_collector::collector::{
+        health::CollectorHealth,
+        service::{HoldState, SourceHold},
+    };
     let inventory = FleetInventory {
         targets: vec![FleetTarget {
             id: "orders".into(),
@@ -1221,7 +1224,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         assert!(metrics.contains(independent_metric), "missing metric {independent_metric} in:\n{metrics}");
     }
 
-    // Unconfirmed native source work immediately marks readiness false and remains fenced without timer auto-clear.
+    // Unconfirmed native source work immediately marks readiness false and stays held until its record says that the work ended.
     health
         .outbox(&OutboxStatus {
             quarantine_rules: Default::default(),
@@ -1239,7 +1242,16 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         })
         .unwrap();
     assert!(!health.ready().unwrap());
-    health.source_paused().unwrap();
+    health
+        .source_hold(&SourceHold {
+            group: "fixture".into(),
+            connection: "fixture".into(),
+            observation_id: "a".repeat(32),
+            held_for: std::time::Duration::ZERO,
+            state: HoldState::Held { next_check: std::time::Duration::from_secs(60) },
+            unreadable: None,
+        })
+        .unwrap();
     let fenced = health.reply().unwrap();
     assert!(!fenced.ready);
     let fenced_metrics = String::from_utf8(fenced.metrics).unwrap();

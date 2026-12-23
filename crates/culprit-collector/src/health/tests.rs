@@ -340,8 +340,48 @@ fn delivery_only_disables_source_expectations_without_hiding_native_debt_or_fenc
     health.outbox(&status(1)).unwrap();
     assert!(!health.ready().unwrap());
     health.outbox(&status(0)).unwrap();
-    health.source_paused().unwrap();
+    health.source_hold(&hold(HoldState::Held { next_check: Duration::from_secs(60) })).unwrap();
     assert!(!health.ready().unwrap());
+}
+
+fn hold(state: HoldState) -> SourceHold {
+    SourceHold {
+        group: "private-group-canary".into(),
+        connection: "private-connection-canary".into(),
+        observation_id: "a".repeat(32),
+        held_for: Duration::from_secs(120),
+        state,
+        unreadable: None,
+    }
+}
+
+#[test]
+fn a_held_server_is_shown_with_its_age_and_next_check_until_it_is_released() {
+    let health = health();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    assert!(health.holds().unwrap().is_empty());
+    let held = hold(HoldState::Held { next_check: Duration::from_secs(60) });
+    health.source_hold(&held).unwrap();
+    assert!(!health.ready().unwrap());
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let lines = health.holds().unwrap();
+    assert!(metrics.contains("culprit_collector_source_fenced 1\n"));
+    let id = held.group_id();
+    assert!(metrics.contains(&format!("culprit_collector_source_held_seconds{{group=\"{id}\"}} 12")));
+    assert!(metrics.contains(&format!("culprit_collector_source_next_check_seconds{{group=\"{id}\"}} ")));
+    assert!(matches!(&lines[..], [line] if line.starts_with(&format!("group {id}: ")) && line.contains("held 12")));
+    assert!(!metrics.contains("canary") && !lines[0].contains("canary"));
+    // A second lost read of the same group is no second series.
+    let second = SourceHold { observation_id: "b".repeat(32), held_for: Duration::from_secs(5), ..held };
+    health.source_hold(&second).unwrap();
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    assert_eq!(metrics.matches("culprit_collector_source_held_seconds{").count(), 1);
+    assert_eq!(health.holds().unwrap().len(), 1);
+    health.source_hold(&SourceHold { state: HoldState::Released, ..second }).unwrap();
+    assert!(!health.ready().unwrap());
+    health.source_hold(&hold(HoldState::Released)).unwrap();
+    assert!(health.ready().unwrap() && health.holds().unwrap().is_empty());
 }
 
 #[test]

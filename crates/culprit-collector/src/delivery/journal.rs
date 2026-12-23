@@ -884,7 +884,7 @@ mod quarantine_tests {
             fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
                 panic!("persisted quarantines are not live delivery events")
             }
-            fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+            fn source_notice(&self, _: &crate::service::SourceNotice) -> Result<()> {
                 unreachable!()
             }
             fn saved_quarantines(

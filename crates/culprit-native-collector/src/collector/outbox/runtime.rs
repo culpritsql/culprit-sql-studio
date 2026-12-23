@@ -1,7 +1,8 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
 
 use super::{
-    Files, OutboxQuarantines, Reservation, extensions, problem, records::connection_control as record, room::Room,
+    Files, OutboxQuarantines, Reservation, UnsettledCapture, extensions, problem,
+    records::connection_control as record, room::Room,
 };
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -235,11 +236,15 @@ impl Outbox {
     pub(crate) async fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
         self.files.run(|| |files| files.journal.saved_quarantines()).await
     }
-    pub async fn acknowledge_source_quiescence(&mut self, observation_id: &str) -> Result<()> {
+    pub async fn unsettled(&self) -> Result<Vec<UnsettledCapture>> {
+        self.files.run(|| |files| files.unsettled()).await
+    }
+    /// The connection's admission record shows that the read behind this capture has ended.
+    pub async fn settle_source(&mut self, observation_id: &str) -> Result<()> {
         self.files
             .run(|| {
                 let id = observation_id.to_owned();
-                move |files| files.acknowledge_source_quiescence(&id)
+                move |files| files.settle_source(&id)
             })
             .await
     }
@@ -286,6 +291,9 @@ impl Outbox {
         self.files.run(|| move |files| files.journal.with_tx(|tx| record::release_result(tx, &id))).await
     }
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
+    /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub async fn reserve_connection(
         &mut self,
         label: &str,
@@ -357,6 +365,9 @@ impl Outbox {
         Ok(CaptureLease { outbox: self, reservation })
     }
 
+    /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub async fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<CaptureLease<'_>> {
         let reservation = self
             .files

@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "common.bytes.b": "c4978d3d6812a025cdcc2650c0cd67979a3ed1389c458bfaffdd97dae5b89ef2",
       "common.bytes.gb": "a9fbfbe138b6eaf7aab43a37141b29fd61c22f183b5aede431ca8c21649fd6bb",
       "common.bytes.kb": "eb23672580f49a86fda65396a22c21656df806bca7115a68d0fa11efaccedf5f",
@@ -123,6 +124,7 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "collection.cancellation_unconfirmed": "SQL 취소가 확인되지 않아 문이 서버에서 아직 실행 중일 수 있습니다. 중지되었음을 확인할 때까지 이 연결은 차단됩니다.",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",

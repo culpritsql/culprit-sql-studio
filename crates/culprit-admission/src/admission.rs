@@ -42,6 +42,10 @@ impl SourceAdmissionScope {
         root.join(&self.0)
     }
 
+    pub fn record_file(&self, root: &Path) -> PathBuf {
+        self.directory(root).join(STATE_FILE)
+    }
+
     fn from_directory(entry: &fs::DirEntry) -> Result<Self> {
         let name = entry.file_name().into_string().map_err(|_| storage())?;
         if !entry.file_type().map_err(|_| storage())?.is_dir()
@@ -83,6 +87,22 @@ struct Journal {
     scope: SourceAdmissionScope,
     work: Work,
     _owner: durable_fs::FileLock,
+}
+pub struct UnfinishedRecord {
+    pub record: CollectionAdmissionRecord,
+    /// The read's own operation is still running, or somebody only looks at the record.
+    pub owned: bool,
+}
+/// Nobody can tell whether a read still runs behind this file. It refuses its own connection, and no other one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableFile {
+    /// Without one, the file is no record at all.
+    pub scope: Option<SourceAdmissionScope>,
+    pub path: PathBuf,
+}
+pub struct Unfinished {
+    pub records: Vec<UnfinishedRecord>,
+    pub unreadable: Vec<UnreadableFile>,
 }
 #[derive(Clone)]
 pub struct SourceAdmission {
@@ -142,6 +162,43 @@ impl SourceAdmission {
         .map_err(|_| storage())?
     }
 
+    /// Every pending record, and whether somebody owns it right now. One bad file doesn't hide the others.
+    pub async fn unfinished_records(root: PathBuf) -> Result<Unfinished> {
+        tokio::task::spawn_blocking(move || {
+            let (started, mut unreadable) = scan(&root)?;
+            let mut records = Vec::new();
+            for (scope, _) in started {
+                let owned = match Journal::open(&root, scope.clone()) {
+                    Ok(_owner) => Ok(false),
+                    Err(error) if error.detail == Some(culprit_model::ErrorDetail::SourceAdmissionBusy) => Ok(true),
+                    Err(error) => Err(error),
+                };
+                match owned.and_then(|owned| Ok((owned, read(&root, &scope)?.public()))) {
+                    Ok((owned, record)) => records.push(UnfinishedRecord { record, owned }),
+                    Err(_) => {
+                        let path = scope.record_file(&root);
+                        unreadable.push(UnreadableFile { scope: Some(scope), path });
+                    }
+                }
+            }
+            // An operation that ended in between has left its record quiet.
+            records.retain(|unfinished| unfinished.record.status.source_quiescence_required);
+            Ok(Unfinished { records, unreadable })
+        })
+        .await
+        .map_err(|_| storage())?
+    }
+
+    /// Whether a connection ever had a record. One that is missing proves nothing about an earlier read.
+    pub async fn is_recorded(root: PathBuf, scope: SourceAdmissionScope) -> Result<bool> {
+        tokio::task::spawn_blocking(move || {
+            check_root(&root)?;
+            scope.record_file(&root).try_exists().map_err(|_| storage())
+        })
+        .await
+        .map_err(|_| storage())?
+    }
+
     pub async fn inspect_scope(root: PathBuf, scope: SourceAdmissionScope) -> Result<CollectionAdmissionRecord> {
         tokio::task::spawn_blocking(move || {
             check_root(&root)?;
@@ -167,11 +224,14 @@ impl SourceAdmission {
         let id = observation_id.to_owned();
         let root_for_search = root.clone();
         let (scope, start) = tokio::task::spawn_blocking(move || {
-            let mut matching = pending(&root_for_search)?.into_iter().filter_map(|(scope, record)| match record.work {
+            let (started, unreadable) = scan(&root_for_search)?;
+            let mut matching = started.into_iter().filter_map(|(scope, record)| match record.work {
                 Work::Started { observation_id, start } if observation_id == id => Some((scope, start)),
                 _ => None,
             });
-            let matched = matching.next().ok_or_else(wrong_observation)?;
+            // The bad file of another connection is no reason to refuse this one.
+            let missing = || if unreadable.is_empty() { wrong_observation() } else { storage() };
+            let matched = matching.next().ok_or_else(missing)?;
             if matching.next().is_some() {
                 return Err(storage());
             }
@@ -272,20 +332,36 @@ fn check_root(root: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// A complete answer about every connection, or none.
 fn pending(root: &Path) -> Result<Vec<(SourceAdmissionScope, Record)>> {
+    let (started, unreadable) = scan(root)?;
+    if unreadable.is_empty() { Ok(started) } else { Err(storage()) }
+}
+
+/// The records of started reads, and the files that nobody can read.
+fn scan(root: &Path) -> Result<(Vec<(SourceAdmissionScope, Record)>, Vec<UnreadableFile>)> {
+    let (mut started, mut unreadable) = (Vec::new(), Vec::new());
     if !check_root(root)? {
-        return Ok(Vec::new());
+        return Ok((started, unreadable));
     }
-    let mut records = Vec::new();
     for entry in fs::read_dir(root).map_err(|_| storage())? {
-        let scope = SourceAdmissionScope::from_directory(&entry.map_err(|_| storage())?)?;
-        let record = read(root, &scope)?;
-        if matches!(record.work, Work::Started { .. }) {
-            records.push((scope, record));
+        let entry = entry.map_err(|_| storage())?;
+        let Ok(scope) = SourceAdmissionScope::from_directory(&entry) else {
+            unreadable.push(UnreadableFile { scope: None, path: entry.path() });
+            continue;
+        };
+        match read(root, &scope) {
+            Ok(record) if matches!(record.work, Work::Started { .. }) => started.push((scope, record)),
+            Ok(_) => {}
+            Err(_) => {
+                let path = scope.record_file(root);
+                unreadable.push(UnreadableFile { scope: Some(scope), path });
+            }
         }
     }
-    records.sort_by(|(left, _), (right, _)| left.cmp(right));
-    Ok(records)
+    started.sort_by(|(left, _), (right, _)| left.cmp(right));
+    unreadable.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok((started, unreadable))
 }
 
 fn wrong_observation() -> Error {

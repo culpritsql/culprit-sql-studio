@@ -76,7 +76,7 @@ impl ServiceReporter for SingleCapture {
         Ok(())
     }
 
-    fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+    fn source_notice(&self, _: &SourceNotice) -> Result<()> {
         panic!("no existing source debt")
     }
 
@@ -103,10 +103,17 @@ impl ActivityService {
         }
     }
 
-    async fn run_once(&self, runtime: CollectorRuntime, config: &CollectorConfig) -> Result<FleetSummary> {
+    pub(super) fn serve(&self, runtime: CollectorRuntime) -> CollectorRuntime {
         let registration = super::super::monitoring::activity_registration(&self.fixture);
-        let runtime =
-            runtime.with_provider(engine_ids::MSSQL, registration)?.with_credentials(self.credentials.clone())?;
+        let runtime = runtime.with_provider(engine_ids::MSSQL, registration).unwrap();
+        runtime.with_credentials(self.credentials.clone()).unwrap()
+    }
+
+    pub(super) fn opens(&self) -> usize {
+        self.fixture.opens()
+    }
+
+    pub(super) async fn run_once(&self, runtime: CollectorRuntime, config: &CollectorConfig) -> Result<FleetSummary> {
         runtime.run(config, SourceMode::Collect, &CancellationToken::new(), Some(1), &self.reporter).await
     }
 }
@@ -121,7 +128,7 @@ async fn bounded_service_reports_an_empty_enrollment_without_requesting_a_creden
     let (runtime, _) = provision(&config).await;
     let service = ActivityService::new();
 
-    let error = service.run_once(runtime, &config).await.unwrap_err();
+    let error = service.run_once(service.serve(runtime), &config).await.unwrap_err();
     assert_eq!(error.detail, CollectionStop::SourceNotReady.error().detail);
     let summary = service.reporter.enrollment.get().unwrap();
     assert!(summary.automatic.is_empty());
@@ -140,7 +147,7 @@ async fn bounded_service_collects_once_and_releases_the_assignment_and_durable_c
     config.health_listen.set_port(0);
     let (runtime, local) = provision(&config).await;
     let service = ActivityService::new();
-    let summary = service.run_once(runtime, &config).await.unwrap();
+    let summary = service.run_once(service.serve(runtime), &config).await.unwrap();
 
     assert_eq!((summary.attempts, summary.complete, summary.incomplete), (1, 1, 0));
     assert_eq!(service.reporter.enrollment.get().unwrap().explicit_schedules, 1);

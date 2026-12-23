@@ -168,7 +168,7 @@ async fn uncertain_native_shutdown_keeps_owner_history_and_the_active_scheduler_
     let job = runtime.take_focus().await;
     runtime.fixture.backend.focus_failure = Some(CollectionStop::CancellationUnconfirmed);
     let admitted = AdmittedBackend::new(&runtime.fixture.backend, Instant::now());
-    let error = runtime
+    let result = runtime
         .investigations
         .execute(
             &runtime.fixture.backend,
@@ -179,9 +179,8 @@ async fn uncertain_native_shutdown_keeps_owner_history_and_the_active_scheduler_
             &CancellationToken::new(),
         )
         .await
-        .err()
         .unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     assert_eq!(admitted.source_work(), SourceWorkState::Unconfirmed);
     let receipt = admitted.attempt().unwrap().unwrap();
     let events = owner_events(&runtime).await;
@@ -194,7 +193,21 @@ async fn uncertain_native_shutdown_keeps_owner_history_and_the_active_scheduler_
     assert_eq!(runtime.fixture.outbox.status(100, None).await.unwrap().unconfirmed_sources, 1);
     assert!(runtime.fixture.journal.focused_intent(&job.key).await.unwrap().is_some());
     assert_eq!(runtime.scheduler.focused_state(&job.key).unwrap().source_work, SourceWorkState::Active);
+    runtime.finish(result.outcome).await;
+    assert_eq!(runtime.scheduler.focused_state(&job.key).unwrap().source_work, SourceWorkState::Unconfirmed);
     assert_eq!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap(), vec![job.key]);
+}
+
+#[tokio::test]
+async fn a_read_that_nobody_settled_is_over_for_the_scheduler_and_may_still_run_on_the_server() {
+    let mut runtime = Runtime::new().await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let error = CollectionStop::CancellationUnconfirmed.error();
+    let failed = crate::collector::fleet::investigations::execution::failed;
+    let result = failed(&job, error, None, SourceWorkState::Active).unwrap();
+    runtime.finish(result.outcome).await;
+    assert_eq!(runtime.scheduler.focused_state(&job.key).unwrap().source_work, SourceWorkState::Unconfirmed);
 }
 
 #[tokio::test]

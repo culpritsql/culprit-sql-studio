@@ -6,7 +6,10 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, SourceWorkState,
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 mod cadence;
 mod catalog;
 mod checkpoint;
@@ -29,7 +32,7 @@ type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
 pub(super) type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
 pub(super) type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
 
-const RESOURCE_GAP: Duration = Duration::from_secs(MIN_RESOURCE_GAP_SECONDS as u64);
+pub const RESOURCE_GAP: Duration = Duration::from_secs(MIN_RESOURCE_GAP_SECONDS as u64);
 /// Worst admitted native lifetime plus the existing resource cooldown. This is a scheduling bound, not cost proof.
 pub fn minimum_collection_slot(budget: &CollectionBudget) -> Duration {
     native_reservation(budget) + RESOURCE_GAP
@@ -189,6 +192,8 @@ pub struct Scheduler<N> {
     focused: BTreeMap<String, FocusedAdmission>,
     focused_families: BTreeMap<String, FocusFamilyAdmission>,
     resources: BTreeMap<String, ResourceAdmission>,
+    /// Resources where an earlier read may still run. They start nothing, and no other resource waits for them.
+    held: BTreeSet<String>,
     families: BTreeMap<String, Duration>,
     sequence: u64,
     yield_to_background: bool,
@@ -280,6 +285,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             focused: BTreeMap::new(),
             focused_families: BTreeMap::new(),
             resources,
+            held: BTreeSet::new(),
             families,
             sequence,
             yield_to_background: false,
@@ -290,6 +296,14 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
     pub fn schedules(&self) -> impl Iterator<Item = &FleetSchedule<N>> {
         self.jobs.iter().map(|pending| &pending.job.schedule)
+    }
+    /// The resource that this connection's reads share with others, if this shard reads it.
+    pub fn resource_of(&self, connection: &str) -> Option<&str> {
+        self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
+    }
+    /// Start nothing on these resources until the next call leaves them out.
+    pub fn hold(&mut self, resources: BTreeSet<String>) {
+        self.held = resources;
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
@@ -360,6 +374,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 pending.status == FocusStatus::Pending
                     && ScheduleClass::bounded(&pending.job.budget)
                     && self.focus_ready_at(pending) <= now
+                    && !self.held.contains(&pending.job.resource)
                     && allowed(&pending.job)
                     && fits(Due::Focused(&pending.job))
             })
@@ -466,7 +481,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         allowed: &impl Fn(&FocusedJob) -> bool,
         deadlines: &PeriodicDeadlines<'_>,
     ) -> Option<Duration> {
-        if pending.status != FocusStatus::Pending || !allowed(&pending.job) {
+        if pending.status != FocusStatus::Pending || self.held.contains(&pending.job.resource) || !allowed(&pending.job)
+        {
             return None;
         }
         let at = self.focus_ready_at(pending).max(now);

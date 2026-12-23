@@ -42,7 +42,6 @@ pub(super) fn bind<H: SourceHost>(
 
 pub(super) enum Sources<H> {
     DeliveryOnly,
-    Paused,
     Enrolled(Box<Collection<H>>),
 }
 
@@ -63,12 +62,6 @@ pub(super) async fn activate<H: SourceHost>(
     }
     if run.mode == SourceMode::DeliveryOnly {
         return Ok(Some(Sources::DeliveryOnly));
-    }
-    if recovered.has_source_debt() {
-        return match run.max_work {
-            Some(_) => Err(CollectionStop::CancellationUnconfirmed.error()),
-            None => Ok(Some(Sources::Paused)),
-        };
     }
     let host = bind(host, run.config, credentials)?;
     host.restore_approvals(&recovered.outbox.delivery(), Default::default(), run.cancellation).await?;
@@ -106,10 +99,6 @@ pub async fn enable_collection(
 }
 
 impl<H: SourceHost> Sources<H> {
-    pub fn pause_reason(&self) -> Option<culprit_model::Error> {
-        matches!(self, Self::Paused).then(|| CollectionStop::CancellationUnconfirmed.error())
-    }
-
     pub async fn fleet<'a>(&'a self, run: &'a ServiceRun<'_>) -> Result<Option<Fleet<'a, H>>> {
         let Self::Enrolled(collection) = self else {
             return Ok(None);

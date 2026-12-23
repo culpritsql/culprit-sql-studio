@@ -281,6 +281,19 @@ fn result(seed: &str) -> DiagnosticCaptureRef {
     value
 }
 
+/// A follow-up reads the server too, so it waits with the group whose read may still run, and only with that one.
+#[test]
+fn a_held_resource_starts_no_follow_up_and_another_one_is_no_reason_to_wait() {
+    let inventory = single_target(180);
+    let (mut scheduler, mut state) = initialize(&inventory);
+    baseline(&mut scheduler, &mut state, 0);
+    enqueue(&mut scheduler, &mut state, job(&inventory, "one", "page-target"), 0);
+    scheduler.hold(["shared".to_owned()].into());
+    assert!(scheduler.take(seconds(60)).unwrap().is_none());
+    scheduler.hold(["separate".to_owned()].into());
+    assert!(matches!(scheduler.take(seconds(60)).unwrap(), Some(Work::Focused(_))));
+}
+
 #[test]
 fn sixty_second_cadence_has_no_focus_slot_but_one_hundred_eighty_seconds_has_one() {
     for period in [60, 180] {

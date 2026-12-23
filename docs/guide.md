@@ -452,14 +452,7 @@ culprit collect outbox replay ./telemetry-outbox OBSERVATION_ID \
 
 Recovery examines unfinished attempts and the directory inventory. It commits sealed, valid files when native work was confirmed stopped; otherwise it records an interrupted or quarantined attempt without advancing its range head. Collection runs recovery automatically before reserving its first attempt. An incomplete capture is retained for inspection; there is no resume within an interval. Repeat `collect once` explicitly to reread it. `verify` audits a ready capture against its original journal receipts and quarantines corruption. `replay` verifies and copies the original bytes to a new directory, publishing the original manifest last. These outbox commands neither open database connections nor allocate capture revisions. Recovery does not rehash the whole retained backlog; use `verify` or `replay` to audit a ready capture.
 
-An interrupted active request or an unconfirmed cancellation blocks further collection through that outbox, including after restart. First run recovery and independently establish that the old collector's database work has stopped. Then explicitly acknowledge that observation:
-
-```sh
-culprit collect outbox acknowledge ./telemetry-outbox OBSERVATION_ID \
-  --source-quiescent --json
-```
-
-The workspace also keeps a durable safety record for each saved connection, including standalone `--output` exports. Uncertain native work blocks that saved connection across restarts, renames, and changes of outbox or output directory. Other saved connections have independent records. Draft connection tests share a separate record. List pending observations without connecting to the database:
+The workspace keeps a durable safety record for each saved connection, including standalone `--output` exports. An interrupted request or an unconfirmed cancellation blocks that saved connection across restarts, renames, and changes of outbox or output directory. Other saved connections have independent records. A fleet also stops reading the other connections in the same `admission_group`, because they share the server or pool where the earlier read may still run. Every other group goes on. Draft connection tests share a separate record. List pending observations without connecting to the database:
 
 ```sh
 culprit collect admission status --json
@@ -471,7 +464,7 @@ The `pending` list shows the original configured database target and whether its
 culprit collect admission acknowledge OBSERVATION_ID --source-quiescent --json
 ```
 
-For an outbox capture, acknowledge both the outbox and workspace records. The workspace command confirms the single acknowledgement. Run status again to see what remains. An active owner prevents acknowledgement. SQL Studio shows the original target and observation on the connection the scan used. After checking database activity, confirm the request has stopped. **Resume scanning** is available while both the recorded start and the captured scan still match the saved route. After a rename or endpoint edit, acknowledge the earlier request and choose the intended connection for a fresh scan. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
+This is the only acknowledgement. An outbox follows the workspace's record: a running collector notices within a minute, and otherwise the next capture or `collect outbox recover` does. Run status again to see what remains. A read that is still running prevents acknowledgement. SQL Studio shows the original target and observation on the connection the scan used. After checking database activity, confirm the request has stopped. **Resume scanning** is available while both the recorded start and the captured scan still match the saved route. After a rename or endpoint edit, acknowledge the earlier request and choose the intended connection for a fresh scan. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
 
 An unsupported safety journal blocks source work in its scope. An old workspace-wide journal blocks source work for the entire workspace. Preserve its files and verify that prior database work has stopped before using a different workspace.
 

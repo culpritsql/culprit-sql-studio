@@ -26,14 +26,9 @@ pub struct RecoveredOutbox {
     pub outbox: Outbox,
     pub fence: Fence,
     high_sequence: u64,
-    source_debts: u32,
 }
 
 impl RecoveredOutbox {
-    pub fn has_source_debt(&self) -> bool {
-        self.source_debts > 0
-    }
-
     pub async fn enable_capture(&mut self) -> Result<()> {
         self.outbox.begin_remote_epoch(&self.fence, self.high_sequence).await
     }
@@ -84,7 +79,7 @@ pub async fn recover(
     let observed = &run.observed;
     let cancellation = run.cancellation;
     let (mut outbox, journals) = open_state(config, admission, contract, store.id()).await?;
-    let recovered = recover_outbox(&mut outbox, observed.delegate).await?;
+    recover_outbox(&mut outbox, observed.delegate).await?;
     if cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -114,7 +109,7 @@ pub async fn recover(
         Err(error) if outbox.refused_for_room(&error) => {}
         result => result?,
     }
-    let writer = RecoveredOutbox { outbox, fence, high_sequence, source_debts: recovered.source_debts };
+    let writer = RecoveredOutbox { outbox, fence, high_sequence };
     Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::fleet::FleetCaptureOutcome;
+use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, EXPORT_FORMAT_VERSION, ReferenceCoverage, SourceWorkState,
@@ -15,6 +16,9 @@ struct Backend {
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        Ok(UnsettledReads::default())
+    }
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }

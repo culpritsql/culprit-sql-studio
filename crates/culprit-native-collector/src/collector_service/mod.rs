@@ -183,10 +183,6 @@ async fn run_configured<H: SourceHost>(
     let outbox = &mut recovered.outbox;
     let readers = HealthSources::new(outbox.delivery(), &journals);
     let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
-    if let Some(reason) = sources.pause_reason() {
-        run.observed.health.source_paused()?;
-        run.observed.delegate.source_paused(&reason)?;
-    }
     let health = run.observed.health;
     health.initialized()?;
     let background = with_background(
@@ -211,8 +207,5 @@ async fn run_workers<H: SourceHost>(
     }
     let diagnoses = restore::finish_pending(outbox, run.config, recovery, run.cancellation);
     with_background(run.cancellation, run_delivery(&mut delivery, run.cancellation, &run.observed), diagnoses).await?;
-    if let Some(reason) = sources.pause_reason() {
-        return Err(reason);
-    }
     Ok(FleetSummary::default())
 }

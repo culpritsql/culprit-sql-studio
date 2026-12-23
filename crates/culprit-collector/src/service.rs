@@ -1,12 +1,11 @@
 //! Reporting durable and live collection outcomes without opening a native source.
 use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
-use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::{Error, Result};
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
     MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
-use std::future::Future;
+use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 /// The two independent delivery journals whose quarantines remain visible at startup.
@@ -35,7 +34,7 @@ pub trait ServiceReporter: Sync {
     fn outbox_full(&self, _error: &Error, _held: HeldCaptures) -> Result<()> {
         Ok(())
     }
-    /// So many captures stay until an operator confirms that their database work has stopped.
+    /// So many captures stay until it is confirmed that their database work has stopped.
     fn outbox_unconfirmed(&self, _captures: u32) -> Result<()> {
         Ok(())
     }
@@ -61,7 +60,47 @@ pub trait ServiceReporter: Sync {
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()>;
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()>;
-    fn source_paused(&self, error: &culprit_model::Error) -> Result<()>;
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()>;
+}
+
+/// Why something isn't read, for somebody who can change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceNotice {
+    Hold(SourceHold),
+    Unreadable(UnreadableRecord),
+}
+
+/// The workspace's record of a connection can't be read, so only this connection is refused. Nothing says that a read
+/// was lost, and the other databases of its group go on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableRecord {
+    /// Unknown if no saved connection belongs to the file.
+    pub connection: Option<String>,
+    pub file: PathBuf,
+}
+
+/// An earlier read of `connection` may still run, so no database of its group starts another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceHold {
+    /// The admission group of the fleet's configuration: one server or one pool.
+    pub group: String,
+    pub connection: String,
+    pub observation_id: String,
+    pub held_for: Duration,
+    pub state: HoldState,
+    /// The record of this read can't be read or written. No command ends the hold before somebody deletes this file.
+    pub unreadable: Option<PathBuf>,
+}
+impl SourceHold {
+    /// The label under which health shows this group. Health is open to the network, so it shows no names.
+    pub fn group_id(&self) -> String {
+        culprit_model::plan::digest(self.group.as_bytes())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldState {
+    Held { next_check: Duration },
+    Released,
 }
 
 /// Report durable state without calling the reporter that counts live operations.
@@ -97,83 +136,12 @@ pub async fn run_delivery<D: RangeDomain + PartialEq>(
     worker.run(cancellation, &|id, result| reporter.delivery(id, result)).await
 }
 
-pub async fn source_lifetime<T>(
-    cancellation: &CancellationToken,
-    reporter: &dyn ServiceReporter,
-    work_limit: Option<u32>,
-    work: impl Future<Output = Result<T>>,
-) -> Result<T> {
-    let result = work.await.map_err(Error::without_native_detail);
-    if let Err(error) = &result
-        && matches!(
-            error.detail,
-            Some(
-                culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)
-                    | culprit_model::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)
-            )
-        )
-    {
-        // Source ownership is fenced permanently for this process. Keep archive delivery and probes alive;
-        // acknowledging native quiescence requires an operator and a new source owner, never an automatic retry.
-        reporter.source_paused(error).map_err(Error::without_native_detail)?;
-        if work_limit.is_none() {
-            cancellation.cancelled().await;
-        }
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ServiceReporter, source_lifetime};
     use crate::lifecycle::with_background;
-    use culprit_model::Result;
     use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
-    use culprit_protocol::{DeliveryEntry, FleetCollectionEvent};
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio_util::sync::CancellationToken;
-
-    struct Paused(tokio::sync::Notify);
-    impl ServiceReporter for Paused {
-        fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
-            unreachable!()
-        }
-        fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
-            unreachable!()
-        }
-        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
-            self.0.notify_one();
-            Ok(())
-        }
-    }
-    #[tokio::test]
-    async fn a_fenced_source_stops_native_admission_but_does_not_stop_existing_delivery_or_lose_its_error_on_shutdown()
-    {
-        let cancellation = CancellationToken::new();
-        let paused = Paused(tokio::sync::Notify::new());
-        let delivered = AtomicBool::new(false);
-        let source = source_lifetime(&cancellation, &paused, None, async {
-            Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
-        });
-        let delivery = async {
-            paused.0.notified().await;
-            assert!(!cancellation.is_cancelled());
-            delivered.store(true, Ordering::Release);
-            cancellation.cancel();
-            Ok(())
-        };
-        let result = with_background(&cancellation, source, delivery).await;
-        assert!(delivered.load(Ordering::Acquire));
-        assert_eq!(
-            result.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
-        );
-        let result = source_lifetime(&CancellationToken::new(), &paused, Some(1), async {
-            Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
-        })
-        .await;
-        assert!(result.is_err(), "explicit finite work must return its fence rather than becoming a daemon");
-    }
 
     #[tokio::test]
     async fn fatal_delivery_waits_for_native_shutdown_and_preserves_unconfirmed_source_ownership() {

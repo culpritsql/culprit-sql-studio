@@ -95,13 +95,14 @@ async fn cancelled_or_unconfirmed_history_preserves_owner_debt_and_never_enrolls
                 &CancellationToken::new(),
             )
             .await;
+        let result = result.unwrap();
+        assert_eq!(result.event.status, CollectionStatus::Incomplete(stop));
         if stop == CollectionStop::CancellationUnconfirmed {
-            assert_eq!(CollectionStop::from_error(&result.err().unwrap()), stop);
+            assert!(matches!(result.outcome, Outcome::FocusedRetry { source_work: SourceWorkState::Unconfirmed, .. }));
             assert_eq!(admitted.source_work(), SourceWorkState::Unconfirmed);
             assert_eq!(runtime.fixture.outbox.status(100, None).await.unwrap().unconfirmed_sources, 1);
             assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().contains(&job.key));
         } else {
-            let result = result.unwrap();
             assert!(matches!(result.outcome, Outcome::FocusedRetry { source_work: SourceWorkState::Quiescent, .. }));
         }
         let current = episode(&mut runtime).await;

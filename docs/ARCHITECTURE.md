@@ -902,8 +902,9 @@ diagnostic-only allocation epoch at the recovered sequence high-water mark.
 [Source activation](../crates/culprit-native-collector/src/collector_service/sources.rs) binds database credentials
 only after recovery permits native work. Only a live enrollment with work can promote that same epoch to
 native allocation. The storage fence cannot establish that earlier database work stopped. Unsettled native
-work blocks bounded runs and pauses collection in a long-running service. [Delivery](../crates/culprit-native-collector/src/collector_service/destination.rs)
-and offline analysis can continue without database credentials while paused or in delivery-only mode.
+work ends a bounded run. A long-running service [holds](../crates/culprit-native-collector/src/collector/fleet/holds.rs)
+the server or pool where that work may still run and reads the others. [Delivery](../crates/culprit-native-collector/src/collector_service/destination.rs)
+and offline analysis continue, and in delivery-only mode they need no database credentials.
 Total volume loss requires an independent source-quiescence check before collection resumes. Recovered labels
 authorize no native route. Recovery can hydrate an exact focused-result parent after local loss. Corrupt local
 evidence fails admission.

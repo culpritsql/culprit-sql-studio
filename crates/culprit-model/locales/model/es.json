@@ -3,7 +3,7 @@
     "source_hashes": {
       "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
       "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
-      "collection.cancellation_unconfirmed": "6fba27c4030939b38d332a6f6d777be0ca8594f9ab3cf954c4195cb63b73ec3a",
+      "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.invalid_source": "c9eb459e9f8d213c8f1273e80e13b6b078127d456be46fcc5f7972a65bcdc555",
       "collection.source_not_ready": "83d65d8c2b7a547e94e21e01674c4d5fc97d321b0f023811a26de46bf56a9487",
       "collection.source_stopped": "c2e35cd0f46b39c75370b55c2462b98727c7b5dca1280a570966152dd8b46d13",
@@ -145,7 +145,7 @@
   },
   "check.unstable_query.verify.server_log": "registro del servidor",
   "check.unstable_query.wait.storage_commit": "al almacenamiento (el vaciado del registro al confirmar, cuando confirma por sí sola, o un punto de control)",
-  "collection.cancellation_unconfirmed": "No se confirmó la cancelación de SQL. La recopilación está bloqueada en este espacio de trabajo; verifica la actividad del servidor antes de iniciar otro recopilador.",
+  "collection.cancellation_unconfirmed": "No se confirmó la cancelación de SQL, así que la instrucción puede seguir ejecutándose en el servidor. Esta conexión permanece bloqueada hasta que verifiques que se ha detenido.",
   "collection.invalid_source": "El origen de telemetría devolvió campos ausentes, no válidos o no admitidos.",
   "collection.source_not_ready": "La ventana de historial solicitada aún no se ha cerrado en el origen nativo. Vuelva a intentar la misma ventana.",
   "collection.source_stopped": "El origen de telemetría se detuvo antes de completar la lectura.",

@@ -210,11 +210,11 @@ impl NativeQualificationSource for LiveIssuer<'_> {
             route: &self.route,
         })
     }
-    fn saved_route(&self) -> Option<culprit_native_collector::collector::outbox::CaptureRoute<'_>> {
-        Some(culprit_native_collector::collector::outbox::CaptureRoute {
+    fn saved_route(&self) -> culprit_native_collector::collector::outbox::CaptureRoute<'_> {
+        culprit_native_collector::collector::outbox::CaptureRoute {
             id: &self.route.stored.id,
             generation: &self.route.stored.generation,
-        })
+        }
     }
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision> {
         self.workspace.connections().require_current_route(&self.route)?;

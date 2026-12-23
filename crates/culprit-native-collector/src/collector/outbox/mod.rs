@@ -45,6 +45,7 @@ pub(crate) use culprit_collector_host::outbox::{
     problem, records, storage, valid_id, validate_limits,
 };
 pub(crate) mod repository;
+pub use culprit_collector_host::outbox::repository::UnsettledCapture;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
 pub use diagnostic_types::{
@@ -368,7 +369,10 @@ impl Files {
         }
         Ok(report)
     }
-    pub fn acknowledge_source_quiescence(&mut self, observation_id: &str) -> Result<()> {
+    pub fn unsettled(&self) -> Result<Vec<UnsettledCapture>> {
+        self.journal.unsettled()
+    }
+    pub fn settle_source(&mut self, observation_id: &str) -> Result<()> {
         self.journal.acknowledge(observation_id)
     }
     pub fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
@@ -577,6 +581,9 @@ impl Files {
         })
     }
 
+    /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<Reservation> {
         self.reserve_with_connection(connection, request, None, None)
     }
@@ -664,9 +671,6 @@ impl Files {
         let needs_journal_epoch = self.lifecycle.plan_remote_epoch(epoch)?;
         if !self.lifecycle.is_recovered() {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
-        }
-        if self.journal.debts()? > 0 {
-            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         if !self.journal.unfinished()?.is_empty() {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));

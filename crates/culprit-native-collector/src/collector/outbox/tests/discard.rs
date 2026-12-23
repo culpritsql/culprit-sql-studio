@@ -86,7 +86,7 @@ impl ServiceReporter for Discards {
     ) -> Result<()> {
         unreachable!("nothing delivers")
     }
-    fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+    fn source_notice(&self, _: &crate::collector::service::SourceNotice) -> Result<()> {
         unreachable!("nothing collects")
     }
 }

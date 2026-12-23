@@ -8,7 +8,7 @@
   },
   "check.unstable_query.verify.server_log": "server log",
   "check.unstable_query.wait.storage_commit": "on storage (the log flush at commit, when it commits on its own, or a checkpoint)",
-  "collection.cancellation_unconfirmed": "SQL cancellation was not confirmed. Collection is blocked in this workspace; verify server activity before starting another collector.",
+  "collection.cancellation_unconfirmed": "SQL cancellation was not confirmed, so the statement may still run on the server. This connection stays blocked until you verify that it has stopped.",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.source_not_ready": "The requested history window has not closed at the native source yet. Retry the same window.",
   "collection.source_stopped": "The telemetry source stopped before the read completed.",

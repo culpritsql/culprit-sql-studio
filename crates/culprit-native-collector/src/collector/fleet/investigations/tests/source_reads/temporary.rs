@@ -302,16 +302,13 @@ async fn source_failure_and_cancellation_keep_attempt_original_and_native_retire
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
         runtime.fixture.backend.focus_failure = Some(stop);
-        let result = runtime.try_execute(&job).await;
+        let result = runtime.try_execute(&job).await.unwrap();
+        assert_eq!(result.event.status, CollectionStatus::Incomplete(stop));
         if stop == CollectionStop::CancellationUnconfirmed {
-            assert_eq!(CollectionStop::from_error(&result.err().unwrap()), stop);
             assert_eq!(runtime.fixture.outbox.status(100, None).await.unwrap().unconfirmed_sources, 1);
             assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().contains(&job.key));
-        } else {
-            let result = result.unwrap();
-            assert_ne!(result.event.status, CollectionStatus::Complete);
-            runtime.finish(result.outcome).await;
         }
+        runtime.finish(result.outcome).await;
         let stopped = episode(&runtime).await;
         assert_eq!(stopped.first, original.first);
         assert!(matches!(

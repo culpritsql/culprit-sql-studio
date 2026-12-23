@@ -619,8 +619,15 @@ async fn remote_epoch_activation_refuses_wrong_store_reused_owners_and_unconfirm
     let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
     let report = outbox.recover().await.unwrap();
     assert_eq!(report.source_debts, 1);
+    // The interrupted read may still run. Its own connection waits, and any other one is read again.
     let future = Fence::issued(9, "future-owner".into(), store_id).unwrap();
-    assert_eq!(kind(&outbox.begin_remote_epoch(&future, 82).await.err().unwrap()), OutboxProblem::SourceUnconfirmed);
+    outbox.begin_remote_epoch(&future, 82).await.unwrap();
+    let refused = outbox.reserve("fixture", &request()).await.err().unwrap();
+    assert_eq!(kind(&refused), OutboxProblem::SourceUnconfirmed);
+    let waiting = outbox.unsettled().await.unwrap();
+    assert_eq!(waiting.iter().map(|capture| capture.connection.as_str()).collect::<Vec<_>>(), ["fixture"]);
+    let other = outbox.reserve("another", &request()).await.unwrap();
+    assert_eq!(other.identity().revision.as_ref().unwrap().sequence, "83");
 }
 
 #[tokio::test]
@@ -983,7 +990,7 @@ async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() 
                 OutboxProblem::SourceUnconfirmed
             );
             let id = status.entries[0].capture.observation_id.clone();
-            outbox.acknowledge_source_quiescence(&id).await.unwrap();
+            outbox.settle_source(&id).await.unwrap();
             assert_eq!(outbox.status(20, None).await.unwrap().source_debts, 0);
         } else if phase == "reserved" {
             assert_eq!(report.interrupted, 1);
@@ -1055,7 +1062,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
         fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
             unreachable!("saved status is not a live delivery event")
         }
-        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+        fn source_notice(&self, _: &crate::collector::service::SourceNotice) -> Result<()> {
             unreachable!()
         }
     }

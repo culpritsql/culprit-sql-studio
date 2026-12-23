@@ -48,6 +48,15 @@ pub trait VerifiedArtifact {
     fn is_partition_qualified(&self) -> bool;
 }
 
+/// A queued capture whose read may still run on its server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsettledCapture {
+    pub observation_id: String,
+    pub connection: String,
+    /// The saved connection it was read through, whatever its name is now. Only tests reserve a read without one.
+    pub saved_id: Option<String>,
+}
+
 pub struct Inventory<D: CaptureDomain> {
     pub outbox_id: String,
     pub limits: OutboxLimits,
@@ -321,7 +330,13 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         }
         Ok(Self { _domain: PhantomData, conn, id: id.into(), limits, _inspection_lock: inspection_lock })
     }
-    fn prepare_reservation(&mut self, request: &D::Request) -> Result<(Transaction<'_>, ReservationSpace)> {
+    /// An earlier read of the same connection may still run. The fleet holds the other databases of its pool.
+    fn prepare_reservation(
+        &mut self,
+        connection: &str,
+        request: &D::Request,
+        binding: Option<&CaptureBinding>,
+    ) -> Result<(Transaction<'_>, ReservationSpace)> {
         let request_json = encode_request(request)?;
         let request_bytes = request_json.len() as u64;
         let charge = reservation_charge::<D>(request, request_bytes)?;
@@ -330,8 +345,13 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let used = used_bytes(&JournalRead(&tx))?;
         let debts: u32 = tx
             .query_row(
-                "SELECT count(*) FROM captures WHERE source_work IN (?1,?2)",
-                params![encode(&SourceWorkState::Active)?, encode(&SourceWorkState::Unconfirmed)?],
+                "SELECT count(*) FROM captures WHERE source_work IN (?1,?2) AND (connection=?3 OR saved_id=?4)",
+                params![
+                    encode(&SourceWorkState::Active)?,
+                    encode(&SourceWorkState::Unconfirmed)?,
+                    connection,
+                    binding.map(|binding| binding.id.as_str())
+                ],
                 |row| row.get(0),
             )
             .map_err(failed_here!())?;
@@ -670,6 +690,21 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     pub fn unfinished(&self) -> Result<Vec<CaptureRecord<D>>> {
         selection::unfinished_id(&JournalRead(&self.conn))?.iter().map(|id| self.capture(id)).collect()
     }
+    /// Captures whose read may still run on its server.
+    pub fn unsettled(&self) -> Result<Vec<UnsettledCapture>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT observation_id,connection,saved_id FROM captures WHERE source_work IN (?1,?2) ORDER BY epoch,sequence")
+            .map_err(failed_here!())?;
+        let captures = stmt
+            .query_map(params![encode(&SourceWorkState::Active)?, encode(&SourceWorkState::Unconfirmed)?], |row| {
+                Ok(UnsettledCapture { observation_id: row.get(0)?, connection: row.get(1)?, saved_id: row.get(2)? })
+            })
+            .map_err(failed_here!())?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(failed_here!())?;
+        Ok(captures)
+    }
     pub fn debts(&self) -> Result<u32> {
         self.conn
             .query_row(
@@ -926,7 +961,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     ) -> Result<(CaptureRecord<D>, i64)> {
         let outbox_id = self.id.clone();
         let limits = self.limits.clone();
-        let (tx, space) = self.prepare_reservation(request)?;
+        let (tx, space) = self.prepare_reservation(connection, request, binding)?;
         let capture_tx = CaptureTx::new(&tx);
         check_allowance(&capture_tx, &space, &limits)?;
         let (capture, epoch) =

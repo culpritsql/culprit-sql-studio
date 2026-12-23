@@ -65,7 +65,7 @@ impl crate::collector::service::ServiceReporter for Quiet {
     fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
         unreachable!()
     }
-    fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+    fn source_notice(&self, _: &crate::collector::service::SourceNotice) -> Result<()> {
         unreachable!()
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 use crate::collector::{
     fleet::{FleetBackend, FleetCaptureOutcome, FleetMetadataResult, FleetSourceAdmission, test_support::*},
     outbox::Outbox,
@@ -56,6 +57,10 @@ struct RetiringSource<'a> {
 
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for RetiringSource<'_> {
+    async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        self.source.unsettled_reads(captures).await
+    }
+
     fn validate_target(&self, connection: &str) -> Result<()> {
         self.source.validate_target(connection)
     }

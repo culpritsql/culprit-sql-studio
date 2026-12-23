@@ -1,8 +1,9 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
-use culprit_native_collector::collector::outbox::Outbox;
+use culprit_native_collector::collector::{fleet::settle_outbox, outbox::Outbox};
 use culprit_protocol::{DiscardedQuarantine, OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
+use culprit_workspace::Workspace;
 use std::path::PathBuf;
 #[cfg(test)]
 mod tests;
@@ -44,13 +45,6 @@ pub(crate) enum OutboxCommand {
         observation: String,
         #[arg(long,help=culprit_model::t!("outbox.cli.discard_quarantined"))]
         quarantined: bool,
-    },
-    #[command(about=culprit_model::t!("outbox.cli.acknowledge"))]
-    Acknowledge {
-        directory: PathBuf,
-        observation: String,
-        #[arg(long,required=true,help=culprit_model::t!("outbox.cli.source_quiescent"))]
-        source_quiescent: bool,
     },
 }
 
@@ -96,7 +90,13 @@ pub(crate) async fn run(
             (encode(&status)?, join_lines(message, lines))
         }
         OutboxCommand::Recover { directory } => {
-            let report = Outbox::open(roster, &directory)?.recover().await?;
+            let mut outbox = Outbox::open(roster.clone(), &directory)?;
+            let mut report = outbox.recover().await?;
+            if report.source_debts > 0 {
+                // The workspace's records say which of these reads have ended since.
+                settle_outbox(&Workspace::open(roster)?, &mut outbox).await?;
+                report.source_debts = outbox.status(1, None).await?.source_debts;
+            }
             (encode(&report)?, recovery_text(&report))
         }
         OutboxCommand::Verify { directory, observation } => {
@@ -133,14 +133,6 @@ pub(crate) async fn run(
                 let message = t!("outbox.cli.discarded", observation = &observation);
                 (serde_json::json!({ "observation_id": observation, "discarded": true }), message)
             }
-        }
-        OutboxCommand::Acknowledge { directory, observation, source_quiescent } => {
-            if !source_quiescent {
-                return Err(culprit_model::error::Error::invalid(t!("outbox.cli.source_quiescent")));
-            }
-            let mut outbox = Outbox::open(roster, &directory)?;
-            outbox.acknowledge_source_quiescence(&observation).await?;
-            (encode(&outbox.status(50, None).await?)?, t!("outbox.cli.acknowledged", observation = observation))
         }
     };
     if out.format() == Format::Json {

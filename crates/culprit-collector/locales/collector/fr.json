@@ -10,6 +10,11 @@
       "collector.quarantine.overflow": "592b761cf59da53b5ecd69fd50094cd96dfcb4da45b111dd8510102a4753370b",
       "collector.quarantine.range": "ff777784ea74519d55402bff05dce51501eeca1ed140a87ede8ef80d9fc3b72f",
       "collector.quarantine.unknown": "6e5a1afbf064d1fac636f75c257743b84c208afb7bf1aa4edbafb5e4e230c5cb",
+      "collector.source.held": "e0f4370c6e7dc21d90f539a85ce7b618cd60868c6ab6880bd6aa728f73f76d04",
+      "collector.source.held_unreadable": "37a40dfff257aa57890e48b4f3c7a239bea328824f2995be0d5e94995470d28b",
+      "collector.source.released": "344d00edcd519656ce8801741962111c8e5a6e0445b9fb86ea82669d62603d60",
+      "collector.source.unreadable": "131862934977374861a88868521b437b37b505ff93028b19e976aa8e32ae1d73",
+      "collector.source.unreadable_unknown": "881f68daa63821b88bc45b9f278c91ddeec68aa226d3f477cb1509fc08181b77",
       "fleet.assignment_changed": "f2e2ab7e9edf21edbe34779f82799f66938032c454229520dfc482efa4d557e1",
       "fleet.cli.about": "a614bba3f4452b8b610f5ce5658620f49285a600c92a09390add3267d8ba2873",
       "fleet.cli.complete": "0a5f6a45fe350ddb2699d579cedf602c8a8a9c5d8ec769aff868ffa990c53295",
@@ -43,7 +48,7 @@
       "outbox.recovery_required": "38bb4996c93f10eb3d6e5273809d352a771fba01f34c128b151caa1b21390941",
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
-      "outbox.unconfirmed": "e69bc79d2ae50f6e10ce93e3cc5a9dc1b3daf3abf45d97730bc2f57e6bbcfbde",
+      "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
@@ -56,6 +61,11 @@
   "collector.quarantine.overflow": "règles supplémentaires",
   "collector.quarantine.range": "La plage {range} est en quarantaine. Règle : {rule}.",
   "collector.quarantine.unknown": "aucune règle enregistrée",
+  "collector.source.held": "Le groupe {group} attend : une lecture précédente de {connection} s’exécute peut-être encore sur son serveur. Il attend depuis {held} et la prochaine vérification aura lieu dans {next_check}. Si vous avez vérifié que la lecture est terminée, exécutez 'culprit collect admission acknowledge {observation} --source-quiescent'.",
+  "collector.source.held_unreadable": "Le groupe {group} attend : une lecture précédente de {connection} s’exécute peut-être encore sur son serveur. Il attend depuis {held} et la prochaine vérification aura lieu dans {next_check}. L’enregistrement de cette lecture ne peut être ni lu ni écrit ; aucune commande ne peut donc encore mettre fin à l’attente. Vérifiez que la lecture est terminée, puis supprimez {file}. La prochaine vérification écrira un nouvel enregistrement, et ce journal indiquera la commande.",
+  "collector.source.released": "Le groupe {group} reprend : la lecture précédente de {connection} est terminée.",
+  "collector.source.unreadable": "Culprit ne peut pas lire son enregistrement de {connection} et ne lit donc pas cette connexion. Les autres connexions continuent. Vérifiez qu’aucune lecture précédente ne s’exécute encore sur le serveur, puis supprimez {file}.",
+  "collector.source.unreadable_unknown": "Culprit ne peut pas lire {file} parmi ses enregistrements de lectures précédentes, et aucune connexion enregistrée ne lui correspond. Aucune connexion ne l’attend. Si vous avez vérifié qu’aucune lecture précédente n’en dépend, supprimez-le.",
   "fleet.assignment_changed": "L’affectation enregistrée en arrière-plan diffère de cet inventaire ; terminez les traitements en attente et remplacez leur état avant de changer le propriétaire.",
   "fleet.cli.about": "Collecter un parc statique de bases de données dans une file de sortie persistante.",
   "fleet.cli.complete": "Collecte en arrière-plan terminée pour {connection} ({schedule}).",
@@ -89,6 +99,6 @@
   "outbox.recovery_required": "Récupérez la capture de télémétrie interrompue avant de relancer la collecte.",
   "outbox.source_unconfirmed": "L’arrêt du travail sur la base de données d’une capture précédente n’est pas confirmé. Vérifiez son arrêt, puis confirmez-le avant de relancer la collecte.",
   "outbox.storage": "Impossible de lire ou de mettre à jour le tampon de sortie de télémétrie.",
-  "outbox.unconfirmed": "Captures qui restent dans le tampon de sortie de télémétrie jusqu’à ce que vous confirmiez l’arrêt de leur travail sur la base de données : {count}. `culprit collect outbox status` les affiche. Vérifiez le serveur, arrêtez le collecteur, puis exécutez `culprit collect outbox acknowledge` pour chacune.",
+  "outbox.unconfirmed": "Captures qui restent dans le tampon de sortie de télémétrie jusqu’à ce que l’arrêt de leur travail sur la base de données soit confirmé : {count}. `culprit collect outbox status` les affiche. Si le collecteur ne peut pas le confirmer, vérifiez le serveur, puis exécutez `culprit collect admission acknowledge OBSERVATION --source-quiescent` pour chacune.",
   "outbox.unsupported_format": "Ce tampon de sortie de télémétrie ou cet export utilise un format non pris en charge."
 }

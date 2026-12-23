@@ -90,7 +90,8 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
             if ready {
                 ("200 OK", "text/plain", b"ready\n".to_vec())
             } else {
-                ("503 Service Unavailable", "text/plain", b"not ready\n".to_vec())
+                let body = format!("not ready\n{}", health.holds()?.concat());
+                ("503 Service Unavailable", "text/plain", body.into_bytes())
             }
         }
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" => {

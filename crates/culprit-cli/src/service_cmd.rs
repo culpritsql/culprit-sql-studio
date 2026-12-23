@@ -4,7 +4,9 @@ use crate::outbox_cmd::{
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_model::error::{Error, Result};
-use culprit_native_collector::collector::service::{DeliveryJournalRole, ServiceReporter};
+use culprit_native_collector::collector::service::{
+    DeliveryJournalRole, HoldState, ServiceReporter, SourceHold, SourceNotice, UnreadableRecord,
+};
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
 use culprit_protocol::{
@@ -171,6 +173,68 @@ impl DeliveryChanges {
 fn unconfirmed_text(captures: u32) -> String {
     culprit_model::t!("outbox.unconfirmed", count = culprit_model::format::count(f64::from(captures)))
 }
+
+pub(crate) fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
+    match notice {
+        SourceNotice::Hold(hold) => print_hold(hold, out),
+        SourceNotice::Unreadable(record) => print_unreadable(record, out),
+    }
+}
+
+/// Which connection is refused, and what to do about its record.
+fn print_unreadable(UnreadableRecord { connection, file }: &UnreadableRecord, out: &Out) -> Result<()> {
+    if out.format() == Format::Json {
+        return out.event(serde_json::json!({
+            "kind": "source-record-unreadable", "connection": connection, "record": file,
+        }));
+    }
+    let file = file.display().to_string();
+    out.warning(&match connection {
+        Some(connection) => culprit_model::t!("collector.source.unreadable", connection = connection, file = file),
+        None => culprit_model::t!("collector.source.unreadable_unknown", file = file),
+    });
+    Ok(())
+}
+
+/// Which server waits, since when, and how to end the wait by hand.
+fn print_hold(hold: &SourceHold, out: &Out) -> Result<()> {
+    let next_check = match hold.state {
+        HoldState::Held { next_check } => Some(next_check.as_secs()),
+        HoldState::Released => None,
+    };
+    if out.format() == Format::Json {
+        return out.event(serde_json::json!({
+            "kind": if next_check.is_some() { "source-held" } else { "source-released" },
+            "group": hold.group, "group_id": hold.group_id(), "connection": hold.connection,
+            "observation_id": hold.observation_id, "held_seconds": hold.held_for.as_secs(),
+            "next_check_seconds": next_check, "unreadable_record": hold.unreadable,
+        }));
+    }
+    let (group, connection) = (&hold.group, &hold.connection);
+    let held = culprit_model::format::duration(hold.held_for.as_millis() as f64);
+    let next_check = next_check.map(|seconds| culprit_model::format::duration(seconds as f64 * 1000.0));
+    match (next_check, &hold.unreadable) {
+        (Some(next_check), Some(file)) => out.warning(&culprit_model::t!(
+            "collector.source.held_unreadable",
+            group = group,
+            connection = connection,
+            held = held,
+            next_check = next_check,
+            file = file.display().to_string()
+        )),
+        (Some(next_check), None) => out.warning(&culprit_model::t!(
+            "collector.source.held",
+            group = group,
+            connection = connection,
+            held = held,
+            next_check = next_check,
+            observation = &hold.observation_id
+        )),
+        (None, _) => out.done(&culprit_model::t!("collector.source.released", group = group, connection = connection)),
+    }
+    Ok(())
+}
+
 impl ServiceReporter for Reporter<'_> {
     fn discarded_quarantines(&self, discarded: &[DiscardedQuarantine]) -> Result<()> {
         if self.out.format() == Format::Json {
@@ -263,16 +327,8 @@ impl ServiceReporter for Reporter<'_> {
             _ => Ok(()),
         }
     }
-    fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
-        if self.out.format() == Format::Json {
-            self.out.event(error_fields(
-                serde_json::json!({"kind":"source-paused","code":error.code,"detail":error.detail}),
-                error,
-            ))
-        } else {
-            self.out.error(error);
-            Ok(())
-        }
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        print_notice(notice, self.out)
     }
     fn outbox_full(&self, error: &culprit_model::error::Error, held: HeldCaptures) -> Result<()> {
         if self.out.format() == Format::Json {
@@ -589,7 +645,7 @@ mod tests {
         assert_eq!(records[0]["detail"], serde_json::json!(full.detail));
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
         let text = unconfirmed_text(2);
-        assert!(text.contains(": 2.") && text.contains("`culprit collect outbox acknowledge`"), "{text}");
+        assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
     }
 
     #[test]

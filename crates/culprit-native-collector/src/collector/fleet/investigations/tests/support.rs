@@ -1,5 +1,6 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
 
+use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
@@ -175,6 +176,9 @@ pub(in crate::collector::fleet::investigations) struct Backend {
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        Ok(UnsettledReads::default())
+    }
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }

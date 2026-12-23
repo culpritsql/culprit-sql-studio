@@ -78,6 +78,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Reader {
 }
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
+    async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        Ok(UnsettledReads::default())
+    }
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
