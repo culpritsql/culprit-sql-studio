@@ -1,0 +1,57 @@
+{
+  "populations": [
+    {
+      "engine": "mssql",
+      "gaps": [],
+      "population": {
+        "kind": "unpartitioned"
+      },
+      "queries": [
+        {
+          "baseline": {
+            "executions": 20.0,
+            "max_ms": null,
+            "mean_ms": 10.0,
+            "min_ms": null,
+            "total_ms": 200.0
+          },
+          "context": [],
+          "headline": "Got 2.0× slower (10 ms → 20 ms per run).",
+          "impact_ms": 200.0,
+          "object_name": null,
+          "plan_switch": null,
+          "query_id": "7",
+          "ratio": 2.0,
+          "reason": null,
+          "recent": {
+            "executions": 20.0,
+            "max_ms": null,
+            "mean_ms": 20.0,
+            "min_ms": null,
+            "total_ms": 400.0
+          },
+          "recent_share": 1.0,
+          "same_plan": false,
+          "status": "regressed",
+          "text": "SELECT 1"
+        }
+      ]
+    }
+  ],
+  "qualifications": [],
+  "request": {
+    "as_of": "2020-01-01T12:00:00Z",
+    "baseline": {
+      "from": "2020-01-01T08:00:00Z",
+      "until": "2020-01-01T09:00:00Z"
+    },
+    "recent": {
+      "from": "2020-01-01T09:00:00Z",
+      "until": "2020-01-01T10:00:00Z"
+    },
+    "resource": {
+      "database": "b3bbf00183350d632db0598fecd8c371dd62b38709f472cfb2f0282d250f7402",
+      "namespace_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  }
+}

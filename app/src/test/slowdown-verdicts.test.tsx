@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChangesSummary } from "../components/WhatChanged";
 import samples from "../../../fixtures/plan-view.sample.json";
+import recorded from "../../../fixtures/window-comparison.sample.json";
 import type { Plan } from "../gen/Plan";
 import type { PlanDiff } from "../gen/PlanDiff";
 import type { QueryChange } from "../gen/QueryChange";
@@ -35,6 +36,16 @@ test("the archive comparison lists the queries the server calls slower, in its w
   expect(html).toContain("HEADLINE regressed");
   expect(html).not.toContain("HEADLINE unchanged");
   expect(html).toContain(t("ui.archives.window_compare.slower_count", { slower: 1 }));
+});
+
+test("the archive viewer says of a recorded reply what the server judged", () => {
+  const reply = fromRust<WarehouseWindowComparison>(recorded);
+  const queries = reply.populations.flatMap((population) => population.queries ?? []);
+  const slower = queries.filter((judged) => judged.status === "regressed");
+  expect(slower.length).toBeGreaterThan(0);
+  const html = renderToStaticMarkup(<SlowerQueries comparison={reply} />);
+  for (const judged of slower) expect(html).toContain(judged.headline);
+  expect(html).toContain(t("ui.archives.window_compare.slower_count", { slower: slower.length }));
 });
 
 test("windows the server did not compare never read as no slower queries", () => {

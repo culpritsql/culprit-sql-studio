@@ -164,6 +164,15 @@ async fn both_windows_are_read_up_to_one_cutoff_and_judged_by_the_server() {
     let judged = &reply["populations"][0]["queries"][0];
     assert_eq!((&judged["status"], &judged["ratio"]), (&json!("regressed"), &json!(2.0)));
     assert_eq!(reply.as_object().unwrap().len(), 3, "the windows' other evidence stays with the window route");
+
+    // The archive viewer's own test shows this same reply, so what it says of a slower query is what is judged here.
+    // After an intended change, `CULPRIT_UPDATE_GOLDEN=1` rewrites the file.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/window-comparison.sample.json");
+    if std::env::var_os("CULPRIT_UPDATE_GOLDEN").is_some() {
+        std::fs::write(path, serde_json::to_string_pretty(&reply).unwrap() + "\n").unwrap();
+    }
+    let recorded: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(reply, recorded);
 }
 
 /// Neither report may bring evidence of an engine this service doesn't interpret.
