@@ -11,7 +11,7 @@ import type { NativeReadContext } from "./NativeReadContext";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type BlockingReport<Lock, Progress, Queue, Output> = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: string | null, read_complete: boolean, native_rows: number, observed_rows: number, original: DiagnosticEvidenceRef, binding: FocusedRequestBinding, membership: FocusedRequestMembership, request_end: BlockingRequestState, closure: BlockingClosureDescription, relationships: Array<BlockingObservation>, blocking: Blocking<Lock> | null, maintenance: MaintenanceReport | null, 
+export type BlockingReport<Lock, Progress, Queue, Output> = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: ReportText | null, read_complete: boolean, native_rows: number, observed_rows: number, original: DiagnosticEvidenceRef, binding: FocusedRequestBinding, membership: FocusedRequestMembership, request_end: BlockingRequestState, closure: BlockingClosureDescription, relationships: Array<BlockingObservation>, blocking: Blocking<Lock> | null, maintenance: MaintenanceReport | null, 
 /**
  * Progress for the original waiter, independently timed from the observed edges.
  */

@@ -1705,14 +1705,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -1758,14 +1758,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -1811,14 +1811,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -2065,14 +2065,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -2345,14 +2345,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -2398,14 +2398,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -2451,14 +2451,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -2705,14 +2705,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -3011,14 +3011,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -3064,14 +3064,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -3117,14 +3117,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -3371,14 +3371,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -3677,14 +3677,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -3730,14 +3730,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -3783,14 +3783,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -3990,14 +3990,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -4249,14 +4249,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -4302,14 +4302,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -4355,14 +4355,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -4609,14 +4609,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -4915,14 +4915,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -4968,14 +4968,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -5021,14 +5021,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -5275,14 +5275,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -5581,14 +5581,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -5634,14 +5634,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -5687,14 +5687,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -5941,14 +5941,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -6247,14 +6247,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -6300,14 +6300,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -6353,14 +6353,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -6607,14 +6607,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -6913,14 +6913,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -6966,14 +6966,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -7019,14 +7019,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -7273,14 +7273,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -7579,14 +7579,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -7632,14 +7632,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -7685,14 +7685,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -8249,14 +8249,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -8839,14 +8839,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -8892,14 +8892,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -8945,14 +8945,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -9199,14 +9199,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -9505,14 +9505,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -9558,14 +9558,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -9611,14 +9611,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -9865,14 +9865,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -10145,14 +10145,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -10198,14 +10198,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -10251,14 +10251,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -10505,14 +10505,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -10785,14 +10785,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -10838,14 +10838,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -10891,14 +10891,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -11145,14 +11145,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -11425,14 +11425,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -11478,14 +11478,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "c311ccd03dd055e94873afffda74b91ea75d4f24fc0e51c8523b77f34373b48d"
         },
         "second_context": {
@@ -11531,14 +11531,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -11785,14 +11785,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "c311ccd03dd055e94873afffda74b91ea75d4f24fc0e51c8523b77f34373b48d"
           },
           "context": {
@@ -12065,14 +12065,14 @@
         "fields": [],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -12118,14 +12118,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -12171,14 +12171,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -12425,14 +12425,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -12731,14 +12731,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -12784,14 +12784,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -12837,14 +12837,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -13091,14 +13091,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -13397,14 +13397,14 @@
         ],
         "first": {
           "capture": {
-            "observation_id": "controlled-cpu-0",
+            "observation_id": "captured-read-1",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "1"
             }
           },
-          "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+          "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "first_context": {
@@ -13450,14 +13450,14 @@
         ],
         "second": {
           "capture": {
-            "observation_id": "controlled-cpu-1",
+            "observation_id": "captured-read-2",
             "revision": {
-              "outbox_id": "controlled-cpu-outbox",
+              "outbox_id": "captured-read-outbox",
               "owner_epoch": "1",
               "sequence": "2"
             }
           },
-          "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+          "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
           "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
         },
         "second_context": {
@@ -13503,14 +13503,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-0",
+              "observation_id": "captured-read-1",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "1"
               }
             },
-            "manifest_sha256": "e65d960d15474861b91d6d104a59f2700c13c55e3624d43403f2ec35000bde87",
+            "manifest_sha256": "c62348b90c731701f3ea55d9a4d5fe73b62cb1c9dde33393833eed156d044e1b",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {
@@ -13757,14 +13757,14 @@
         {
           "capture": {
             "capture": {
-              "observation_id": "controlled-cpu-1",
+              "observation_id": "captured-read-2",
               "revision": {
-                "outbox_id": "controlled-cpu-outbox",
+                "outbox_id": "captured-read-outbox",
                 "owner_epoch": "1",
                 "sequence": "2"
               }
             },
-            "manifest_sha256": "8a9f1cc4ff9f265f0b368277043ad236de97456a2e6c8a7bad91e3429b024852",
+            "manifest_sha256": "b79612c2d1d054426b765c2671b43a8bb5013ccc9902eaa5fc5b947300c3ead5",
             "source_scope_id": "011ffa430e38759013820622050663ee6893461c7df79cc025a87e57d87434a6"
           },
           "context": {

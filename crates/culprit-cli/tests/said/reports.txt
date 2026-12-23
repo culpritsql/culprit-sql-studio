@@ -203,7 +203,7 @@ Note: Query attribution includes observed totals; missing categories are not mea
 Health
     Plans compiled (whole server)            45.89%  recorded counters New plan compilations compared with batches across the server. Compilation is normal; the ratio alone does not establish pressure in this database.
     Page life expectancy (whole server)   1 h 7 min  when scanned A server cache counter at the scan's instant. There is no universal healthy number of seconds; cache size, workload and measured I/O matter.
-  ○ Waiting for memory                            0  when scanned …
+  ○ Waiting for memory                            0  when scanned No requests in this queue when the scan ran. Historical waits are reported separately.
     Scheduling share of recorded waits (whole server)      1.76%  recorded counters The share of recorded waiting spent ready to run, before a worker was scheduled. This is not CPU utilization and alone does not establish CPU pressure.
     Recorded worker wait time (whole instance)      1.1 s  recorded counters
     Version store (tempdb)                      0 B  when scanned Space occupied by row versions now. Keeping versions is normal; the amount alone does not establish a problem. Long transactions and storage pressure need their own evidence.
@@ -385,8 +385,8 @@ Health ("since start" covers 6 h 59 min)
     Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
     Checkpoints (whole server)                   32  since start
     Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
-    Connections in use (whole server)         6.19%  when scanned …
-    Oldest transaction holding cleanup        4.2 s  when scanned …
+    Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy
+    Oldest transaction holding cleanup        4.2 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
 
 Storage (average per operation, since start)
   WAL                                reads   untimed × 11      writes   untimed × 1.4K  
@@ -449,15 +449,15 @@ $ culprit --format text indexes <repo>/fixtures/mysql-demo.report.json
 Index advisor · mysql-demo  usage counted during the recorded period
 
 Clean up (2)
-  covered    [redacted].orders.ix_orders_status  10.5 MB
+  covered    shop.orders.ix_orders_status  10.5 MB
              These keys form the start of a wider index. Check whether any query benefits from the narrower index.
              ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;
-  duplicate  [redacted].products.ix_products_sku  432 KB
+  duplicate  shop.products.ix_products_sku  432 KB
              Another index has the same keys. Compare their definitions and constraints before keeping just one.
              ALTER TABLE `shop`.`products` DROP INDEX `ix_products_sku`, ALGORITHM=INPLACE, LOCK=NONE;
 
 Tables (1)
-  [redacted].orders  Repeated full scans read this table. Compare the rows read with the rows the queries keep.
+  shop.orders  Repeated full scans read this table. Compare the rows read with the rows the queries keep.
 
 Check the original report for limits on the available index evidence.
 $ culprit --format text dashboard fixtures/mysql-demo.report.json
@@ -535,10 +535,10 @@ Health ("since start" covers 1 h 20 min)
     Row-lock waits (whole server)             4.5/h  since start
     Time waiting for row locks since start (whole server)      1 min  since start
     Average row-lock wait (whole server)     14.5 s  since start An average across the whole server's recorded row-lock waits, not a current wait. The lock findings use the amount of waiting too.
-    Connections in use (whole server)         4.64%  when scanned …
+    Connections in use (whole server)         4.64%  when scanned under 80% of max_connections is healthy
     Busiest moment (whole server)             4.64%  since start The busiest moment since these counters started, compared with today's limit. This does not establish a connection shortage now.
     Undo logs not yet purged (whole server)          0  when scanned Committed undo logs awaiting purge across the whole server. This is not a count of rows, and a large value alone does not establish a purge problem in this database.
-    Oldest transaction to inspect for locks or a retained read view      5.0 s  when scanned …
+    Oldest transaction to inspect for locks or a retained read view      5.0 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
 
 Storage (average per operation, since start)
   #innodb_temp/temp_10.ibt           reads      5 µs × 1.0M    writes     16 µs × 1.0M  
@@ -572,11 +572,11 @@ Check coverage: 1 assessed without a finding; 10 limited by missing or incomplet
 Next: culprit show fixtures/sqlite-demo.report.json 'unindexed-fk:main.orders(customer_id)'
 $ culprit --format text top x --report <repo>/fixtures/sqlite-demo.report.json
 Rails log · the 90 minutes the Rails log covers · share of DB time · runs · avg
-  50%      1.1K      20 ms  c1b0de997fac4faa  SELECT "?".* FROM "?" WHERE "?"."?" = ? ORDER BY "?"."?" DESC LIMIT ?
-  30%       558      24 ms  3c81e035bd6f73fa  SELECT "?".* FROM "?" WHERE "?"."?" = ? AND "?"."?" = ? ORDER BY "?"."?" DESC LIMIT ?
-  19%        90      93 ms  500217f7b40055be  SELECT "?"."?", COUNT("?"."?") AS "?" FROM "?" LEFT OUTER JOIN "?" ON "?"."?" = "?"."?"…
-  <1%      1.7K    0.20 ms  4971a2de8aecdcc6  SELECT "?".* FROM "?" WHERE "?"."?" = ? LIMIT ?
-  <1%        36    0.57 ms  84456a5661cab4aa  INSERT INTO "?" ("?", "?", "?", "?") VALUES (?, ?, ?, ?) RETURNING "?"
+  50%      1.1K      20 ms  c1b0de997fac4faa  SELECT "orders".* FROM "orders" WHERE "orders"."customer_id" = ? ORDER BY "orders".…
+  30%       558      24 ms  3c81e035bd6f73fa  SELECT "orders".* FROM "orders" WHERE "orders"."customer_id" = ? AND "orders"."status" =…
+  19%        90      93 ms  500217f7b40055be  SELECT "customers"."email", COUNT("orders"."id") AS "orders_count" FROM "customers" LEFT…
+  <1%      1.7K    0.20 ms  4971a2de8aecdcc6  SELECT "customers".* FROM "customers" WHERE "customers"."id" = ? LIMIT ?
+  <1%        36    0.57 ms  84456a5661cab4aa  INSERT INTO "orders" ("customer_id", "status", "total", "created_at") VALUES (?, ?, ?, ?)…
 $ culprit --format text indexes <repo>/fixtures/sqlite-demo.report.json
 Index advisor · sqlite-demo  index usage counters unavailable
 
@@ -721,7 +721,7 @@ Needs a look: Query statistics · Queries 5 · All queries with plans 5 · Cover
 
 ● Query statistics  Queries 5 · All queries with plans 5 · Covers 1 minute · Locked checks 3
 $ culprit --format text waits --file <repo>/fixtures/yugabyte-demo.report.json
-yugabyte-demo's retained active-task samples · [redacted]; retained observations 2026-10-23T21:02:32.797443Z to 2026-10-24T06:47:07.261143Z
+yugabyte-demo's retained active-task samples · yb_active_session_history (node 3d2d9e10555b4ae2a683a8402505e416); retained observations 2026-10-23T21:02:32.797443Z to 2026-10-24T06:47:07.261143Z
 
 720 retained observations; 720 weighted observations. 
   55%  ███████████·········  Distributed RPCs       weight 398
@@ -763,14 +763,14 @@ yugabyte-demo's retained active-task samples · [redacted]; retained observation
                              TServer · ConflictResolution_WaitOnConflictingTxns · node 3d2d9e10555b4ae2a683a8402505e416 · query -7152432444458441206 · weight 30
                              100% of this category's sample weight · query -7152432444458441206 
 
-Note: [redacted]
+Note: Weights describe sampled active tasks, not query elapsed time, exclusive wait time, or CPU utilization. YSQL and DocDB components can execute concurrently.
 
-Note: [redacted]
+Note: The circular buffer can evict observations, short tasks can fall between samples, and sampling cadence can change. First/last samples do not prove continuous coverage of the requested period.
 
-Note: [redacted]
+Note: Database-scoped activity can include administrative and monitoring work. Background records without this database's identity are excluded.
 
-Retained unexpected terminations · [redacted] · 25 records
-Requested 2026-10-17T06:52:49.190547Z to 2026-10-24T06:52:49.190547Z. [redacted]. 
+Retained unexpected terminations · yb_terminated_queries (node 3d2d9e10555b4ae2a683a8402505e416) · 25 records
+Requested 2026-10-17T06:52:49.190547Z to 2026-10-24T06:52:49.190547Z. Complete monitoring privilege for this database. 
   2026-10-24T06:47:02.747149Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
   2026-10-24T06:47:02.326536Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
   2026-10-24T06:47:02.325410Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
@@ -784,16 +784,16 @@ Requested 2026-10-17T06:52:49.190547Z to 2026-10-24T06:52:49.190547Z. [redacted]
   2026-10-24T05:56:32.335738Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
   2026-10-24T05:54:37.771173Z · Temporary-file limit exceeded · node 3d2d9e10555b4ae2a683a8402505e416 · query -1021371266374328930
   Showing the first 12 retained records; use --json for the full retained set.
-  [redacted]
-  [redacted]
-  [redacted]
+  This evictable buffer records unexpected backend terminations and temporary-file-limit failures, not all SQL errors, timeouts, cancellations or deadlocks. Empty history does not prove that no queries failed.
+  Records have their own dates and retention, independent of statement-statistics resets. They do not establish a failure rate, failed business requests, or an ongoing incident.
+  SIGKILL alone does not prove an out-of-memory kill; inspect the node's logs. Raw SQL and free-form termination messages were not collected.
 
-Shared node resources · [redacted] · observed 2026-10-24T06:52:49.406861Z to 2026-10-24T06:52:49.917691Z
+Shared node resources · yb_servers_metrics · shared YB-TServer nodes · observed 2026-10-24T06:52:49.406861Z to 2026-10-24T06:52:49.917691Z
   3d2d9e10555b4ae2a683a8402505e416: host CPU user <1%, system <1%; host memory available 13.7 GB of 15.7 GB
-    [redacted]: tracked 173 MB; soft limit 1.7 GB; hard limit 2.0 GB
-  [redacted]
-  [redacted]
-  [redacted]
+    YB-TServer root memory tracker: tracked 173 MB; soft limit 1.7 GB; hard limit 2.0 GB
+  Host CPU and memory are shared with other databases and processes; these measurements do not grade the selected database's pressure or identify which queries caused load.
+  CPU fields are user/system fractions from a short native sample. Exact per-node sample timestamps and duration are not returned; the observation interval bounds this read, not a workload history.
+  Host memory can describe the VM or host rather than a container's allocation. The TServer root tracker is neither process RSS nor total YSQL-backend memory; its own limits stay separate from host capacity.
 $ culprit --format text findings x --report fixtures/clickhouse-demo.json
 3 opportunities. The top ones account for 2.2 s of database time over the last 7 days (97%).
 
@@ -809,14 +809,14 @@ Check coverage: 1 assessed without a finding; 6 limited by missing or incomplete
 Next: culprit show fixtures/clickhouse-demo.json 'clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036'
 $ culprit --format text top x --report <repo>/fixtures/clickhouse-demo.json
 system.query_log · 7.0 days · share of DB time · runs/day · avg
-  52%         —     296 ms  18147323739976296011  INSERT INTO ….events VALUES  (4 runs on Nov 27 at 23:28 UTC)
-  44%         —     251 ms  795823348355037883  INSERT INTO ….events (n) …  (4 runs on Nov 27 at 23:28 UTC)
-   3%         —      67 ms  2034654177673777515  CREATE TABLE ….async_events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
-  <1%         —     1.5 ms  15932743488019085955  SELECT sum(n) FROM ….events WHERE n > ?  (2 runs on Nov 27 at 23:28 UTC)
-  <1%         —       3 ms  16560390887444026237  CREATE TABLE ….events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
+  52%         —     296 ms  18147323739976296011  INSERT INTO orders.events VALUES  (4 runs on Nov 27 at 23:28 UTC)
+  44%         —     251 ms  795823348355037883  INSERT INTO orders.events (n) …  (4 runs on Nov 27 at 23:28 UTC)
+   3%         —      67 ms  2034654177673777515  CREATE TABLE orders.async_events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —     1.5 ms  15932743488019085955  SELECT sum(n) FROM orders.events WHERE n > ?  (2 runs on Nov 27 at 23:28 UTC)
+  <1%         —       3 ms  16560390887444026237  CREATE TABLE orders.events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
   <1%         —       1 ms  14629930463566873731  CREATE DATABASE …  (1 run, on Nov 27 at 23:28 UTC)
-  <1%         —       1 ms  17089973298616597455  INSERT INTO ….async_events …  (1 run, on Nov 27 at 23:28 UTC)
-  <1%         —       1 ms  17424446655865833682  INSERT INTO ….async_events (n) …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —       1 ms  17089973298616597455  INSERT INTO orders.async_events …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —       1 ms  17424446655865833682  INSERT INTO orders.async_events (n) …  (1 run, on Nov 27 at 23:28 UTC)
 $ culprit --format text indexes <repo>/fixtures/clickhouse-demo.json
 Index advisor · test  index usage counters unavailable
 
@@ -1001,11 +1001,11 @@ Tables
       …
 
 Columns
-  ≠ shop.customers.email is ? in mssql-demo and ? in mssql-demo-staging.
+  ≠ shop.customers.email is varchar(200) NOT NULL in mssql-demo and nvarchar(200) NOT NULL in mssql-demo-staging.
 
 Settings
-  ≠ compatibility_level is ? in mssql-demo and ? in mssql-demo-staging.
-  ≠ is_read_committed_snapshot_on is ? in mssql-demo and ? in mssql-demo-staging.
+  ≠ compatibility_level is 160 in mssql-demo and 150 in mssql-demo-staging.
+  ≠ is_read_committed_snapshot_on is 0 in mssql-demo and 1 in mssql-demo-staging.
 
 Version
   ≠ mssql-demo runs 16.0.4295.3 and mssql-demo-staging runs 16.0.4175.1.
@@ -1019,7 +1019,7 @@ $ culprit --format text lint-sql x --report <repo>/fixtures/pg-demo.report.json 
 
   1  ●  CREATE INDEX on orders (2.0M rows, 380 MB) without CONCURRENTLY blocks writes until the build finishes  · 2.0M rows, 380 MB
        lint:sql-lint:blocking-index:1  migration.sql:1
-       The statement `…` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
+       The statement `CREATE INDEX ix_orders_status ON orders (status)` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
        Fix: Use `CREATE INDEX CONCURRENTLY` (outside a transaction block) so writes continue while the index builds.
            CREATE INDEX CONCURRENTLY ix_orders_status ON orders (status);
 $ culprit --format text lint-sql x --report <repo>/fixtures/pg-demo.report.json --sql SELECT 1
@@ -1031,7 +1031,7 @@ $ culprit --format md lint-sql x --report <repo>/fixtures/pg-demo.report.json --
 
 `migration.sql:1`
 
-The statement `…` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
+The statement `CREATE INDEX ix_orders_status ON orders (status)` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
 
 **Fix:** Use `CREATE INDEX CONCURRENTLY` (outside a transaction block) so writes continue while the index builds.
 

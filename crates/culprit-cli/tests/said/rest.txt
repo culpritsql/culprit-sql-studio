@@ -448,8 +448,8 @@ Health ("since start" covers 6 h 59 min)
     Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
     Checkpoints (whole server)                   32  since start
     Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
-    Connections in use (whole server)         6.19%  when scanned …
-    Oldest transaction holding cleanup        4.2 s  when scanned …
+    Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy
+    Oldest transaction holding cleanup        4.2 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
 
 Storage (average per operation, since start)
   WAL                                reads   untimed × 11      writes   untimed × 1.4K  
@@ -610,7 +610,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.customers.email is ? in mssql-demo and ? in mssql-demo-staging."
+            "text": "shop.customers.email is varchar(200) NOT NULL in mssql-demo and nvarchar(200) NOT NULL in mssql-demo-staging."
           },
           "ruleId": "drift:column"
         },
@@ -632,7 +632,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "compatibility_level is ? in mssql-demo and ? in mssql-demo-staging."
+            "text": "compatibility_level is 160 in mssql-demo and 150 in mssql-demo-staging."
           },
           "ruleId": "drift:setting"
         },
@@ -654,7 +654,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "is_read_committed_snapshot_on is ? in mssql-demo and ? in mssql-demo-staging."
+            "text": "is_read_committed_snapshot_on is 0 in mssql-demo and 1 in mssql-demo-staging."
           },
           "ruleId": "drift:setting"
         },

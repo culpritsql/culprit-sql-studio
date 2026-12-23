@@ -7,7 +7,7 @@ import type { ReplicaRole } from "./ReplicaRole";
  */
 export type Replica = { 
 /**
- * Replica, application or slot name (database text).
+ * Replica, application or slot name (database text). A saved scan can still hold a password in it.
  */
 name: string, role: ReplicaRole, 
 /**

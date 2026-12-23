@@ -16,13 +16,27 @@
         "-967240904657798800"
       ],
       "check": "filtered-scan",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "Scans an index would avoid"
     },
     {
       "check": "unused-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.index_usage_week",
+          "kind": "catalog"
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Unused indexes"
     },
@@ -40,7 +54,14 @@
     },
     {
       "check": "overlapping-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.index_usage_week",
+          "kind": "catalog"
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Overlapping indexes"
     },
@@ -85,7 +106,25 @@
     },
     {
       "check": "repeated-request",
-      "reason": "QueryLog was not collected",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryLog"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "QueryLog was not collected"
+      },
       "status": "unavailable",
       "title": "Repeated statements within logged requests"
     },
@@ -103,13 +142,27 @@
     },
     {
       "check": "plan-warnings",
-      "reason": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_plans",
+          "kind": "catalog"
+        },
+        "text": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed."
+      },
       "status": "insufficient-evidence",
       "title": "Plan warnings"
     },
     {
       "check": "plan-insights",
-      "reason": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_plans",
+          "kind": "catalog"
+        },
+        "text": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed."
+      },
       "status": "insufficient-evidence",
       "title": "Plan insights"
     },
@@ -132,7 +185,14 @@
         "4854991825702068830"
       ],
       "check": "regression",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Queries that got slower"
     },
@@ -148,19 +208,40 @@
         "6425265648074738764"
       ],
       "check": "unstable-query",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Unstable queries"
     },
     {
       "check": "parameter-sensitive",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded query runtime differences"
     },
     {
       "check": "parallel-worker-shortfall",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Parallel workers available to a query"
     },
@@ -211,91 +292,196 @@
     },
     {
       "check": "multixact-age",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "MultiXact wraparound risk"
     },
     {
       "check": "config",
-      "reason": "Primary maintenance was not assessed: this settings read did not confirm the database, server member and primary or standby role.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.postgres.settings_acquisition_unavailable",
+          "kind": "catalog"
+        },
+        "text": "Primary maintenance was not assessed: this settings read did not confirm the database, server member and primary or standby role."
+      },
       "status": "insufficient-evidence",
       "title": "Configuration"
     },
     {
       "check": "public-endpoint",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Public network endpoint enabled"
     },
     {
       "check": "unencrypted-connections",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Unencrypted client connections"
     },
     {
       "check": "password-auth-enabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Password authentication enabled"
     },
     {
       "check": "audit-disabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
     },
     {
       "check": "backup-retention-short",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Short backup retention or stale backup"
     },
     {
       "check": "integrity-check-overdue",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Physical integrity check overdue"
     },
     {
       "check": "deadlocks",
-      "reason": "A cumulative counter or a limited deadlock sample cannot verify the absence of this deadlock pattern.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.deadlock_sample",
+          "kind": "catalog"
+        },
+        "text": "A cumulative counter or a limited deadlock sample cannot verify the absence of this deadlock pattern."
+      },
       "status": "findings",
       "title": "Deadlocks"
     },
     {
       "check": "worker-pressure",
-      "reason": "This pressure measurement's scope or observation period does not support a health assessment.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_scope",
+          "kind": "catalog"
+        },
+        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+      },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
     },
     {
       "check": "held-cleanup",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "A long open transaction holds cleanup back"
     },
     {
       "check": "network-wait",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "checkpoint-pressure",
-      "reason": "This pressure measurement's scope or observation period does not support a health assessment.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_scope",
+          "kind": "catalog"
+        },
+        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+      },
       "status": "insufficient-evidence",
       "title": "Requested checkpoints"
     },
     {
       "check": "sequence-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
     },
     {
       "check": "operational-errors",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
     },
@@ -304,7 +490,14 @@
         "-967240904657798800"
       ],
       "check": "planning-time",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "Queries that spend their time being planned"
     },
@@ -313,7 +506,14 @@
         "6425265648074738764"
       ],
       "check": "jit-overhead",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "findings",
       "title": "JIT compilation that takes much of a statement's time"
     },
@@ -325,13 +525,27 @@
         "-463560455567765064"
       ],
       "check": "log-volume",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Writes that produce most of the log"
     },
     {
       "check": "lock-time",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with material recorded lock waits"
     },
@@ -376,31 +590,66 @@
     },
     {
       "check": "table-bloat",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.tables_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Tables that are mostly empty space"
     },
     {
       "check": "large-rows",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.tables_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Tables whose rows are mostly large values"
     },
     {
       "check": "slow-storage",
-      "reason": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.storage_assessment_incomplete",
+          "kind": "catalog"
+        },
+        "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
+      },
       "status": "insufficient-evidence",
       "title": "Storage that's slow to read or write"
     },
     {
       "check": "connection-churn",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Applications that connect for every request"
     },
     {
       "check": "replica-lag",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "findings",
       "title": "Replicas that fall behind"
     }
@@ -3929,6 +4178,57 @@
               "kind": "catalog"
             }
           ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "count": {
+                    "kind": "digits",
+                    "value": "1"
+                  },
+                  "date": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "day": {
+                          "kind": "digits",
+                          "value": "11"
+                        },
+                        "month": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {},
+                            "key": "common.month.oct",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "common.date.month_day",
+                      "kind": "catalog"
+                    }
+                  },
+                  "n": {
+                    "kind": "number",
+                    "value": 1.0
+                  }
+                },
+                "key": "provider.postgres.deadlocks.counted_since",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "provider.postgres.deadlocks.details",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "provider.postgres.deadlocks.log_lock_waits",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
           "title": {
             "arguments": {
               "count": {
@@ -6142,7 +6442,60 @@
       "counted": 1.0,
       "counted_since": "2026-10-11T07:01:50Z",
       "deadlocks": [],
-      "note": "PostgreSQL counted 1 deadlock in this database since statistics were reset on Oct 11. It writes the details (who waited for whom, and the statements) only to the server log, which SQL can't read: paste those log lines here to have them explained. Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.",
+      "note": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "count": {
+                  "kind": "digits",
+                  "value": "1"
+                },
+                "date": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "day": {
+                        "kind": "digits",
+                        "value": "11"
+                      },
+                      "month": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {},
+                          "key": "common.month.oct",
+                          "kind": "catalog"
+                        }
+                      }
+                    },
+                    "key": "common.date.month_day",
+                    "kind": "catalog"
+                  }
+                },
+                "n": {
+                  "kind": "number",
+                  "value": 1.0
+                }
+              },
+              "key": "provider.postgres.deadlocks.counted_since",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "provider.postgres.deadlocks.details",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "provider.postgres.deadlocks.log_lock_waits",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "PostgreSQL counted 1 deadlock in this database since statistics were reset on Oct 11. It writes the details (who waited for whom, and the statements) only to the server log, which SQL can't read: paste those log lines here to have them explained. Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout."
+      },
       "scope": "database",
       "since_hours": 6.0,
       "source": "pg_stat_database"
@@ -6698,7 +7051,14 @@
       ],
       "signals": [
         {
-          "healthy": "Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.",
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "health.explain.cache_hit",
+              "kind": "catalog"
+            },
+            "text": "Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage."
+          },
           "key": "cache-hit",
           "label": "Reads served from shared_buffers",
           "label_message": {
@@ -6713,7 +7073,14 @@
           "value": 55.28549966457573
         },
         {
-          "healthy": "Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.",
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "health.explain.temp_bytes",
+              "kind": "catalog"
+            },
+            "text": "Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills."
+          },
           "key": "temp-bytes",
           "label": "Temporary files written since reset",
           "label_message": {
@@ -6743,7 +7110,14 @@
           "value": 0.7230282232065369
         },
         {
-          "healthy": "Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.",
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "health.explain.rollbacks",
+              "kind": "catalog"
+            },
+            "text": "Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests."
+          },
           "key": "rollbacks",
           "label": "Transactions rolled back",
           "label_message": {
@@ -6758,7 +7132,14 @@
           "value": 0.25252525252525254
         },
         {
-          "healthy": "A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.",
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "health.explain.deadlocks",
+              "kind": "catalog"
+            },
+            "text": "A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded."
+          },
           "key": "deadlocks",
           "label": "Deadlocks",
           "label_message": {
@@ -6797,7 +7178,14 @@
           "value": 32.0
         },
         {
-          "healthy": "Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.",
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "health.explain.checkpoints_requested",
+              "kind": "catalog"
+            },
+            "text": "Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure."
+          },
           "key": "checkpoints-requested",
           "label": "Checkpoints forced early (whole server)",
           "label_message": {
@@ -6821,11 +7209,13 @@
           "value": 15.625
         },
         {
-          "healthy": "under 80% of max_connections is healthy",
-          "healthy_message": {
-            "arguments": {},
-            "key": "provider.postgres.signal.connections_healthy",
-            "kind": "catalog"
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "provider.postgres.signal.connections_healthy",
+              "kind": "catalog"
+            },
+            "text": "under 80% of max_connections is healthy"
           },
           "key": "connections",
           "label": "Connections in use (whole server)",
@@ -6850,7 +7240,14 @@
           "value": 6.185567010309279
         },
         {
-          "healthy": "A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.",
+          "healthy": {
+            "source": {
+              "arguments": {},
+              "key": "health.cleanup_holder",
+              "kind": "catalog"
+            },
+            "text": "A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan."
+          },
           "key": "oldest-transaction",
           "label": "Oldest transaction holding cleanup",
           "label_message": {

@@ -302,11 +302,11 @@
               "key": "model.observation.source.ysql",
               "arguments": {
                 "relation": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "yb_pg_stat_plans"
                 },
                 "scope": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "node"
                 },
                 "node": {
@@ -314,8 +314,8 @@
                   "value": "3d2d9e10555b4ae2a683a8402505e416"
                 },
                 "limited": {
-                  "kind": "text",
-                  "value": "no"
+                  "kind": "keyword",
+                  "value": "other"
                 },
                 "role": {
                   "kind": "text",
@@ -677,11 +677,11 @@
               "key": "model.observation.source.ysql",
               "arguments": {
                 "relation": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "yb_pg_stat_plans"
                 },
                 "scope": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "node"
                 },
                 "node": {
@@ -689,8 +689,8 @@
                   "value": "3d2d9e10555b4ae2a683a8402505e416"
                 },
                 "limited": {
-                  "kind": "text",
-                  "value": "no"
+                  "kind": "keyword",
+                  "value": "other"
                 },
                 "role": {
                   "kind": "text",
@@ -1015,11 +1015,11 @@
               "key": "model.observation.source.ysql",
               "arguments": {
                 "relation": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "yb_pg_stat_plans"
                 },
                 "scope": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "node"
                 },
                 "node": {
@@ -1027,8 +1027,8 @@
                   "value": "3d2d9e10555b4ae2a683a8402505e416"
                 },
                 "limited": {
-                  "kind": "text",
-                  "value": "no"
+                  "kind": "keyword",
+                  "value": "other"
                 },
                 "role": {
                   "kind": "text",
@@ -1451,11 +1451,11 @@
               "key": "model.observation.source.ysql",
               "arguments": {
                 "relation": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "yb_pg_stat_plans"
                 },
                 "scope": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "node"
                 },
                 "node": {
@@ -1463,8 +1463,8 @@
                   "value": "3d2d9e10555b4ae2a683a8402505e416"
                 },
                 "limited": {
-                  "kind": "text",
-                  "value": "no"
+                  "kind": "keyword",
+                  "value": "other"
                 },
                 "role": {
                   "kind": "text",
@@ -1815,11 +1815,11 @@
               "key": "model.observation.source.ysql",
               "arguments": {
                 "relation": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "yb_pg_stat_plans"
                 },
                 "scope": {
-                  "kind": "text",
+                  "kind": "keyword",
                   "value": "node"
                 },
                 "node": {
@@ -1827,8 +1827,8 @@
                   "value": "3d2d9e10555b4ae2a683a8402505e416"
                 },
                 "limited": {
-                  "kind": "text",
-                  "value": "no"
+                  "kind": "keyword",
+                  "value": "other"
                 },
                 "role": {
                   "kind": "text",
@@ -3820,11 +3820,11 @@
                     "key": "model.observation.source.ysql",
                     "arguments": {
                       "relation": {
-                        "kind": "text",
+                        "kind": "keyword",
                         "value": "yb_active_session_history"
                       },
                       "scope": {
-                        "kind": "text",
+                        "kind": "keyword",
                         "value": "node"
                       },
                       "node": {
@@ -3832,8 +3832,8 @@
                         "value": "3d2d9e10555b4ae2a683a8402505e416"
                       },
                       "limited": {
-                        "kind": "text",
-                        "value": "no"
+                        "kind": "keyword",
+                        "value": "other"
                       },
                       "role": {
                         "kind": "text",
@@ -6217,11 +6217,11 @@
                   "key": "model.observation.source.ysql",
                   "arguments": {
                     "relation": {
-                      "kind": "text",
+                      "kind": "keyword",
                       "value": "yb_terminated_queries"
                     },
                     "scope": {
-                      "kind": "text",
+                      "kind": "keyword",
                       "value": "node"
                     },
                     "node": {
@@ -6229,8 +6229,8 @@
                       "value": "3d2d9e10555b4ae2a683a8402505e416"
                     },
                     "limited": {
-                      "kind": "text",
-                      "value": "no"
+                      "kind": "keyword",
+                      "value": "other"
                     },
                     "role": {
                       "kind": "text",

@@ -121,7 +121,7 @@
 === mssql-demo.report.json plan-insights:nested-loops:query-263
 {
   "confidence": "medium",
-  "summary": "The associated statements used 2 min of database time over the last 5 hours (27%). The Table Spool reads order_items once and replays its 999 rows for each row of order_items; the join then checks `…` on every pair. 100% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.",
+  "summary": "The associated statements used 2 min of database time over the last 5 hours (27%). The Table Spool reads order_items once and replays its 999 rows for each row of order_items; the join then checks `Expr1003 = Expr1004` on every pair. 100% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.",
   "metrics": [
     {
       "label": "Share of database time",
@@ -303,7 +303,7 @@
 === pg-demo.report.json filtered-scan:public.orders(customer_id)
 {
   "confidence": "high",
-  "summary": "37.7 s of database time over the 5 hours since statistics were reset (23%). One query plans to read public.orders and keep only those matching `…`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 23% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.",
+  "summary": "37.7 s of database time over the 5 hours since statistics were reset (23%). One query plans to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 23% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.",
   "metrics": [
     {
       "label": "Share of database time",

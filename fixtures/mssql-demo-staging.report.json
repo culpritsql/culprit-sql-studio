@@ -9,6 +9,22 @@
     {
       "check": "filtered-scan",
       "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryPlans"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
         "text": "QueryPlans was not collected"
       },
       "status": "unavailable",
@@ -18,9 +34,9 @@
       "check": "unused-index",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.index_usage_week",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
       },
@@ -43,9 +59,9 @@
       "check": "overlapping-index",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.index_usage_week",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
       },
@@ -56,9 +72,9 @@
       "check": "over-indexed",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.tables_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Some tables lack the measurements this check needs."
       },
@@ -69,18 +85,24 @@
       "check": "tuning-advice",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
-          "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
-            "native": {
-              "kind": "text",
-              "value": "OFF"
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "native": {
+                  "kind": "text",
+                  "value": "OFF"
+                },
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
+                }
+              },
+              "key": "provider.mssql.capability.query_store_state",
+              "kind": "catalog"
             }
-          }
+          ],
+          "separator": " "
         },
         "text": "Query Store is OFF on this database."
       },
@@ -91,18 +113,18 @@
       "check": "query-family",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -112,6 +134,22 @@
     {
       "check": "repeated-request",
       "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryLog"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
         "text": "QueryLog was not collected"
       },
       "status": "unavailable",
@@ -121,18 +159,18 @@
       "check": "heavy-query",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -143,18 +181,18 @@
       "check": "chatty-query",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -164,6 +202,22 @@
     {
       "check": "plan-warnings",
       "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryPlans"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
         "text": "QueryPlans was not collected"
       },
       "status": "unavailable",
@@ -172,6 +226,22 @@
     {
       "check": "plan-insights",
       "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryPlans"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
         "text": "QueryPlans was not collected"
       },
       "status": "unavailable",
@@ -181,18 +251,24 @@
       "check": "plan-regression",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
-          "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
-            "native": {
-              "kind": "text",
-              "value": "OFF"
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "native": {
+                  "kind": "text",
+                  "value": "OFF"
+                },
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
+                }
+              },
+              "key": "provider.mssql.capability.query_store_state",
+              "kind": "catalog"
             }
-          }
+          ],
+          "separator": " "
         },
         "text": "Query Store is OFF on this database."
       },
@@ -203,18 +279,18 @@
       "check": "regression",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -225,18 +301,18 @@
       "check": "unstable-query",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -247,18 +323,18 @@
       "check": "parameter-sensitive",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -269,18 +345,18 @@
       "check": "temp-spill",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -309,9 +385,9 @@
       "check": "public-endpoint",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -322,9 +398,9 @@
       "check": "unencrypted-connections",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -335,9 +411,9 @@
       "check": "password-auth-enabled",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -348,9 +424,9 @@
       "check": "audit-disabled",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -361,9 +437,9 @@
       "check": "backup-retention-short",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -374,9 +450,9 @@
       "check": "integrity-check-overdue",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -387,9 +463,9 @@
       "check": "deadlocks",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.deadlocks.database_scope",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history."
       },
@@ -400,9 +476,9 @@
       "check": "memory-grant",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -413,9 +489,9 @@
       "check": "memory-queue",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.pressure_signal_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The required pressure measurement was not recorded by this scan."
       },
@@ -426,9 +502,9 @@
       "check": "compile-pressure",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.pressure_signal_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The required pressure measurement was not recorded by this scan."
       },
@@ -439,9 +515,9 @@
       "check": "compile-queue",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.pressure_signal_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The required pressure measurement was not recorded by this scan."
       },
@@ -452,9 +528,9 @@
       "check": "compilation-policy",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -471,9 +547,9 @@
       "check": "worker-pressure",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.pressure_signal_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The required pressure measurement was not recorded by this scan."
       },
@@ -484,9 +560,9 @@
       "check": "held-cleanup",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -497,18 +573,18 @@
       "check": "network-wait",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -519,9 +595,9 @@
       "check": "tier-limit",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -532,9 +608,9 @@
       "check": "storage-capacity",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -545,9 +621,9 @@
       "check": "log-reuse-blocked",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -558,9 +634,9 @@
       "check": "sequence-capacity",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -571,9 +647,9 @@
       "check": "operational-errors",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -584,18 +660,18 @@
       "check": "failing-query",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -606,18 +682,18 @@
       "check": "planning-time",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -628,18 +704,18 @@
       "check": "log-volume",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -650,18 +726,18 @@
       "check": "lock-time",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -672,18 +748,18 @@
       "check": "big-result",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -694,9 +770,9 @@
       "check": "hot-rows",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -707,9 +783,9 @@
       "check": "lock-escalations",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -720,9 +796,9 @@
       "check": "last-page-insert",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -733,9 +809,9 @@
       "check": "untrusted-constraint",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -746,9 +822,9 @@
       "check": "large-rows",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.tables_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Some tables lack the measurements this check needs."
       },
@@ -759,9 +835,9 @@
       "check": "slow-storage",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
@@ -772,9 +848,9 @@
       "check": "connection-churn",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -785,9 +861,9 @@
       "check": "replica-lag",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -798,18 +874,18 @@
       "check": "last-actual-plans",
       "reason": {
         "source": {
-          "kind": "catalog",
-          "key": "provider.mssql.capability.query_store_state",
           "arguments": {
-            "state": {
-              "kind": "keyword",
-              "value": "OFF"
-            },
             "native": {
               "kind": "text",
               "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
             }
-          }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
         },
         "text": "Query Store is OFF on this database."
       },
@@ -2725,7 +2801,7 @@
               "messages": {
                 "detail": {
                   "arguments": {
-                    "error": {
+                    "code": {
                       "kind": "text",
                       "value": "1205"
                     }
@@ -3474,6 +3550,99 @@
       "signals": [
         {
           "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "77.09"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
             "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 77.09%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
           },
           "key": "cpu-use",
@@ -3489,6 +3658,104 @@
         },
         {
           "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {},
+                  "key": "core.resource_io.unknown.meaning",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "26.25"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
             "text": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for. 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 26.25%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
           },
           "key": "data-io",
@@ -3504,6 +3771,99 @@
         },
         {
           "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "99.6"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.375
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
             "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit."
           },
           "key": "log-write-use",
@@ -3519,6 +3879,99 @@
         },
         {
           "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "9.94"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
             "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 9.94%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
           },
           "key": "workers-use",
@@ -3534,6 +3987,94 @@
         },
         {
           "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "76"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {},
+                  "key": "health.resource.memory",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
             "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 76%. At or above 95% of this database's limit in 0% of samples. Allocated memory includes cache; a full cache is normal and is not graded as memory pressure."
           },
           "key": "memory-use",
@@ -5998,18 +6539,18 @@
           "fix": null,
           "reason": {
             "source": {
-              "kind": "catalog",
-              "key": "provider.mssql.capability.query_store_state",
               "arguments": {
-                "state": {
-                  "kind": "keyword",
-                  "value": "OFF"
-                },
                 "native": {
                   "kind": "text",
                   "value": "OFF"
+                },
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
                 }
-              }
+              },
+              "key": "provider.mssql.capability.query_store_state",
+              "kind": "catalog"
             },
             "text": "Query Store is OFF on this database."
           }
@@ -6436,18 +6977,18 @@
       {
         "reason": {
           "source": {
-            "kind": "catalog",
-            "key": "provider.mssql.capability.query_store_state",
             "arguments": {
-              "state": {
-                "kind": "keyword",
-                "value": "OFF"
-              },
               "native": {
                 "kind": "text",
                 "value": "OFF"
+              },
+              "state": {
+                "kind": "keyword",
+                "value": "OFF"
               }
-            }
+            },
+            "key": "provider.mssql.capability.query_store_state",
+            "kind": "catalog"
           },
           "text": "Query Store is OFF on this database."
         },
@@ -7037,8 +7578,18 @@
     "no_workload": "Query Store is OFF on this database.",
     "no_workload_capability": "query-store",
     "no_workload_message": {
-      "kind": "text",
-      "text": "Query Store is OFF on this database."
+      "arguments": {
+        "native": {
+          "kind": "text",
+          "value": "OFF"
+        },
+        "state": {
+          "kind": "keyword",
+          "value": "OFF"
+        }
+      },
+      "key": "provider.mssql.capability.query_store_state",
+      "kind": "catalog"
     },
     "opportunities": 6,
     "storage": null,
@@ -7085,7 +7636,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -7118,7 +7669,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "nvarchar(200)"
                 },
                 {
@@ -7147,7 +7698,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "nvarchar(100)"
                 },
                 {
@@ -7176,7 +7727,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "char(2)"
                 },
                 {
@@ -7205,7 +7756,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(20)"
                 },
                 {
@@ -7234,7 +7785,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime2(0)"
                 },
                 {
@@ -7388,7 +7939,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "bigint"
                 },
                 {
@@ -7421,7 +7972,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "bigint"
                 },
                 {
@@ -7450,7 +8001,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -7479,7 +8030,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -7508,7 +8059,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "decimal(10,2)"
                 },
                 {
@@ -7827,7 +8378,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "bigint"
                 },
                 {
@@ -7860,7 +8411,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -7889,7 +8440,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(20)"
                 },
                 {
@@ -7918,7 +8469,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(20)"
                 },
                 {
@@ -7947,7 +8498,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "decimal(12,2)"
                 },
                 {
@@ -7976,7 +8527,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime2(0)"
                 },
                 {
@@ -8005,7 +8556,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime2(0)"
                 },
                 {
@@ -8407,7 +8958,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -8440,7 +8991,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(32)"
                 },
                 {
@@ -8469,7 +9020,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "nvarchar(200)"
                 },
                 {
@@ -8498,7 +9049,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(40)"
                 },
                 {
@@ -8527,7 +9078,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "decimal(10,2)"
                 },
                 {
@@ -8556,7 +9107,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "bit"
                 },
                 {
@@ -8773,7 +9324,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -8806,7 +9357,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -8835,7 +9386,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "tinyint"
                 },
                 {
@@ -8864,7 +9415,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(20)"
                 },
                 {
@@ -8893,7 +9444,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "nvarchar(200)"
                 },
                 {
@@ -8922,7 +9473,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime2(0)"
                 },
                 {
@@ -8951,7 +9502,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime2(0)"
                 },
                 {
@@ -9158,7 +9709,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "bigint"
                 },
                 {
@@ -9191,7 +9742,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int"
                 },
                 {
@@ -9220,7 +9771,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(30)"
                 },
                 {
@@ -9249,7 +9800,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime2(0)"
                 },
                 {
@@ -9278,7 +9829,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "nvarchar(200)"
                 },
                 {

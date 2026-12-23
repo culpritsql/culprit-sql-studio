@@ -11,9 +11,9 @@
       "check": "filtered-scan",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.some_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
       },
@@ -24,9 +24,9 @@
       "check": "unused-index",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.index_usage_week",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
       },
@@ -49,9 +49,9 @@
       "check": "overlapping-index",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.index_usage_week",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
       },
@@ -73,6 +73,22 @@
     {
       "check": "repeated-request",
       "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryLog"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
         "text": "QueryLog was not collected"
       },
       "status": "unavailable",
@@ -94,9 +110,9 @@
       "check": "plan-warnings",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.some_plans",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed."
       },
@@ -107,9 +123,9 @@
       "check": "plan-insights",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.some_plans",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed."
       },
@@ -134,9 +150,9 @@
       "check": "unstable-query",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the measurements this check needs."
       },
@@ -147,9 +163,9 @@
       "check": "parameter-sensitive",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the measurements this check needs."
       },
@@ -180,9 +196,9 @@
       "check": "public-endpoint",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -193,9 +209,9 @@
       "check": "unencrypted-connections",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -206,9 +222,9 @@
       "check": "password-auth-enabled",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -219,9 +235,9 @@
       "check": "audit-disabled",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -232,9 +248,9 @@
       "check": "backup-retention-short",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -245,9 +261,9 @@
       "check": "integrity-check-overdue",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.posture_unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Security and backup posture metadata was not collected in this scan."
       },
@@ -258,9 +274,9 @@
       "check": "deadlocks",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.deadlocks.database_scope",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history."
       },
@@ -271,9 +287,9 @@
       "check": "worker-pressure",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.pressure_scope",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This pressure measurement's scope or observation period does not support a health assessment."
       },
@@ -284,9 +300,9 @@
       "check": "held-cleanup",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -297,9 +313,9 @@
       "check": "network-wait",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the measurements this check needs."
       },
@@ -310,9 +326,9 @@
       "check": "row-lock-waits",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.pressure_scope",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This pressure measurement's scope or observation period does not support a health assessment."
       },
@@ -323,9 +339,9 @@
       "check": "sequence-capacity",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -336,9 +352,9 @@
       "check": "operational-errors",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -349,9 +365,9 @@
       "check": "cluster-health",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.source_not_recorded",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
       },
@@ -362,9 +378,9 @@
       "check": "failing-query",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the measurements this check needs."
       },
@@ -375,9 +391,9 @@
       "check": "lock-time",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the measurements this check needs."
       },
@@ -402,9 +418,9 @@
       "check": "missing-histogram",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.unmeasured",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "This scan did not record the measurements this check needs."
       },
@@ -415,9 +431,9 @@
       "check": "slow-storage",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.storage_assessment_incomplete",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
       },
@@ -428,9 +444,9 @@
       "check": "connection-churn",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -441,9 +457,9 @@
       "check": "replica-lag",
       "reason": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "evidence.incomplete_coverage",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "The available evidence does not establish complete coverage of this check."
       },
@@ -3979,7 +3995,7 @@
               "messages": {
                 "detail": {
                   "arguments": {
-                    "error": {
+                    "code": {
                       "kind": "text",
                       "value": "1213"
                     }
@@ -4164,9 +4180,9 @@
       ],
       "note": {
         "source": {
-          "kind": "catalog",
+          "arguments": {},
           "key": "provider.mysql.deadlocks.only_the_latest",
-          "arguments": {}
+          "kind": "catalog"
         },
         "text": "InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the error log."
       },
@@ -4613,35 +4629,35 @@
         "collector": "plans",
         "message": {
           "source": {
-            "kind": "catalog",
-            "key": "provider.mysql.plans.planned",
             "arguments": {
-              "n": {
-                "kind": "number",
-                "value": 5.0
-              },
               "count": {
                 "kind": "digits",
                 "value": "5"
               },
+              "n": {
+                "kind": "number",
+                "value": 5.0
+              },
               "problems": {
                 "kind": "message",
                 "value": {
-                  "kind": "catalog",
-                  "key": "provider.mysql.plans.problem.no_text",
                   "arguments": {
-                    "n": {
-                      "kind": "number",
-                      "value": 1.0
-                    },
                     "count": {
                       "kind": "digits",
                       "value": "1"
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 1.0
                     }
-                  }
+                  },
+                  "key": "provider.mysql.plans.problem.no_text",
+                  "kind": "catalog"
                 }
               }
-            }
+            },
+            "key": "provider.mysql.plans.planned",
+            "kind": "catalog"
           },
           "text": "Planned 5 queries; 1 had no recorded statement text."
         }
@@ -4650,18 +4666,18 @@
         "collector": "workload",
         "message": {
           "source": {
-            "kind": "catalog",
-            "key": "pipeline.note.mariadb_lock_time",
             "arguments": {
-              "n": {
-                "kind": "number",
-                "value": 2.0
-              },
               "count": {
                 "kind": "digits",
                 "value": "2"
+              },
+              "n": {
+                "kind": "number",
+                "value": 2.0
               }
-            }
+            },
+            "key": "pipeline.note.mariadb_lock_time",
+            "kind": "catalog"
           },
           "text": "MariaDB counts the whole run of a statement the slow query log writes to its table as lock time, so the lock time of 2 statements is left out as unknown rather than read as waiting."
         }
@@ -5097,9 +5113,9 @@
         {
           "healthy": {
             "source": {
-              "kind": "catalog",
+              "arguments": {},
               "key": "health.explain.buffer_pool_hit",
-              "arguments": {}
+              "kind": "catalog"
             },
             "text": "The share of reads served by InnoDB's buffer pool across the whole server. A miss ratio alone does not establish a memory shortage in this database."
           },
@@ -5128,9 +5144,9 @@
         {
           "healthy": {
             "source": {
-              "kind": "catalog",
+              "arguments": {},
               "key": "health.explain.tmp_disk_tables",
-              "arguments": {}
+              "kind": "catalog"
             },
             "text": "The share of internal temporary tables written to disk across the whole server. Table sizes and the statements' measured cost determine whether this needs work."
           },
@@ -5246,9 +5262,9 @@
         {
           "healthy": {
             "source": {
-              "kind": "catalog",
+              "arguments": {},
               "key": "health.explain.row_lock_avg",
-              "arguments": {}
+              "kind": "catalog"
             },
             "text": "An average across the whole server's recorded row-lock waits, not a current wait. The lock findings use the amount of waiting too."
           },
@@ -5308,9 +5324,9 @@
         {
           "healthy": {
             "source": {
-              "kind": "catalog",
+              "arguments": {},
               "key": "health.explain.max_used_connections",
-              "arguments": {}
+              "kind": "catalog"
             },
             "text": "The busiest moment since these counters started, compared with today's limit. This does not establish a connection shortage now."
           },
@@ -5339,9 +5355,9 @@
         {
           "healthy": {
             "source": {
-              "kind": "catalog",
+              "arguments": {},
               "key": "health.explain.history_length",
-              "arguments": {}
+              "kind": "catalog"
             },
             "text": "Committed undo logs awaiting purge across the whole server. This is not a count of rows, and a large value alone does not establish a purge problem in this database."
           },
@@ -7737,7 +7753,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -7770,7 +7786,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(120)"
                 },
                 {
@@ -7799,7 +7815,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(80)"
                 },
                 {
@@ -7828,7 +7844,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(16)"
                 },
                 {
@@ -7857,7 +7873,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime"
                 },
                 {
@@ -7960,7 +7976,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -7993,7 +8009,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(32)"
                 },
                 {
@@ -8022,7 +8038,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(80)"
                 },
                 {
@@ -8051,7 +8067,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(32)"
                 },
                 {
@@ -8080,7 +8096,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "decimal(10,2)"
                 },
                 {
@@ -8190,7 +8206,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -8223,7 +8239,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -8252,7 +8268,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(16)"
                 },
                 {
@@ -8281,7 +8297,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(16)"
                 },
                 {
@@ -8310,7 +8326,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "varchar(16)"
                 },
                 {
@@ -8347,7 +8363,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "decimal(12,2)"
                 },
                 {
@@ -8376,7 +8392,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime"
                 },
                 {
@@ -8405,7 +8421,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "datetime"
                 },
                 {
@@ -8584,7 +8600,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -8617,7 +8633,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -8646,7 +8662,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -8675,7 +8691,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "int(11)"
                 },
                 {
@@ -8704,7 +8720,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "decimal(10,2)"
                 },
                 {

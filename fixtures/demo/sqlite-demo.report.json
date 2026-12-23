@@ -14,13 +14,27 @@
     },
     {
       "check": "logged-errors",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "SQL errors recorded by the application"
     },
     {
       "check": "repeated-request",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Repeated statements within logged requests"
     },
@@ -32,7 +46,14 @@
     },
     {
       "check": "plan-insights",
-      "reason": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.captured_plans",
+          "kind": "catalog"
+        },
+        "text": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them."
+      },
       "status": "insufficient-evidence",
       "title": "Plan insights"
     },
@@ -44,19 +65,40 @@
         "4971a2de8aecdcc6"
       ],
       "check": "unstable-query",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Unstable queries"
     },
     {
       "check": "parameter-sensitive",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded query runtime differences"
     },
     {
       "check": "temp-spill",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Temporary resource work"
     },
@@ -68,25 +110,53 @@
     },
     {
       "check": "network-wait",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "sqlite-wal",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "SQLite WAL file size and growth"
     },
     {
       "check": "lock-time",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with material recorded lock waits"
     },
     {
       "check": "slow-storage",
-      "reason": "The source measurements needed for this assessment were not collected.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_missing",
+          "kind": "catalog"
+        },
+        "text": "The source measurements needed for this assessment were not collected."
+      },
       "status": "unavailable",
       "title": "Storage that's slow to read or write"
     }
@@ -1667,6 +1737,62 @@
       {
         "collector": "query log",
         "message": {
+          "source": {
+            "arguments": {
+              "format": {
+                "kind": "text",
+                "value": "Rails"
+              },
+              "kept": {
+                "kind": "number",
+                "value": 5.0
+              },
+              "log": {
+                "kind": "text",
+                "value": "development.log"
+              },
+              "planned": {
+                "kind": "number",
+                "value": 5.0
+              },
+              "shapes": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "count",
+                      "value": 7.0
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 7.0
+                    }
+                  },
+                  "key": "engine.query_log.shapes",
+                  "kind": "catalog"
+                }
+              },
+              "statements": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "count",
+                      "value": 3500.0
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 3500.0
+                    }
+                  },
+                  "key": "engine.query_log.statements",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "engine.query_log.read",
+            "kind": "catalog"
+          },
           "text": "Read 3.5K statements from development.log (Rails): 7 shapes, the 5 heaviest kept, 5 planned."
         }
       }
@@ -1701,11 +1827,18 @@
       "engine": "sqlite",
       "missing": [
         {
-          "capability": "statistics",
-          "fix": {
-            "text": "ANALYZE;"
+          "action": {
+            "detail": null,
+            "sql": "ANALYZE;"
           },
+          "capability": "statistics",
+          "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_statistics",
+              "kind": "catalog"
+            },
             "text": "The file has no planner statistics (sqlite_stat1): the planner guesses how many rows each step reads."
           }
         },
@@ -1713,6 +1846,11 @@
           "capability": "index-usage",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_index_usage",
+              "kind": "catalog"
+            },
             "text": "SQLite keeps no record of which indexes queries use."
           }
         },
@@ -1720,6 +1858,11 @@
           "capability": "wait-stats",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_waits",
+              "kind": "catalog"
+            },
             "text": "SQLite has no server, so nothing records waits."
           }
         },
@@ -1727,6 +1870,11 @@
           "capability": "sessions",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_sessions",
+              "kind": "catalog"
+            },
             "text": "SQLite has no server, so no sessions to list."
           }
         }
@@ -1789,6 +1937,11 @@
       },
       {
         "reason": {
+          "source": {
+            "arguments": {},
+            "key": "provider.sqlite.statistics.not_analyzed",
+            "kind": "catalog"
+          },
           "text": "The file has no sqlite_stat1 table; ANALYZE has not recorded planner statistics."
         },
         "source": "statistics",
@@ -3233,6 +3386,16 @@
       "query_count": 7.0,
       "source": "Rails log",
       "source_label": {
+        "source": {
+          "arguments": {
+            "format": {
+              "kind": "text",
+              "value": "Rails"
+            }
+          },
+          "key": "model.workload.source.query_log",
+          "kind": "catalog"
+        },
         "text": "Rails log"
       },
       "timeline": null,
