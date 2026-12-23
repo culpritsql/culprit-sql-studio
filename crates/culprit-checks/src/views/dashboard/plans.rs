@@ -45,23 +45,33 @@ pub fn short_rule(rule: &str, owner_labels: &[RuleLabel], position: LabelPositio
 
 /// The statistics tile counts all admitted plans, including historical queries
 /// that do not warrant current advice.
-pub struct DashboardPlans {
-    pub tile: Tile,
-    pub total_captured: usize,
+pub struct DashboardPlans<'a> {
+    /// Nothing without query history.
+    summary: Option<PlanSummary<'a>>,
+    owner_labels: &'a [RuleLabel],
+}
+
+impl DashboardPlans<'_> {
+    pub(super) fn total_captured(&self) -> usize {
+        self.summary.as_ref().map_or(0, |summary| summary.total)
+    }
+
+    pub(super) fn tile(&self, server: &ServerInfo) -> Tile {
+        match &self.summary {
+            Some(summary) => summary.tile(server, self.owner_labels),
+            None => no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans")),
+        }
+    }
 }
 
 pub fn plans<'a, F: NativePlanFacts, C, V, W>(
     queries: &DashboardQueries<'a, PlanWire<F>, C, V, W>,
     plans: CheckPlans<'_>,
-    server: &ServerInfo,
-    owner_short_rule_labels: &[RuleLabel],
+    owner_labels: &'a [RuleLabel],
     mut analyze: impl FnMut(&'a QueryStat<PlanWire<F>, C, V, W>, PlanInput<'a, F>) -> PlanInsights,
-) -> DashboardPlans {
+) -> DashboardPlans<'a> {
     if queries.workload.is_none() {
-        return DashboardPlans {
-            tile: no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans")),
-            total_captured: 0,
-        };
+        return DashboardPlans { summary: None, owner_labels };
     }
     let mut summary = PlanSummary::default();
     for row in &queries.rows {
@@ -72,7 +82,7 @@ pub fn plans<'a, F: NativePlanFacts, C, V, W>(
             summary.observe(&row.query.id, row.query.total_time_ms, row.share, findings);
         }
     }
-    DashboardPlans { total_captured: summary.total, tile: summary.tile(server, owner_short_rule_labels) }
+    DashboardPlans { summary: Some(summary), owner_labels }
 }
 
 const MIN_MEDIUM_SHARE: f64 = 0.1;
@@ -125,14 +135,13 @@ impl<'a> PlanSummary<'a> {
         }
     }
 
-    fn tile(self, server: &ServerInfo, owner_short_rule_labels: &[RuleLabel]) -> Tile {
-        let Self { total, captured, observations, flagged, groups } = self;
+    fn tile(&self, server: &ServerInfo, owner_short_rule_labels: &[RuleLabel]) -> Tile {
+        let &Self { total, captured, observations, flagged, ref groups } = self;
         if captured == 0 {
             return empty_tile(server, total);
         }
-        let mut ranked: Vec<(PlanRuleId, Group<'_>)> = groups.into_iter().collect();
-        ranked
-            .sort_by(|a, b| b.1.severity.cmp(&a.1.severity).then(b.1.share.total_cmp(&a.1.share)).then(a.0.cmp(&b.0)));
+        let mut ranked: Vec<_> = groups.iter().collect();
+        ranked.sort_by(|a, b| b.1.severity.cmp(&a.1.severity).then(b.1.share.total_cmp(&a.1.share)).then(a.0.cmp(b.0)));
         let (status, takeaway) = match ranked.first() {
             None if observations > 0 => (
                 TileStatus::Info,
@@ -156,7 +165,8 @@ impl<'a> PlanSummary<'a> {
                 };
                 let what = short_rule(rule.as_str(), owner_short_rule_labels, LabelPosition::Inline);
                 let share = format::percent(g.share.min(1.0));
-                let (flagged_count, captured_count) = (flagged.to_string(), captured.to_string());
+                let (flagged_count, captured_count) =
+                    (format::digits(flagged.to_string()), format::digits(captured.to_string()));
                 let takeaway = if flagged == 1 {
                     t!(
                         "view.dashboard.plans.one_flagged",

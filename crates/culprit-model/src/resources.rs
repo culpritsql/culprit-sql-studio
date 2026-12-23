@@ -445,6 +445,11 @@ pub struct LimitUse {
 }
 
 impl Signal {
+    /// The label with its recipe, for a view that repeats it.
+    pub fn recorded_label(&self) -> crate::LocalizedText {
+        crate::LocalizedText::from_render(self.label.clone(), self.label_message.clone())
+    }
+
     /// An instantaneous queue depth counts requests in this database. Totals and
     /// observations shared with other databases cannot prove the queue is empty.
     pub fn current_database_queue(&self) -> Option<f64> {

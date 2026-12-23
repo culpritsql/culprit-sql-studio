@@ -39,19 +39,25 @@ fn planned(shares: &[f64]) -> ScanFixture {
     scan.workload(|workload| workload.total_time_ms = 100.0)
 }
 
+struct Told {
+    tile: Tile,
+    total_captured: usize,
+}
+
 /// The tile when the statement at each position has these insights.
-fn told(scan: ScanFixture, insights: &[&[(PortablePlanRule, Severity)]]) -> DashboardPlans {
+fn told(scan: ScanFixture, insights: &[&[(PortablePlanRule, Severity)]]) -> Told {
     let report = Report { scan: scan.admit(), findings: Vec::new() };
     let fields = report.scan.base().fields();
     let native = report.scan.native_queries::<NoNativePlanFacts>();
     let workload = fields.workload.clone().map(|all| all.try_map_queries(|at, _| Ok(native[at].clone())).unwrap());
     let queries = report.readings().queries(workload.as_ref(), true);
-    plans(&queries, report.scan.plans(), &fields.server, &[], |query, _| {
+    let plans = plans(&queries, report.scan.plans(), &[], |query, _| {
         let at: usize = query.id[1..].parse().unwrap();
         let items = insights.get(at).copied().unwrap_or_default();
         let items = items.iter().map(|&(rule, severity)| insight(rule, severity)).collect();
         PlanInsights { items, note: None, scan_context: None }
-    })
+    });
+    Told { tile: plans.tile(&fields.server), total_captured: plans.total_captured() }
 }
 
 use PortablePlanRule::{BigSort, ScanFilter, Spill};

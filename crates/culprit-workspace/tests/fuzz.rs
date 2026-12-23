@@ -616,6 +616,7 @@ mod leak {
                 "verification-of-two-scans",
                 "plan-insights",
                 "plan-comparison",
+                "dashboard",
                 "report-markdown",
                 "report-html",
                 "share-json",
@@ -1040,6 +1041,17 @@ mod leak {
         );
     }
 
+    /// The dashboard as the owner of the data has it, and its shared copy.
+    fn dashboards(report: &culprit_core::ResolvedReport<'_>) -> [serde_json::Value; 2] {
+        use culprit_workspace::presentation::dashboard::{DashboardIdentities, project};
+        let whole = culprit_workspace::dashboard_report_in(report);
+        let mut shared = whole.clone();
+        let policy = SqlDisclosure::redacted(report.snapshot().engine());
+        let identities = DashboardIdentities::from_report(report.wire());
+        project(&mut shared, policy, &IdentityMasker::unstamped(), &identities).unwrap();
+        [&whole, &shared].map(|dashboard| serde_json::to_value(dashboard).unwrap())
+    }
+
     /// What Culprit says about a plan and about the difference between two, for every plan of the report.
     fn plans_of(hits: &mut Hits, engine: &EngineId, report: &culprit_core::Report) {
         use culprit_model::plan::export::{ExportFormat, ExportNote};
@@ -1149,6 +1161,7 @@ mod leak {
                 let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
                 hits.document("report-markdown", label, report_markdown_in(&admitted, &options));
                 hits.document("report-html", label, report_html_in(&admitted, &options));
+                hits.output("dashboard", label, &dashboards(&admitted)[1].to_string());
                 verification_of(hits, engine, &report);
                 plans_of(hits, engine, &report);
                 hits.project("share-json", label, report, |report| {
@@ -1157,7 +1170,7 @@ mod leak {
                 });
             }
             Err(error) => {
-                for surface in ["report-markdown", "report-html", "share-json"] {
+                for surface in ["dashboard", "report-markdown", "report-html", "share-json"] {
                     hits.refusal(surface, label, &error);
                 }
             }
@@ -1282,6 +1295,15 @@ mod leak {
         "clickhouse-demo.json",
     ];
 
+    fn demo_scan(file: &str) -> SnapshotDraft {
+        let path = format!("{}/../../fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        if saved["snapshot"].is_object() {
+            saved = saved["snapshot"].take();
+        }
+        serde_json::from_value(saved).unwrap()
+    }
+
     #[test]
     fn a_shared_report_hides_the_values_and_shows_the_names() {
         let roster = crate::fixture_admission::fixture_roster();
@@ -1316,12 +1338,7 @@ mod leak {
             found.extend(changed.into_iter().map(|line| format!("{}, saved: {line}", engine.as_str())));
         }
         for file in DEMOS {
-            let path = format!("{}/../../fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
-            let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            if saved["snapshot"].is_object() {
-                saved = saved["snapshot"].take();
-            }
-            let snapshot: SnapshotDraft = serde_json::from_value(saved).unwrap();
+            let snapshot = demo_scan(file);
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
             let shared = disclosure::report(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap()).unwrap();
@@ -1329,6 +1346,39 @@ mod leak {
             found.extend(comparison.differences(&report, &shared).into_iter().map(|line| format!("{file}: {line}")));
         }
         found.extend(comparison.unused().into_iter().map(|path| format!("nothing changed at {path}")));
+        assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
+    }
+
+    #[test]
+    fn a_shared_dashboard_hides_the_values_and_shows_the_names() {
+        let roster = crate::fixture_admission::fixture_roster();
+        let mut found = Vec::new();
+        let mut compare = |name: &str, snapshot: SnapshotDraft| {
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+            let mut boards = dashboards(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap());
+            for tile in boards.iter_mut().flat_map(|board| board["tiles"].as_array_mut().unwrap()) {
+                // The notes of the index advice are plain text, and its tile repeats the first one. The SQL that turns
+                // the statistics on needs access to queries.
+                match tile["key"].as_str().unwrap() {
+                    "indexes" => tile["detail"].take(),
+                    "statistics" => tile["fix_sql"].take(),
+                    _ => continue,
+                };
+            }
+            let [whole, shared] = boards;
+            found.extend(violation(&shared.to_string()).map(|leak| format!("{name}: {leak}")));
+            let changed = super::disclosure_both_sides::Comparison::default().differences(&whole, &shared);
+            // An engine's own error can quote a value.
+            let is_error = |line: &String| line.contains(" fails ") && line.contains("([redacted])");
+            found.extend(changed.into_iter().filter(|line| !is_error(line)).map(|line| format!("{name}: {line}")));
+        };
+        for engine in engines() {
+            compare(engine.as_str(), marked_snapshot(&engine));
+        }
+        for file in DEMOS {
+            compare(file, demo_scan(file));
+        }
         assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
     }
 

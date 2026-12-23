@@ -1,13 +1,18 @@
 //! Portable findings dashboard tile.
 
 use culprit_check_kit::workload_finding::window_phrase;
-use culprit_model::{Severity, catalog_key, finding::Finding, format, t, workload::Workload};
+use culprit_model::{
+    Severity, catalog_key,
+    finding::{Finding, RecordedFindingMessages},
+    format, t,
+    workload::Workload,
+};
 
 use super::severity_status;
 use crate::summary::findings::{FindingSummary, MIN_HEADLINE_SHARE};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
-pub fn findings<'a, P, C, V, W, F: 'a>(
+pub fn findings<'a, P, C, V, W, F: RecordedFindingMessages + 'a>(
     workload: Option<&Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
 ) -> Tile {
@@ -100,8 +105,8 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
     tile.items = top
         .iter()
         .map(|f| {
-            let mut item = TileItem::new(ItemKind::Finding, f.id.as_str(), f.title.clone());
-            item.value = Some(f.impact.label.clone());
+            let mut item = TileItem::new(ItemKind::Finding, f.id.as_str(), f.recorded_title().to_string());
+            item.value = Some(f.recorded_impact().to_string());
             item.share = f.impact.db_time_share;
             item.status = Some(severity_status(f.severity));
             item.finding_id = Some(f.id.to_string());

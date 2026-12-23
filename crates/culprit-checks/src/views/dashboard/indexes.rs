@@ -27,7 +27,7 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
     let cleanups = advice.cleanups.len();
     let reclaim: f64 = advice.cleanups.iter().filter_map(|c| c.size_bytes).sum();
     let size = (reclaim > 0.0).then(|| format::bytes(reclaim));
-    let (a, c) = (adds.to_string(), cleanups.to_string());
+    let (a, c) = (format::digits(adds.to_string()), format::digits(cleanups.to_string()));
     let takeaway = match (adds, cleanups) {
         (0, 0) if !has_workload => t!("view.dashboard.indexes.none_no_history"),
         (0, n) if !has_workload => match &size {
@@ -123,7 +123,8 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
                 ItemKind::IndexAdd,
                 format!("{}.{}({})", c.schema, c.table, c.keys.join(", ")),
                 format!("{} ({})", c.table, c.keys.join(", ")),
-            );
+            )
+            .named("index");
             item.value = c.db_time_share.map(format::percent);
             item.share = c.db_time_share;
             item.query_id = c.queries.first().map(|q| q.id.clone());

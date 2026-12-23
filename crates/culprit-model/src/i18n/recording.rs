@@ -59,8 +59,8 @@ impl Recording {
     }
 }
 
-/// Run `f` as if nothing were recorded, for code that compares text while wording is recorded.
-pub(super) fn paused<T>(f: impl FnOnce() -> T) -> T {
+/// Run `f` as if nothing were recorded, for code that compares or sorts text while wording is recorded.
+pub fn paused<T>(f: impl FnOnce() -> T) -> T {
     let _outer = Paused(PARTS.take());
     f()
 }

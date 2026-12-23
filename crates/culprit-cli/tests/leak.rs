@@ -248,9 +248,9 @@ fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     for format in ["text", "md"] {
         let rendered = published(&h, &["--format", format, "dashboard", file]);
         assert!(rendered.contains(headline));
-        for metric in [high, total] {
-            let pair = format!("{} {}", metric["label"].as_str().unwrap(), metric["text"].as_str().unwrap());
-            assert!(rendered.contains(&pair), "{format} omitted {pair}");
+        for tile in dashboard["tiles"].as_array().unwrap() {
+            let takeaway = tile["takeaway"].as_str().unwrap();
+            assert!(rendered.contains(takeaway), "{format} omitted {takeaway}");
         }
     }
 }

@@ -104,15 +104,21 @@ pub fn not_read(profile: &Profile) -> Tile {
 }
 
 fn without_now_tile(reason: &str) -> Tile {
-    let mut tile =
-        Tile::new(TileKey::Now, TileStatus::Unavailable, t!("view.dashboard.now.unreadable", reason = reason));
-    tile.detail = Some(t!("view.dashboard.now.unreadable_detail"));
-    tile
+    Tile::worded(|| {
+        let takeaway = t!("view.dashboard.now.unreadable", reason = reason);
+        let mut tile = Tile::new(TileKey::Now, TileStatus::Unavailable, takeaway);
+        tile.detail = Some(t!("view.dashboard.now.unreadable_detail"));
+        tile
+    })
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile {
-    let activity = Activity::from_read(profile, &live);
+    Tile::worded(|| word_now(profile, &live))
+}
+
+fn word_now<Native>(profile: &Profile, live: &LiveStateInput<'_, Native>) -> Tile {
+    let activity = Activity::from_read(profile, live);
     let blocked = live.waiting;
     let chains = live.chains;
 
@@ -125,7 +131,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
     } else if activity.running == 0 {
         (TileStatus::Good, t!("view.dashboard.now.quiet"))
     } else {
-        let (n, count) = (activity.running, activity.running.to_string());
+        let (n, count) = (activity.running, format::digits(activity.running.to_string()));
         let takeaway = match activity.longest_running_ms {
             Some(ms) if ms >= LONG_RUNNING_MS => {
                 t!("view.dashboard.now.running_longest", n = n, count = count, duration = format::duration(ms))
@@ -189,9 +195,9 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         item
     }));
     tile.items = items;
-    // The time it was read, then what the read couldn't see (a space after it, as ever, when there is nothing).
+    // The time it was read, then what the read couldn't see.
     let read = t!("view.dashboard.now.read_at", time = short_time(live.taken_at));
-    tile.detail = Some(format!("{read} {}", live.notes.join(" ")));
+    tile.detail = Some(std::iter::once(&read).chain(live.notes).map(String::as_str).collect::<Vec<_>>().join(" "));
     tile
 }
 

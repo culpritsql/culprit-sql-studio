@@ -1039,7 +1039,7 @@ fn sessions_and_the_headline_say_what_they_said() {
 }
 
 const SESSIONS: &str = r#"Now Good Right now: 1 session running, none blocked.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 1
   metric Identified blocked sessions: 0
   metric Idle in transaction: 0
@@ -1047,7 +1047,7 @@ const SESSIONS: &str = r#"Now Good Right now: 1 session running, none blocked.
   metric Sessions: 1
   item Session 51 · SELECT: 200 ms
 Now Good Right now: 2 sessions running, none blocked; the longest has run 4.0 s.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 2
   metric Identified blocked sessions: 0
   metric Idle in transaction: 0
@@ -1056,14 +1056,14 @@ Now Good Right now: 2 sessions running, none blocked; the longest has run 4.0 s.
   item Session 52 · a read from orders: 4.0 s
   item Session 51 · SELECT: 200 ms
 Now Good Right now: Nothing is running right now.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 0
   metric Identified blocked sessions: 0
   metric Idle in transaction: 0
   metric Long open idle transactions: 0
   metric Sessions: 0
 Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s while holding locks; 1 session waits behind it.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 2
   metric Identified blocked sessions: 1
   metric Idle in transaction: 0
@@ -1072,7 +1072,7 @@ Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s wh
   item Session 52 has been running a SELECT statement for 4.0 s while holding locks; 1 session waits behind it.: 1 waiting
   item Session 53 · active: 2.0 s
 Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s while holding locks; 2 sessions wait behind it.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 3
   metric Identified blocked sessions: 2
   metric Idle in transaction: 0

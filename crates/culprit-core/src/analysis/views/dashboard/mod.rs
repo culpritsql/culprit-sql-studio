@@ -83,40 +83,36 @@ fn dashboard_with_plans(
     let observed =
         crate::engines::OperationalDashboard { source: source.snapshot(), readings: readings(s, engine), findings };
     let queries = observed.readings.queries(s.workload.as_ref(), workload_absence_problem(s).is_none());
-    let plan_summary = portable_plans::plans(
-        &queries,
-        plans,
-        &s.server,
-        policies.short_plan_rule_labels_for(owner),
-        |query, input| {
-            crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
-        },
-    );
-    let operations = crate::native_spec(owner).sections().operational_dashboard(&observed);
-    let assessment =
-        DashboardAnalysis { findings: observed.findings, plans: plan_summary, indexes: advice, operations };
-    DashboardReport {
-        readings: observed.readings,
-        report_id: &s.id,
-        connection: &s.connection,
-        environment: s.environment,
-        taken_at: &s.taken_at,
-        storage: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
-        deadlocks: s.deadlocks.as_ref(),
-        waits: source.snapshot().waits(),
-        locked: report
-            .locked
-            .iter()
-            .map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing })
-            .collect(),
-        connection_details: policies.connection_detail_signals_for(owner),
-    }
-    .render(
-        assessment,
-        &queries,
-        report.findings.iter().map(|finding| &finding.base),
-        s.log_failures().map(|failure| failure.count),
-    )
+    let plans = portable_plans::plans(&queries, plans, policies.short_plan_rule_labels_for(owner), |query, input| {
+        crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
+    });
+    let assessment = DashboardAnalysis { findings: &observed.findings, plans, indexes: advice };
+    let sections = crate::native_spec(owner).sections();
+    Dashboard::worded(|| {
+        DashboardReport {
+            readings: readings(s, engine),
+            report_id: &s.id,
+            connection: &s.connection,
+            environment: s.environment,
+            taken_at: &s.taken_at,
+            storage: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
+            deadlocks: s.deadlocks.as_ref(),
+            waits: source.snapshot().waits(),
+            locked: report
+                .locked
+                .iter()
+                .map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing })
+                .collect(),
+            connection_details: policies.connection_detail_signals_for(owner),
+        }
+        .render(
+            &assessment,
+            sections.operational_dashboard(&observed),
+            &queries,
+            report.findings.iter().map(|finding| &finding.base),
+            s.log_failures().map(|failure| failure.count),
+        )
+    })
 }
 
 fn live_input(live: &LiveState) -> portable_now::LiveStateInput<'_, crate::blocking::NativeLockEvidence> {

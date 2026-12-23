@@ -188,8 +188,7 @@ impl super::evidence::DashboardReadings<'_> {
             return StorageReading { status: TileStatus::Unavailable, text };
         }
         if let Some(f) = findings.worst(DashboardSignalSlot::SlowStorage) {
-            let text = format!("{}.", f.title.trim_end_matches('.'));
-            return StorageReading { status: severity_status(f.severity), text };
+            return StorageReading { status: severity_status(f.severity), text: f.sentence() };
         }
         let read = coherent_latency(files, false).map(|(average, _)| format::storage_latency(average));
         let log = coherent_latency(files, true).map(|(average, waited)| {
@@ -271,7 +270,7 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, sco
     let status = identity.as_ref().and_then(|_| input.findings.file_severity(&reference)).map(severity_status);
     // Detached observations still have timings. Their row ordinal is only a display key.
     let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));
-    let mut item = TileItem::new(ItemKind::Signal, id, label);
+    let mut item = TileItem::new(ItemKind::Signal, id, label).named("file");
     item.value = Some(value);
     item.status = Some(status.unwrap_or(TileStatus::Info));
     item.scope = scope;
@@ -337,8 +336,11 @@ pub(super) fn signal_rows<'a>(
         .into_iter()
         .map(|(sig, within)| {
             let scope = within.is_some().then_some(MeasurementScope::Server).filter(|_| !whole_server);
-            let mut item =
-                TileItem::new(ItemKind::Signal, sig.key.clone(), within.unwrap_or_else(|| sig.label.clone()));
+            let mut item = TileItem::new(
+                ItemKind::Signal,
+                sig.key.clone(),
+                within.unwrap_or_else(|| sig.recorded_label().to_string()),
+            );
             item.value = Some(signal_value(sig));
             item.status = Some(signal_status(sig.status));
             item.scope = scope;
@@ -373,7 +375,7 @@ pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
     let leads_with_share =
         used.filter(|u| churn.is_none() && rate.is_none() && u.unit == culprit_model::resources::SignalUnit::Percent);
     let (status, takeaway) = match churn {
-        Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
+        Some(f) => (severity_status(f.severity), f.sentence()),
         None => match rate {
             Some(r) if r.value >= 1.0 => {
                 (TileStatus::Info, t!("view.dashboard.connections.per_second", count = format::count(r.value)))
@@ -454,7 +456,7 @@ pub(super) fn replication(
         return Tile::new(TileKey::Replication, empty_status, i18n::t(empty_message, &[("family", family.into())]));
     }
     let (status, takeaway) = match findings.worst(DashboardSignalSlot::ReplicaLag) {
-        Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
+        Some(f) => (severity_status(f.severity), f.sentence()),
         None => (
             TileStatus::Info,
             t!(
@@ -512,7 +514,7 @@ pub(super) fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -
         .iter()
         .take(4)
         .map(|f| {
-            let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
+            let mut item = TileItem::new(ItemKind::Finding, f.id, f.title.to_string());
             item.finding_id = Some(f.id.to_string());
             item.status = Some(if f.actionable { severity_status(f.severity) } else { TileStatus::Info });
             item
@@ -560,7 +562,7 @@ pub(super) fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
     let total: f64 = failing.iter().map(|f| f.1).sum();
     let window = w.window_phrase();
     let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::FailingQuery) {
-        Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
+        Some(f) => (severity_status(f.severity), f.sentence()),
         None if failing.is_empty() => (TileStatus::Good, t!("view.dashboard.failures.none", window = &window)),
         None => {
             let runs = total.round() as usize;
@@ -592,7 +594,8 @@ pub(super) fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
         .iter()
         .take(4)
         .map(|(q, unfinished, rate)| {
-            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), query_handle(q, input.queries.grammar));
+            let mut item =
+                TileItem::new(ItemKind::Query, q.id.clone(), query_handle(q, input.queries.grammar)).named("query");
             item.query_id = Some(q.id.clone());
             item.value = Some(if *unfinished < 5.0 {
                 t!(
@@ -677,8 +680,8 @@ pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>)
         Some(w) => {
             let window = w.window_phrase();
             let mut status = TileStatus::Good;
-            let (n, count, with_plans) =
-                (w.query_count as usize, (w.query_count as usize).to_string(), input.planned_count.to_string());
+            let n = w.query_count as usize;
+            let (count, with_plans) = (format::digits(n.to_string()), format::digits(input.planned_count.to_string()));
             let mut takeaway = if w.log.is_some() {
                 t!(
                     "view.dashboard.statistics.log_covers",
@@ -714,7 +717,7 @@ pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>)
                 status =
                     status.max(if worst.severity >= Severity::Medium { TileStatus::Watch } else { TileStatus::Info });
                 if status >= TileStatus::Watch && worst.severity >= Severity::Medium {
-                    takeaway = format!("{}.", worst.title.trim_end_matches('.'));
+                    takeaway = worst.sentence();
                 }
             }
             let mut t = Tile::new(TileKey::Statistics, status, takeaway);
@@ -746,7 +749,7 @@ pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>)
                 .statistics
                 .iter()
                 .map(|f| {
-                    let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
+                    let mut item = TileItem::new(ItemKind::Finding, f.id, f.title.to_string());
                     item.status = Some(severity_status(f.severity));
                     item.finding_id = Some(f.id.to_string());
                     item
@@ -763,16 +766,17 @@ pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>)
         MetricFormat::Integer,
     ));
     if locked > 0 && tile.detail.is_none() {
-        let needs: Vec<String> = {
-            let mut caps: Vec<String> = input
-                .locked
-                .iter()
-                .flat_map(|l| l.missing.iter().map(|c| c.label_for_profile(Some(profile))))
-                .collect();
-            caps.sort_unstable();
-            caps.dedup();
-            caps
-        };
+        // The list reads in the order of its words, so a recording has to see them too.
+        let label = |capability: &Capability| capability.label_for_profile(Some(profile));
+        let mut needs: Vec<_> = input
+            .locked
+            .iter()
+            .flat_map(|check| check.missing)
+            .map(|capability| (i18n::paused(|| label(capability)), capability))
+            .collect();
+        needs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        needs.dedup_by(|a, b| a.0 == b.0);
+        let needs: Vec<_> = needs.into_iter().map(|(_, capability)| label(capability)).collect();
         tile.detail = Some(t!(
             "view.dashboard.statistics.locked",
             n = locked,

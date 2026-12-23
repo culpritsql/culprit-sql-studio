@@ -278,7 +278,7 @@ fn the_first_of_equally_severe_findings_leads() {
     report.findings.extend([make("first"), make("second")]);
     assert_eq!(
         finding_evidence(&report.findings).headline(DashboardSignalSlot::FailingQuery),
-        Some((Severity::High, "first fails"))
+        Some((Severity::High, culprit_model::i18n::LocalizedText::engine("first fails")))
     );
 }
 

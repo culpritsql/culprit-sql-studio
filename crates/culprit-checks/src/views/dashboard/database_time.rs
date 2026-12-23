@@ -276,7 +276,8 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
         .iter()
         .take(SHOWN_CHANGES)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::PlanChange, c.plan, query_handle(c.query, queries.grammar));
+            let mut item =
+                TileItem::new(ItemKind::PlanChange, c.plan, query_handle(c.query, queries.grammar)).named("query");
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = Some(c.query.id.clone());

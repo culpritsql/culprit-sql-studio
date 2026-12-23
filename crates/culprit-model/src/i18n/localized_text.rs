@@ -25,7 +25,8 @@ impl LocalizedText {
         let text = message.render();
         Self::from_render(text, message)
     }
-    fn from_render(text: String, message: Message) -> Self {
+    /// Words that are saved already, with the recipe they were written from.
+    pub(crate) fn from_render(text: String, message: Message) -> Self {
         Self { text, source: message.is_translatable().then_some(message) }
     }
     pub fn text(&self) -> &str {

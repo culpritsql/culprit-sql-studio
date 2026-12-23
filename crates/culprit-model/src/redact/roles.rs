@@ -13,10 +13,12 @@ use crate::{REDACTED_PLACEHOLDER, without_secrets};
 /// `error`, `reason` and `value` are no names: the next check could put an engine's message there. What a check may say
 /// under them is a number, a sentence of ours or a [`MessageValue::Word`].
 pub const NAMES: &[&str] = &[
+    "ability",
     "brin",
     "by",
     "capability",
     "categories",
+    "checks",
     "child",
     "child_type",
     "class",

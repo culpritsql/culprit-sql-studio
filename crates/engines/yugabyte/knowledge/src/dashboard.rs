@@ -32,8 +32,8 @@ pub fn nodes(resources: Option<&NodeResources>, sources: &[SourceOutcome]) -> Op
     let mut detail = vec![t!(
         "view.dashboard.health.nodes_observed",
         source = &resources.source,
-        from = &resources.observed_from,
-        until = &resources.observed_until
+        from = format::moment(&resources.observed_from),
+        until = format::moment(&resources.observed_until)
     )];
     if resources.partial {
         detail.push(t!("view.dashboard.partial_read"));
@@ -78,8 +78,8 @@ pub fn terminations(history: Option<&TerminationHistory>, sources: &[SourceOutco
     let mut detail = vec![t!(
         "view.dashboard.failures.terminations_period",
         source = &history.source,
-        start = &history.requested_start,
-        end = &history.requested_end,
+        start = format::moment(&history.requested_start),
+        end = format::moment(&history.requested_end),
         visibility = &history.visibility
     )];
     if history.partial {
@@ -101,8 +101,8 @@ pub fn terminations(history: Option<&TerminationHistory>, sources: &[SourceOutco
         .take(MAX_PRESENTED_TERMINATIONS)
         .enumerate()
         .map(|(i, event)| {
-            let mut item = TileItem::new(ItemKind::Signal, i.to_string(), event.reason.label());
-            item.value = Some(event.ended_at.clone());
+            let mut item = TileItem::new(ItemKind::Signal, i.to_string(), event.reason.label()).named("event");
+            item.value = Some(format::moment(&event.ended_at));
             item
         })
         .collect();

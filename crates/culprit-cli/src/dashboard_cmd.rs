@@ -201,17 +201,21 @@ fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDi
     }
     let indent = " ".repeat(PAD + 2);
     for tile in &d.tiles {
+        // A longer title still keeps a space after it.
+        let width = PAD.max(tile.title.chars().count() + 1);
         out.line("");
         out.line(format_args!(
             "{} {}{}",
             mark(out, tile.status),
-            out.bold(&format!("{:<PAD$}", tile.title)),
+            out.bold(&format!("{:<width$}", tile.title)),
             tile.takeaway
         ));
-        // A public takeaway already contains the numbers. Keep the existing query handles
-        // for drill-down without printing a row of placeholders for the withheld subjects.
-        for id in tile.items.iter().take(3).filter_map(|item| item.query_id.as_deref()) {
-            out.line(format_args!("{indent}· {}", out.dim(&culprit_model::t!("cli.dashboard.id", id = id))));
+        for item in tile.items.iter().take(3) {
+            let Some(id) = &item.query_id else { continue };
+            let id = out.dim(&culprit_model::t!("cli.dashboard.id", id = id));
+            // A label that is hidden whole says less than the ID alone.
+            let label = Some(item.label.as_str()).filter(|label| !matches!(*label, "" | "…"));
+            out.line(format_args!("{indent}· {}{id}", label.map(|label| format!("{label}  ")).unwrap_or_default()));
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;

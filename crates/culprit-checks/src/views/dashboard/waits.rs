@@ -66,7 +66,7 @@ fn sampled_activity(activity: &culprit_model::waits::ActivityReport) -> Tile {
         .iter()
         .take(MAX_WAIT_ITEMS)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
+            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone()).named("wait");
             item.share = Some(c.share);
             item.value = Some(t!("view.dashboard.waits.of_sample_weight", share = format::percent(c.share)));
             item
@@ -89,7 +89,7 @@ fn lock_duration(r: &WaitsReport, top: &WaitCategory, takeaway: String) -> Tile 
         .iter()
         .take(MAX_WAIT_ITEMS)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
+            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone()).named("wait");
             item.value = Some(format::duration(c.wait_ms));
             item.query_id = c.queries.first().map(|q| q.id.clone());
             item
@@ -245,7 +245,7 @@ impl DashboardReadings<'_> {
             .iter()
             .take(MAX_WAIT_ITEMS)
             .map(|c| {
-                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
+                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone()).named("wait");
                 item.value = Some(format::percent(c.share));
                 item.share = Some(c.share);
                 item.query_id = c.queries.first().map(|q| q.id.clone());

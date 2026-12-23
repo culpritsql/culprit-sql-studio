@@ -4,18 +4,25 @@ use super::mask::{
 };
 use culprit_core::Report;
 use culprit_model::reports::dashboard::{Dashboard, ItemKind, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{GrammarProfile, SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{error::Result, t};
 use std::collections::BTreeMap;
 
-/// Only typed measurements can explain a tile publicly. A status is still useful when
-/// there are no measurements, for instance when the live read was unavailable.
-fn summarize_tile(tile: &mut Tile) {
-    tile.title = tile.key.label();
-    tile.detail = None;
+/// Write the tile again from its recipes, and say whether the takeaway is still its sentence. Without a recipe, the
+/// measurements stand for it, or the status when there are none.
+fn share_tile(tile: &mut Tile, grammar: &GrammarProfile) -> bool {
+    let [title, takeaway, detail] = tile.shared_words(grammar);
+    tile.title = title.unwrap_or_else(|| tile.key.label());
+    tile.detail = detail;
     tile.next = None;
     tile.metrics = tile.metrics.iter().filter_map(TileMetric::public_measurement).collect();
-    tile.takeaway = if tile.metrics.is_empty() {
+    let is_sentence = takeaway.is_some();
+    tile.takeaway = takeaway.unwrap_or_else(|| measured_takeaway(tile));
+    is_sentence
+}
+
+fn measured_takeaway(tile: &Tile) -> String {
+    if tile.metrics.is_empty() {
         match tile.status {
             TileStatus::Good => t!("ui.dashboard.status.good"),
             TileStatus::Info => t!("ui.dashboard.status.info"),
@@ -25,7 +32,7 @@ fn summarize_tile(tile: &mut Tile) {
         }
     } else {
         tile.metrics.iter().map(|m| format!("{} {}", m.label, m.text)).collect::<Vec<_>>().join(" · ")
-    };
+    }
 }
 
 /// Signal rows can be keyed by a measurement, a file reference, a replica, or a row number.
@@ -123,14 +130,20 @@ pub fn project(
     if !is_timestamp_scan_id(&dashboard.report_id) {
         dashboard.report_id = report_masker.mask(SensitiveKind::ScanId, &dashboard.report_id);
     }
-    dashboard.coverage = dashboard.coverage.as_deref().map(|value| policy.opaque(value).into());
+    if let Some(coverage) = &mut dashboard.coverage {
+        *coverage = policy.report_text(coverage);
+    }
+    let grammar = policy.grammar();
+    let mut measured = Vec::new();
     for tile in &mut dashboard.tiles {
         let masker = if tile.key == TileKey::Now && identities.route == RouteKeyScope::LiveTile {
             route_masker
         } else {
             report_masker
         };
-        summarize_tile(tile);
+        if !share_tile(tile, grammar) {
+            measured.push(tile.key);
+        }
         // The statistics tile copies SQL from a finding or a capability action. Neither carries grammar proof.
         tile.fix_sql = if tile.key == TileKey::Statistics {
             None
@@ -138,8 +151,9 @@ pub fn project(
             tile.fix_sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?
         };
         for item in &mut tile.items {
-            item.label = policy.opaque(&item.label).into();
-            item.value = None;
+            let [label, value] = item.shared_words(grammar);
+            item.label = label.unwrap_or_else(|| policy.opaque(&item.label).into());
+            item.value = value;
             item.at = item.at.take().filter(|at| is_timestamp(at));
             if let Some(finding_id) = &mut item.finding_id {
                 *finding_id = mask_finding_id_str(finding_id, policy, masker, known_ref);
@@ -160,7 +174,8 @@ pub fn project(
         }
     }
     culprit_checks::views::dashboard::summarize(dashboard);
-    if let Some(tile) = dashboard.attention.first().and_then(|key| dashboard.tile(*key)) {
+    let first = dashboard.attention.first().filter(|key| measured.contains(key));
+    if let Some(tile) = first.and_then(|key| dashboard.tile(*key)) {
         dashboard.headline = format!("{} · {}", tile.title, tile.takeaway);
     }
     Ok(())
@@ -169,7 +184,7 @@ pub fn project(
 #[cfg(test)]
 mod tests {
     use culprit_model::reports::dashboard::TileItem;
-    use culprit_model::t;
+    use culprit_model::{i18n::ReportText, t};
 
     use super::*;
     use crate::fixture_admission::{admit_report, analyze_fixture, fixture_engine};
@@ -201,6 +216,41 @@ mod tests {
         assert_eq!(item.id, "private-session");
         assert_eq!(item.finding_id.as_ref(), Some(&original));
         assert_eq!(dashboard.database, report.snapshot.server.database);
+    }
+
+    /// The name of a session statement is its own text. Without a statement, the engine's word for its state stands there.
+    #[test]
+    fn a_shared_live_tile_names_a_session_without_the_value_in_its_statement() {
+        let report =
+            analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
+        let mut dashboard = crate::dashboard_report_in(&admit_report(&report));
+        let owner = fixture_engine(&dashboard.engine);
+        let session = |id: &str, sql: Option<&str>| serde_json::json!({"id": id, "state": "active", "sql": sql, "elapsed_ms": 2_000.0});
+        let live: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
+            "sessions": [
+                session("71", Some("SET app.tenant_id = 4217")),
+                session("72", Some("-- of 4217\nSET app.tenant_id = 4217")),
+                session("73", None),
+            ],
+            "notes": ["seen 4217"], "idle_in_transaction": [], "waits": [], "blocking": null,
+            "taken_at": "2026-01-01T00:00:00Z", "session_actions": [],
+        }))
+        .unwrap();
+        culprit_core::analysis::dashboard::with_now(owner.spec(), &mut dashboard, &live);
+        let whole = dashboard.tile(TileKey::Now).unwrap().clone();
+        assert!(whole.items.iter().take(2).all(|item| item.label.contains("4217")), "{:?}", whole.items);
+
+        let identities = DashboardIdentities::from_report(&report);
+        project(&mut dashboard, SqlDisclosure::redacted(owner), &IdentityMasker::unstamped(), &identities).unwrap();
+        let shared = dashboard.tile(TileKey::Now).unwrap();
+        assert!(!serde_json::to_string(shared).unwrap().contains("4217"), "{shared:?}");
+        assert_eq!(shared.takeaway, whole.takeaway);
+        for (shared, whole) in shared.items.iter().zip(&whole.items) {
+            assert!(shared.label.contains(&shared.id), "{}", shared.label);
+            assert_eq!(shared.value, whole.value);
+        }
+        assert_eq!(shared.items[2].label, whole.items[2].label);
+        assert!(whole.items[2].label.contains("active"), "{}", whole.items[2].label);
     }
 
     #[test]
@@ -246,7 +296,7 @@ mod tests {
         let owner = fixture_engine(&dashboard.engine);
         let marker = "PRIVATE_dashboard_subject";
         dashboard.taken_at = marker.into();
-        dashboard.coverage = Some(marker.into());
+        dashboard.coverage = Some(ReportText::display_only(marker));
         dashboard.headline = marker.into();
         let tile = dashboard.tiles.iter_mut().find(|tile| tile.key == TileKey::Findings).unwrap();
         tile.title = marker.into();
@@ -294,7 +344,7 @@ mod tests {
         assert!(tile.takeaway.contains(&format!("{} {}", original.label, original.text)));
         assert_eq!(dashboard.taken_at, "…");
         assert_eq!(tile.items[0].at, None);
-        assert_eq!(dashboard.coverage.as_deref(), Some("…"));
+        assert_eq!(dashboard.coverage.as_ref().map(ToString::to_string).as_deref(), Some("…"));
         assert!(!dashboard.headline.is_empty() && dashboard.headline != "…");
         assert!(!serde_json::to_string(&dashboard).unwrap().contains(marker));
     }

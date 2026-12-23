@@ -37,7 +37,7 @@ pub(crate) use recorded::MessageLeaf;
 pub(crate) use recorded::MessageLeafMut;
 pub use recorded::{Message, MessageKeyword, MessageValue, MessageWord};
 pub(crate) use recording::token;
-pub use recording::{Recording, recipe, record};
+pub use recording::{Recording, paused, recipe, record};
 pub use report_text::ReportText;
 
 mod embedded_catalog {

@@ -368,7 +368,10 @@ impl<Facts: RecordedFindingMessages> super::Finding<Facts> {
 /// The text with the one of `recipes` that says exactly the same.
 fn recorded_text<'a>(text: &str, recipes: impl IntoIterator<Item = &'a crate::i18n::Message>) -> LocalizedText {
     let recipe = recipes.into_iter().find(|recipe| recipe.matches_rendering(text));
-    recipe.map_or_else(|| LocalizedText::engine(text), |recipe| LocalizedText::new(recipe.clone()))
+    recipe.map_or_else(
+        || LocalizedText::engine(text),
+        |recipe| LocalizedText::from_render(text.to_owned(), recipe.clone()),
+    )
 }
 
 impl RecordedFindingMessages for FindingFacts {

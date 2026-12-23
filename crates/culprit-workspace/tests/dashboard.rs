@@ -92,7 +92,7 @@ fn dashboard() -> Dashboard {
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     dashboard.connection = "replayed".into();
     dashboard.report_id = CHOSEN_REPORT.into();
-    dashboard.coverage = Some("The selected report's coverage".into());
+    dashboard.coverage = Some(culprit_model::i18n::ReportText::display_only("The selected report's coverage"));
     dashboard
 }
 

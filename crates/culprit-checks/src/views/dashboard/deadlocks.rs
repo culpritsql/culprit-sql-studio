@@ -93,7 +93,7 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
         let n = dated;
         let ((pattern, objects), biggest) = &groups[0];
         let pattern = pattern.label();
-        let (count, same) = (n.to_string(), biggest.len().to_string());
+        let (count, same) = (format::digits(n.to_string()), format::digits(biggest.len().to_string()));
         let when = last(d.since_hours);
         let takeaway = match (n, objects.is_empty()) {
             (1, true) => t!("view.dashboard.deadlocks.one", when = &when, pattern = &pattern),

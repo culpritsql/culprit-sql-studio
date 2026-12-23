@@ -380,8 +380,12 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(decision.subject.kind, culprit_model::finding::SubjectKind::Table);
     assert_eq!(decision.subject.name, "demo.events");
     assert_eq!(decision.evidence.impact.score, culprit_check_kit::ScoreBasis::Explicit(45.0));
-    let (health, replication) =
-        health::operational_dashboard(&points, &[], Some((verdict.severity, &words.title)), "ClickHouse");
+    let (health, replication) = health::operational_dashboard(
+        &points,
+        &[],
+        Some((verdict.severity, culprit_model::i18n::LocalizedText::engine(words.title.clone()))),
+        "ClickHouse",
+    );
     assert_eq!(health.status, TileStatus::Bad);
     assert_eq!(replication.status, TileStatus::Watch);
     let covered = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES

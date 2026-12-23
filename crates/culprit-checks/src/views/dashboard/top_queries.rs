@@ -50,7 +50,8 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
     let mut tile = Tile::new(TileKey::TopQueries, TileStatus::Info, takeaway);
     let stopped = top.iter().filter(|c| c.is_history && !ran_once(c.query)).count();
     let over = crate::summary::findings::longest_scan_span(w, top.iter().map(|c| c.query));
-    let (n, count) = (w.query_count as usize, (w.query_count as usize).to_string());
+    let n = w.query_count as usize;
+    let count = format::digits(n.to_string());
     let mut detail = vec![match over {
         Some(scans) => t!(
             "view.dashboard.top_queries.tracked_over_scans",
@@ -98,7 +99,7 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
             } else {
                 query_handle(q, queries.grammar)
             };
-            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label);
+            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label).named("query");
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = Some(q.id.clone());
