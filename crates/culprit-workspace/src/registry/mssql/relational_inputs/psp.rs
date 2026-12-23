@@ -233,7 +233,6 @@ fn psp_host_retains_the_archive_without_inlining_native_row_data() {
 fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload) -> Box<Snapshot> {
     let snapshot = Snapshot {
         observations: Vec::new(),
-        suspect_pages: None,
         format: culprit_core::SNAPSHOT_FORMAT,
         redaction_stamps: None,
         id: "owned-psp-native".into(),

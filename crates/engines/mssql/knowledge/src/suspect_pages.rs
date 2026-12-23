@@ -356,12 +356,8 @@ pub fn sharing_withheld() -> Message {
 }
 
 /// Snapshots can carry the aggregate, individual samples, or both. None are shareable.
-pub fn withdraw_original(
-    aggregate: &mut Option<SuspectPagesRead>,
-    had_samples: bool,
-) -> Option<(&'static str, Message)> {
-    let had_aggregate = aggregate.take().is_some();
-    (had_aggregate || had_samples).then(|| (SOURCE, sharing_withheld()))
+pub fn withdraw_original(aggregate: Option<SuspectPagesRead>, had_samples: bool) -> Option<(&'static str, Message)> {
+    (aggregate.is_some() || had_samples).then(|| (SOURCE, sharing_withheld()))
 }
 
 #[cfg(test)]

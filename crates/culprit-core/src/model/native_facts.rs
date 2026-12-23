@@ -17,6 +17,18 @@ impl From<MssqlSnapshotFacts> for NativeSnapshotFacts {
     }
 }
 
+/// Each engine checks that its facts describe the database this snapshot names.
+pub(super) fn validate_native_facts(
+    server: &culprit_model::ServerInfo,
+    identity: Option<&culprit_model::DatabaseIdentity>,
+    facts: Option<&NativeSnapshotFacts>,
+) -> culprit_model::Result<()> {
+    match facts {
+        None => Ok(()),
+        Some(NativeSnapshotFacts::Mssql(facts)) => facts.validate(server, identity),
+    }
+}
+
 impl crate::SnapshotDraft {
     pub fn mssql(&self) -> Option<&MssqlSnapshotFacts> {
         self.native.as_ref().map(|NativeSnapshotFacts::Mssql(facts)| &**facts)

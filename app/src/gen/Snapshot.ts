@@ -32,14 +32,11 @@ import type { Setting } from "./Setting";
 import type { SizeBaseline } from "./SizeBaseline";
 import type { SourceOutcome } from "./SourceOutcome";
 import type { StatisticsInfo } from "./StatisticsInfo";
-import type { SuspectPageRow } from "./SuspectPageRow";
-import type { SuspectPagesScope } from "./SuspectPagesScope";
 import type { TableStat } from "./TableStat";
 import type { WaitStat } from "./WaitStat";
 import type { Workload } from "./Workload";
-import type { CapturedRead } from "./protocol/CapturedRead";
 
-export type Snapshot = { observations?: Array<Observation>, suspect_pages?: CapturedRead<SuspectPageRow, SuspectPagesScope>, format: number, id: string, connection: string, environment: Environment, taken_at: string, duration_ms: number, server: ServerInfo, 
+export type Snapshot = { observations?: Array<Observation>, format: number, id: string, connection: string, environment: Environment, taken_at: string, duration_ms: number, server: ServerInfo, 
 /**
  * Alternatives discovered by the native workload source, even when no workload could be read.
  * A catalog is neither a selected population nor proof of current physical-replica ownership.

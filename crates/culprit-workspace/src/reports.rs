@@ -477,7 +477,6 @@ impl CounterBaselineSnapshot {
             return None;
         }
         Some(culprit_core::SnapshotDraft {
-            suspect_pages: None,
             runtime_populations: None,
             identity: self.identity,
             sources: Vec::new(),

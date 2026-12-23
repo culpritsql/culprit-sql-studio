@@ -184,14 +184,15 @@ impl SnapshotNative {
             base.pressure = Some(pressure.base);
             self.pressure = Some(pressure.native);
         }
+        let (coverage, suspect_pages) = self.bind_storage(originals.storage);
         self.facts = Some(
             culprit_mssql::snapshot_facts::MssqlSnapshotFacts {
                 plan_cache: originals.plan_cache,
                 tuning: originals.tuning,
+                suspect_pages,
             }
             .into(),
         );
-        let coverage = self.bind_storage(originals.storage);
         if let Some(read) = originals.memory_failures {
             self.record_mssql(read.source.clone(), read.scope, MssqlFact::MemoryFailures(Box::new(read)));
         }

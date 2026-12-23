@@ -32,7 +32,6 @@ impl SnapshotShare<'_, '_> {
         let expiring = crate::analysis::partition_tail::for_sharing(self.partition, self.original);
         let Snapshot {
             observations,
-            suspect_pages,
             format,
             id,
             connection,
@@ -69,7 +68,7 @@ impl SnapshotShare<'_, '_> {
             redaction_stamps,
         } = shared;
         public((format, id, connection, environment, taken_at, duration_ms));
-        masked((suspect_pages, runtime_populations, workload, resources, notes, pressure, sources, redaction_stamps));
+        masked((runtime_populations, workload, resources, notes, pressure, sources, redaction_stamps));
 
         for observation in observations {
             self.observation_body(&mut observation.body);

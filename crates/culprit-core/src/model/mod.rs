@@ -46,7 +46,9 @@ mod current_format {
 
 mod telemetry_model {
     use super::current_format;
-    use super::{Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, snapshot_pair};
+    use super::{
+        Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, native_facts::validate_native_facts,
+    };
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
     use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
@@ -159,9 +161,6 @@ mod telemetry_model {
             $visibility struct $name {
                 #[serde(default, skip_serializing_if = "Vec::is_empty")]
                 pub observations: Vec<crate::Observation>,
-                #[serde(default, skip_serializing_if = "Option::is_none")]
-                #[ts(optional)]
-                pub suspect_pages: Option<culprit_mssql::suspect_pages::SuspectPagesRead>,
                 #[serde(with = "current_format")]
                 #[ts(as = "u32")]
                 pub format: u32,
@@ -266,12 +265,7 @@ mod telemetry_model {
             visitor.check_integrity(
                 self.identity_names_this_database()
                     && crate::facts::validate_snapshot_facts(&self.observations).is_ok()
-                    && snapshot_pair::validate_suspect_pages(
-                        &self.server,
-                        self.identity.as_ref(),
-                        self.suspect_pages.as_ref(),
-                    )
-                    .is_ok(),
+                    && validate_native_facts(&self.server, self.identity.as_ref(), self.native.as_ref()).is_ok(),
             )
         }
 

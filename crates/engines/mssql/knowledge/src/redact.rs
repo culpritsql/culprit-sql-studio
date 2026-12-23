@@ -263,8 +263,10 @@ pub fn redact_snapshot_facts(
     failure_omitted: impl Fn() -> String,
     recommendation_reason_omitted: impl Fn() -> String,
 ) {
-    let crate::snapshot_facts::MssqlSnapshotFacts { plan_cache, tuning } = facts;
+    let crate::snapshot_facts::MssqlSnapshotFacts { plan_cache, tuning, suspect_pages } = facts;
     culprit_model::redact::public(plan_cache);
+    // Never shared. The snapshot has recorded the gap by now.
+    *suspect_pages = None;
     if let Some(tuning) = tuning {
         redact_tuning_advice(tuning, grammar, failure_omitted, recommendation_reason_omitted);
     }
