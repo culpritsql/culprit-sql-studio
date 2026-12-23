@@ -40,7 +40,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s dev -p test_budgets.py
           python3 -B dev/budgets.py
-      - name: Every test feature is turned on by some job
+      - name: Every test runs in some job
         run: |
           python3 -B -m unittest discover -s dev -p test_gated_tests.py
           python3 -B dev/gated_tests.py
@@ -49,6 +49,8 @@ jobs:
           python3 -B -m unittest discover -s dev -p test_catalog.py
           python3 -B -m unittest discover -s dev -p test_smoke_providers.py
           python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
+          python3 -B -m unittest discover -s dev -p test_mysql_group_replication_fixture.py
+          python3 -B -m unittest discover -s dev -p test_engine_roster.py
           python3 -B -m unittest discover -s dev -p test_check_boundaries.py
           python3 -B dev/warehouse-read-boundary.py --self-test
           python3 -B -m unittest discover -s dev -p test_generated_bindings.py

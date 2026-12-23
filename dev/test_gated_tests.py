@@ -34,6 +34,14 @@ class GatedTests(unittest.TestCase):
     def test_a_test_that_needs_the_feature_off_is_not_gated_by_it(self):
         self.assertEqual(self.closed('#[cfg(all(test, not(feature = "tls")))]\nmod tests;', {"tls": []}), [])
 
+    def test_a_python_test_runs_when_a_workflow_or_a_test_that_runs_names_it(self):
+        files = {"test_a": "from test_b import First\nfrom test_c import (\n    Third,\n)\nclass Own(unittest.TestCase):",
+                 "test_b": "class First(unittest.TestCase):\nclass Second(unittest.TestCase):",
+                 "test_c": "class Third(unittest.TestCase):", "test_d": "class Fourth(unittest.TestCase):",
+                 "test_helper": "def launcher(): pass"}
+        self.assertEqual(gated_tests.never_run_python(files, "python3 -m unittest discover -s dev -p test_a.py"),
+                         [("test_b", "Second"), ("test_d", "Fourth")])
+
 
 if __name__ == "__main__":
     unittest.main()
