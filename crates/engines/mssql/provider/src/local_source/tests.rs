@@ -15,7 +15,7 @@ use culprit_protocol::SourceShutdown;
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 fn azure_platform() -> Rec {
-    replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
+    crate::instance::test_support::azure_metadata()
 }
 
 #[tokio::test]

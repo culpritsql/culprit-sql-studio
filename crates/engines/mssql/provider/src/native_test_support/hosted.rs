@@ -23,6 +23,12 @@ pub mod scripted {
     pub fn instance_metadata() -> NativeRow {
         crate::instance::test_support::metadata()
     }
+    pub fn azure_metadata() -> NativeRow {
+        crate::instance::test_support::azure_metadata()
+    }
+    pub fn metadata_of(edition: i64) -> NativeRow {
+        crate::instance::test_support::metadata_of(edition)
+    }
     pub fn instance_epoch(ticks: i64) -> NativeRow {
         crate::instance::test_support::epoch(ticks)
     }

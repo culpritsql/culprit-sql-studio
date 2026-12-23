@@ -27,14 +27,14 @@ fn instance_resource() -> SharedResourceIdentity {
 fn platform(edition: i64) -> NativeRow {
     replace(
         &instance_metadata(),
-        &[("edition", Val::Int(edition)), ("major", Val::Text(if edition == 8 { "12" } else { "16" }.into()))],
+        &[("edition", Val::Int(edition)), ("major", Val::Text(if edition == 3 { "16" } else { "12" }.into()))],
     )
 }
 
 fn authority(edition: i64, at: &str) -> NativeRow {
     replace(
         &database_context(edition),
-        &[("major", Val::Int(if edition == 8 { 12 } else { 16 })), ("observed_at", Val::Text(at.into()))],
+        &[("major", Val::Int(if edition == 3 { 16 } else { 12 })), ("observed_at", Val::Text(at.into()))],
     )
 }
 
@@ -43,7 +43,7 @@ fn actor(edition: i64, request: i64, database: &str, native_database: i64) -> Na
         &activity_metadata_row(42),
         &[
             ("edition", Val::Int(edition)),
-            ("major", Val::Int(if edition == 8 { 12 } else { 16 })),
+            ("major", Val::Int(if edition == 3 { 16 } else { 12 })),
             ("scope_basis", Val::Int(6)),
             ("request_id", Val::Int(request)),
             ("session_database", Val::Text(database.into())),

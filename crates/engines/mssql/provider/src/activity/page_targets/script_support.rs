@@ -30,7 +30,7 @@ fn merge_rec(row: &NativeRow, extra: &NativeRow, additional: &[(&str, Val)]) -> 
 }
 
 pub fn platform_azure() -> NativeRow {
-    replace_native(&crate::instance::test_support::metadata(), &[("edition", Val::Int(5))])
+    crate::instance::test_support::azure_metadata()
 }
 
 pub fn context() -> NativeRow {

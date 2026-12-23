@@ -76,11 +76,11 @@ struct Factory {
     intent: Option<DiagnosticInvestigationIntent>,
     calls: Arc<NativeCalls>,
     failure: Option<CollectionStop>,
-    auth_failure: bool,
+    refusal: Option<culprit_model::ErrorCode>,
 }
 impl Factory {
     fn manual(frame: Frame) -> Self {
-        Self { frame, admission: None, intent: None, calls: Arc::default(), failure: None, auth_failure: false }
+        Self { frame, admission: None, intent: None, calls: Arc::default(), failure: None, refusal: None }
     }
 }
 struct Reader {
@@ -106,11 +106,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
-        if self.auth_failure {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::AuthFailed,
-                "fixture authentication rejected",
-            ));
+        if let Some(code) = self.refusal {
+            return Err(culprit_model::Error::new(code, "fixture refusal"));
         }
         Ok(Box::new(FrozenSource::new(
             Reader { frame: self.frame.clone(), queries: 0, calls: self.calls.clone(), failure: self.failure },
@@ -173,7 +170,7 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) focus_request: PageWaitRequestState,
     pub(in crate::collector::fleet::investigations) focus_resolution: Option<PageWaitResolution>,
     pub(in crate::collector::fleet::investigations) focus_failure: Option<CollectionStop>,
-    pub(in crate::collector::fleet::investigations) focus_auth_failure: bool,
+    pub(in crate::collector::fleet::investigations) focus_refusal: Option<culprit_model::ErrorCode>,
     pub(in crate::collector::fleet::investigations) calls: Arc<NativeCalls>,
 }
 #[async_trait::async_trait]
@@ -470,7 +467,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 intent: admission.investigation,
                 calls: self.calls.clone(),
                 failure: investigation.then_some(self.focus_failure).flatten(),
-                auth_failure: investigation && self.focus_auth_failure,
+                refusal: investigation.then_some(self.focus_refusal).flatten(),
             };
             let mut lease = outbox
                 .reserve_saved(
@@ -715,7 +712,7 @@ impl Harness {
                 focus_request: PageWaitRequestState::Missing,
                 focus_resolution: None,
                 focus_failure: None,
-                focus_auth_failure: false,
+                focus_refusal: None,
                 calls: Arc::default(),
             },
         }

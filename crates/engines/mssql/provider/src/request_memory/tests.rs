@@ -125,7 +125,7 @@ fn boxed_reader(caller: &CollectionBudget) -> ActivityReader<crate::resources::t
     };
     let budget = bounded_budget(caller);
     let authority = crate::activity::database_context::tests::row(3);
-    let native = replace(&row(), &[("edition", Val::Int(3))]);
+    let native = replace(&row(), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let replies = vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),

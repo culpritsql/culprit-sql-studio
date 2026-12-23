@@ -48,7 +48,7 @@ pub(super) fn pressure() -> Rec {
     )
 }
 pub(super) fn native_platform(edition: i64) -> Rec {
-    replace(&crate::instance::test_support::metadata(), &[("edition", Val::Int(edition))])
+    crate::instance::test_support::metadata_of(edition)
 }
 pub(super) fn authority(edition: i64) -> Rec {
     replace(

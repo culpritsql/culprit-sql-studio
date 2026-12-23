@@ -49,8 +49,7 @@ async fn boxed_authority_reuses_single_native_platform_and_process_projection_wi
 
 #[tokio::test]
 async fn azure_context_reads_its_bounded_guarded_process_epoch_without_the_boxed_recovery_catalog() {
-    let platform =
-        replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
+    let platform = crate::instance::test_support::azure_metadata();
     let mut reader = reader(vec![Ok(vec![platform]), Ok(vec![row(5)]), Ok(vec![row(5)])], IdentityDetail::Endpoint);
     let initial = initial(&mut reader).await.unwrap();
     assert!(initial.is_qualified());

@@ -30,6 +30,7 @@ fn readonly_activity_row() -> NativeRow {
         &activity_metadata_row(42),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("incarnation", Val::Null),
             ("physical_incarnation", Val::Null),
             ("replica_id", Val::Null),

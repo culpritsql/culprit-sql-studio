@@ -40,8 +40,9 @@ fn authority(edition: i64) -> Replies {
 }
 
 fn worker_row(edition: i64) -> NativeRow {
-    let raw =
-        replace(&activity_metadata_row(42), &[("edition", Val::Int(edition)), ("blocking_session_id", Val::Int(0))]);
+    let major = Val::Int(if edition == 5 { 12 } else { 16 });
+    let server = [("edition", Val::Int(edition)), ("major", major), ("blocking_session_id", Val::Int(0))];
+    let raw = replace(&activity_metadata_row(42), &server);
     let mut fields: Vec<(String, Val)> = raw.columns().map(|(key, value)| (key.to_owned(), value.clone())).collect();
     fields.extend([
         ("worker_visibility".into(), Val::Int(1)),
@@ -164,6 +165,7 @@ async fn database_worker_request(edition: i64, writable: bool) -> CollectionRequ
         &activity_metadata_row(42),
         &[
             ("edition", Val::Int(edition)),
+            ("major", Val::Int(if edition == 5 { 12 } else { 16 })),
             ("updateability", Val::Text(role.into())),
             ("wait_type", Val::Text("THREADPOOL".into())),
             ("wait_ms", Val::Int(1000)),

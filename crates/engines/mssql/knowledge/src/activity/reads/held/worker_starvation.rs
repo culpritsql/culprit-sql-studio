@@ -13,7 +13,7 @@ use crate::row::{boolean, integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, ObservationBounds, Result};
+use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, t};
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,11 +42,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !owner.is_qualified() || owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if !crate::platform::CATALOG_EDITIONS.contains(&owner.activity.edition) || owner.activity.major < 13 {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::t!("collection.unsupported"),
-            ));
+        if !owner.activity.version()?.supports_worker_starvation() {
+            return Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")));
         }
         let initial = execution_context(&owner, &owner, expected)?;
         if !expected.matches_context(&initial) {
@@ -143,14 +140,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         } else {
             sql::observation(self.options.identity, owner.activity.request_page_server_read_capability)
         };
-        let native = self.io.query(&sql, parameters, maximum).await.map_err(ReadError::into_error)?;
+        let native = self.io.query(&sql, parameters, maximum).await.map_err(ReadError::into_error).map_err(refused)?;
         let first = native.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
         if !owner.matches_frame(&context) || ObservationBounds::new(&owner.activity.at, &context.at).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
         if !boolean(first, "worker_visibility")? {
-            return Err(CollectionStop::SourceUnavailable.error());
+            return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
         }
         let mut tasks = Vec::new();
         let mut waits = Vec::new();
@@ -217,6 +214,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<bool> {
         let after = super::database_context::recheck(self, owner).await?;
         Ok(owner.same_source(&after) && ObservationBounds::new(until, &after.activity.at).is_some())
+    }
+}
+/// The workers belong to the whole server. Rights on one database are often not enough to see them, so a refusal names
+/// the right that is missing.
+fn refused(error: Error) -> Error {
+    if error.code == ErrorCode::PermissionDenied {
+        error.with_hint(t!("provider.mssql.workers.permissions"))
+    } else {
+        error
     }
 }
 fn execution_context(

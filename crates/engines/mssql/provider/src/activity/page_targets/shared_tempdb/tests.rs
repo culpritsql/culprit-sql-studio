@@ -47,7 +47,7 @@ pub(crate) fn tempdb(file: Option<u32>) -> Rec {
 }
 
 fn wait() -> Rec {
-    replace(&page_wait(42, "PAGELATCH_EX", "2:1:4144"), &[("edition", Val::Int(3))])
+    replace(&page_wait(42, "PAGELATCH_EX", "2:1:4144"), &[("edition", Val::Int(3)), ("major", Val::Int(16))])
 }
 
 pub(crate) fn tempdb_header(ordinal: usize) -> Rec {
@@ -262,7 +262,7 @@ async fn a_cancelled_shared_header_read_stops_followup_and_unconfirmed_shutdown_
 
 #[tokio::test]
 async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_without_duplicate_header_roundtrips() {
-    let app = replace(&page_wait(43, "PAGELATCH_EX", "7:1:4145"), &[("edition", Val::Int(3))]);
+    let app = replace(&page_wait(43, "PAGELATCH_EX", "7:1:4145"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let mut scripted = replies();
     scripted[4] = Ok(vec![wait(), app.clone()]);
     scripted[5] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
@@ -379,7 +379,8 @@ async fn stale_shared_execution_generation_refuses_before_tempdb_metadata_activi
 #[tokio::test]
 async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases() {
     let resource = resource().await;
-    let foreign = replace(&page_wait(42, "PAGELATCH_EX", "3:1:4144"), &[("edition", Val::Int(3))]);
+    let foreign =
+        replace(&page_wait(42, "PAGELATCH_EX", "3:1:4144"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let mut reader = native_reader(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -418,7 +419,7 @@ async fn native_process_changes_and_total_query_exhaustion_never_publish_a_share
 
 #[tokio::test]
 async fn unavailable_shared_proof_does_not_remove_readable_application_pages_from_a_combined_scan() {
-    let app = replace(&page_wait(43, "PAGELATCH_EX", "7:1:4145"), &[("edition", Val::Int(3))]);
+    let app = replace(&page_wait(43, "PAGELATCH_EX", "7:1:4145"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let denied = replace(&tempdb(None), &[("tempdb_page_permission", Val::Int(0))]);
     let mut scripted = replies();
     scripted[3] = Ok(vec![denied.clone()]);

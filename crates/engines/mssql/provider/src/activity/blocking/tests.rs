@@ -14,13 +14,14 @@ use culprit_model::DatabaseIdentity;
 use culprit_protocol::{SourceShutdown, request_work::RequestOrigin};
 
 pub(crate) fn waiter() -> Rec {
-    replace(&metadata(42), &[("edition", Val::Int(3)), ("replica_id", Val::Null)])
+    replace(&metadata(42), &[("edition", Val::Int(3)), ("major", Val::Int(16)), ("replica_id", Val::Null)])
 }
 pub(crate) fn owner() -> Rec {
     replace(
         &metadata(55),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("replica_id", Val::Null),
             ("request_id", Val::Null),
             ("request_generation", Val::Null),

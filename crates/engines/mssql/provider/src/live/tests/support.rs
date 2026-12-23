@@ -1,16 +1,12 @@
 use crate::{
     activity::tests::metadata,
-    resources::test_support::replace,
     value::{Rec, Val},
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_protocol::SessionActionTarget;
 
 pub(crate) fn platform() -> Rec {
-    replace(
-        &crate::instance::test_support::metadata(),
-        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
-    )
+    crate::instance::test_support::azure_metadata()
 }
 
 pub(crate) fn authority() -> Rec {

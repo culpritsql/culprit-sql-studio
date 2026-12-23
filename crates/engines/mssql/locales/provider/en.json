@@ -293,6 +293,8 @@
   "provider.mssql.variant_family.unavailable": "Native relationships between query variants could not be verified. Runtime statistics remain available; missing relationship metadata does not establish that the query has no variants.",
   "provider.mssql.version_store": "Version store (tempdb)",
   "provider.mssql.waits.unreadable": "Sampling waits needs permission to read the server's wait statistics",
+  "provider.mssql.workers.permissions": "SQL Server shows its workers only to a login with VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022+). On Azure SQL Database it needs VIEW DATABASE STATE and the ##MS_ServerStateReader## role.",
+  "provider.mssql.workers.visibility": "This login can't see the server's workers.",
   "provider.page_wait_targets.not_requested": "Page-target inspection was not requested.",
   "provider.request_memory.not_requested": "Current query memory collection was not requested.",
   "provider.task_space.not_requested": "Task tempdb details were not requested."

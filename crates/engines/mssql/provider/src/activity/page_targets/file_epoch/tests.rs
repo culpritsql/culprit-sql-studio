@@ -176,7 +176,7 @@ async fn runtime_guid_and_primary_lifetime_cannot_substitute_for_each_other_at_m
 
 fn capture_replies() -> Vec<ReadResult<Vec<Rec>>> {
     let mut scripted = replies();
-    let wait = replace(&page_wait(42, "PAGELATCH_EX", "2:1:1"), &[("edition", Val::Int(3))]);
+    let wait = replace(&page_wait(42, "PAGELATCH_EX", "2:1:1"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     scripted[4] = Ok(vec![wait.clone()]);
     for index in [5, 9] {
         scripted[index] = Ok(vec![participant(0, &wait)]);

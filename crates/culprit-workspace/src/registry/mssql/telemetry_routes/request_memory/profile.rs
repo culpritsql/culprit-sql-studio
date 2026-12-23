@@ -51,7 +51,10 @@ async fn grant(source: &mut TelemetrySource, description: &CollectionDescription
 async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_and_nine_query_bound() {
     for writable in ["READ_WRITE", "READ_ONLY"] {
         let owner = replace(&database_context(3), &[("updateability", Val::Text(writable.into()))]);
-        let native = replace(&grant_row(), &[("edition", Val::Int(3)), ("updateability", Val::Text(writable.into()))]);
+        let native = replace(
+            &grant_row(),
+            &[("edition", Val::Int(3)), ("major", Val::Int(16)), ("updateability", Val::Text(writable.into()))],
+        );
         let (mut source, _) = source(
             vec![
                 Ok(vec![instance_metadata()]),

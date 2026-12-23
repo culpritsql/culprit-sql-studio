@@ -2,7 +2,7 @@
 use super::super::*;
 use crate::resources::test_support::refusal;
 use crate::{
-    instance::test_support::{epoch, metadata},
+    instance::test_support::{epoch, metadata_of},
     operations::native::test_support::{file_row, space_row},
     read::ReadResult,
     resources::test_support::{FakeRead, instance_pressure_row, replace},
@@ -37,7 +37,7 @@ fn authority(edition: i64, at: &str, writable: bool) -> Rec {
     )
 }
 fn platform(edition: i64) -> Rec {
-    replace(&metadata(), &[("edition", Val::Int(edition))])
+    metadata_of(edition)
 }
 fn file_rows() -> Vec<Rec> {
     let group = replace(&space_row(), &[("database_name", Val::Text("shop".into()))]);

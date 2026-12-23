@@ -42,7 +42,8 @@ fn reader_with_identity(replies: Vec<ReadResult<Vec<Rec>>>, identity: IdentityDe
 #[tokio::test]
 async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_guessed_incarnation() {
     let selected = replace(&boxed_context(), &[("database_file_create_lsn", Val::Null)]);
-    let wait = replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("edition", Val::Int(3))]);
+    let wait =
+        replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let participant = participant(0, &wait);
     let native_instance = crate::instance::test_support::metadata();
     let native_epoch = crate::instance::test_support::epoch(100);
@@ -84,7 +85,8 @@ async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_
 #[tokio::test]
 async fn denied_boxed_authority_preserves_waits_but_never_reads_headers_or_verifies_none_equals_none() {
     let selected = boxed_context();
-    let wait = replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("edition", Val::Int(3))]);
+    let wait =
+        replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let denied = || Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut reader = reader_with_identity(
         vec![

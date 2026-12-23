@@ -217,9 +217,8 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
         ))),
         budget: CollectionBudget { max_queries: 8, page_rows: 2, ..Default::default() },
     };
-    let member = |edition: i64, at: &str| {
-        replace(&instance_metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
-    };
+    let member =
+        |edition: i64, at: &str| replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))]);
     let instance_replies = |edition: i64| -> Replies {
         vec![
             Ok(vec![member(edition, "2020-01-01T06:00:00Z")]),

@@ -103,7 +103,7 @@ fn resource_row() -> Rec {
 }
 
 fn resource_reader(columns: Vec<Rec>, rows: Vec<Rec>) -> ActivityReader<FakeRead> {
-    let rows = rows.iter().map(|row| replace(row, &[("edition", Val::Int(3))])).collect();
+    let rows = rows.iter().map(|row| replace(row, &[("edition", Val::Int(3)), ("major", Val::Int(16))])).collect();
     reader(vec![
         Ok(vec![crate::instance::test_support::metadata()]),
         Ok(vec![crate::instance::test_support::epoch(100)]),

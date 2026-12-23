@@ -3,7 +3,7 @@ use crate::read::SqlServerSession;
 use crate::resources::test_support::refusal;
 use crate::{
     activity::database_context::tests::row,
-    instance::test_support::metadata as platform,
+    instance::test_support::azure_metadata as platform,
     read::{ReadError, ReadResult},
     resources::test_support::{FakeRead, replace},
     value::Val,
@@ -41,7 +41,7 @@ pub(crate) fn topology(role: u8) -> Rec {
     ])
 }
 pub(crate) async fn owner() -> Context {
-    let mut io = FakeRead::new(vec![Ok(vec![replace(&platform(), &[("edition", Val::Int(5))])]), Ok(vec![row(5)])]);
+    let mut io = FakeRead::new(vec![Ok(vec![platform()]), Ok(vec![row(5)])]);
     let result = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
     assert_eq!(io.queries(), 2);
     assert_eq!(io.close().await, SourceShutdown::Quiescent);

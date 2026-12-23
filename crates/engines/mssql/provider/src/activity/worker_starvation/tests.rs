@@ -22,7 +22,9 @@ pub(crate) fn authority(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     }
 }
 pub(crate) fn row(edition: i64) -> Rec {
-    let raw = replace(&metadata(42), &[("edition", Val::Int(edition)), ("blocking_session_id", Val::Int(0))]);
+    let major = Val::Int(if edition == 5 { 12 } else { 16 });
+    let server = [("edition", Val::Int(edition)), ("major", major), ("blocking_session_id", Val::Int(0))];
+    let raw = replace(&metadata(42), &server);
     let mut fields = raw.columns().map(|(key, value)| (key.to_owned(), value.clone())).collect::<Vec<_>>();
     fields.extend([
         ("worker_visibility".into(), Val::Int(1)),
@@ -193,6 +195,25 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
     let mut reader = reader_with_io(FakeRead::new(replies(3)).with_generation(1).change_generation_at(4));
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+/// The collector's login has rights on its databases alone, and a pool shows its workers only to a server role.
+#[tokio::test]
+async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {
+    let context = context_from_owner(5, false).await;
+    let expected = WorkerReadScope::Local(LocalResourceReadScope::from_context(&context).unwrap());
+    let hidden = Ok(vec![replace(&row(5), &[("worker_visibility", Val::Int(0))])]);
+    for answer in
+        [hidden, Err(refusal(ErrorCode::PermissionDenied, 297)), Err(refusal(ErrorCode::PermissionDenied, 300))]
+    {
+        let mut replies = replies(5);
+        replies[2] = answer;
+        let mut reader = activity_reader(replies);
+        let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(error.hint.as_ref().is_some_and(|hint| hint.contains("##MS_ServerStateReader##")), "{error:?}");
+        assert_eq!(reader.query_count(), 3, "nothing is asked after the refusal");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
 }
 #[test]
 fn nullable_worker_endpoint_and_sessionless_wait_decode_do_not_borrow_a_request_or_caller() {

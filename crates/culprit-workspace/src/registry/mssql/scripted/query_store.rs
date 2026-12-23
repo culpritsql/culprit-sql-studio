@@ -273,7 +273,7 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
 #[tokio::test]
 async fn query_store_history_streams_runtime_and_wait_fragments_through_binding() {
     let roster = culprit_portable_roster::builtin_roster();
-    let azure_platform = replace(&instance_metadata(), &[("edition", Val::Int(5))]);
+    let azure_platform = scripted::azure_metadata();
     let azure_authority = replace(
         &database_context(5),
         &[

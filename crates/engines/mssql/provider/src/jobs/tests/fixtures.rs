@@ -57,8 +57,7 @@ pub(crate) fn server(major: &str, hidden: Option<MssqlAgentObject>) -> Vec<ReadR
 
 /// Azure SQL Database has no jobs, so the read only proves which database it asked.
 pub(crate) fn azure() -> Vec<ReadResult<Vec<Rec>>> {
-    let platform =
-        replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
+    let platform = crate::instance::test_support::azure_metadata();
     let logical = crate::backup_history::tests::azure_authority();
     vec![Ok(vec![platform.clone()]), Ok(vec![logical.clone()]), Ok(vec![logical]), Ok(vec![platform])]
 }

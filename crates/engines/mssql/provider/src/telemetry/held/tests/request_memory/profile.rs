@@ -35,7 +35,10 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
             &crate::activity::database_context::tests::row(3),
             &[("updateability", Val::Text(writable.into()))],
         );
-        let native = replace(&row(), &[("edition", Val::Int(3)), ("updateability", Val::Text(writable.into()))]);
+        let native = replace(
+            &row(),
+            &[("edition", Val::Int(3)), ("major", Val::Int(16)), ("updateability", Val::Text(writable.into()))],
+        );
         let mut source = reader(vec![
             vec![metadata()],
             vec![epoch(100)],

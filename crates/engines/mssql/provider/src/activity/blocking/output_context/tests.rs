@@ -17,6 +17,7 @@ fn native_owner() -> Rec {
         &metadata(55),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("replica_id", Val::Null),
             ("blocking_session_id", Val::Int(0)),
             ("blocker_generation", Val::Null),

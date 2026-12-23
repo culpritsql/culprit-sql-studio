@@ -19,14 +19,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 
 fn azure_platform() -> NativeRow {
-    replace(&instance_metadata(), &[("edition", Val::Int(5))])
+    culprit_mssql_provider::native_test_support::scripted::azure_metadata()
 }
 
 fn azure_row(id: i64) -> NativeRow {
     NativeRow::of(&[
         ("edition", Val::Int(5)),
-        ("major", Val::Int(16)),
-        ("server_version", Val::Text("16.0.1234.5".into())),
+        ("major", Val::Int(12)),
+        ("server_version", Val::Text("12.0.2000.8".into())),
         ("compatibility_level", Val::Int(150)),
         ("reader_login", Val::Text("monitor".into())),
         ("reader_user", Val::Text("monitor".into())),

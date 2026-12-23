@@ -58,7 +58,7 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
         let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
-        runtime.fixture.backend.focus_auth_failure = authentication;
+        runtime.fixture.backend.focus_refusal = authentication.then_some(culprit_model::ErrorCode::AuthFailed);
         runtime.fixture.backend.focus_failure = (!authentication).then_some(CollectionStop::SourceNotReady);
         let result = runtime.execute(&job).await;
         let Outcome::FocusedRetry { attempt: Some(attempt), source_work: SourceWorkState::Quiescent, .. } =

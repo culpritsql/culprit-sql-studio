@@ -4,7 +4,6 @@ use crate::{
         database_context::tests::row,
         tests::{details, metadata},
     },
-    instance::test_support::metadata as platform,
     resources::test_support::{FakeRead, replace},
     telemetry::{history_tests::pressure, scripted_profile::builtin},
     value::{Rec, Val},
@@ -12,13 +11,17 @@ use crate::{
 use culprit_model::identity::FocusedRequestBinding;
 
 fn azure_platform() -> Rec {
-    replace(&platform(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
+    crate::instance::test_support::azure_metadata()
 }
 
 fn participants() -> Vec<Rec> {
     let owner = replace(
         &owner(),
-        &[("edition", Val::Int(5)), ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))],
+        &[
+            ("edition", Val::Int(5)),
+            ("major", Val::Int(12)),
+            ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into())),
+        ],
     );
     vec![metadata(42), owner]
 }

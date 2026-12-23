@@ -46,7 +46,7 @@ fn local_file_rows() -> Vec<NativeRow> {
 
 fn local_file_replies(ed: i64, writable: bool) -> Replies {
     let unsupported = || Err(scripted::refusal(ErrorCode::Unsupported, 40515));
-    let platform = replace(&instance_metadata(), &[("edition", Val::Int(ed))]);
+    let platform = scripted::metadata_of(ed);
     let pressure = || replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00Z".into()))]);
     vec![
         Ok(vec![NativeRow::of(&[("edition", Val::Int(ed)), ("configured_log_rate_capability", Val::Int(0))])]),

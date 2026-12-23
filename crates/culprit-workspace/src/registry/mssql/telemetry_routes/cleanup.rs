@@ -396,10 +396,7 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(src.close().await, SourceShutdown::Quiescent);
 
-    let platform = replace(
-        &instance_metadata(),
-        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
-    );
+    let platform = culprit_mssql_provider::native_test_support::scripted::azure_metadata();
     let mut bounded = cleanup_request();
     bounded.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.cleanup", &bounded.budget);
     for hyperscale in [true, false] {

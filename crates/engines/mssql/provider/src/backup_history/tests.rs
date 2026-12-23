@@ -26,7 +26,8 @@ pub(crate) const FORK: &str = "30000000-0000-0000-0000-000000000003";
 pub(crate) const PHYSICAL: &str = "40000000-0000-0000-0000-000000000004";
 const FILE: &str = "50000000-0000-0000-0000-000000000005";
 pub(crate) fn platform(edition: i64, at: &str) -> Rec {
-    replace(&platform_row(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
+    let major = Val::Text(if edition == 5 { "12" } else { "16" }.into());
+    replace(&platform_row(), &[("edition", Val::Int(edition)), ("major", major), ("observed_at", Val::Text(at.into()))])
 }
 pub(crate) fn local(edition: i64, at: &str) -> Rec {
     replace(
@@ -52,7 +53,7 @@ pub(crate) fn metadata_row(edition: i64, at: &str) -> Rec {
         ("database_id", Val::Int(7)),
         ("database_name", Val::Text("shop".into())),
         ("engine_edition", Val::Int(edition)),
-        ("major", Val::Text("16".into())),
+        ("major", Val::Text(if edition == 5 { "12" } else { "16" }.into())),
         ("database_edition", Val::Text("General Purpose".into())),
         ("replica_id", Val::Null),
         ("updateability", Val::Text("READ_WRITE".into())),

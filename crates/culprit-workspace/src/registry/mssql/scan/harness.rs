@@ -21,12 +21,17 @@ pub(super) fn probe_row(edition: i64, database: &str) -> NativeRow {
         8 => "SQL Managed Instance",
         _ => "Standard Edition (64-bit)",
     };
+    let (version, major, banner) = if edition == 5 {
+        ("12.0.2000.8", "12", "Microsoft SQL Azure (RTM) - 12.0.2000.8")
+    } else {
+        ("16.0.4135.4", "16", "Microsoft SQL Server 2022")
+    };
     NativeRow::of(&[
-        ("version", Val::Text("16.0.4135.4".into())),
-        ("major", Val::Text("16".into())),
+        ("version", Val::Text(version.into())),
+        ("major", Val::Text(major.into())),
         ("edition", Val::Text(edition_name.into())),
         ("engine_edition", Val::Int(edition)),
-        ("version_banner", Val::Text("Microsoft SQL Server 2022".into())),
+        ("version_banner", Val::Text(banner.into())),
         ("database_edition", if edition == 5 { Val::Text("General Purpose".into()) } else { Val::Null }),
         ("updateability", Val::Text("READ_WRITE".into())),
         ("database_name", Val::Text(database.into())),

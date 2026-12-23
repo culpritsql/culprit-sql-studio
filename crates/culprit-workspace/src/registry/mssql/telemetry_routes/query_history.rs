@@ -54,7 +54,7 @@ pub(super) fn pressure() -> NativeRow {
 }
 
 pub(super) fn native_platform(edition: i64) -> NativeRow {
-    replace(&instance_metadata(), &[("edition", Val::Int(edition))])
+    scripted::metadata_of(edition)
 }
 
 pub(super) fn authority(edition: i64) -> NativeRow {

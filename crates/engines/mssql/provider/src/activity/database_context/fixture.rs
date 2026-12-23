@@ -19,7 +19,10 @@ pub(crate) fn row(edition: i64) -> Rec {
         ("recovery_fork_guid", if edition == 5 { Val::Null } else { Val::Text("native-recovery-fork".into()) }),
     ]);
     values.extend(epoch_fields(edition == 5));
-    replace(&Rec::of(&values), &[("session_id", Val::Null), ("edition", Val::Int(edition))])
+    let major = if edition == 5 { 12 } else { 16 };
+    let version = Val::Text(if edition == 5 { "12.0.2000.8" } else { "16.0.1234.5" }.into());
+    let own = [("edition", Val::Int(edition)), ("major", Val::Int(major)), ("server_version", version)];
+    replace(&replace(&Rec::of(&values), &own), &[("session_id", Val::Null)])
 }
 
 pub(crate) fn epoch_fields(visible: bool) -> Vec<(&'static str, Val)> {

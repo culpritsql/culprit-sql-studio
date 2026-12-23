@@ -23,7 +23,7 @@ fn local_authority(edition: i64, at: &str) -> Rec {
             ("selected_database_id", Val::Int(5)),
             ("catalog_database_id", Val::Int(5)),
             ("observed_at", Val::Text(at.into())),
-            ("major", Val::Int(if edition == 8 { 12 } else { 16 })),
+            ("major", Val::Int(if matches!(edition, 5 | 8) { 12 } else { 16 })),
             ("updateability", Val::Text("READ_WRITE".into())),
         ],
     )

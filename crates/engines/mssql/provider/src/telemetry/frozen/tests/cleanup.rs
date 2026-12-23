@@ -47,7 +47,7 @@ pub(super) fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
     replies
 }
 fn azure_platform() -> Rec {
-    replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
+    crate::instance::test_support::azure_metadata()
 }
 pub(super) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
     azure_replies_from(&crate::activity::database_context::tests::row(5))

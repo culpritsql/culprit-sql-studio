@@ -507,6 +507,7 @@ prefixes = [
   "provider.mssql.task_space.",
   "provider.mssql.transaction.",
   "provider.mssql.tuning.",
+  "provider.mssql.workers.",
 ]
 keys = [
   "collection.azure_sql_only",

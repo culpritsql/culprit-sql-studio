@@ -310,10 +310,7 @@ fn owned_payload() -> Rec {
 }
 
 fn owned_reader(native: Rec, after: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
-    let platform = replace(
-        &crate::instance::test_support::metadata(),
-        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
-    );
+    let platform = crate::instance::test_support::azure_metadata();
     FakeRead::new(vec![
         Ok(vec![platform]),
         Ok(vec![crate::activity::database_context::tests::row(5)]),

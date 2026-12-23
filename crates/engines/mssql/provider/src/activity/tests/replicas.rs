@@ -142,7 +142,7 @@ async fn reconnecting_during_boxed_authority_acquisition_stops_before_projection
             ("machine_name", Val::Text("another-native-machine".into())),
         ],
     );
-    let local = replace(&metadata(42), &[("edition", Val::Int(3))]);
+    let local = replace(&metadata(42), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let native = vec![
         Ok(vec![platform]),
         Ok(vec![crate::instance::test_support::epoch(100)]),

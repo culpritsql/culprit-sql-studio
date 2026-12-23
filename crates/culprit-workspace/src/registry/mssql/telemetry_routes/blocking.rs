@@ -12,7 +12,7 @@ use culprit_protocol::{
 };
 
 fn waiter() -> NativeRow {
-    replace(&activity_metadata_row(42), &[("edition", Val::Int(3)), ("replica_id", Val::Null)])
+    replace(&activity_metadata_row(42), &[("edition", Val::Int(3)), ("major", Val::Int(16)), ("replica_id", Val::Null)])
 }
 
 fn owner() -> NativeRow {
@@ -20,6 +20,7 @@ fn owner() -> NativeRow {
         &activity_metadata_row(55),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("replica_id", Val::Null),
             ("request_id", Val::Null),
             ("request_generation", Val::Null),

@@ -2,7 +2,7 @@ use super::super::*;
 use crate::resources::test_support::refusal;
 use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::{
-    instance::test_support::{epoch, metadata},
+    instance::test_support::{epoch, metadata_of},
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
@@ -21,7 +21,7 @@ fn budget(total: u32) -> CollectionBudget {
     CollectionBudget { max_queries: total, ..super::super::shared_tests::budget() }
 }
 fn member(edition: i64, at: &str) -> Rec {
-    replace(&metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
+    replace(&metadata_of(edition), &[("observed_at", Val::Text(at.into()))])
 }
 pub(in crate::telemetry) fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     vec![

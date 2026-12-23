@@ -3,12 +3,14 @@
 use super::*;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
+use crate::collector::fleet::scheduler::FocusRetry;
 use culprit_core::telemetry::NativeDataset;
-use culprit_model::error_detail::CollectionStop;
+use culprit_model::{ErrorCode, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    CollectionStatus, DiagnosticLifecycle, OutboxCaptureState, collector_fleet::DiagnosticAnalysisIssue,
+    CollectionStatus, DiagnosticLifecycle, OutboxCaptureState, SourceWorkState,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 
 pub(in crate::collector::fleet::investigations) fn frame(
@@ -179,6 +181,31 @@ async fn qualified_complete_actor_disappearance_stops_new_worker_escalation_and_
     ));
     assert!(recovered.recovery.is_some());
     assert!(runtime.native_calls().iter().zip(before).all(|(after, before)| *after >= before));
+}
+/// A login with rights on its database alone is refused this read. The pool takes its normal rest and goes on.
+#[tokio::test]
+async fn a_refused_worker_read_says_permission_and_the_pool_goes_on_with_its_other_reads() {
+    let mut fixture = fixture(false, true).await;
+    fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    assert_eq!(result.event.error_code, Some(ErrorCode::PermissionDenied));
+    assert!(matches!(
+        &result.outcome,
+        Outcome::FocusedRetry { reason: FocusRetry::ReadUnavailable, source_work: SourceWorkState::Quiescent, .. }
+    ));
+    runtime.finish(result.outcome).await;
+    let episode = owed(&runtime).await.into_iter().next().unwrap();
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
+    assert!(matches!(
+        &episode.source_reads.get(question).unwrap().state,
+        SourceReadStageState::Stopped {
+            issue: DiagnosticAnalysisIssue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. }
+        }
+    ));
+    runtime.complete_empty_baseline().await;
 }
 #[tokio::test]
 async fn source_failure_cancel_and_context_change_are_persisted_without_successful_worker_answers() {

@@ -3,7 +3,7 @@ use crate::read::{ReadSession, SqlServerSession};
 use crate::resources::test_support::refusal;
 use crate::{
     activity::database_context::tests::row,
-    instance::test_support::{epoch, metadata},
+    instance::test_support::{epoch, metadata_of},
     read::{ReadError, ReadResult},
     replication::tests::{availability, geo, layout, primary, unavailable},
     resources::test_support::{FakeRead, latest_row, replace},
@@ -28,7 +28,7 @@ fn native_reader(io: FakeRead, budget: &CollectionBudget) -> Reader<FakeRead> {
 }
 
 fn authority(edition: i64, at: &str) -> Vec<ReadResult<Vec<Rec>>> {
-    let platform = replace(&metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))]);
+    let platform = replace(&metadata_of(edition), &[("observed_at", Val::Text(at.into()))]);
     let database = replace(&row(edition), &[("observed_at", Val::Text(at.into()))]);
     let mut replies = vec![Ok(vec![platform])];
     if edition != 5 {

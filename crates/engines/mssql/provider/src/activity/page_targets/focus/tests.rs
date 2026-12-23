@@ -126,7 +126,7 @@ async fn unknown_original_or_current_role_never_authorizes_focused_request_sql_o
 #[tokio::test]
 async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_reader() {
     let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let local = replace(&original, &[("edition", Val::Int(3))]);
+    let local = replace(&original, &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let platform = crate::instance::test_support::metadata();
     let ticks = crate::instance::test_support::epoch(100);
     let authority_row = crate::activity::page_targets::tests::boxed_context();

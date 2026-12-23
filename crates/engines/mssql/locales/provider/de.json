@@ -282,6 +282,8 @@
       "provider.mssql.variant_family.unavailable": "e563d9c3e35a48042f4e7ac395b3a1c82c35a76168d7c8acd7a9410b3b163774",
       "provider.mssql.version_store": "915600fd081ecddc673423caaf93fe79dfd0d41788890a20fd6127ff09098247",
       "provider.mssql.waits.unreadable": "0d0677c7bba46848fd86ac5420e9bf76b9dd60639faf5f965690257269c4e340",
+      "provider.mssql.workers.permissions": "ba862fe6712d64e91eac5e4946305a14569658a245a34f82d007b1fc6fe61541",
+      "provider.mssql.workers.visibility": "898764638a7cee8eabd055e9e84cbc53ba18711a46fbe24665a14a074e4a17cc",
       "provider.page_wait_targets.not_requested": "9a14fc26376c1dc02fd64440ab3d1677ada4bd9726eb0f5ab7a74bb7680f826f",
       "provider.request_memory.not_requested": "4beb6c4f58ac20b083c971018e255ac84dab8814c39289c2e92c0e7f2fa6b2f0",
       "provider.task_space.not_requested": "2a0858f7df0f7f12af42b74094c3ff205b7ae466e1d79273748748d8fe90f96f"
@@ -568,6 +570,8 @@
   "provider.mssql.variant_family.unavailable": "Die nativen Beziehungen zwischen Abfragevarianten konnten nicht verifiziert werden. Die Laufzeitstatistiken bleiben verfügbar; fehlende Metadaten belegen nicht, dass die Abfrage keine Varianten hat.",
   "provider.mssql.version_store": "Versionsspeicher (tempdb)",
   "provider.mssql.waits.unreadable": "Stichproben von Wartezeiten erfordern die Berechtigung, die Wartestatistiken des Servers zu lesen",
+  "provider.mssql.workers.permissions": "SQL Server zeigt seine Worker-Threads nur einem Login mit VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE ab SQL Server 2022). In Azure SQL Database braucht er VIEW DATABASE STATE und die Rolle ##MS_ServerStateReader##.",
+  "provider.mssql.workers.visibility": "Dieser Login kann die Worker-Threads des Servers nicht sehen.",
   "provider.page_wait_targets.not_requested": "Die Prüfung der Seitenwarteziele wurde nicht angefordert.",
   "provider.request_memory.not_requested": "Die Erfassung aktueller Speicheranforderungen wurde nicht angefordert.",
   "provider.task_space.not_requested": "Tempdb-Details je Task wurden nicht angefordert."

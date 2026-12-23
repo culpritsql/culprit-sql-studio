@@ -71,7 +71,7 @@ impl Server {
                 let role = Val::Text("READ_ONLY".into());
                 row = replace(&row, &[("major", Val::Int(major)), ("updateability", role)]);
             }
-            Self::AzureDatabase(_) => {}
+            Self::AzureDatabase(_) => row = replace(&row, &[("major", Val::Int(12))]),
         }
         let columns = row.columns().filter(|(name, _)| *name != PAGE_SERVERS);
         let columns = columns.map(|(name, value)| (name, value.clone()));

@@ -40,7 +40,7 @@ pub(crate) fn layout_row(visible: bool, available: &[&str]) -> Rec {
 }
 
 pub(crate) fn platform() -> Rec {
-    replace(&crate::instance::test_support::metadata(), &[("edition", Val::Int(5))])
+    crate::instance::test_support::azure_metadata()
 }
 
 pub(crate) fn authority(at: &str) -> Rec {

@@ -176,10 +176,7 @@ pub(super) fn authority(at: &str, id: i64, cpu: i64) -> Rec {
     Rec::of(&fields)
 }
 pub(super) fn platform() -> Rec {
-    replace(
-        &crate::instance::test_support::metadata(),
-        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
-    )
+    crate::instance::test_support::azure_metadata()
 }
 fn sampled(at: &str, cpu: i64) -> Rec {
     Rec::of(&[

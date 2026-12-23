@@ -4,8 +4,8 @@ use crate::value::{Rec, Val};
 pub(crate) fn metadata(id: i64) -> Rec {
     Rec::of(&[
         ("edition", Val::Int(5)),
-        ("major", Val::Int(16)),
-        ("server_version", Val::Text("16.0.1234.5".into())),
+        ("major", Val::Int(12)),
+        ("server_version", Val::Text("12.0.2000.8".into())),
         ("compatibility_level", Val::Int(150)),
         ("reader_login", Val::Text("monitor".into())),
         ("reader_user", Val::Text("monitor".into())),

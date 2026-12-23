@@ -9,6 +9,7 @@ use crate::{
     value::Val,
 };
 use culprit_mssql_knowledge::{
+    activity::reads::page_server_reads::Availability,
     request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope},
     source_read::SharedResourceReadScope,
 };
@@ -20,17 +21,20 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.worker-starvation", requested)
 }
 
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
+fn answering(server: Server) -> ScriptedSession {
     let native = row(server.edition());
+    server.answering(vec![
+        (&["@targets.nodes("], vec![participant(0, &native)]),
+        (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        (&["sys.dm_os_workers"], vec![server.reports(&native)]),
+    ])
+}
+
+pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
     let sources = |point: &NativeWorkerStarvationPoint| vec![point.coverage().source];
     let mut captures = Vec::new();
     for shared in [false, true] {
-        let session = server.answering(vec![
-            (&["@targets.nodes("], vec![participant(0, &native)]),
-            (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
-            (&["sys.dm_os_workers"], vec![server.reports(&native)]),
-        ]);
-        captures.push(capture(read, scope(server.edition(), shared, true).await, session, sources).await);
+        captures.push(capture(read, scope(server.edition(), shared, true).await, answering(server), sources).await);
     }
     captures
 }
@@ -53,6 +57,37 @@ async fn scope(edition: i64, shared: bool, writable: bool) -> WorkerReadScope {
         WorkerReadScope::Local(LocalResourceReadScope::from_context(&context).unwrap())
     } else {
         WorkerReadScope::Shared(SharedResourceReadScope::from_context(&context).unwrap())
+    }
+}
+
+/// Azure SQL Database and a managed instance report version 12 for good. An installed server that old is refused.
+#[tokio::test]
+async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
+    for (server, admitted) in [
+        (Server::AzureDatabase(Availability::NotApplicable), true),
+        (Server::ManagedInstance(12), true),
+        (Server::Boxed(13), true),
+        (Server::Boxed(12), false),
+    ] {
+        let owner = owner(server).await;
+        assert!(owner.activity.major == 12 || matches!(server, Server::Boxed(13)), "{server:?}");
+        let expected = LocalResourceReadScope::from_context(&owner.completed(&owner).unwrap()).unwrap();
+        let options = ReadOptions {
+            budget: bounded_budget(&CollectionBudget::upper_limits()),
+            identity: IdentityDetail::Endpoint,
+        };
+        let reader = ActivityReader::new(answering(server), options, HOST.into(), PORT);
+        let mut source = WorkerReader::new(reader, WorkerReadScope::Local(expected));
+        let observed = source.observe().await;
+        let asked = source.0.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));
+        assert_eq!(asked, admitted, "{server:?}");
+        match observed {
+            Ok(point) => assert_eq!(point.tasks.len(), 1),
+            Err(error) => {
+                assert!(!admitted && error.code == culprit_model::ErrorCode::Unsupported, "{server:?}: {error:?}")
+            }
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 

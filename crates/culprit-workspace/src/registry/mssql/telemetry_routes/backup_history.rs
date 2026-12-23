@@ -24,7 +24,7 @@ fn request() -> CollectionRequest {
 }
 
 fn platform(edition: i64, at: &str) -> NativeRow {
-    replace(&instance_metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
+    replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))])
 }
 
 fn local(edition: i64, at: &str) -> NativeRow {
@@ -66,7 +66,7 @@ fn metadata_row(edition: i64, at: &str) -> NativeRow {
         ("database_id", Val::Int(7)),
         ("database_name", Val::Text("shop".into())),
         ("engine_edition", Val::Int(edition)),
-        ("major", Val::Text("16".into())),
+        ("major", Val::Text(if edition == 5 { "12" } else { "16" }.into())),
         ("database_edition", Val::Text("General Purpose".into())),
         ("replica_id", Val::Null),
         ("updateability", Val::Text("READ_WRITE".into())),

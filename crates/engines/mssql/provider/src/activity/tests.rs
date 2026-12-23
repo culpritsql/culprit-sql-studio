@@ -402,6 +402,7 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
         &metadata(42),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("major", Val::Int(12)),
             ("incarnation", Val::Null),
             ("physical_incarnation", Val::Null),

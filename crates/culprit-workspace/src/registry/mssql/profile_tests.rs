@@ -45,15 +45,13 @@ fn census_context() -> NativeReadContext {
 async fn profiled_census_preserves_a_refused_database_read_and_stops_before_requesting_sessions() {
     use culprit_model::{Error, ErrorCode};
     use culprit_mssql::row::Val;
-    use culprit_mssql_provider::native_test_support::scripted::{
-        self, ScriptError, database_context, instance_metadata, replace,
-    };
+    use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError, database_context, replace};
 
     let request = census_request();
     let admission = baseline_profile_expectation(&request, &census_context(), || true);
     let refused = [ErrorCode::PermissionDenied, ErrorCode::NotFound, ErrorCode::AuthFailed]
         .map(|code| (code, vec![Err(ScriptError::Source(Error::new(code, "database unavailable")))]));
-    let azure = || Ok(vec![replace(&instance_metadata(), &[("edition", Val::Int(5))])]);
+    let azure = || Ok(vec![scripted::azure_metadata()]);
     let restricted = vec![azure(), Ok(vec![replace(&database_context(5), &[("database_wide", Val::Int(0))])])];
     let invisible = vec![azure(), Ok(vec![])];
     for (code, replies) in

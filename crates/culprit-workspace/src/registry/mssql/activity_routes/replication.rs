@@ -18,7 +18,7 @@ use culprit_mssql::{
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::native_test_support::scripted::{
-    self, ScriptError, cache as cache_fixture, database_context, instance_epoch, instance_metadata, replace,
+    self, ScriptError, cache as cache_fixture, database_context, instance_epoch, replace,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
@@ -290,8 +290,7 @@ fn azure_local_state() -> NativeRow {
 }
 
 fn authority(edition: i64, at: &str) -> Vec<Reply> {
-    let platform =
-        replace(&instance_metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))]);
+    let platform = replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))]);
     let database = replace(&database_context(edition), &[("observed_at", Val::Text(at.into()))]);
     let mut replies = vec![Ok(vec![platform])];
     if edition != 5 {

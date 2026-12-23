@@ -146,6 +146,7 @@ async fn bound_native_shortfall_accepts_composed_reservation_advice_without_losi
         &grant_row(),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("grant_requested_memory_kb", Val::Int(181_304)),
             ("grant_required_memory_kb", Val::Int(512)),
             ("grant_granted_memory_kb", Val::Int(181_304)),

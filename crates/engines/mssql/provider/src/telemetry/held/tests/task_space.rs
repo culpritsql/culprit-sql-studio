@@ -57,8 +57,11 @@ fn authority(edition: i64, major: i64) -> Rec {
     replace(&Rec::of(&fields), &[("major", Val::Int(major))])
 }
 
-fn frame(edition: i64) -> Vec<Rec> {
-    [task(0), task(1)].into_iter().map(|row| replace(&row, &[("edition", Val::Int(edition))])).collect()
+fn frame(edition: i64, major: i64) -> Vec<Rec> {
+    [task(0), task(1)]
+        .into_iter()
+        .map(|row| replace(&row, &[("edition", Val::Int(edition)), ("major", Val::Int(major))]))
+        .collect()
 }
 
 fn replies(edition: i64, major: i64) -> Vec<ReadResult<Vec<Rec>>> {
@@ -76,7 +79,7 @@ fn replies(edition: i64, major: i64) -> Vec<ReadResult<Vec<Rec>>> {
     }
     rows.extend(owner());
     rows.extend([
-        Ok(frame(edition)),
+        Ok(frame(edition, major)),
         Ok(vec![check.clone()]),
         Ok(vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
         Ok(vec![check]),
@@ -196,9 +199,9 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
 #[tokio::test]
 async fn azure_reader_retains_native_identity_and_primary_admission_before_task_inventory() {
     for role in [Some("READ_WRITE"), Some("READ_ONLY"), None] {
-        let mut rows = replies(5, 16);
+        let mut rows = replies(5, 12);
         rows[1] = Ok(vec![replace(
-            &authority(5, 16),
+            &authority(5, 12),
             &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))],
         )]);
         let (mut source, trace) = source(FakeRead::new(rows), None, &default_budget());
@@ -267,8 +270,8 @@ async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse
 #[tokio::test]
 async fn original_database_instance_role_clock_and_connection_changes_cannot_complete_capture() {
     let budget = default_budget();
-    let mut rows = replies(5, 16);
-    rows[2] = Ok(frame(5)
+    let mut rows = replies(5, 12);
+    rows[2] = Ok(frame(5, 12)
         .iter()
         .map(|row| replace(row, &[("incarnation", Val::Text("foreign-logical-guid".into()))]))
         .collect());

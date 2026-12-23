@@ -3,10 +3,10 @@ use super::super::super::MssqlBinding;
 use crate::Provider;
 use culprit_model::{Environment, SessionAction, error::ErrorCode};
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::native_test_support::scripted::{self, activity_metadata, instance_metadata, replace};
+use culprit_mssql_provider::native_test_support::scripted::{self, activity_metadata, replace};
 
 fn live_platform() -> NativeRow {
-    replace(&instance_metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
+    culprit_mssql_provider::native_test_support::scripted::azure_metadata()
 }
 
 fn live_authority() -> NativeRow {
