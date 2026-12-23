@@ -1,5 +1,4 @@
 use super::*;
-use capture_budgets::table_memory as bounded_budget;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::SourceState;
@@ -167,14 +166,16 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
 }
 #[tokio::test]
 async fn bounded_caller_setup_reservation_cancel_and_deadline_failures_never_start_later_work() {
-    assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 12);
+    assert_eq!(capture_budgets::bounded("mssql.table-memory", &CollectionBudget::upper_limits()).max_queries, 12);
     assert_eq!(
-        capture_budgets::after_setup(bounded_budget(&CollectionBudget::upper_limits())).unwrap().max_queries,
+        capture_budgets::after_setup(capture_budgets::bounded("mssql.table-memory", &CollectionBudget::upper_limits()))
+            .unwrap()
+            .max_queries,
         11
     );
     let mut one = request().budget;
     one.max_queries = 1;
-    assert!(capture_budgets::after_setup(bounded_budget(&one)).is_err());
+    assert!(capture_budgets::after_setup(capture_budgets::bounded("mssql.table-memory", &one)).is_err());
     for stop in [
         CollectionStop::Cancelled,
         CollectionStop::TimedOut,

@@ -7,7 +7,7 @@ use crate::operations::reads::{
     Kind, log, open_transactions, queues,
     version_store::{self, persistent},
 };
-use crate::plan_cache::reads::{actual, cache_entry_memory, retained_definitions};
+use crate::plan_cache::reads::{actual, cache_entry_memory, relational_inputs, retained_definitions};
 use crate::query_store::reads::{catalog_sql, costs};
 use crate::resources::{
     hyperscale_log_components as hyperscale,
@@ -82,8 +82,18 @@ pub(crate) fn suspect_pages() -> Vec<String> {
     vec![Kind::SuspectPages.sql()]
 }
 
-pub(super) fn cache_entry_memory() -> Vec<String> {
-    vec![cache_entry_memory::sql::selected()]
+pub(crate) fn cache_entry_memory() -> Vec<String> {
+    vec![cache_entry_memory::sql::selected(), relational_inputs::sql::VERIFY.to_owned()]
+}
+
+/// A selected object is read once the load of its server or of its database allows it.
+pub(crate) fn selected_object(object: Vec<String>) -> Vec<String> {
+    let load = [
+        crate::session::CLOCK.to_owned(),
+        sql::DATABASE.latest(),
+        crate::resources::instance::pressure::instance_pressure_sql(),
+    ];
+    object.into_iter().chain(load).collect()
 }
 
 pub(super) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {

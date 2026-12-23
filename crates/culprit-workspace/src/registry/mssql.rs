@@ -129,19 +129,6 @@ impl MssqlBinding {
         Ok(Box::new(HistorySource::new(native, culprit_core::facts::mssql::DeadlockHistoryBinding::new(request))))
     }
 
-    fn cache_entry_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
-        let binding = culprit_core::facts::mssql::prepare_cache_entry_capture(request)?;
-        let reader = self.0.open_cache_entry(focus, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
     fn readable_secondary_source(
         &self,
         request: &CollectionRequest,
@@ -352,7 +339,6 @@ impl MssqlBinding {
             Constructor::QueryHistory => self.query_history_source(request, admission),
             Constructor::ResourceHistory => self.resource_history_source(request, admission),
             Constructor::Deadlocks => self.deadlock_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory) => self.cache_entry_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Replication) => self.replication_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Census) => self.census_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Blocking) => self.blocking_source(request, admission),
@@ -369,24 +355,6 @@ impl MssqlBinding {
                 let binding = culprit_core::facts::mssql::prepare_managed_instance_capture(request)?;
                 let reader = self.0.open_managed_instance(recipes::managed_instance_selection(request)?)?;
                 Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups) => {
-                let target = culprit_core::facts::mssql::columnstore_target(request)?.clone();
-                let binding = culprit_core::facts::mssql::prepare_columnstore_capture(request)?;
-                let native = self.0.open_columnstore(target, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::FullTextPopulations) => {
-                let target = culprit_core::facts::mssql::full_text_target(request)?.clone();
-                let binding = culprit_core::facts::mssql::prepare_full_text_capture(request)?;
-                let native = self.0.open_full_text(target, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::TableMemory) => {
-                let target = culprit_core::facts::mssql::table_memory_target(request)?.clone();
-                let binding = culprit_core::facts::mssql::prepare_table_memory_capture(request)?;
-                let native = self.0.open_table_memory(target, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(native, binding)?))
             }
             Constructor::Frozen(MssqlFrozenKind::ChangeCapture(family)) => {
                 let binding = culprit_core::facts::mssql::prepare_change_capture(request, family)?;

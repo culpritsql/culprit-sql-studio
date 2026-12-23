@@ -57,7 +57,7 @@ mod jobs;
 mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{CacheEntryCapture, CurrentWorkCapture, ExecutionProfileCapture, RecoveryCapture};
+pub use telemetry::{CurrentWorkCapture, ExecutionProfileCapture, RecoveryCapture};
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -134,10 +134,18 @@ pub use culprit_mssql_knowledge::{
     capture_recipes,
     catalog::{
         capture::CatalogRead,
-        reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
+        reads::{
+            missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest,
+            table_memory::capture::TableMemoryRequest,
+        },
     },
+    columnstore_rowgroups::MssqlColumnstoreTarget,
     local_point::LocalPoint,
-    operations::reads::{cleanup::CleanupRequest, current::OperationalRequest},
+    operations::{
+        full_text_populations::MssqlFullTextPopulationTarget,
+        reads::{cleanup::CleanupRequest, current::OperationalRequest},
+    },
+    plan_cache::memory::CacheEntryMemoryFocus,
     plan_capture::cache::{CacheFocus, CacheRead},
     request_work,
     resources::{
@@ -464,42 +472,6 @@ impl MssqlProvider {
             self.endpoint_host.clone(),
             self.endpoint_port,
         )
-    }
-    pub fn open_cache_entry(
-        &self,
-        focus: culprit_mssql_knowledge::plan_cache::memory::CacheEntryMemoryFocus,
-        budget: &culprit_protocol::CollectionBudget,
-        guard: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CacheEntryCapture> {
-        telemetry::open_cache_entry(
-            self.pool.clone(),
-            focus,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            guard,
-        )
-    }
-    pub fn open_columnstore(
-        &self,
-        target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<telemetry::ColumnstoreCapture> {
-        telemetry::open_columnstore(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_full_text(
-        &self,
-        target: culprit_mssql_knowledge::operations::full_text_populations::MssqlFullTextPopulationTarget,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<telemetry::FullTextPopulationCapture> {
-        telemetry::open_full_text(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_table_memory(
-        &self,
-        target: culprit_mssql_portable::plan::MssqlObjectIdentity,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<telemetry::TableMemoryCapture> {
-        telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
     pub fn open_change_capture(
         &self,

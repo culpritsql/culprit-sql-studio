@@ -2,11 +2,8 @@
 mod backup_history;
 mod blocking;
 pub mod budgets;
-mod cache_entry_memory;
 pub(crate) mod frozen;
 mod held;
-pub use cache_entry_memory::CacheEntryCapture;
-pub(crate) use cache_entry_memory::open as open_cache_entry;
 pub use frozen::FrozenCapture;
 pub use held::DeclaredCapture;
 #[cfg(feature = "native-test-support")]
@@ -21,20 +18,14 @@ pub(crate) use change_capture::open as open_change_capture;
 mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
-mod columnstore_rowgroups;
+mod current_execution_profile;
 #[cfg(test)]
 mod scripted_profile;
-pub use columnstore_rowgroups::ColumnstoreCapture;
-pub(crate) use columnstore_rowgroups::open as open_columnstore;
-mod current_execution_profile;
 pub use current_execution_profile::ExecutionProfileCapture;
 pub(crate) use current_execution_profile::open as open_execution_profile;
 mod current_request_work;
 pub use current_request_work::CurrentWorkCapture;
 pub(crate) use current_request_work::open as open_current_work;
-mod full_text_populations;
-pub use full_text_populations::FullTextPopulationCapture;
-pub(crate) use full_text_populations::open as open_full_text;
 mod hyperscale_log_components;
 mod readable_secondary_recovery;
 pub use activity::ActivityCensusCapture;
@@ -63,9 +54,6 @@ pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
 pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
-mod table_memory;
-pub use table_memory::TableMemoryCapture;
-pub(crate) use table_memory::open as open_table_memory;
 pub(crate) mod activity;
 #[cfg(test)]
 #[path = "database_acquisition/tests.rs"]

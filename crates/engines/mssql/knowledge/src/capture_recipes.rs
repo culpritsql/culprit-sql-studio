@@ -118,14 +118,6 @@ pub const BLOCKING: NativeRecipe = NativeRecipe::declared(read_sources::activity
 pub const CURRENT_REQUEST_WORK: NativeRecipe = NativeRecipe::new("mssql.current-request-work", 2)
     .bounded(limits::CURRENT_REQUEST_WORK)
     .guarded(GuardedRead::CurrentRequestWork);
-pub const CACHE_ENTRY_MEMORY: NativeRecipe = NativeRecipe::new("mssql.cache-entry-memory", 3)
-    .bounded(limits::CACHE_ENTRY_MEMORY)
-    .guarded(GuardedRead::CacheEntryMemory);
-pub const TABLE_MEMORY: NativeRecipe = NativeRecipe::new("mssql.table-memory", 2).bounded(limits::TABLE_MEMORY);
-pub const COLUMNSTORE_ROWGROUPS: NativeRecipe =
-    NativeRecipe::new("mssql.columnstore-rowgroups", 3).bounded(limits::COLUMNSTORE_ROWGROUPS);
-pub const FULL_TEXT_POPULATIONS: NativeRecipe =
-    NativeRecipe::new("mssql.full-text-populations", 2).bounded(limits::FULL_TEXT_POPULATIONS);
 pub const CDC: NativeRecipe = NativeRecipe::new("mssql.cdc", 3).bounded(limits::CHANGE_CAPTURE);
 pub const CHANGE_FEED: NativeRecipe = NativeRecipe::new("mssql.change-feed", 2).bounded(limits::CHANGE_CAPTURE);
 pub const BACKUP_HISTORY: NativeRecipe = NativeRecipe::new("mssql.backup-history", 3)

@@ -1,5 +1,4 @@
 use super::*;
-use capture_budgets::columnstore_rowgroups as bounded_budget;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::columnstore as rows;
@@ -175,7 +174,7 @@ async fn native_setup_slot_cannot_complete_final_ownership_but_full_original_pro
     for total in [6, 11, 12, 13] {
         let mut requested = request();
         requested.budget.max_queries = total;
-        let caller = bounded_budget(&requested.budget);
+        let caller = capture_budgets::bounded("mssql.columnstore-rowgroups", &requested.budget);
         let (mut source, closed) = super::source(replies(), &requested, Some(1));
         let described = source.describe().await;
         if total == 6 {

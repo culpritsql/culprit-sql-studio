@@ -18,11 +18,11 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::CollectionStop;
 
-pub(super) const HOST: &str = "fixture.invalid";
-pub(super) const PORT: u16 = 1433;
+pub(in crate::telemetry) const HOST: &str = "fixture.invalid";
+pub(in crate::telemetry) const PORT: u16 = 1433;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Server {
+pub(in crate::telemetry) enum Server {
     /// With its major version.
     Boxed(i64),
     /// With what it says about reads from page servers.
@@ -30,11 +30,12 @@ pub(super) enum Server {
 }
 
 impl Server {
-    pub(super) fn admitted_by(admission: Admission) -> &'static [Self] {
+    pub(in crate::telemetry) fn admitted_by(admission: Admission) -> &'static [Self] {
         match admission {
             Admission::Endpoint(_) => &[Self::Boxed(16)],
             // A read of current state has a script for each of its owners.
             Admission::State(_) => &[],
+            Admission::Azure(_) => &[Self::AzureDatabase(Availability::NotApplicable)],
             Admission::EndpointOrAzure(_) => &[
                 Self::Boxed(16),
                 Self::AzureDatabase(Availability::NotApplicable),
@@ -46,7 +47,7 @@ impl Server {
     }
 
     /// A row as this server reports it.
-    pub(super) fn reports(self, row: &Rec) -> Rec {
+    pub(in crate::telemetry) fn reports(self, row: &Rec) -> Rec {
         let page_servers = match self {
             Self::Boxed(_) | Self::AzureDatabase(Availability::NotApplicable) => 0,
             Self::AzureDatabase(Availability::Available) => 1,
@@ -61,7 +62,7 @@ impl Server {
         Rec::new(columns.chain([("request_page_server_read_capability", Val::Int(page_servers))]))
     }
 
-    pub(super) fn edition(self) -> i64 {
+    pub(in crate::telemetry) fn edition(self) -> i64 {
         match self {
             Self::Boxed(_) => 3,
             Self::AzureDatabase(_) => 5,
@@ -97,18 +98,18 @@ impl Server {
     }
 
     /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks.
-    pub(super) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
+    pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
         ScriptedSession { server: self, answers, query_limit: u32::MAX, sent: Vec::new() }
     }
 }
 
-pub(super) type Answer = (&'static [&'static str], Vec<Rec>);
+pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 
-pub(super) struct ScriptedSession {
+pub(in crate::telemetry) struct ScriptedSession {
     pub(super) server: Server,
     answers: Vec<Answer>,
-    pub(super) query_limit: u32,
-    pub(super) sent: Vec<String>,
+    pub(in crate::telemetry) query_limit: u32,
+    pub(in crate::telemetry) sent: Vec<String>,
 }
 
 #[async_trait::async_trait]

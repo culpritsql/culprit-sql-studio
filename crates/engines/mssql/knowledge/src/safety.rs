@@ -23,6 +23,8 @@ pub struct DeclaredSql {
 pub enum Admission {
     Endpoint(Detail),
     EndpointOrAzure(Detail),
+    /// An endpoint that has to be an Azure SQL Database.
+    Azure(Detail),
     /// A read of current state: one of these owners proves itself, mostly between two clocks and under a check of its
     /// load.
     State(&'static [Owner]),
@@ -92,6 +94,12 @@ impl Admission {
     fn statements(self) -> Vec<String> {
         let detail = match self {
             Self::Endpoint(detail) | Self::EndpointOrAzure(detail) => detail,
+            Self::Azure(detail) => {
+                return vec![
+                    crate::instance::IDENTITY.to_owned(),
+                    local_source::query(IdentityDetail::AzureDatabase, detail),
+                ];
+            }
             Self::State(owners) => {
                 let mut statements = Vec::new();
                 for statement in owners.iter().flat_map(|owner| owner.statements()) {
@@ -131,7 +139,6 @@ impl GuardedRead {
             DeadlockHistory => snapshot::deadlock_history(),
             SystemHealthDeadlocks => snapshot::system_health(),
             Blocking => activity::blocking(),
-            CacheEntryMemory => snapshot::cache_entry_memory(),
             CurrentExecutionProfile => activity::execution_profile(budget),
             ReadableSecondaryRecovery => activity::recovery(),
             HyperscaleLogComponents => snapshot::log_components(),

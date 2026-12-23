@@ -6,6 +6,8 @@ use crate::columnstore_rowgroups::{ColumnstoreTargetProbe, ColumnstoreWitness, M
 use crate::declared_read::ReadRoute;
 use crate::local_source::Context;
 use crate::row::invalid_data;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::{SqlServerVersion, columnstore_rowgroups, read_contract};
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
@@ -33,9 +35,10 @@ pub struct Capture {
     original: Option<(Context, ColumnstoreTargetProbe, ColumnstoreWitness, String)>,
 }
 
-impl Capture {
-    pub fn new(target: MssqlColumnstoreTarget, limit: u32, host: String, port: u16) -> Self {
-        Self { host, port, target, limit, original: None }
+impl FrozenRequest for MssqlColumnstoreTarget {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { host, port, target: self, limit: budget.max_snapshot_rows, original: None })
     }
 }
 

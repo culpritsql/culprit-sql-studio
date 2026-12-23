@@ -55,9 +55,21 @@ SELECT TOP(2) /* culprit */ @observed_at AS observed_at,@updateability AS update
  FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id {join}
  WHERE t.object_id=@P1 AND t.is_ms_shipped=0 AND t.type=N'U' OPTION(MAXDOP 1)")
 }
+const PERFORMANCE_STATE: &str = "VIEW DATABASE PERFORMANCE STATE";
+const STATE: &str = "VIEW DATABASE STATE";
+
 pub fn permission(major: u32) -> &'static str {
-    if major >= 16 { "VIEW DATABASE PERFORMANCE STATE" } else { "VIEW DATABASE STATE" }
+    if major >= 16 { PERFORMANCE_STATE } else { STATE }
 }
+
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    [PERFORMANCE_STATE, STATE]
+        .into_iter()
+        .flat_map(|permission| [false, true].map(|memory| query(permission, memory)))
+        .collect()
+}
+
 pub async fn target(
     reader: &mut impl SqlServerSession,
     target: &MssqlObjectIdentity,

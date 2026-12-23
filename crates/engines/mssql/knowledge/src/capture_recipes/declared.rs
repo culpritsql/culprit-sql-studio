@@ -6,11 +6,12 @@ use super::limits;
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
-use crate::catalog::reads::missing_indexes;
+use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, missing_indexes, table_memory};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_point;
 use crate::local_source::Detail;
+use crate::plan_cache::reads::cache_entry_memory;
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::platform;
 use crate::query_store::reads::tuning;
@@ -69,9 +70,12 @@ pub enum Selects {
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
 #[derive(Clone, Copy)]
 pub enum Reader {
+    CacheEntryMemory,
     Cleanup,
+    ColumnstoreRowgroups,
     CompilerAdmission,
     Counters,
+    FullTextPopulations,
     LocalPoint,
     MissingIndexes,
     Operational,
@@ -83,6 +87,7 @@ pub enum Reader {
     QueryPlan,
     RequestMemory,
     Settings,
+    TableMemory,
     TaskSpace,
     WorkerStarvation,
 }
@@ -671,6 +676,74 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::shared_operational()),
         },
         reader: Reader::Operational,
+    },
+    CaptureRead {
+        id: "mssql.cache-entry-memory",
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::CacheEntryMemory),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::CACHE_ENTRY_MEMORY.name],
+        limit: CaptureLimit::Source(cache_entry_memory::bounded_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::Azure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::cache_entry_memory()),
+        },
+        reader: Reader::CacheEntryMemory,
+    },
+    CaptureRead {
+        id: "mssql.table-memory",
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::TableMemory),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::TABLE_MEMORY.name],
+        limit: CaptureLimit::Source(table_memory::capture::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::selected_object(table_memory::templates())),
+        },
+        reader: Reader::TableMemory,
+    },
+    CaptureRead {
+        id: "mssql.columnstore-rowgroups",
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::ColumnstoreRowgroups),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::COLUMNSTORE_ROWGROUPS.name],
+        limit: CaptureLimit::Source(columnstore_rowgroups::capture::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::selected_object(columnstore_rowgroups::templates())),
+        },
+        reader: Reader::ColumnstoreRowgroups,
+    },
+    CaptureRead {
+        id: "mssql.full-text-populations",
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::FullTextPopulations),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[sources::FULL_TEXT_POPULATIONS.name],
+        limit: CaptureLimit::Source(full_text_populations::capture::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::selected_object(full_text_populations::templates())),
+        },
+        reader: Reader::FullTextPopulations,
     },
 ];
 

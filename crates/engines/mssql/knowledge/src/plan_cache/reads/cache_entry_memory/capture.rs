@@ -1,9 +1,12 @@
 //! Bind cache entries, statement handles and their native owner as one observation.
+use crate::activity::profile::ActivityBinding;
 use crate::plan_cache::memory::{CacheEntryFrame, CacheEntryMemoryFocus};
 use crate::plan_cache::reads::{
     cache_entry_memory::{self, Point},
     relational_inputs::Bindings,
 };
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::{local_source::Context, row::invalid_data, session::SqlServerSession};
 use culprit_model::{ObservationBounds, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -19,18 +22,24 @@ pub struct Capture {
     port: u16,
     focus: CacheEntryMemoryFocus,
     budget: CollectionBudget,
+    profile: Option<ActivityBinding>,
     original: Option<Original>,
 }
 
-impl Capture {
-    pub fn new(focus: CacheEntryMemoryFocus, budget: CollectionBudget, host: String, port: u16) -> Result<Self> {
-        cache_entry_memory::validate(&focus, &budget)?;
-        Ok(Self { host, port, focus, budget, original: None })
+impl FrozenRequest for CacheEntryMemoryFocus {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, approval, .. }: Opening) -> Result<Capture> {
+        cache_entry_memory::validate(&self, &budget)?;
+        Ok(Capture { host, port, focus: self, budget, profile: approval, original: None })
     }
 }
+
 #[async_trait::async_trait]
 impl crate::session::FrozenDeclaration for Capture {
     type Frame = CacheEntryFrame;
+    fn binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.profile.as_ref().map(|approval| approval.guard().as_ref())
+    }
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CacheEntryFrame> {
         self.original = None;
         let before = Context::read(io, &self.host, self.port).await?;
@@ -44,6 +53,9 @@ impl crate::session::FrozenDeclaration for Capture {
             || ObservationBounds::new(&self.focus.context.observed_until, &before.activity.at).is_none()
         {
             return Err(CollectionStop::SourceChanged.error());
+        }
+        if let Some(profile) = &self.profile {
+            profile.guard().bind_native(&before.completed(&before)?, io.connection_generation())?;
         }
         let point = cache_entry_memory::read(io, &self.focus, &self.budget).await?;
         if ObservationBounds::new(&before.activity.at, &point.at).is_none()
@@ -81,8 +93,17 @@ impl crate::session::FrozenDeclaration for Capture {
         bindings.require_verified(io).await?;
         let after = before.recheck(io, &self.host, self.port).await?;
         match before.completed(&after) {
-            Ok(context) => Ok(context.has_qualified_local_owner()
-                && ObservationBounds::new(&current.at, &context.observed_until).is_some()),
+            Ok(context) => {
+                if !context.has_qualified_local_owner()
+                    || ObservationBounds::new(&current.at, &context.observed_until).is_none()
+                {
+                    return Ok(false);
+                }
+                if let Some(profile) = &self.profile {
+                    profile.guard().verify_final(&context, io.connection_generation())?;
+                }
+                Ok(true)
+            }
             Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
             Err(error) => Err(error),
         }

@@ -43,6 +43,14 @@ pub enum StatePermission {
 pub struct TargetPoint {
     pub metadata: MssqlFullTextPopulationMetadata,
 }
+
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    let permissions =
+        [StatePermission::ServerState, StatePermission::ServerPerformanceState, StatePermission::AzureDatabase];
+    std::iter::once(sql::target()).chain(permissions.map(sql::populations)).collect()
+}
+
 fn parameters(target: &MssqlFullTextPopulationTarget, limit: u32) -> Vec<SqlParameter> {
     vec![
         SqlParameter::Integer(i64::from(limit) + 1),

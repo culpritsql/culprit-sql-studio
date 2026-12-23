@@ -1,11 +1,14 @@
-use super::*;
+//! The profile, the budget and the ownership of a read of one cache entry.
+use super::{Captured, Scripted, given_by_core, scripted};
 use crate::{
     cache_entry_memory::tests::{AT, focus, native_rows},
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::Counter;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use crate::{capture_budgets::bounded, read::ReadSession};
+use culprit_model::{Counter, Result};
+use culprit_mssql_knowledge::{capture_recipes::CaptureRead, plan_cache::memory::CacheEntryMemoryFocus};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
 
 fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let statement = crate::cached_statements::context(&crate::cache_entry_memory::tests::statement_row(0, 14)).unwrap();
@@ -22,21 +25,32 @@ fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResul
     ]
 }
 
-fn capture(io: FakeRead, focus: CacheEntryMemoryFocus, budget: &CollectionBudget) -> Result<CacheEntryCapture> {
-    let bounded = bounded_budget(budget);
-    from_reader(io, focus, bounded, "fixture.invalid".into(), 1433)
+const RECIPE: &str = "mssql.cache-entry-memory";
+
+/// The entry belongs to the database of the grants' fixtures, so those answer for the server too.
+pub(in crate::telemetry) async fn script(read: &CaptureRead) -> Vec<Captured> {
+    let server = ("Azure SQL Database".to_owned(), replies(native_rows(), crate::grants::tests::authority(AT)));
+    let captured = super::capture(read, focus().await, &CollectionSubject::Database, server, |_| Vec::new()).await;
+    vec![Captured { sources: given_by_core(read), ..captured }]
+}
+
+fn capture(
+    io: FakeRead,
+    focus: CacheEntryMemoryFocus,
+    budget: &CollectionBudget,
+) -> Result<Scripted<CacheEntryMemoryFocus>> {
+    scripted(RECIPE, io, focus, &CollectionSubject::Database, budget, None)
 }
 
 #[tokio::test]
 async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_read() {
-    let pool = Arc::new(Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
     let mut original = focus().await;
     let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
-    let mut source = open(pool.clone(), original.clone(), &budget, "unused.invalid".into(), 1, None).unwrap();
+    let mut source = capture(FakeRead::new(vec![]), original.clone(), &budget).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     original.statements.clear();
-    assert!(open(pool, original, &budget, "unused.invalid".into(), 1, None).is_err());
+    assert!(capture(FakeRead::new(vec![]), original, &budget).is_err());
 }
 
 #[tokio::test]
@@ -143,8 +157,8 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
 
 #[tokio::test]
 async fn caller_query_limits_survive_both_phases_and_uncertain_close_is_never_disguised() {
-    let budget = CollectionBudget { max_queries: 3, ..Default::default() };
-    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_query_limit(3);
+    let budget = CollectionBudget { max_queries: 3 + ReadSession::SESSION_SETUP_QUERIES, ..Default::default() };
+    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
     let mut source = capture(reader, focus().await, &budget).unwrap();
     source.observe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
@@ -168,13 +182,12 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
     let original = focus().await;
     for total in [6, 7, 9, 10, 11] {
         let requested = CollectionBudget { max_queries: total, ..Default::default() };
-        let bounded = bounded_budget(&requested);
-        assert_eq!(bounded.max_queries, total.min(10));
-        assert_eq!(bounded_budget(&bounded), bounded);
-        let native = ReadSession::budget_after_setup(bounded.clone()).unwrap();
+        let budget = bounded(RECIPE, &requested);
+        assert_eq!(budget.max_queries, total.min(10));
+        assert_eq!(bounded(RECIPE, &budget), budget);
+        let native = ReadSession::budget_after_setup(budget.clone()).unwrap();
         assert_eq!(native.max_queries, total.min(10) - ReadSession::SESSION_SETUP_QUERIES);
-        let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)))
-            .with_query_limit(native.max_queries);
+        let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
         let mut source = capture(reader, original.clone(), &requested).unwrap();
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.entries.len(), 1);
@@ -188,15 +201,16 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
             assert!(completion.unwrap());
             assert_eq!(source.query_count(), 6, "the supported Azure owner has six actual reader operations");
         }
-        assert!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES <= bounded.max_queries);
+        assert!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES <= budget.max_queries);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
 async fn failed_cache_retry_cannot_reuse_the_previous_binding_proof() {
-    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_query_limit(6);
-    let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
+    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
+    let budget = CollectionBudget { max_queries: 6 + ReadSession::SESSION_SETUP_QUERIES, ..Default::default() };
+    let mut source = capture(reader, focus().await, &budget).unwrap();
     source.observe().await.unwrap();
     assert!(source.verify().await.unwrap());
     assert!(source.observe().await.is_err());

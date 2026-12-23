@@ -16,7 +16,10 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
+pub(in crate::telemetry) mod cache_entry;
 mod cleanup;
+mod full_text;
+pub(in crate::telemetry) mod objects;
 pub(in crate::telemetry) mod operational;
 mod pool_settings;
 mod tuning;
@@ -198,4 +201,9 @@ pub(in crate::telemetry) async fn cleanup(read: &CaptureRead) -> Vec<Captured> {
         captures.push(capture(read, CleanupRequest, &CollectionSubject::Database, script, sources).await);
     }
     captures
+}
+
+/// A frame of one object or of one log has one source, which Core gives it.
+fn given_by_core(read: &CaptureRead) -> Vec<String> {
+    read.sources.iter().map(|source| (*source).to_owned()).collect()
 }

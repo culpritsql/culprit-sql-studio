@@ -30,10 +30,6 @@ pub(super) enum Constructor {
 
 #[derive(Clone, Copy)]
 pub(super) enum MssqlFrozenKind {
-    ColumnstoreRowgroups,
-    FullTextPopulations,
-    TableMemory,
-    CacheEntryMemory,
     BackupHistory,
     ExtendedEvents,
     ChangeCapture(MssqlChangeCaptureFamily),
@@ -235,26 +231,6 @@ const REGISTRATIONS: &[Registration] = &[
         native::CURRENT_REQUEST_WORK,
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork),
-    ),
-    Registration::new(
-        native::CACHE_ENTRY_MEMORY,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
-        Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory),
-    ),
-    Registration::new(
-        native::TABLE_MEMORY,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
-        Constructor::Frozen(MssqlFrozenKind::TableMemory),
-    ),
-    Registration::new(
-        native::COLUMNSTORE_ROWGROUPS,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups)),
-        Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups),
-    ),
-    Registration::new(
-        native::FULL_TEXT_POPULATIONS,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations)),
-        Constructor::Frozen(MssqlFrozenKind::FullTextPopulations),
     ),
     Registration::new(
         native::CDC,

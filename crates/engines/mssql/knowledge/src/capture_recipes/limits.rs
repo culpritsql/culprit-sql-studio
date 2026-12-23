@@ -9,8 +9,6 @@ pub const AGENT_JOBS: CaptureLimit = CaptureLimit::Source(crate::agent_jobs::rea
 pub const BACKUP_HISTORY: CaptureLimit = CaptureLimit::Source(crate::backup_history::reads::bounded_budget);
 pub const BLOCKING: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::participants::blocking_budget);
-pub const CACHE_ENTRY_MEMORY: CaptureLimit =
-    CaptureLimit::Source(crate::plan_cache::reads::cache_entry_memory::bounded_budget);
 pub const CATALOG: CaptureLimit = CaptureLimit::Source(catalog);
 impl crate::catalog::capture::CatalogRead {
     pub const fn capture_limit(self) -> CaptureLimit {
@@ -21,8 +19,6 @@ impl crate::catalog::capture::CatalogRead {
     }
 }
 pub const CHANGE_CAPTURE: CaptureLimit = CaptureLimit::Source(crate::operations::reads::change_capture::bounded_budget);
-pub const COLUMNSTORE_ROWGROUPS: CaptureLimit =
-    CaptureLimit::Source(crate::catalog::reads::columnstore_rowgroups::capture::bounded_budget);
 pub const COMPILATION: CaptureLimit = CaptureLimit::Inclusive(crate::query_store::reads::compilation::bounded_budget);
 pub const CURRENT_EXECUTION_PROFILE: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::execution_budget);
@@ -30,8 +26,6 @@ pub const CURRENT_REQUEST_WORK: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::request_budget);
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
 pub const EXTENDED_EVENTS: CaptureLimit = CaptureLimit::Source(crate::native_failures::reads::bounded_budget);
-pub const FULL_TEXT_POPULATIONS: CaptureLimit =
-    CaptureLimit::Source(crate::catalog::reads::full_text_populations::capture::bounded_budget);
 pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
     CaptureLimit::Source(crate::resources::hyperscale_log_components::bounded_budget);
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
@@ -43,8 +37,6 @@ pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 pub const RETAINED_DEFINITIONS: CaptureLimit =
     CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
 pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
-pub const TABLE_MEMORY: CaptureLimit =
-    CaptureLimit::Source(crate::catalog::reads::table_memory::capture::bounded_budget);
 
 fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
     // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.

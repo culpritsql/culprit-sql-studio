@@ -24,7 +24,7 @@ use std::panic::AssertUnwindSafe;
 mod compiler_admission;
 mod page_waits;
 mod request_memory;
-mod server;
+pub(super) mod server;
 mod task_space;
 mod worker_starvation;
 
@@ -111,6 +111,10 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader {
+        Reader::CacheEntryMemory => frozen::cache_entry::script(read).await,
+        Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
+        Reader::FullTextPopulations => frozen::objects::full_text(read).await,
+        Reader::TableMemory => frozen::objects::table_memory(read).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::CompilerAdmission => {
             held(read, async |server| {
