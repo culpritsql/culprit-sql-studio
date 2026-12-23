@@ -805,16 +805,6 @@ async fn query_access_to_a_scan_withholds_a_plan_of_another_engine() {
         if server.roster().require(&engine).unwrap().spec().abilities().periods {
             asked.push((ToolId::WhatChanged, connection));
         }
-        let raw = culprit_model::plan::export::ExportOptions { redact: false, ..Default::default() };
-        let read = server.ws.agent_read("shop").unwrap();
-        for finding in &report.findings {
-            let markdown = culprit_model::plan::export::ExportFormat::Markdown;
-            let file = read.export_finding(finding.id.as_str(), markdown, &raw).unwrap();
-            // A shared file names the tables, and never holds a value.
-            if file.contents.contains(disclosure_probe::VALUE) {
-                leaks.push(format!("{}: an exported file", engine.as_str()));
-            }
-        }
         for (tool, arguments) in asked {
             let name = tool.name();
             let reply = server.handle("contract", name, arguments.as_object().unwrap().clone()).await;

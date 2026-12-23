@@ -708,7 +708,7 @@ fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
 }
 
 #[tokio::test]
-async fn finding_exports_reuse_the_published_route_token_and_require_a_current_query_grant_for_originals() {
+async fn finding_exports_reuse_the_published_route_token() {
     use culprit_model::plan::export::{ExportFormat, ExportOptions};
     use culprit_workspace::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 
@@ -726,14 +726,8 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
     .unwrap();
     let finding = scan.findings.iter().find(|f| f.check == "missing-index").unwrap();
     let stats = ws.agent_read("shop").unwrap();
-    assert_eq!(stats.access(), AgentAccess::Stats);
     let public_id = mask_finding_id_for_redaction(finding, &stats.identity_masker().unwrap());
     assert!(public_id.starts_with("missing-index:redacted-"));
-    let raw = ExportOptions { redact: false, ..Default::default() };
-    let masked = ExportOptions::default();
-    let denied = stats.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap_err();
-    assert_eq!(denied.code, ErrorCode::NotFound);
-    assert!(stats.current_grant().unwrap().is_some(), "a denied original read cannot revoke the stats route");
     assert_eq!(mask_finding_id_for_redaction(finding, &IdentityMasker::for_report(&scan)), public_id);
     let (replay, selected) = ws
         .reports()
@@ -741,23 +735,16 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
         .unwrap()
         .unwrap();
     assert_eq!(replay.findings[selected.unwrap()].id, finding.id);
+    let export = |format, redact| {
+        let options = ExportOptions { redact, ..Default::default() };
+        ws.reports().export_finding("shop", Default::default(), &public_id, format, &options).unwrap().contents
+    };
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
-        for file in [
-            stats.export_finding(&public_id, format, &masked).unwrap(),
-            ws.reports().export_finding("shop", Default::default(), &public_id, format, &masked).unwrap(),
-        ] {
-            assert!(file.contents.contains(&public_id));
-            assert!(!file.contents.contains(finding.id.as_str()));
-        }
+        let masked = export(format, true);
+        assert!(masked.contains(&public_id));
+        assert!(!masked.contains(finding.id.as_str()));
     }
-
-    ws.set_agent_access("shop", AgentAccess::Query).unwrap();
-    let granted = ws.agent_read("shop").unwrap();
-    let original = granted.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap();
-    assert!(original.contents.contains(finding.id.as_str()));
-    ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
-    let stale = granted.export_finding(&public_id, ExportFormat::Markdown, &raw).unwrap_err();
-    assert_eq!(stale.code, ErrorCode::NotFound);
+    assert!(export(ExportFormat::Markdown, false).contains(finding.id.as_str()));
 }
 
 #[tokio::test]

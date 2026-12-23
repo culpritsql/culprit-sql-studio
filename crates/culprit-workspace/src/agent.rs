@@ -724,28 +724,6 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub fn export_finding(
-        &self,
-        id: &str,
-        format: culprit_model::plan::export::ExportFormat,
-        options: &culprit_model::plan::export::ExportOptions,
-    ) -> Result<culprit_model::plan::export::ExportFile> {
-        if !options.redact {
-            self.require_query_grant()?;
-        }
-        let name = &self.admission.route().name;
-        let public_id = self.access().selector_for_error(id);
-        let missing = Error::not_found(t!("engine.share.no_finding", id = public_id, name = name))
-            .with_hint(t!("engine.share.no_finding_hint", name = name));
-        let (report, index) =
-            self.select_report_finding(None, None, id, missing)?.ok_or_else(|| crate::share::not_scanned(name))?;
-        let mut options = options.clone();
-        options.redact |= crate::presentation::disclosure::holds_another_engine(&report);
-        let file = crate::share::finding_export(&report, self.workspace.roster(), index, format, &options);
-        // Publishing a rendered document still requires the exact route that admitted the read.
-        self.finish_visible_read(file)
-    }
-
     /// Scan only the database that supplied the agent grant. Its own query-log write can advance the grant.
     pub async fn scan(
         &self,
