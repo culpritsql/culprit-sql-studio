@@ -1,6 +1,5 @@
 //! Controlled native-shaped cases through the actual pure view; no live owner or source-cost claim.
 
-use culprit_workspace::fixture_admission;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 

@@ -1,7 +1,6 @@
 //! Controlled original grant inputs and the actual shared interpretation, kept together for consumer tests.
 //! This is no live source, native-cost qualification, current business owner or exclusive-cause proof.
 
-use culprit_workspace::fixture_admission;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 

@@ -1,6 +1,5 @@
 //! The demo and UI controls consume the same structural artifact reader as the real desktop workflow.
 
-use culprit_workspace::fixture_admission;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 

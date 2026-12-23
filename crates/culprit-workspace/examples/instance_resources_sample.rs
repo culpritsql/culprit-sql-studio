@@ -1,7 +1,6 @@
 //! Controlled native-shaped points through the same common view; no native cost or current-owner claim.
 
 use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
-use culprit_workspace::fixture_admission;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 

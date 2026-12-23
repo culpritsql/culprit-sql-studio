@@ -1,6 +1,5 @@
 //! Controlled native-shaped corpus through the actual pure view, not a live measurement or source approval.
 
-use culprit_workspace::fixture_admission;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 

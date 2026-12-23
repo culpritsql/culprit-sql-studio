@@ -2,7 +2,6 @@
 
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
-use culprit_workspace::fixture_admission;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 

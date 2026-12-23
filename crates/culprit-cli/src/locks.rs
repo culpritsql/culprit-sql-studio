@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{BlockNode, LiveState};
+use culprit_core::BlockNode;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     deadlock::{Deadlock, DeadlockReport},
@@ -252,6 +252,7 @@ fn print_deadlock(
 
 #[cfg(test)]
 mod tests {
+    use culprit_core::LiveState;
     use culprit_model::{
         deadlock::{Deadlock, DeadlockReport},
         t,

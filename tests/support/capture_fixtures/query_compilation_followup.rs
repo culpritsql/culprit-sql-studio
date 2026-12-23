@@ -1,4 +1,5 @@
 //! Controlled Query Store originals exercise the real question/answer contracts, not native cost qualification.
+#[cfg(test)]
 use super::PagedSnapshotDescription;
 #[cfg(test)]
 use super::SourceCompletion;

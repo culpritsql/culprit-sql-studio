@@ -1,4 +1,5 @@
 //! A single consistent Activity→Work→selected-profile corpus; only canonical readers produce authenticated handles.
+#[cfg(test)]
 use super::ExportedRecord;
 use super::{
     CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
