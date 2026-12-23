@@ -94,7 +94,7 @@ pub enum QueryMeasure {
     Failures,
     Planning,
     Jit,
-    /// The log a statement writes, its share of all of it, and the period both were counted over.
+    /// The log a statement writes, its share of all of it, the rows it was for, and the period they were counted over.
     LogBytes,
     Rows,
     Histograms,
@@ -161,6 +161,9 @@ pub enum Requirement<'a> {
 /// The same measured observation interval supports admission, diagnosis and verification.
 pub trait EvidencePlanVariant {
     fn measured_span(&self) -> Option<(f64, f64)>;
+
+    /// Whether anybody read if this plan is forced: a forced plan replaced nothing by itself.
+    fn forcing_is_known(&self) -> bool;
 }
 
 impl<R> EvidencePlanVariant for PlanVariant<R> {
@@ -176,10 +179,14 @@ impl<R> EvidencePlanVariant for PlanVariant<R> {
         let last = format::epoch_seconds(self.last_seen.as_deref()?)?;
         (first <= last).then_some((first, last))
     }
+
+    fn forcing_is_known(&self) -> bool {
+        self.is_forced.is_some()
+    }
 }
 
 pub fn measured_plan_variants(plans: &[impl EvidencePlanVariant]) -> bool {
-    plans.len() >= 2 && plans.iter().all(|plan| plan.measured_span().is_some())
+    plans.len() >= 2 && plans.iter().all(|plan| plan.measured_span().is_some() && plan.forcing_is_known())
 }
 
 pub type EvidenceWorkload<S> = Workload<
@@ -211,6 +218,7 @@ pub trait ScanEvidenceSource {
     fn has_settings(&self) -> bool;
     fn has_statistics_evidence(&self) -> bool;
     fn has_histograms(&self) -> bool;
+    /// Whether the database's waits were read, each with its time.
     fn has_waits(&self) -> bool;
     fn index_read_counters_since(&self) -> Vec<Option<&str>>;
     fn tables_empty(&self) -> bool;
@@ -279,7 +287,8 @@ pub struct TableMeasureFacts {
     pub bloat_bytes: Option<f64>,
     pub hot_updates: Option<f64>,
     pub lob_bytes: Option<f64>,
-    pub total_bytes: Option<f64>,
+    /// Its rows without the large values kept apart, or all of its data.
+    pub row_bytes: Option<f64>,
     pub seq_rows_read: Option<f64>,
 }
 
@@ -294,7 +303,7 @@ impl From<&TableStat> for TableMeasureFacts {
             bloat_bytes: table.storage.as_ref().and_then(|v| v.bloat_bytes),
             hot_updates: table.storage.as_ref().and_then(|v| v.hot_updates),
             lob_bytes: table.lob_bytes,
-            total_bytes: table.total_bytes,
+            row_bytes: table.in_row_bytes.or(table.data_bytes),
             seq_rows_read: table.seq_rows_read,
         }
     }
@@ -312,7 +321,7 @@ pub fn table_is_measured(
         TableMeasure::Xid => table.xid_age.is_some(),
         TableMeasure::Bloat => table.bloat_bytes.is_some(),
         TableMeasure::HotUpdates => table.updates.is_some() && table.hot_updates.is_some(),
-        TableMeasure::RowSize => table.rows.is_some() && table.lob_bytes.is_some() && table.total_bytes.is_some(),
+        TableMeasure::RowSize => table.rows.is_some() && table.lob_bytes.is_some() && table.row_bytes.is_some(),
         TableMeasure::Scans => table.rows.is_some() && table.seq_rows_read.is_some(),
         TableMeasure::Writes => has_measured_writes(),
     }
@@ -525,7 +534,8 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::LogBytes => {
                     crate::workload_finding::workload_is_dated(w, s.server(), engine.profile())
                         && costs.is_some_and(|costs| {
-                            costs.log_bytes.is_some_and(|bytes| bytes <= 0.0 || costs.log_share.is_some())
+                            let told = costs.log_share.is_some() && q.rows.is_some();
+                            costs.log_bytes.is_some_and(|bytes| bytes <= 0.0 || told)
                         })
                 }
                 QueryMeasure::Rows => q.rows_per_execution().is_some(),
@@ -872,7 +882,8 @@ impl ScanEvidenceSource for SnapshotBase {
         !fields.statistics.is_empty()
             || source_outcome(&fields.sources, sources::STATISTICS)
                 .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-            || (!fields.tables.is_empty() && fields.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
+            || (!fields.tables.is_empty()
+                && fields.tables.iter().all(|t| t.rows.is_some() && t.modifications_since_analyze.is_some()))
     }
 
     fn has_histograms(&self) -> bool {
@@ -880,7 +891,8 @@ impl ScanEvidenceSource for SnapshotBase {
     }
 
     fn has_waits(&self) -> bool {
-        !self.fields().waits.is_empty()
+        let waits = &self.fields().waits;
+        !waits.is_empty() && waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
     fn index_read_counters_since(&self) -> Vec<Option<&str>> {

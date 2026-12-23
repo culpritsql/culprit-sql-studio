@@ -250,7 +250,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             mean_time_ms: 10.0,
             first_seen: Some("2026-10-01T12:00:00Z".into()),
             last_seen: Some("2026-10-05T12:00:00Z".into()),
-            is_forced: None,
+            is_forced: Some(false),
             min_time_ms: None,
             max_time_ms: None,
             stddev_time_ms: None,
@@ -267,7 +267,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             mean_time_ms: 30.0,
             first_seen: Some("2026-10-06T12:00:00Z".into()),
             last_seen: Some("2026-10-10T12:00:00Z".into()),
-            is_forced: None,
+            is_forced: Some(false),
             min_time_ms: None,
             max_time_ms: None,
             stddev_time_ms: None,
@@ -658,6 +658,39 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     ));
 }
 
+/// Without a value that a check goes by, finding nothing doesn't mean that the problem is gone.
+#[test]
+fn evidence_without_a_value_the_check_reads_is_not_enough() {
+    let access = EngineAccess::admitted(profile::engine());
+    let is_enough = |requirement: Requirement<'_>, change: &dyn Fn(&mut SnapshotBaseFields)| {
+        let mut f = fields();
+        f.tables = vec![table("orders")];
+        f.waits = vec![WaitStat {
+            wait_type: Some("LOCK".into()),
+            category: None,
+            mechanism: None,
+            wait_ms: Some(0.0),
+            tasks: None,
+        }];
+        change(&mut f);
+        matches!(assess_in(&[requirement], &assemble(f), access), CheckEvidence::Available)
+    };
+    let waits = Requirement::Observed(Observation::SyncStatsWaits, &[]);
+    assert!(is_enough(waits, &|_| {}));
+    assert!(!is_enough(waits, &|f| f.waits[0].wait_ms = None));
+
+    assert!(is_enough(Requirement::Statistics, &|_| {}));
+    assert!(!is_enough(Requirement::Statistics, &|f| f.tables[0].rows = None));
+
+    let row_size = Requirement::Tables(TableMeasure::RowSize);
+    let large_values = |f: &mut SnapshotBaseFields| f.tables[0].lob_bytes = Some(1.0);
+    assert!(is_enough(row_size, &large_values));
+    assert!(!is_enough(row_size, &|f| {
+        large_values(f);
+        f.tables[0].data_bytes = None;
+    }));
+}
+
 /// Rows read in full are judged by the day, so a count with no usable period measures nothing.
 #[test]
 fn full_scans_need_the_period_their_rows_were_counted_over() {
@@ -700,19 +733,22 @@ fn round_trips_need_a_period_and_the_rows_of_every_statement_that_ran() {
 }
 
 #[test]
-fn log_volume_needs_its_period_and_its_share() {
-    let measured = |window_hours, log_bytes, log_share| {
+fn log_volume_needs_its_period_its_share_and_its_rows() {
+    let measured = |window_hours, log_bytes, log_share, rows| {
         let costs = QueryCosts { log_bytes: Some(log_bytes), log_share, ..Default::default() };
         let mut f = fields();
-        f.workload = Some(Workload { window_hours, ..workload(vec![QueryStat { costs: Some(costs), ..query("q1") }]) });
+        f.workload =
+            Some(Workload { window_hours, ..workload(vec![QueryStat { costs: Some(costs), rows, ..query("q1") }]) });
         let requirement = [Requirement::Query(QueryMeasure::LogBytes)];
         let assessed = assess_in(&requirement, &assemble(f), EngineAccess::admitted(profile::engine()));
         matches!(assessed, CheckEvidence::Queries { reason: None, .. })
     };
-    assert!(measured(Some(240.0), 1e9, Some(0.5)));
-    assert!(!measured(None, 1e9, Some(0.5)));
-    assert!(!measured(Some(240.0), 1e9, None));
-    assert!(measured(Some(240.0), 0.0, None), "a statement that wrote no log has no share to know");
+    let rows = Some(100.0);
+    assert!(measured(Some(240.0), 1e9, Some(0.5), rows));
+    assert!(!measured(None, 1e9, Some(0.5), rows));
+    assert!(!measured(Some(240.0), 1e9, None, rows));
+    assert!(!measured(Some(240.0), 1e9, Some(0.5), None));
+    assert!(measured(Some(240.0), 0.0, None, None), "a statement that wrote no log has nothing else to know");
 }
 
 #[test]

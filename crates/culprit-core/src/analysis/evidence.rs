@@ -82,7 +82,8 @@ impl ScanEvidenceSource for Snapshot {
             || self
                 .source_outcome(culprit_model::coverage::sources::STATISTICS)
                 .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-            || (!self.tables.is_empty() && self.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
+            || (!self.tables.is_empty()
+                && self.tables.iter().all(|t| t.rows.is_some() && t.modifications_since_analyze.is_some()))
     }
 
     fn has_histograms(&self) -> bool {
@@ -90,7 +91,7 @@ impl ScanEvidenceSource for Snapshot {
     }
 
     fn has_waits(&self) -> bool {
-        !self.waits.is_empty()
+        !self.waits.is_empty() && self.waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
     fn index_read_counters_since(&self) -> Vec<Option<&str>> {
@@ -112,7 +113,7 @@ impl ScanEvidenceSource for Snapshot {
                 bloat_bytes: t.storage.as_ref().and_then(|v| v.bloat_bytes),
                 hot_updates: t.storage.as_ref().and_then(|v| v.hot_updates),
                 lob_bytes: t.lob_bytes,
-                total_bytes: t.total_bytes,
+                row_bytes: t.in_row_bytes.or(t.data_bytes),
                 seq_rows_read: t.seq_rows_read,
             };
             table_is_measured(facts, measure, || {
