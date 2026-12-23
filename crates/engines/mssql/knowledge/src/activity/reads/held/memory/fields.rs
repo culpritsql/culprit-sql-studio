@@ -195,7 +195,7 @@ pub fn record_column(grant: &mut NativeExecutionGrant, name: String, null: bool)
         grant.native_null_columns.push(name);
     }
 }
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn columns() -> Vec<NativeRow> {
     names()
         .map(|name| NativeRow::of(&[("name", crate::row::Val::Text(name.into()))]))
@@ -203,7 +203,7 @@ pub fn columns() -> Vec<NativeRow> {
         .collect()
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn observed_layout(columns: &[String]) -> Layout {
     let available = names()
         .map(str::to_owned)

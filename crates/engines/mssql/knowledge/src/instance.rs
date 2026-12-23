@@ -21,7 +21,7 @@ pub(crate) const IDENTITY: &str = r#"SELECT /* culprit */
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at"#;
 pub(crate) const EPOCH: &str = "SELECT /* culprit */ sqlserver_start_time_ms_ticks AS started_at_ticks,ms_ticks FROM sys.dm_os_sys_info OPTION(MAXDOP 1)";
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub const AUTHORITY_CHECKS: [&str; 2] = [IDENTITY, EPOCH];
 
 #[derive(Clone, PartialEq, Eq)]

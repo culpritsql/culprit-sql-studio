@@ -464,7 +464,7 @@ impl RequestLocator {
     }
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R> ActivityReader<R> {
     pub fn fixture_session_mut(&mut self) -> &mut R {
         &mut self.io

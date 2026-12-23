@@ -42,7 +42,7 @@ impl FrozenRequest for OperationalRequest {
 }
 
 impl Capture {
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn read_one_family(
         &self,
         io: &mut impl SqlServerSession,

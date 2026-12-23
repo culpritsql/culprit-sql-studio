@@ -40,7 +40,7 @@ struct RuntimeLayout {
     mode: crate::query_store::QueryStoreReadMode,
 }
 impl<R: SqlServerSession> Reader<R> {
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn observed_native_layout(&self) -> Result<NativeLayout> {
         self.profile.observed().ok_or_else(invalid_data)
     }
@@ -65,7 +65,7 @@ impl<R: SqlServerSession> Reader<R> {
             batch: None,
         }
     }
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn with_test_layout(io: R, row: &NativeRow) -> Result<Self> {
         let mut reader = Self::new(io);
         reader.profile.observe(row)?;
@@ -539,7 +539,7 @@ pub fn ids_parameter(ids: &[String]) -> Result<SqlParameter> {
     Ok(SqlParameter::Text(xml))
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R: SqlServerSession> Reader<R> {
     pub fn fixture_session_mut(&mut self) -> &mut R {
         &mut self.io

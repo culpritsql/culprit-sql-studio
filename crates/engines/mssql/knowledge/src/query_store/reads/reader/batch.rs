@@ -270,7 +270,7 @@ impl<R: SqlServerSession> Reader<R> {
     }
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R: SqlServerSession> Reader<R> {
     // Driver qualification deliberately exercises individual phases, including rejected transitions.
     pub async fn prepare_population_batch(

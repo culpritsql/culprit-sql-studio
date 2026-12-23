@@ -59,7 +59,7 @@ pub struct PageWaitCapture {
 }
 pub struct PageWaitGuard(context::LookupContext);
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl PageWaitGuard {
     pub fn from_fixture(initial: context::LookupContext) -> Self {
         Self(initial)

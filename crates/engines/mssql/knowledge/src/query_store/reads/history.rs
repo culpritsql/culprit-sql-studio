@@ -197,7 +197,7 @@ impl<R: SqlServerSession> HistoryRead<R> {
     pub fn session(&self) -> &R {
         &self.session
     }
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn has_observed_runtime_groups(&self) -> bool {
         self.runtime.drained_groups().is_some_and(|groups| !groups.is_empty())
     }

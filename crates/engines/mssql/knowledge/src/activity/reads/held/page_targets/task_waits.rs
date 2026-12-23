@@ -228,7 +228,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
     }
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn no_task(row: &NativeRow) -> NativeRow {
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend(FIELDS.iter().map(|(name, _, _)| (*name, Val::Null)));

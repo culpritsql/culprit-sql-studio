@@ -132,7 +132,7 @@ impl Layout {
 fn record_column(grant: &mut NativeExecutionGrant, name: &str, null: bool) {
     fields::record_column(grant, inventory_name(name), null);
 }
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn columns() -> Vec<NativeRow> {
     names().map(|name| NativeRow::of(&[("name", crate::row::Val::Text(inventory_name(name)))])).collect()
 }
