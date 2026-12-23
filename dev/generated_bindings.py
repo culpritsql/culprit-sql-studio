@@ -155,7 +155,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     IndexUsageScope
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     WaitStat WaitSample WaitSampleCategory
-    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
+    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure PressureReading StorageCode
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview
     Summary WorkloadAssessment DailyWorkload StatementAssessment StatementSignal StatementMetric

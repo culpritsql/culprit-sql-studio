@@ -20,7 +20,7 @@ mod tests {
             ],
         );
         let mut io = FakeRead::new(vec![Ok(vec![row])]);
-        assert!(matches!(admit_resources(&mut io).await, Err(ReadError::Stopped(CollectionStop::Pressure))));
+        assert_eq!(admit_resources(&mut io).await.unwrap_err().stop(), Some(CollectionStop::Pressure));
         assert_eq!(io.calls.len(), 1, "one pressure observation, with no retry");
     }
 
@@ -47,16 +47,13 @@ mod tests {
             vec![replace(&healthy, &[("sample_at", Val::Text("2020-01-01T06:02:00.0000001Z".into()))])],
         ] {
             let mut io = FakeRead::new(vec![Ok(rows)]);
-            assert!(matches!(
-                admit_resources(&mut io).await,
-                Err(ReadError::Stopped(CollectionStop::PressureUnavailable))
-            ));
+            assert_eq!(admit_resources(&mut io).await.unwrap_err().stop(), Some(CollectionStop::PressureUnavailable));
         }
         let mut io = FakeRead::new(vec![Ok(vec![replace(
             &healthy,
             &[("avg_instance_cpu_percent", Val::Float(80.0)), ("avg_cpu_percent", Val::Float(0.0))],
         )])]);
-        assert!(matches!(admit_resources(&mut io).await, Err(ReadError::Stopped(CollectionStop::Pressure))));
+        assert_eq!(admit_resources(&mut io).await.unwrap_err().stop(), Some(CollectionStop::Pressure));
         let mut io = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::Cancelled))]);
         assert!(matches!(admit_resources(&mut io).await, Err(ReadError::Stopped(CollectionStop::Cancelled))));
     }

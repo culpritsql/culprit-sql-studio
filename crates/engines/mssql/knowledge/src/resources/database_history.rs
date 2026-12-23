@@ -34,6 +34,10 @@ impl Metric {
     pub fn native_column(self) -> &'static str {
         FIELDS[self as usize].column
     }
+
+    pub fn scope(self) -> culprit_model::MeasurementScope {
+        FIELDS[self as usize].scope
+    }
 }
 
 const METRIC_COUNT: usize = 11;

@@ -205,6 +205,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::FindingMessages::export(&config)?;
     crate::error::DatabaseFailure::export(&config)?;
     crate::error::ErrorDiagnostic::export(&config)?;
+    crate::error::PressureReading::export(&config)?;
     crate::error::FailureClass::export(&config)?;
     crate::error::HttpFailure::export(&config)?;
     crate::error::IoFailure::export(&config)?;

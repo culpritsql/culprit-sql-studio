@@ -1,11 +1,13 @@
 mod classification;
 mod locator;
+mod pressure;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
 pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
+pub use pressure::PressureReading;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
@@ -50,7 +52,7 @@ pub enum ErrorDetail {
 }
 
 /// Safe diagnostic fields that a caller can explicitly expose on operator surfaces.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
@@ -61,6 +63,9 @@ pub struct ErrorDiagnostic {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub class: Option<FailureClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pressure: Option<PressureReading>,
 }
 
 impl ErrorDiagnostic {
@@ -260,6 +265,11 @@ impl Error {
 
     pub fn with_class(mut self, class: FailureClass) -> Self {
         self.diagnostic.get_or_insert_with(Default::default).class = Some(class);
+        self
+    }
+
+    pub fn with_pressure(mut self, reading: PressureReading) -> Self {
+        self.diagnostic.get_or_insert_with(Default::default).pressure = Some(reading);
         self
     }
 

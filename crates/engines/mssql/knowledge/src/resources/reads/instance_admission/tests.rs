@@ -58,10 +58,16 @@ async fn every_native_pressure_dimension_refuses_optional_work_independently() {
         ],
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
-        assert!(matches!(
-            admit_instance_resources(&mut reader).await,
-            Err(ReadError::Stopped(CollectionStop::Pressure))
-        ));
+        let refused = admit_instance_resources(&mut reader).await.unwrap_err();
+        assert_eq!(refused.stop(), Some(CollectionStop::Pressure));
+        let reading = refused.into_error().diagnostic().unwrap().pressure.clone().unwrap();
+        let (metric, Val::Int(value)) = changes.last().unwrap() else { panic!("a native count") };
+        assert_eq!(reading.metric.as_deref(), Some(*metric));
+        assert_eq!(
+            (reading.value, reading.limit),
+            (Some(*value as f64), Some(*value as f64)),
+            "each stands at its limit"
+        );
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -137,7 +143,7 @@ async fn bounded_overflow_and_missing_native_populations_cannot_be_admitted() {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert!(!point.is_complete());
-        assert_eq!(point.admit(), Err(CollectionStop::PressureUnavailable));
+        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -167,7 +173,7 @@ async fn native_null_flags_and_partial_summaries_remain_unknown_with_accessible_
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.memory.physical_used_kib, Some(32768));
-        assert_eq!(point.admit(), Err(CollectionStop::PressureUnavailable));
+        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
     }
 }
 
@@ -203,7 +209,7 @@ async fn optional_native_memory_detail_keeps_exact_large_zero_and_null_without_r
         ],
     );
     let mut reader = FakeRead::new(vec![Ok(vec![row])]);
-    assert!(matches!(admit_instance_resources(&mut reader).await, Err(ReadError::Stopped(CollectionStop::Pressure))));
+    assert_eq!(admit_instance_resources(&mut reader).await.unwrap_err().stop(), Some(CollectionStop::Pressure));
 }
 
 #[tokio::test]
@@ -224,10 +230,10 @@ async fn malformed_shape_types_clock_or_incoherent_native_counts_fail_closed() {
         vec![("io_waiter_unknown_durations", Val::Int(1))],
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
-        assert!(matches!(
-            admit_instance_resources(&mut reader).await,
-            Err(ReadError::Stopped(CollectionStop::PressureUnavailable))
-        ));
+        assert_eq!(
+            admit_instance_resources(&mut reader).await.unwrap_err().stop(),
+            Some(CollectionStop::PressureUnavailable)
+        );
         assert_eq!(reader.calls.len(), 1);
     }
     let fields = instance_pressure_row();
@@ -240,10 +246,10 @@ async fn malformed_shape_types_clock_or_incoherent_native_counts_fail_closed() {
     );
     for rows in [vec![], vec![fields.clone(), fields.clone()], vec![missing]] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
-        assert!(matches!(
-            admit_instance_resources(&mut reader).await,
-            Err(ReadError::Stopped(CollectionStop::PressureUnavailable))
-        ));
+        assert_eq!(
+            admit_instance_resources(&mut reader).await.unwrap_err().stop(),
+            Some(CollectionStop::PressureUnavailable)
+        );
     }
 }
 
@@ -270,10 +276,10 @@ async fn denied_missing_and_all_lifecycle_stops_remain_fail_closed_without_follo
         assert_eq!(reader.closed, 0);
     }
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::RowLimit))]);
-    assert!(matches!(
-        admit_instance_resources(&mut reader).await,
-        Err(ReadError::Stopped(CollectionStop::PressureUnavailable))
-    ));
+    assert_eq!(
+        admit_instance_resources(&mut reader).await.unwrap_err().stop(),
+        Some(CollectionStop::PressureUnavailable)
+    );
 }
 
 #[test]
@@ -308,7 +314,7 @@ async fn a_quiet_matching_prefix_never_hides_an_oversized_full_native_population
         assert_eq!(point.io_waits.observed_rows, 0);
         assert_eq!(point.io_waits.longest_wait_ms, None);
         assert!(!point.is_complete());
-        assert_eq!(point.admit(), Err(CollectionStop::PressureUnavailable));
+        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -343,6 +349,6 @@ async fn unknown_metadata_in_an_unmatched_native_task_prefix_is_still_unavailabl
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.io_waits.observed_rows, 0);
-        assert_eq!(point.admit(), Err(CollectionStop::PressureUnavailable));
+        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
     }
 }

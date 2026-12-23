@@ -59,9 +59,9 @@ impl PoolResourceSample {
     }
 
     /// A native column selects only the metric declared for this pool, independent of the member's database.
-    pub fn value_for_column(&self, column: &str) -> Option<f64> {
+    pub fn metric_for_column(&self, column: &str) -> Option<&ResourceMetricSample> {
         let position = FIELDS.iter().position(|field| field.column == column)?;
-        self.metrics[position].value
+        Some(&self.metrics[position])
     }
 
     pub fn at(&self) -> &str {
@@ -242,11 +242,11 @@ mod tests {
         });
         let row = NativeRow::new(std::iter::once(at).chain(values));
         let sample = PoolResourceSample::decode(&row, PoolPricing::Unknown).unwrap();
-        assert_eq!(sample.value_for_column("avg_cpu_percent"), Some(0.0));
-        assert_eq!(sample.value_for_column("max_session_percent"), None);
-        assert_eq!(sample.value_for_column("avg_edtu_percent"), None);
+        assert_eq!(sample.metric_for_column("avg_cpu_percent").unwrap().value, Some(0.0));
+        assert_eq!(sample.metric_for_column("max_session_percent").and_then(|metric| metric.value), None);
+        assert_eq!(sample.metric_for_column("avg_edtu_percent").and_then(|metric| metric.value), None);
         let dtu = PoolResourceSample::decode(&row, PoolPricing::Dtu).unwrap();
-        assert_eq!(dtu.value_for_column("avg_edtu_percent"), Some(25.0));
+        assert_eq!(dtu.metric_for_column("avg_edtu_percent").unwrap().value, Some(25.0));
         assert_eq!(dtu.at, sample.at);
     }
 }
