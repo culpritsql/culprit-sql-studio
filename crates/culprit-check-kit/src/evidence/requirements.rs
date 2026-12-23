@@ -83,6 +83,7 @@ pub enum QueryMeasure {
     Work,
     /// How often a statement runs and how many rows each run handles.
     RoundTrips,
+    /// Families of statements, or a cache full of plans that ran once. Each is read by itself and shown without the other.
     FamiliesOrPlanCache,
     Plans,
     /// A plan, and how many rows every filter it runs without an index reads and keeps.
@@ -577,21 +578,7 @@ impl Requirement<'_> {
                 Some(observed) => assess_observed(s, observed, sources),
                 None => Unavailable(message!("evidence.source_not_recorded").into()),
             },
-            Self::Source(name) => match source_outcome(s.sources(), name) {
-                Some(o) => match o.state {
-                    SourceState::Collected | SourceState::Empty => Available,
-                    SourceState::Partial => {
-                        Insufficient(reason_of(o, || message!("evidence.named_source_partial", name = *name)))
-                    }
-                    SourceState::Unavailable => {
-                        Unavailable(reason_of(o, || message!("evidence.named_source_unavailable", name = *name)))
-                    }
-                    SourceState::NotApplicable => {
-                        NotApplicable(reason_of(o, || message!("evidence.named_source_not_applicable", name = *name)))
-                    }
-                },
-                None => insufficient(message!("evidence.source_outcome_missing")),
-            },
+            Self::Source(name) => recorded_source(s, name),
             Self::IndexCatalog => catalog_of(s, engine, contribution, &|_, _| true)
                 .map(|reason| Unavailable(message!("evidence.schema_incomplete", reason = &reason).into()))
                 .unwrap_or(Available),
@@ -698,6 +685,23 @@ fn pressure_signal<'a>(pressure: &'a Pressure, key: &str) -> Option<&'a Signal> 
     pressure.signal(&culprit_model::MetricKey::parse(key).ok()?)
 }
 
+fn recorded_source<S: ScanEvidenceSource + ?Sized>(s: &S, name: &str) -> CheckEvidence {
+    use CheckEvidence::*;
+    let Some(o) = source_outcome(s.sources(), name) else {
+        return Insufficient(message!("evidence.source_outcome_missing").into());
+    };
+    match o.state {
+        SourceState::Collected | SourceState::Empty => Available,
+        SourceState::Partial => Insufficient(reason_of(o, || message!("evidence.named_source_partial", name = name))),
+        SourceState::Unavailable => {
+            Unavailable(reason_of(o, || message!("evidence.named_source_unavailable", name = name)))
+        }
+        SourceState::NotApplicable => {
+            NotApplicable(reason_of(o, || message!("evidence.named_source_not_applicable", name = name)))
+        }
+    }
+}
+
 fn assess_observed<S: ScanEvidenceSource + ?Sized>(s: &S, known: bool, names: &[&str]) -> CheckEvidence {
     use CheckEvidence::*;
     if let Some(reason) = source_failed(s, names) {
@@ -750,6 +754,12 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         return insufficient(message!("evidence.timeline_short"));
     }
     if let Some(reason) = workload_absence_problem(s) {
+        return Insufficient(reason);
+    }
+    if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
+        && let Unavailable(reason) | Insufficient(reason) | NotApplicable(reason) =
+            recorded_source(s, sources::QUERY_FAMILIES)
+    {
         return Insufficient(reason);
     }
     let detail_sources: &[&str] = match measure {

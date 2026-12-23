@@ -1,7 +1,12 @@
-use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
+use culprit_check_kit::{
+    evidence::requirements::assess_in,
+    test_support::{ScanFixture, findings, profile::PROFILE},
+};
 use culprit_model::{
     Profile,
+    check_evidence::CheckEvidence,
     coverage::{SourceState, sources},
+    engine_access::EngineAccess,
     finding::Finding,
     profile::ReportingProfile,
 };
@@ -162,14 +167,18 @@ fn value_lists_of_other_lengths_count_from_five_copies() {
     assert!(found.caveats.is_empty(), "no text to quote");
 }
 
+/// Statements and a cache of single-use plans can still show copies, so the check has to run.
 #[test]
 fn copies_that_nobody_read_are_not_an_all_clear() {
-    let looked = |change: fn(ScanFixture) -> ScanFixture| {
-        let scan = change(ScanFixture::healthy().query("one", LITERALS[0], |_| {})).admit();
-        DECLARATION.can_assess_absence(&scan.scan())
+    let scan = ScanFixture::healthy().query("one", LITERALS[0], |_| {});
+    let evidence = |scan: ScanFixture| {
+        let scan = scan.admit();
+        assess_in(DECLARATION.requires, scan.base(), EngineAccess::admitted(scan.engine()))
     };
-    assert!(looked(|scan| scan));
-    assert!(!looked(|scan| scan.source(sources::QUERY_FAMILIES, SourceState::Partial)));
-    assert!(!looked(|scan| scan.source(sources::QUERY_FAMILIES, SourceState::Unavailable)));
-    assert!(!looked(|scan| scan.unread(sources::QUERY_FAMILIES)));
+    assert!(matches!(evidence(scan.clone()), CheckEvidence::Queries { reason: None, .. }));
+    let unread = [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable]
+        .map(|state| scan.clone().source(sources::QUERY_FAMILIES, state));
+    for scan in unread.into_iter().chain([scan.unread(sources::QUERY_FAMILIES)]) {
+        assert!(matches!(evidence(scan), CheckEvidence::Insufficient(_)));
+    }
 }
