@@ -28,5 +28,4 @@ export type CompletedSpillReference = CompletedSpillEntry["observation"];
 export type MappedPageTarget = NonNullable<PageWaitObservation["target"]>;
 export type PageWaitReport = NativeBody<"page_waits">;
 export type PageWaitExplanation = PageWaitReport["entries"][number];
-export type PageWaitRecordedIncident = NonNullable<PageWaitReport["recorded_incident"]>;
 export type PageWaitRecordedRequest = NonNullable<PageWaitExplanation["recorded_request"]>;

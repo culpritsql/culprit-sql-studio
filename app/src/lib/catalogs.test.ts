@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { argumentsOf } from "./message-format";
+import { argumentsOf } from "../test/message-arguments";
 import { pluralRule } from "./plural";
 import { isLanguageCode } from "./language-code";
 import languageTags from "../../../locales/.tests/language-tags.json";
