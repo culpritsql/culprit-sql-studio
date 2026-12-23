@@ -33,6 +33,7 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
 
 /// Same pure native parser and insight owner for authenticated warehouse/local synthesis inputs.
 /// This input is not a proof token; public warehouse entry points still require EvidenceCapture.
+#[cfg(any(test, feature = "test-support"))]
 pub fn explain_cached_plan_original_in(
     source: &CollectionDescription,
     definition: &ObjectDefinitionRecord,

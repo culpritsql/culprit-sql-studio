@@ -68,6 +68,7 @@ impl<'a> IncidentExplanations<'a> {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
@@ -223,6 +224,7 @@ fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) 
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn original_observation_in(
     original: &NativeProjection<'_>,
     position: usize,

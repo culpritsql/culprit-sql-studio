@@ -33,6 +33,7 @@ pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
             }))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_operational_original_in(
     original: &NativeProjection<'_>,
     catalogs: &catalogs::CatalogContext,

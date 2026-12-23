@@ -1,6 +1,6 @@
 //! One native settings original feeds the installed pure pipeline without current catalog claims.
-use super::{AnalysisOrigin, Result, RetainedAccess, Roster, finish_retained_report, invalid, settings_snapshot_in};
-use crate::evidence::{NativeProjection, NativeRange};
+use super::{AnalysisOrigin, Result, RetainedAccess, finish_retained_report, invalid, settings_snapshot_in};
+use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
@@ -16,24 +16,14 @@ pub struct RetainedSettingsAnalysis {
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_settings_original_in(
     original: &NativeProjection<'_>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    roster: &Roster,
+    roster: &super::Roster,
 ) -> Result<RetainedSettingsAnalysis> {
-    analyze_settings_original_impl(
-        original,
-        pipeline,
-        RetainedAccess::resolve(roster, original.source().target.engine())?,
-    )
-}
-
-pub(super) fn analyze_settings_original_impl(
-    original: &NativeProjection<'_>,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    engine: RetainedAccess<'_>,
-) -> Result<RetainedSettingsAnalysis> {
-    let captured = RecordedSettings::read::<NativeRange>(original)?;
+    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
+    let captured = RecordedSettings::read::<crate::evidence::NativeRange>(original)?;
     SettingsProjection::prepare(captured)?.analyze(pipeline, engine)
 }
 

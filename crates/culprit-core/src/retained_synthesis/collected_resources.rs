@@ -27,7 +27,9 @@ pub use crate::local_capture_analysis::mssql::{
 pub use crate::local_capture_analysis::mysql::{galera, galera_in, group_replication, group_replication_in};
 pub use blocking::blocking_in;
 mod cached_plans;
-pub use cached_plans::{cached_plans_in, explain_cached_plan_original_in};
+pub use cached_plans::cached_plans_in;
+#[cfg(any(test, feature = "test-support"))]
+pub use cached_plans::explain_cached_plan_original_in;
 pub use mssql::cache_entry_memory::{cache_entry_memory, cache_entry_memory_in};
 pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
@@ -118,6 +120,7 @@ fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotRepo
 }
 
 /// Project the selected operational original with the same declared meaning used by retained analysis.
+#[cfg(any(test, feature = "test-support"))]
 pub fn explain_operational_in(
     capture: &EvidenceCapture,
     kind: crate::LocalCaptureAnalysisKind,
