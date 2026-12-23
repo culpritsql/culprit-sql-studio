@@ -7482,7 +7482,6 @@
   "ui.actual_summary.measured_run": "Measured run",
   "ui.actual_summary.memory": "Memory",
   "ui.actual_summary.memory_hint": "Memory SQL Server reserved for sorts and hashes, and how much the run actually used",
-  "ui.actual_summary.memory_idle": "{share} sat idle, other queries may have waited for it",
   "ui.actual_summary.memory_unrecorded": "Memory granted: {granted}. Memory used was not recorded.",
   "ui.actual_summary.memory_used": "used {used} of {granted} granted",
   "ui.actual_summary.op_on": "{op} on {table}",

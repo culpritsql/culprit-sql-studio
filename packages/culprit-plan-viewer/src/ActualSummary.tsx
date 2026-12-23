@@ -30,7 +30,6 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
   const f = actualFacts(plan);
   if (!f) return null;
   const memory = f.grantedKb != null && f.grantedKb > 0 && f.usedKb != null ? { granted: f.grantedKb, used: f.usedKb } : null;
-  const idle = memory ? 1 - memory.used / memory.granted : 0;
   const callouts: { key: string; tone: "hot" | "warn" | "info"; icon: ReactNode; text: ReactNode; node?: number; title: string }[] = [];
   if (f.slowest && f.slowest.share >= 0.2) {
     callouts.push({
@@ -125,7 +124,6 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
           </span>
           <span>
             {tx("ui.actual_summary.memory_used", { granted: dataSize(memory.granted, "kb") }, { used: <b>{dataSize(memory.used, "kb")}</b> })}
-            {idle >= 0.75 && memory.granted >= 10 * 1024 && <span className="muted"> · {t("ui.actual_summary.memory_idle", { share: percent(idle) })}</span>}
           </span>
         </div>
       )}

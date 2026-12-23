@@ -58,6 +58,16 @@ test("plan cost, grant sizes, sort space and byte counters use the active locale
   }
 });
 
+test("an unused memory grant shows its numbers and claims nothing about other queries", () => {
+  const plan = triggerPlan();
+  const actual = plan.view!.actual!;
+  Object.assign(actual, { memory_granted_kb: 100 * 1024, memory_used_kb: 1024 });
+  const html = renderToStaticMarkup(<ActualSummary plan={plan} />);
+  const memory = /<div class="as-memory".*?<\/div>/.exec(html)![0].replace(/<[^>]+>/g, "|").split("|").filter(Boolean);
+  expect(memory).toEqual(["Memory", "used ", "1.0 MB", " of 100 MB granted"]);
+  expect(html).toContain("width:1%");
+});
+
 test("operator costs require the parser’s ratio even when raw display properties disagree", () => {
   const plan = fromRust<Plan>(samples.find(({ name }) => name === "wide-read")!.plan);
   plan.root.props.EstimateCPU = "999";
