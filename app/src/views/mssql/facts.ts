@@ -56,4 +56,3 @@ export const compilerAdmission = (snapshot: HasObservations): CompilerAdmissionS
 export const cleanupReads = (snapshot: HasObservations): CleanupSnapshot[] => allMssqlOf(snapshot, "cleanup");
 export const storageRead = (snapshot: HasObservations): StorageRead | null => firstMssqlOf(snapshot, "storage");
 export const databasePropertiesRead = (snapshot: HasObservations): DatabasePropertiesRead | null => firstMssqlOf(snapshot, "database-properties-read");
-export const databasePerformanceCounters = (snapshot: HasObservations): RecordedOperationalRead | null => firstMssqlOf(snapshot, "database-performance-counters");

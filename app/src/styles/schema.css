@@ -301,11 +301,6 @@ body:has(.schema-resizer[data-resizing]) {
 .td-chunks { margin-top: 10px; font-size: var(--fs-meta); }
 .td-chunks summary { cursor: pointer; color: var(--text-3); }
 .td-chunks p { margin: 8px 0 0; }
-.td-catalog { overflow-wrap: anywhere; }
-.td-catalog dl { display: grid; gap: 6px; margin: 10px 0 0; }
-.td-catalog dl > div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-.td-catalog dt { color: var(--text-3); }
-.td-catalog dd { margin: 0; }
 .td-chunk-list { max-height: 240px; overflow: auto; margin-top: 8px; }
 .td-chunk-list table { width: 100%; border-collapse: collapse; text-align: start; }
 .td-chunk-list th, .td-chunk-list td { padding: 5px 8px; white-space: nowrap; }
@@ -1039,16 +1034,6 @@ table.ix-grid .index-columnstore td { padding: 4px; white-space: normal; overflo
   font-size: var(--fs-meta);
 }
 
-.data-sql {
-  min-width: 0;
-  max-width: 50%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: var(--fs-ui-sm) var(--mono);
-  color: var(--text-3);
-}
-
 .data-note {
   margin: 0;
   font-size: var(--fs-ui);
@@ -1184,10 +1169,6 @@ table.rg {
 
   .td-tabs {
     padding: 0 8px;
-  }
-
-  .data-sql {
-    display: none;
   }
 
   .ix-size .bar {

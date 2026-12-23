@@ -91,12 +91,6 @@
   font-weight: 500;
 }
 
-.waits-share {
-  color: var(--text-2);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
 .waits-bar {
   display: flex;
   gap: 2px;
@@ -1076,20 +1070,6 @@ button.health-pill:hover {
   align-items: baseline;
   gap: 6px;
   min-width: 0;
-}
-
-.waits-pct {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.waits-name {
-  font-size: var(--fs-body);
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .usual {

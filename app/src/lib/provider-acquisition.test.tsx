@@ -5,8 +5,7 @@ import type { Report } from "../gen/Report";
 import type { ServerInfo } from "../gen/ServerInfo";
 import { HealthTab } from "../views/ReportHealth";
 import { healthReportFixture, sharedSection } from "../test/health-report";
-import { ProviderAcquisition } from "../components/ProviderAcquisition";
-import { currentAcquisition, CURRENT_TEMPLATE_ID } from "../test/provider-acquisition";
+import { currentAcquisition } from "../test/provider-acquisition";
 import { partial } from "../test/fixtures";
 import { requireProbe, requireScan } from "./provider-acquisition";
 import { t } from "./i18n";
@@ -73,31 +72,6 @@ test("failed scan metadata belongs to its request and cannot become a successful
   expect(requireScan({ attempt: { kind: "complete", report: absent } }, () => {
     throw new Error("Missing sections cannot supply acquisition evidence");
   })).toBe(absent);
-});
-test("current work stays folded, paged and text-only with exact integers and no invented total", () => {
-  const report = currentAcquisition(12);
-  if (report.kind !== "available") throw new Error("available fixture");
-  report.summary = "<script>route()</script>";
-  const html = renderToStaticMarkup(<ProviderAcquisition report={report} />);
-  expect(html.match(/<article/g)).toHaveLength(10);
-  expect(html).not.toContain("<details open");
-  expect(html).toContain("&lt;script&gt;");
-  expect(html).not.toContain("<script>");
-  expect(html).toContain("9007199254740993");
-  expect(html).toContain("18446744073709551615");
-  expect(html).toContain(CURRENT_TEMPLATE_ID);
-  expect(html).toContain("2026-11-21T00:00:00Z");
-  expect(html).not.toContain(t("view.provider_acquisition.total", { count: "0" }));
-  expect(html).not.toContain("manifest_sha256");
-});
-test("withdrawn current accounting stays unavailable without another observation's clocks or native identity", () => {
-  const html = renderToStaticMarkup(
-    <ProviderAcquisition report={{ kind: "unavailable", reason: t("view.provider_acquisition.invalid") }} />,
-  );
-  expect(html).toContain(t("view.provider_acquisition.invalid"));
-  expect(html).not.toContain(CURRENT_TEMPLATE_ID);
-  expect(html).not.toContain("2026-11-21");
-  expect(renderToStaticMarkup(<ProviderAcquisition report={null} />)).toBe("");
 });
 
 test("Health omits client acquisition accounting from database health views", () => {

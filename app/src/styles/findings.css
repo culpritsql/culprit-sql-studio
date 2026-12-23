@@ -92,15 +92,6 @@
   margin-bottom: var(--s-2);
 }
 
-.waitbar {
-  display: flex;
-  height: 5px;
-  border-radius: var(--r-xs);
-  overflow: hidden;
-  margin: 6px 0 3px;
-  gap: 1px;
-}
-
 /* Categories keep their full names; when the list is narrow the filter box moves to its own row instead of scrolling
  * out of sight. */
 .filters {

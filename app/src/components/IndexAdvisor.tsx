@@ -15,7 +15,7 @@ import { bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { AboutFold } from "./ui/AboutFold";
 import { t, useLanguage } from "../lib/i18n";
-import { catalogTableKey, tableKey } from "../lib/schema-model";
+import { catalogTableKey } from "../lib/schema-model";
 import { openFinding } from "../lib/navigation";
 import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
@@ -81,11 +81,6 @@ function adviceOf(item: Item): IndexCandidate | IndexCleanup | TableAdvice {
   if (item.kind === "add") return item.candidate;
   if (item.kind === "cleanup") return item.cleanup;
   return item.table;
-}
-
-export function advisorTableKey(item: Item): string {
-  const { schema, table } = adviceOf(item);
-  return tableKey({ schema, name: table });
 }
 
 function advisorCatalogTableKey(tables: Report["snapshot"]["tables"] | undefined, item: Item): string | null {
