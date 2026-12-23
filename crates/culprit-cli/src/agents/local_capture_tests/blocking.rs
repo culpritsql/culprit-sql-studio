@@ -271,6 +271,7 @@ async fn idle_or_prepared_owners_never_gain_previous_sql_or_a_current_administra
         if case == BlockingCase::PreparedOwner {
             assert_eq!(node["owner"]["kind"], "transaction");
             assert_eq!(node["owner"]["native_id"], "0");
+            assert_eq!(node["transaction"], "Prepared transaction");
             assert!(
                 value["blocking"]["limitations"]
                     .as_array()

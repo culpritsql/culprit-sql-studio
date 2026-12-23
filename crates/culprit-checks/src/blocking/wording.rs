@@ -2,7 +2,7 @@
 use culprit_model::{format, profile::ClassifiedLockKind, t};
 use culprit_protocol::{
     Session,
-    activity::LockWait,
+    activity::{LockWait, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
 
@@ -49,6 +49,16 @@ pub(super) fn lock_phrase<Native, C: BlockingClassifier + ?Sized>(
         (Some(kind), None) => Some(kind),
         (None, Some(object)) => Some(t!("core.blocking.lock.any_on", object = object)),
         (None, None) => wait_type.map(str::to_string),
+    }
+}
+
+/// What a transaction without a session is called. Only an active one has an ID that says which it is.
+pub(super) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> String {
+    match owner {
+        TransactionWaitOwner::Active => t!("core.blocking.transaction.active", id = native_id),
+        TransactionWaitOwner::Prepared => t!("core.blocking.transaction.prepared"),
+        TransactionWaitOwner::Orphaned => t!("core.blocking.transaction.orphaned"),
+        TransactionWaitOwner::Recovery => t!("core.blocking.transaction.recovery"),
     }
 }
 

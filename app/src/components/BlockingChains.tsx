@@ -34,7 +34,7 @@ function headLabel({ head_kind, tree }: BlockingChain): string {
     case "idle":
       return t("ui.blocking_chains.head.idle");
     case "unknown":
-      return transactionLabel(tree.owner) ?? t("ui.blocking_chains.not_visible");
+      return tree.transaction ?? t("ui.blocking_chains.not_visible");
   }
 }
 
@@ -60,7 +60,7 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
   }, [chain.advice, adviceOpen]);
   const head = chain.tree.context;
   // A headline about a session says which lock is wanted, one about a transaction doesn't.
-  const lock = transactionLabel(chain.tree.owner) && chain.tree.children.find((node) => node.lock && node.lock.session === chain.lock?.session)?.waits_for;
+  const lock = chain.tree.transaction && chain.tree.children.find((node) => node.lock && node.lock.session === chain.lock?.session)?.waits_for;
   const treeRef = useRef<HTMLDivElement>(null);
 
   const moveFocus = (e: React.KeyboardEvent) => {
@@ -156,24 +156,9 @@ function maintenanceLabel(kind: MaintenanceKind): string {
   }
 }
 
-/** What blocks when no session does. The engine's marker for it, such as PostgreSQL's 0, would read as a session. */
-function transactionLabel(owner: BlockNode["owner"]): string | null {
-  if (owner?.kind !== "transaction") return null;
-  switch (owner.owner) {
-    case "active":
-      return t("ui.blocking_chains.transaction.active", { id: owner.native_id });
-    case "prepared":
-      return t("ui.blocking_chains.transaction.prepared");
-    case "orphaned":
-      return t("ui.blocking_chains.transaction.orphaned");
-    case "recovery":
-      return t("ui.blocking_chains.transaction.recovery");
-  }
-}
-
 function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; depth: number; onLocate: (id: string) => void; isHead?: boolean }) {
   const s = node.context;
-  const transaction = transactionLabel(node.owner);
+  const { transaction } = node;
   const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : (transaction ?? t("ui.blocking_chains.not_visible"));
   const waited = s?.wait_ms ?? s?.elapsed_ms ?? null;
   return (
@@ -190,6 +175,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
         title={s ? t("ui.blocking_chains.locate") : undefined}
       >
         <span className="block-indent" aria-hidden />
+        {/* The engine's marker for a transaction, such as PostgreSQL's 0, would read as a session. */}
         <span className="block-session">{transaction ? null : node.session}</span>
         <span className="block-state">
           {s && (isHead ? (
@@ -199,7 +185,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           ))}
         </span>
         <span className="block-what">
-          <span className="block-who" title={transaction ?? undefined}>{who}</span>
+          <span className="block-who" title={transaction}>{who}</span>
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}

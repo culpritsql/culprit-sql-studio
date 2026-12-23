@@ -120,6 +120,7 @@ fn an_idle_transaction_is_told_with_its_age() {
                 key: quiet("8").key.session.id,
                 session: "8".into(),
                 owner: None,
+                transaction: None,
                 context: None,
                 lock: None,
                 waits_for: None,

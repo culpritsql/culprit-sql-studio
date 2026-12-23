@@ -108,6 +108,11 @@ pub struct BlockNode<Native> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub owner: Option<ActivityWaitOwner>,
+    /// What blocks when it is a transaction that no session holds: "Prepared transaction". `session` is then the
+    /// engine's marker for it, such as PostgreSQL's 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transaction: Option<String>,
     /// The captured session context qualified for this node. Hidden, repeated or known-unqualified identities
     /// retain their topology without borrowing SQL, client details or action eligibility from an independent row.
     pub context: Option<Session>,

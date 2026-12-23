@@ -110,12 +110,16 @@ fn waiting(live: &LiveState) -> u32 {
 
 fn node(node: &BlockNode) -> Result<Value> {
     let context = node.context.as_ref().map(value).transpose()?.map(|session| keep(session, SESSION));
-    Ok(json!({
+    let mut record = json!({
         "session": node.session,
         "waits_for": node.waits_for,
         "context": context,
         "children": node.children.iter().map(self::node).collect::<Result<Vec<_>>>()?,
-    }))
+    });
+    if let Some(transaction) = &node.transaction {
+        record["transaction"] = json!(transaction);
+    }
+    Ok(record)
 }
 
 /// A measured signal, without the messages that translate it.
@@ -699,6 +703,29 @@ mod tests {
         for (name, value) in waiter.as_object().unwrap() {
             assert_eq!(*value, whole["tree"]["children"][0]["context"][name], "{name}");
         }
+    }
+
+    #[test]
+    fn a_shared_copy_names_the_transaction_that_no_session_holds_and_the_lock_others_want() {
+        use culprit_protocol::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
+        let mut live: culprit_core::LiveState = serde_json::from_value(json!({
+            "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
+            "sessions": [{ "id": "10", "state": "active", "blocked_by": "0", "waiting_on_lock": true }],
+        }))
+        .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let lock = LockWait { session: "10".into(), object: Some("shop.orders".into()), ..Default::default() };
+        let prepared = ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared };
+        live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &[lock], &[prepared]);
+        let masker = crate::presentation::mask::IdentityMasker::unstamped();
+        crate::presentation::disclosure::live(&mut live, SqlDisclosure::redacted(engine), &masker);
+
+        let tree = &super::blocking_listed(&live).unwrap()["chains"][0]["tree"];
+        assert_eq!(tree["transaction"], "Prepared transaction");
+        let waiter = &tree["children"][0];
+        assert_eq!((&waiter["session"], waiter.get("transaction")), (&json!("10"), None));
+        assert_eq!(waiter["waits_for"], "a lock on shop.orders");
     }
 
     /// Whatever an answer leaves out, what it holds is in the record under the same name.

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BlockingChains } from "../components/BlockingChains";
 import type { LiveState } from "../gen/LiveState";
-import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import { blockingEvidence } from "../test/blocking";
 import { t } from "./i18n";
 
@@ -58,18 +57,13 @@ test("a transaction that blocks without a session is named, and its marker is no
   const { tree } = chain;
   chain.head_kind = "unknown";
   tree.context = null;
-  const row = (native_id: string, owner: TransactionWaitOwner) => {
-    tree.session = native_id;
-    tree.owner = { kind: "transaction", native_id, owner };
-    const html = markup(live);
-    expect(html).toContain('<span class="block-session"></span>');
-    expect(html).not.toContain(t("ui.blocking_chains.not_visible"));
-    return html;
-  };
-  expect(row("0", "prepared")).toContain(">Prepared transaction<");
-  expect(row("-2", "orphaned")).toContain(">Orphaned transaction<");
-  expect(row("-3", "recovery")).toContain(">Recovery transaction<");
-  expect(row("3d2d9e10555b4ae2", "active")).toContain(">Transaction 3d2d9e10555b4ae2<");
+  tree.session = "0";
+  tree.transaction = "Prepared transaction";
+  const html = markup(live);
+  expect(html).toContain('<span class="block-session"></span>');
+  expect(html).not.toContain(t("ui.blocking_chains.not_visible"));
+  expect(html).toContain('<span class="fact">Prepared transaction</span>');
+  expect(html).toContain('title="Prepared transaction">Prepared transaction<');
 });
 
 test("the card of a transaction says which lock the others want, because its headline doesn't", () => {
@@ -83,7 +77,7 @@ test("the card of a transaction says which lock the others want, because its hea
   expect(markup(live)).not.toContain(lock);
   chain.head_kind = "unknown";
   chain.tree.context = null;
-  chain.tree.owner = { kind: "transaction", native_id: "0", owner: "prepared" };
+  chain.tree.transaction = "Prepared transaction";
   expect(markup(live)).toContain(lock);
 });
 

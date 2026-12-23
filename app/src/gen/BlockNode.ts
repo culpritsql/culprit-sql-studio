@@ -17,6 +17,11 @@ key: string, session: string,
  */
 owner?: ActivityWaitOwner, 
 /**
+ * What blocks when it is a transaction that no session holds: "Prepared transaction". `session` is then the
+ * engine's marker for it, such as PostgreSQL's 0.
+ */
+transaction?: string, 
+/**
  * The captured session context qualified for this node. Hidden, repeated or known-unqualified identities
  * retain their topology without borrowing SQL, client details or action eligibility from an independent row.
  */

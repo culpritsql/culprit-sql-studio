@@ -1,6 +1,6 @@
 //! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
 use super::status::blocking_status;
-use super::wording::{advice, lock_phrase, session_headline};
+use super::wording::{advice, lock_phrase, session_headline, transaction_name};
 use culprit_model::{format, t};
 use culprit_protocol::{
     ActivityWaitOwner, Session, TransactionWaitOwner,
@@ -128,17 +128,19 @@ impl<'a, Native: Clone> Graph<'a, Native> {
             lock_phrase(classifier, wait_type, lock.as_ref())
         };
         let owner = self.owners.get(id).copied();
-        let session = match owner {
-            Some(ActivityWaitOwner::Session { id, .. }) => id.as_str(),
-            Some(ActivityWaitOwner::Transaction { native_id, .. } | ActivityWaitOwner::Unknown { native_id, .. }) => {
-                native_id.as_str()
+        let (session, transaction) = match owner {
+            Some(ActivityWaitOwner::Session { id, .. }) => (id.as_str(), None),
+            Some(ActivityWaitOwner::Transaction { native_id, owner }) => {
+                (native_id.as_str(), Some(transaction_name(*owner, native_id)))
             }
-            None => id,
+            Some(ActivityWaitOwner::Unknown { native_id, .. }) => (native_id.as_str(), None),
+            None => (id, None),
         };
         BlockNode {
             key: id.to_string(),
             session: session.to_owned(),
             owner: owner.cloned(),
+            transaction,
             context,
             lock,
             waits_for,
@@ -507,12 +509,19 @@ mod tests {
     /// them is a session, and whoever waits for one is blocked all the same.
     #[test]
     fn a_transaction_without_a_session_still_blocks_and_is_not_called_a_session() {
-        for owner in [TransactionWaitOwner::Prepared, TransactionWaitOwner::Orphaned, TransactionWaitOwner::Recovery] {
+        for (owner, name) in [
+            (TransactionWaitOwner::Prepared, "Prepared transaction"),
+            (TransactionWaitOwner::Orphaned, "Orphaned transaction"),
+            (TransactionWaitOwner::Recovery, "Recovery transaction"),
+            (TransactionWaitOwner::Active, "Transaction 0"),
+        ] {
             let unresolved = [ActivityWaitOwner::Transaction { native_id: "0".into(), owner }];
             let blocking = analyze(&[waiter("10", "0"), waiter("11", "10")], &[], &unresolved).unwrap();
             let chain = &blocking.chains[0];
             assert_eq!((blocking.waiting, blocking.chains.len(), chain.waiters), (2, 1, 2));
             assert_eq!(chain.tree.owner.as_ref(), Some(&unresolved[0]));
+            assert_eq!(chain.tree.transaction.as_deref(), Some(name));
+            assert_eq!(chain.tree.children[0].transaction, None);
             assert!(!chain.headline.contains("ession 0"), "{}", chain.headline);
             assert!(chain.headline.to_lowercase().contains("transaction"), "{}", chain.headline);
         }

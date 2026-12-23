@@ -1126,10 +1126,10 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure, masker: &
 }
 
 fn block_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    let culprit_core::BlockNode { key, session, owner, context, lock, waits_for, children } = node;
+    let culprit_core::BlockNode { key, session, owner, transaction, context, lock, waits_for, children } = node;
     *session = masker.mask(SensitiveKind::SessionId, session);
     *key = masker.mask(SensitiveKind::SessionId, key);
-    public(owner);
+    public((owner, transaction));
     *lock = None;
     *waits_for = masker.mask_opt(policy, SensitiveKind::SessionId, waits_for.as_deref());
     if let Some(session) = context {

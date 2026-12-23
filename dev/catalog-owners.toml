@@ -2228,6 +2228,7 @@ fragment = "crates/culprit-checks/locales/reports"
 prefixes = [
   "core.blocking.headline.",
   "core.blocking.lock.",
+  "core.blocking.transaction.",
   "engine.cached_plans.",
   "view.advisor.cleanup.",
   "view.advisor.engine_built.",

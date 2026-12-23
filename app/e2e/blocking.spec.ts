@@ -62,9 +62,10 @@ test("A blocker that isn't a session, or that nobody could name, never reads as 
   live.blocking!.waiting = 1;
   chain.head = "0";
   chain.headline = "Prepared-transaction ownership is reported for 1 blocked session";
-  chain.tree = { ...chain.tree, session: "0", context: null, owner: { kind: "transaction", native_id: "0", owner: "prepared" } };
+  chain.tree = { ...chain.tree, session: "0", context: null, transaction: "Prepared transaction" };
   await showLiveActions(page, live);
   await expect(page.locator(".block-card")).toContainText(chain.headline);
+  await expect(page.locator(".block-card")).toContainText("Prepared transaction");
   await expect(page.locator(".tab-count.warn")).toHaveText("1 waiting");
 
   live.blocking = null;

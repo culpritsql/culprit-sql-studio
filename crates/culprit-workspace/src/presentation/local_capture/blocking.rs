@@ -327,7 +327,7 @@ fn node_value(
     };
     Ok(json!({
         "reference":reference(read, &node.key), "parent":parent.map(|parent|reference(read, parent)),
-        "session":session, "owner":owner, "lock":lock, "waits_for":waits_for,
+        "session":session, "owner":owner, "transaction":node.transaction, "lock":lock, "waits_for":waits_for,
         "context_available":node.context.is_some(),
         "participant_context":participant,
         "state":state,
