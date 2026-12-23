@@ -114,6 +114,7 @@ fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
 }
 
 fn progress_lines(progress: &culprit_core::QueryProgress) -> Vec<String> {
+    use std::io::{Read, Seek};
     let mut file = tempfile::tempfile().unwrap();
     let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
     let roster = culprit_portable_roster::builtin_roster();
@@ -162,7 +163,7 @@ fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
     progress.phase = Some("Sorting".into());
     progress.phase_fraction = Some(0.25);
     let basis = "Reported by the engine".to_owned();
-    progress.estimate = Some(culprit_protocol::StatementEstimate::Command { fraction: 0.5, basis });
+    progress.estimate = Some(culprit_protocol::query_progress::StatementEstimate::Command { fraction: 0.5, basis });
     progress.hot_node = Some(steps[1].0);
     progress.nodes =
         vec![step(0, NodeState::Running, 50.0, 0.5, None), step(1, NodeState::Done, 300.0, 1.0, Some(3.0))];
