@@ -8,6 +8,9 @@ use crate::session::SqlServerSession;
 use culprit_model::{Counter, NativeActivityIdentity, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub enum Observation {
     Started,
     Point(Box<ObservedPoint>),
@@ -366,3 +369,6 @@ fn field<'a>(row: &'a NativeRow, name: &str) -> Result<Option<&'a Val>> {
     }
     Ok(first)
 }
+
+#[cfg(test)]
+mod tests;

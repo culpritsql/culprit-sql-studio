@@ -306,3 +306,9 @@ pub fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulati
     part.outcome.source_failed(&sources::QUERY_STORE, error);
     part
 }
+
+#[cfg(test)]
+mod acquisition_tests;
+
+#[cfg(test)]
+mod tests;

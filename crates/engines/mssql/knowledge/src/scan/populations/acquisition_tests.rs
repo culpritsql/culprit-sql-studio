@@ -1,36 +1,34 @@
 use super::*;
-use crate::query_store::Reader;
-use crate::query_store::window_sql::tests::{azure_row, layout_row, row as window_row};
-use crate::read::ReadResult;
-use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::{Rec, Val};
-use crate::{read::SqlServerSession, sources};
-use culprit_model::Counter;
-use culprit_model::{Coverage, DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
-use culprit_mssql_knowledge::ID as MSSQL;
-use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
-use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
-use culprit_mssql_knowledge::scan::fixtures::failed_part;
+use crate::query_store::reads::fixture::{definition_row, summary_row};
+use crate::query_store::reads::reader::Reader;
+use crate::query_store::reads::replicas::fixture::row as replica;
+use crate::query_store::reads::window_sql::fixture::{azure_row, layout_row, row as window_row};
+use crate::row::{NativeRow, Val, replace};
+use crate::scan::fixtures::failed_part;
+use crate::session::scripted::{FakeRead, refusal};
+use crate::session::{ReadResult, SqlServerSession};
+use crate::{ID as MSSQL, sources};
+use culprit_model::workload::RuntimePopulationMembership;
+use culprit_model::{Counter, Coverage, DatabaseIdentity, Error, ErrorCode, SourceState};
 use culprit_protocol::SourcePartition;
 
-fn layout() -> Rec {
+fn layout() -> NativeRow {
     replace(&layout_row(), &[("replicas", Val::Int(1)), ("waits", Val::Int(0))])
 }
-fn groups() -> Vec<Rec> {
+fn groups() -> Vec<NativeRow> {
     vec![replica(1, 1, None), replica(7, 2, Some("read-member"))]
 }
-fn window() -> Rec {
+fn window() -> NativeRow {
     replace(&window_row(), &[("wait_stats_capture_mode_desc", Val::Null)])
 }
-fn runtime(group: i64, duration: f64) -> Rec {
+fn runtime(group: i64, duration: f64) -> NativeRow {
     replace(
         &summary_row(),
         &[("replica_group_id", Val::Int(group)), ("duration_us", Val::Float(duration)), ("is_forced", Val::Null)],
     )
 }
-fn lengths(definition: &Rec) -> Rec {
-    Rec::of(
+fn lengths(definition: &NativeRow) -> NativeRow {
+    NativeRow::of(
         &definition
             .columns()
             .filter(|(key, _)| matches!(*key, "id" | "source_bytes"))
@@ -41,7 +39,7 @@ fn lengths(definition: &Rec) -> Rec {
 fn options() -> SnapshotOptions {
     SnapshotOptions { top_queries: 1, plans: 0, ..Default::default() }.with_window_minutes(60).unwrap()
 }
-fn replies(final_window: ReadResult<Vec<Rec>>, final_catalog: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
+fn replies(final_window: ReadResult<Vec<NativeRow>>, final_catalog: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     let definition = definition_row("SELECT 1");
     vec![
         Ok(vec![layout()]),
@@ -51,21 +49,21 @@ fn replies(final_window: ReadResult<Vec<Rec>>, final_catalog: Vec<Rec>) -> Vec<R
         Ok(vec![]),
         Ok(vec![lengths(&definition)]),
         Ok(vec![definition]),
-        Ok(vec![Rec::of(&[("minutes", Val::Int(60))])]),
+        Ok(vec![NativeRow::of(&[("minutes", Val::Int(60))])]),
         Ok(vec![]),
-        Ok(vec![culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()]),
-        Ok(vec![culprit_mssql_knowledge::scan::signals::fixture::database_compilation_row()]),
+        Ok(vec![crate::query_store::reads::fixture::compilation_row()]),
+        Ok(vec![crate::scan::signals::fixture::database_compilation_row()]),
         final_window,
         Ok(vec![layout()]),
         Ok(final_catalog),
     ]
 }
 
-fn azure_window() -> Rec {
+fn azure_window() -> NativeRow {
     replace(&azure_row(), &[("wait_stats_capture_mode_desc", Val::Null)])
 }
 
-fn azure_replies(final_window: Rec) -> Vec<ReadResult<Vec<Rec>>> {
+fn azure_replies(final_window: NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut script = replies(Ok(vec![final_window]), groups());
     let azure_layout = replace(&layout(), &[("engine_edition", Val::Int(5))]);
     script[0] = Ok(vec![azure_layout.clone()]);
@@ -80,7 +78,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
     let row = definition_row(sql);
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     columns.extend([("engine_internal", Val::Int(0)), ("cloud_internal", Val::Int(0))]);
-    let definition = Rec::of(&columns);
+    let definition = NativeRow::of(&columns);
     for outcome in ["quiet", "changed", "cancelled", "unconfirmed"] {
         let final_window = if outcome == "changed" {
             replace(&window(), &[("database_name", Val::Text("another-db".into()))])
@@ -91,10 +89,10 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
         script[5] = Ok(vec![lengths(&definition)]);
         script[6] = Ok(vec![definition.clone()]);
         script[9] = if outcome == "cancelled" {
-            Err(crate::read::ReadError::Stopped(CollectionStop::Cancelled))
+            Err(crate::session::ReadError::Stopped(CollectionStop::Cancelled))
         } else {
             Ok(vec![replace(
-                &culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
+                &crate::query_store::reads::fixture::compilation_row(),
                 &[
                     ("query_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
                     ("count_compiles", Val::Int(12)),
@@ -129,7 +127,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
             let raw = compilation.unwrap();
             let native_context = raw.context.as_ref().unwrap();
             assert_eq!(native_context.partition, SourcePartition::Target);
-            assert_eq!(native_context.observed_from, crate::read::text(&window(), "window_clock").unwrap());
+            assert_eq!(native_context.observed_from, crate::row::text(&window(), "window_clock").unwrap());
             assert_eq!(native_context.observed_until, native_context.observed_from);
             assert!(
                 native_context.target.database().unwrap().incarnation.is_none(),
@@ -174,11 +172,11 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     let raw = workloads.take_compilation().attach(&mut pressure, &mut coverage).unwrap();
     assert_eq!(raw.context, context);
     let context = raw.context.clone().unwrap();
-    assert_eq!(context.observed_from, crate::read::text(&azure_window(), "window_clock").unwrap());
+    assert_eq!(context.observed_from, crate::row::text(&azure_window(), "window_clock").unwrap());
     assert_eq!(context.observed_until, "2020-01-01T07:01:00.0000002Z");
     assert_eq!(context.target.database().unwrap().incarnation.as_deref(), Some("logical-database-guid"));
     assert_eq!(context.partition, SourcePartition::Target);
-    let expected_identity = crate::query_store::decode::query_identity(&summary_row()).unwrap();
+    let expected_identity = crate::query_store::identity::query_identity(&summary_row()).unwrap();
     for (_, part) in &workloads.populations {
         let query = &part.workload.as_ref().unwrap().queries[0];
         assert_eq!(query.native_identity.as_ref(), Some(&expected_identity));
@@ -326,11 +324,11 @@ async fn any_final_catalog_change_withholds_all_provisional_populations_and_forb
 #[tokio::test]
 async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure_and_forbids_fallback() {
     for (rows, expected) in [
-        (vec![], crate::read::invalid_data()),
+        (vec![], crate::row::invalid_data()),
         (vec![window(), window()], CollectionStop::RowLimit.error()),
         (
             vec![replace(&window(), &[("window_clock", Val::Text("not-a-native-clock".into()))])],
-            crate::read::invalid_data(),
+            crate::row::invalid_data(),
         ),
     ] {
         let mut reader = Reader::new(FakeRead::new(replies(Ok(rows), groups())));
@@ -362,7 +360,7 @@ async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure
 #[tokio::test]
 async fn a_whole_batch_row_cap_keeps_its_original_reason_and_cannot_restart_as_a_plan_cache_fallback() {
     let mut script = vec![Ok(vec![layout_row()])];
-    script.extend((0..10).map(|_| Ok(vec![Rec::of(&[]); 10_000])));
+    script.extend((0..10).map(|_| Ok(vec![NativeRow::of(&[]); 10_000])));
     let mut reader = Reader::new(FakeRead::new(script));
     reader.prepare_population_batch(1, 60).await.unwrap();
     for _ in 0..9 {
@@ -388,8 +386,10 @@ async fn a_whole_batch_row_cap_keeps_its_original_reason_and_cannot_restart_as_a
 
 #[tokio::test]
 async fn failed_final_native_verification_preserves_unconfirmed_closure_without_any_later_native_work() {
-    let mut native =
-        FakeRead::new(replies(Err(crate::read::ReadError::Stopped(CollectionStop::CancellationUnconfirmed)), groups()));
+    let mut native = FakeRead::new(replies(
+        Err(crate::session::ReadError::Stopped(CollectionStop::CancellationUnconfirmed)),
+        groups(),
+    ));
     native.shutdown = SourceShutdown::Unconfirmed;
     let mut reader = Reader::new(native);
     let workloads = acquire(&mut reader, &options()).await;

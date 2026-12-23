@@ -5,8 +5,6 @@ use culprit_model::{Result, snapshot_options::SnapshotOptions};
 use culprit_mssql_knowledge::scan::{MssqlAcquisition, acquisition::ScanRequest};
 
 #[cfg(test)]
-mod populations;
-#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::scan::coverage::{
     index_usage_unreadable, plan_cache_unreadable, query_store_account, server_state_unreadable, unparsed_plans,
 };
