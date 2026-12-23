@@ -8,7 +8,7 @@ use crate::collector::outbox::{Outbox, UnsettledCapture};
 use culprit_core::telemetry::*;
 use culprit_model::{ComponentVersion, Error, ErrorCode, Result};
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, SourceWorkState,
+    CollectionBudget, CollectionSubject, FleetCollectionEvent, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
     lost_read::ReadEnd,
 };
@@ -164,14 +164,19 @@ async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_
     };
     let stop = CancellationToken::new();
     let busy = Busy { source: &harness.backend, started: Instant::now(), reads: Mutex::default(), stop: stop.clone() };
+    let mut delays = Vec::new();
     let planned = |wait: PlannedWait<'_>| {
         if let PlannedWait::Turn(rest) = wait {
             waits.send(rest).unwrap();
         }
         Ok(())
     };
+    let report = |event: &FleetCollectionEvent| {
+        delays.extend(event.followup_delay_ms);
+        Ok(())
+    };
     let mut runner = FleetRunner::new(&busy, &harness.inventory, "one", &journal, &mut harness.outbox).unwrap();
-    let run = runner.run_reporting(&stop, None, planned, |_| panic!("no read is lost"), |_| Ok(()));
+    let run = runner.run_reporting(&stop, None, planned, |_| panic!("no read is lost"), report);
     tokio::select! { biased;
         summary = run => assert!(summary.unwrap().attempts > 0),
         () = clock => panic!("the fleet still waits"),
@@ -183,4 +188,5 @@ async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_
     assert!(others.len() >= 5, "other work was ready all the time: {reads:?}");
     assert!(polls[1] - polls[0] <= Duration::from_secs(62), "the next poll was on time: {reads:?}");
     assert!(follow_ups.first().is_some_and(|first| *first < polls[1]), "{reads:?}");
+    assert_eq!(delays.len(), 1, "only the first question about a wait says how late it was");
 }

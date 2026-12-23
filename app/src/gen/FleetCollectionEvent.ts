@@ -34,4 +34,8 @@ gap: TelemetryRange | null,
 /**
  * Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
  */
-refused_followup?: RefusedFollowup, };
+refused_followup?: RefusedFollowup, 
+/**
+ * From the poll that first saw the live request to the start of the first read about it.
+ */
+followup_delay_ms?: number, };

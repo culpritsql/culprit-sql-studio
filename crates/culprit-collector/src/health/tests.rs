@@ -159,6 +159,7 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         next_allowed_seconds: None,
         gap: None,
         refused_followup: None,
+        followup_delay_ms: None,
     }
 }
 
@@ -614,6 +615,29 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
     poll.untracked_sessions = None;
     health.collection(&poll).unwrap();
     assert_eq!(untracked(), None);
+}
+
+#[test]
+fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_one() {
+    let health = health();
+    let delays = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let lines = metrics.lines().filter(|line| line.starts_with("culprit_collector_followup_delay_milliseconds{"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let mut followup = event(CollectionStatus::Complete);
+    followup.schedule = "private-recipe-canary".into();
+    health.collection(&followup).unwrap();
+    assert!(delays().is_empty());
+    for (delay, shown) in [(Some(3_200), " 3200"), (None, " 3200"), (Some(900), " 900")] {
+        followup.followup_delay_ms = delay;
+        health.collection(&followup).unwrap();
+        let [line] = delays().try_into().unwrap();
+        assert!(line.ends_with(shown) && !line.contains("canary"), "{line}");
+    }
+    followup.target = "unknown".into();
+    health.collection(&followup).unwrap();
+    assert_eq!(delays().len(), 1);
 }
 
 #[test]

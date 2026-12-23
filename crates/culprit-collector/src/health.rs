@@ -45,6 +45,8 @@ struct State {
     started: Instant,
     initialized: bool,
     schedules: BTreeMap<(String, String), Schedule>,
+    /// The latest one by target and recipe. A recipe isn't a schedule of its own.
+    followup_delays: BTreeMap<(String, String), FollowupDelay>,
     delivery_errors: BTreeMap<String, u64>,
     deliveries: u64,
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
@@ -153,6 +155,11 @@ fn rest_after(event: &FleetCollectionEvent, now: Instant) -> Option<Instant> {
     now.checked_add(Duration::from_secs(event.next_allowed_seconds?.into()))
 }
 #[derive(Clone)]
+struct FollowupDelay {
+    id: String,
+    milliseconds: u64,
+}
+#[derive(Clone)]
 struct OutboxHealth {
     sample: culprit_protocol::OutboxHealthSample,
     updated_at: Instant,
@@ -184,7 +191,7 @@ impl CollectorHealth {
         let mut schedules = BTreeMap::new();
         inventory.visit_health_schedules(shard, require_schedules, &mut |schedule| {
             let key = (schedule.target.to_owned(), schedule.schedule.to_owned());
-            let id = digest(&serde_json::to_vec(&key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?);
+            let id = schedule_id(&key)?;
             let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
                 + u64::from(schedule.jitter_seconds) * 1000
                 + u64::from(schedule.timeout_ms);
@@ -217,6 +224,7 @@ impl CollectorHealth {
                 started: Instant::now(),
                 initialized: false,
                 schedules,
+                followup_delays: BTreeMap::new(),
                 delivery_errors: BTreeMap::new(),
                 deliveries: 0,
                 failure_diagnostics: BTreeMap::new(),
@@ -298,7 +306,22 @@ impl CollectorHealth {
         self.with(|state| state.rests_until = Instant::now().checked_add(rest))
     }
     pub fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        let followup = match event.followup_delay_ms {
+            Some(milliseconds) => {
+                let key = (event.target.clone(), event.schedule.clone());
+                Some((FollowupDelay { id: schedule_id(&key)?, milliseconds }, key))
+            }
+            None => None,
+        };
         self.with(|state| {
+            if let Some((delay, key)) = followup
+                && state
+                    .schedules
+                    .iter()
+                    .any(|((target, _), known)| *target == event.target && known.connection == event.connection)
+            {
+                state.followup_delays.insert(key, delay);
+            }
             let now = Instant::now();
             state.last_attempt = Some(now);
             if let CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable) =
@@ -432,6 +455,10 @@ impl CollectorHealth {
                 )
                 .map_err(|_| locate_error!(metric_error()))?;
             }
+        }
+        for FollowupDelay { id, milliseconds } in state.followup_delays.values() {
+            writeln!(body, "culprit_collector_followup_delay_milliseconds{{schedule=\"{id}\"}} {milliseconds}")
+                .map_err(|_| locate_error!(metric_error()))?;
         }
         for (problem, count) in &state.delivery_errors {
             writeln!(body, "culprit_collector_delivery_errors_total{{problem=\"{problem}\"}} {count}")
@@ -583,6 +610,9 @@ impl State {
             *count = count.saturating_add(1);
         }
     }
+}
+fn schedule_id(key: &(String, String)) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?))
 }
 /// Counted from the end of the capture for every owner, so the ages of one capture line up.
 fn write_oldest(body: &mut impl std::io::Write, owner: &str, oldest: Option<i64>) -> Result<()> {

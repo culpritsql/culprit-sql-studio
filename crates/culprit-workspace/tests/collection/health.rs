@@ -130,6 +130,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         next_allowed_seconds: None,
         gap: None,
         refused_followup: None,
+        followup_delay_ms: None,
         untracked_sessions: None,
     };
     health.collection(&event).unwrap();

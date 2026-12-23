@@ -89,6 +89,10 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub refused_followup: Option<RefusedFollowup>,
+    /// From the poll that first saw the live request to the start of the first read about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub followup_delay_ms: Option<u64>,
 }
 
 /// The source refused the scheduled follow-up because the login lacks a right, so it rests on this connection.

@@ -187,6 +187,7 @@ mod tests {
             next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
+            followup_delay_ms: None,
         };
         let prior = event_line(&event, Format::Text).unwrap();
         let prior_json = event_line(&event, Format::Json).unwrap();
@@ -218,6 +219,7 @@ mod tests {
             gap: None,
             untracked_sessions: None,
             refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: Some("It needs a role.".into()) }),
+            followup_delay_ms: None,
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
@@ -252,6 +254,7 @@ mod tests {
                 error_code: Some(error.code),
                 diagnostic: error.diagnostic().cloned(),
                 next_allowed_seconds: Some(120),
+                followup_delay_ms: None,
                 gap: None,
                 refused_followup: None,
             };
@@ -292,6 +295,7 @@ mod tests {
             next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
+            followup_delay_ms: None,
         };
         let complete = description(&event);
         for state in [

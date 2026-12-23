@@ -2570,13 +2570,19 @@ Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, 
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
-`[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
+`[target,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
 not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
 `culprit_collector_schedule_untracked_sessions{schedule,missing}` is 1 for a database whose activity polls open no
 session incidents. `missing="epoch"` means that the server's start time couldn't be read, and `missing="member"` means
 that the server that answered couldn't be identified. Without them the collector can't tell whether a session in the
 next poll is still the same one. The polls keep their rows, and the CLI says the same after each poll. Each database is
 checked by itself, so the others keep their session incidents.
+
+`culprit_collector_followup_delay_milliseconds{schedule}` is the time from the poll that first saw a wait to the start
+of the first read about it. It shows the latest such follow-up of each target and recipe, and the label takes the
+recipe's ID as the schedule. The JSON event of that follow-up has the same number as `followup_delay_ms`. The poll's time
+comes from the database's clock and the start of the read from the collector's, so a difference between the two shows up
+in it.
 
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original

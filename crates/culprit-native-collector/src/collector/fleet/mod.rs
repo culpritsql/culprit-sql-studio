@@ -347,6 +347,11 @@ impl<'a> FleetRunner<'a> {
             let maintain_investigations = matches!(&job, Work::Focused(_))
                 || matches!(&job, Work::Scheduled(job)
                     if investigations::is_baseline(job));
+            let waiting = match &job {
+                Work::Focused(job) => self.scheduler.first_question_since(&job.key).map(|seen| (&job.key, seen)),
+                Work::Scheduled(_) => None,
+            };
+            let started = culprit_collector::clock::now();
             let mut result = match self.execute_work(&job, admitted_at, cancellation).await {
                 // The receipt of this read never found room. Its saved admission stands, as after a crash.
                 Err(error) if cancellation.is_cancelled() && OutboxProblem::refused_for_room(&error) => break,
@@ -354,6 +359,10 @@ impl<'a> FleetRunner<'a> {
             };
             let finished = self.started.elapsed();
             self.scheduler.finish_with_cost(finished, result.outcome, result.cost)?;
+            // A question that the source never got is still the first one.
+            result.event.followup_delay_ms = waiting
+                .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())
+                .map(|(_, seen)| (started - seen).num_milliseconds().max(0).unsigned_abs());
             let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
             // A refused follow-up says itself how long it rests.
             let waits = settled && result.event.refused_followup.is_none();

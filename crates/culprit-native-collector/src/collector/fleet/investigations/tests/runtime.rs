@@ -675,6 +675,7 @@ async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_
             next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
+            followup_delay_ms: None,
         },
         source: None,
         cost: Default::default(),
