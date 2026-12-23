@@ -32,6 +32,33 @@ async fn cdc_enrollment_preserves_native_nulls_and_uses_the_existing_table_read(
     }
 }
 #[tokio::test]
+async fn one_negative_row_count_costs_its_own_table_the_count_and_no_table_its_place() {
+    let table = |id, rows: &str| {
+        replace(
+            &row(),
+            &[
+                ("object_id", Val::Int(id)),
+                ("full_text_object_id", Val::Int(id)),
+                ("row_count", Val::Text(rows.into())),
+            ],
+        )
+    };
+    let mut reader =
+        FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![table(1, "5"), table(2, "-5"), table(3, "0")])]);
+    let read = application(&mut reader, true).await.unwrap();
+    assert_eq!(read.tables.iter().map(|table| table.row.rows).collect::<Vec<_>>(), [Some(5.0), None, Some(0.0)]);
+    assert!(read.complete_scope);
+    let mut coverage = culprit_model::Coverage::default();
+    coverage.completed(&crate::sources::TABLES, read.tables.len());
+    coverage.unread_counts(&crate::sources::TABLES, &read.unread_counts);
+    assert_eq!(coverage.outcomes()[0].state, culprit_model::SourceState::Collected);
+    let (.., notes) = coverage.finish();
+    assert_eq!(
+        notes[0].message.text(),
+        "1 row of tables had a number in row_count that can't be a count, so it's shown without it."
+    );
+}
+#[tokio::test]
 async fn scan_projection_uses_the_same_exact_native_values_and_declares_limited_metadata() {
     let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row()])]);
     let result = application(&mut reader, true).await.unwrap();

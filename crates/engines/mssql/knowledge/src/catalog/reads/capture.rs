@@ -4,10 +4,10 @@ use crate::{
     database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     resources::reads::admission::admit_resources,
-    row::{NativeRow, integer, invalid_data},
+    row::{NativeRow, RowError, decode_rows, integer, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock},
 };
-use culprit_model::{DatabaseIdentity, ErrorCode, Result};
+use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use cursor::CatalogCursor;
 use std::convert::Infallible;
@@ -28,7 +28,7 @@ pub trait CatalogRecipe: Send + Sync {
     const READ: CatalogRead;
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout>;
     fn query(&self, layout: &Self::Layout) -> String;
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow>;
+    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow, RowError>;
 }
 
 enum Authority {
@@ -62,6 +62,7 @@ struct ObservedCatalog<L> {
     authority: Authority,
     layout: L,
     cursor: CatalogCursor,
+    unread_counts: Vec<UnreadCount>,
 }
 pub struct CatalogCapture<D: CatalogRecipe> {
     recipe: D,
@@ -110,7 +111,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
         let cursor = CatalogCursor::new(D::READ, self.budget.max_snapshot_rows);
-        self.observed = Some(ObservedCatalog { authority, layout, cursor });
+        self.observed = Some(ObservedCatalog { authority, layout, cursor, unread_counts: Vec::new() });
         Ok(CatalogHeader {
             read: D::READ,
             target: context.target,
@@ -128,22 +129,22 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         original.cursor.statement(self.recipe.query(&original.layout)).map(Some)
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CatalogRow>> {
-        let original = self.original()?;
+        let original = self.observed.as_mut().ok_or_else(invalid_data)?;
         if let Authority::Local(owner) = &original.authority {
             for row in rows {
                 let database = crate::row::narrow::<u32>(integer(row, "database_id")?)?;
                 owner.require_database_id(database)?;
             }
         }
-        let decoded = rows.iter().map(|row| self.recipe.decode(row, &original.layout)).collect::<Result<_>>()?;
-        self.observed.as_mut().ok_or_else(invalid_data)?.cursor.observe(rows)?;
+        let decoded = decode_rows(rows, &mut original.unread_counts, |row| self.recipe.decode(row, &original.layout))?;
+        original.cursor.observe(rows)?;
         Ok(decoded)
     }
     fn advance(&mut self) -> bool {
         self.observed.as_mut().is_some_and(|original| original.cursor.advance())
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
-        let authority = &self.original()?.authority;
+        let ObservedCatalog { authority, unread_counts, .. } = self.original()?;
         let (observed_until, execution, complete, visible) = match authority {
             Authority::Azure { database, physical, .. } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
@@ -182,7 +183,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 source: D::READ.source().into(),
                 complete,
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
-                unread_counts: Vec::new(),
+                unread_counts: unread_counts.clone(),
             }],
         })
     }

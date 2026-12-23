@@ -1,13 +1,14 @@
 //! Database-scoped recommendations and optional query associations share strict native decoding.
 pub mod capture;
 use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
-use crate::row::{integer, invalid_data, optional_text, required_nonnegative_number, text};
+use crate::row::{
+    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_text, required_nonnegative_number, text,
+};
 use culprit_model::catalog::MissingIndex;
-use culprit_model::{Error, Result};
+use culprit_model::{Error, Result, coverage::UnreadCount};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 
-use crate::row::{NativeRow, count};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
@@ -48,7 +49,7 @@ pub struct NativeRecommendation {
     pub sample: MssqlMissingIndexSnapshot,
     display_last_used: Option<String>,
 }
-fn decode(row: &NativeRow) -> Result<NativeRecommendation> {
+fn decode(row: &NativeRow) -> Result<NativeRecommendation, RowError> {
     let narrow = |field| crate::row::narrow(integer(row, field)?);
     let sample = MssqlMissingIndexSnapshot {
         table: MssqlObjectIdentity {
@@ -73,12 +74,13 @@ fn decode(row: &NativeRow) -> Result<NativeRecommendation> {
         query_hashes: None,
     };
     if !sample.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(NativeRecommendation { sample, display_last_used: optional_text(row, "last_used")? })
 }
 pub struct NativeRecommendations {
     pub indexes: Vec<NativeRecommendation>,
+    pub unread_counts: Vec<UnreadCount>,
     pub query_link_failure: Option<Error>,
 }
 pub async fn read(reader: &mut impl SqlServerSession, limit: usize) -> Result<NativeRecommendations> {
@@ -99,26 +101,28 @@ pub async fn read_for_database(
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
-    let mut indexes = Vec::with_capacity(rows.len());
-    let mut groups = std::collections::BTreeMap::new();
-    for row in &rows {
+    let mut unread_counts = Vec::new();
+    let mut indexes = decode_rows(&rows, &mut unread_counts, |row| {
         let index = decode(row)?;
         if database_id.is_some_and(|expected| index.sample.table.database_id != expected) {
-            return Err(CollectionStop::SourceChanged.error());
+            return Err(CollectionStop::SourceChanged.error().into());
         }
-        if groups.insert(index.sample.group_handle, indexes.len()).is_some() {
+        Ok(index)
+    })?;
+    let mut groups = std::collections::BTreeMap::new();
+    for (position, index) in indexes.iter().enumerate() {
+        if groups.insert(index.sample.group_handle, position).is_some() {
             return Err(invalid_data());
         }
-        indexes.push(index);
     }
     if indexes.is_empty() {
-        return Ok(NativeRecommendations { indexes, query_link_failure: None });
+        return Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: None });
     }
     // Apply the same lookahead to associations. Deduplicate only a fully drained result.
     let links = match super::bounded_rows(reader, MISSING_INDEX_QUERIES_SQL, limit).await {
         Ok(links) => links,
         Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
-        Err(error) => return Ok(NativeRecommendations { indexes, query_link_failure: Some(error) }),
+        Err(error) => return Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: Some(error) }),
     };
     let mut hashes = vec![Vec::new(); indexes.len()];
     for row in links {
@@ -139,10 +143,11 @@ pub async fn read_for_database(
         hashes.dedup();
         index.sample.query_hashes = Some(hashes);
     }
-    Ok(NativeRecommendations { indexes, query_link_failure: None })
+    Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: None })
 }
 pub struct Recommendations {
     pub indexes: Vec<MissingIndex>,
+    pub unread_counts: Vec<UnreadCount>,
     pub query_link_failure: Option<Error>,
 }
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommendations> {
@@ -167,7 +172,7 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommend
             }
         })
         .collect();
-    Ok(Recommendations { indexes, query_link_failure: read.query_link_failure })
+    Ok(Recommendations { indexes, unread_counts: read.unread_counts, query_link_failure: read.query_link_failure })
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

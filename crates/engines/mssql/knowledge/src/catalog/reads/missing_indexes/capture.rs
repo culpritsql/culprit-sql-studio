@@ -54,7 +54,8 @@ impl DatabasePoint for Recommendations {
         match super::read_for_database(io, self.max_rows, database_id).await {
             Ok(read) => {
                 let code = read.query_link_failure.map(|error| error.code);
-                let mut coverage = StateSourceCoverage::observed(source, read.indexes.len() as u32, code.is_none());
+                let mut coverage = StateSourceCoverage::observed(source, read.indexes.len() as u32, code.is_none())
+                    .with_unread_counts(read.unread_counts);
                 coverage.error_code = code;
                 Ok((coverage, read.indexes.into_iter().map(|native| native.sample).collect()))
             }

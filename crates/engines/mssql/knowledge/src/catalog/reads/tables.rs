@@ -2,10 +2,11 @@
 use crate::catalog::projection::ProjectedTable;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
 use crate::row::{
-    NativeRow, invalid_data, optional_boolean, optional_integer, optional_text, optional_text_count, text,
+    NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_integer, optional_text,
+    optional_text_count, text,
 };
 use crate::session::SqlServerSession;
-use culprit_model::Result;
+use culprit_model::{Result, coverage::UnreadCount};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -36,7 +37,7 @@ fn table_query(layout: &Layout, full_text_columns: &str, full_text_join: &str) -
     }
 }
 
-pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot> {
+pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot, RowError> {
     let count = |name| optional_text_count(row, name);
     let sizes_available = optional_boolean(row, "sizes_available")?.ok_or_else(invalid_data)?;
     let size_source = if !sizes_available {
@@ -71,21 +72,23 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot> {
     };
     value.heap_configuration = crate::catalog::reads::indexes::configuration::heap(row, &value)?;
     if !value.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(value)
 }
 
 pub struct TableRead {
     pub tables: Vec<ProjectedTable>,
+    pub unread_counts: Vec<UnreadCount>,
     pub complete_scope: bool,
 }
 pub async fn application<R: SqlServerSession>(reader: &mut R, with_partition_statistics: bool) -> Result<TableRead> {
     let complete_scope = crate::catalog::reads::visibility::complete(reader).await?;
     let layout = Layout::new(with_partition_statistics);
     let rows = super::bounded_rows(reader, &select_sql(&layout), MAX_APPLICATION_TABLES).await?;
-    let tables = rows.iter().map(|row| decode(row, &layout).and_then(project)).collect::<Result<Vec<_>>>()?;
-    Ok(TableRead { tables, complete_scope })
+    let mut unread_counts = Vec::new();
+    let tables = decode_rows(&rows, &mut unread_counts, |row| Ok(project(decode(row, &layout)?)?))?;
+    Ok(TableRead { tables, unread_counts, complete_scope })
 }
 pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfiguration> {
     let value = MssqlTableStorageConfiguration {

@@ -11,12 +11,13 @@ use crate::request_work::task_space::{
     NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
     TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
 };
-use crate::row::NativeRow;
-use crate::row::{boolean, integer, invalid_data, optional_count, optional_counter, optional_text};
+use crate::row::{
+    NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_count, optional_counter, optional_text,
+};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ObservationBounds, Result};
+use culprit_model::{ObservationBounds, Result, coverage::UnreadCount};
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +27,7 @@ const NATIVE_PAGE_BYTES: u32 = 8192;
 pub struct TaskSpaceCapture {
     pub context: super::database_context::Context,
     pub snapshot: TaskSpaceSnapshot,
+    pub unread_counts: Vec<UnreadCount>,
     pub limited: bool,
     pub context_complete: bool,
     pub context_error_code: Option<culprit_model::ErrorCode>,
@@ -103,13 +105,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let mut observations = Vec::new();
         let mut requests = BTreeMap::new();
         let mut identities = BTreeSet::new();
-        for row in native.iter().take(limit) {
+        let mut unread_counts = Vec::new();
+        let tasks = decode_rows(native.iter().take(limit), &mut unread_counts, |row| {
             if context != ActivityContext::decode(row, &self.host, self.port, self.options.identity)? {
-                return Err(CollectionStop::SourceChanged.error());
+                return Err(CollectionStop::SourceChanged.error().into());
             }
-            let Some((task, request)) = decode(row, &context)? else {
-                continue;
-            };
+            decode(row, &context)
+        })?;
+        for (task, request) in tasks.into_iter().flatten() {
             if !identities.insert(task.task.clone()) {
                 return Err(invalid_data());
             }
@@ -169,7 +172,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !snapshot.is_valid() {
             return Err(invalid_data());
         }
-        Ok(TaskSpaceCapture { context: initial, snapshot, limited, context_complete, context_error_code })
+        Ok(TaskSpaceCapture {
+            context: initial,
+            snapshot,
+            unread_counts,
+            limited,
+            context_complete,
+            context_error_code,
+        })
     }
 
     async fn task_space_checks(&mut self, frame: &ActivityFrame, indices: &[usize]) -> Result<RequestChecks> {
@@ -263,7 +273,7 @@ fn same_statement(before: &ActivityRecord, after: &ActivityRecord) -> bool {
 fn decode(
     row: &NativeRow,
     context: &ActivityContext,
-) -> Result<Option<(TaskSpaceObservation, Option<ActivityRecord>)>> {
+) -> Result<Option<(TaskSpaceObservation, Option<ActivityRecord>)>, RowError> {
     let Some(session) = optional_counter(row, "task_session_id")? else {
         return Ok(None);
     };
@@ -299,7 +309,7 @@ fn decode(
         plan_identity: None,
     };
     if !observation.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(Some((observation, request)))
 }

@@ -123,6 +123,7 @@ pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActiv
 pub struct TaskSpaceRead {
     pub context: culprit_protocol::NativeReadContext,
     pub snapshot: NativeTaskSpaceSnapshot,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub complete_scope: bool,
     pub error_code: Option<culprit_model::ErrorCode>,
 }
@@ -139,7 +140,8 @@ impl TaskSpaceRead {
             return Err(crate::row::invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
-        let mut coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope);
+        let mut coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope)
+            .with_unread_counts(self.unread_counts.clone());
         coverage.error_code = self.error_code;
         Ok(coverage)
     }

@@ -11,7 +11,7 @@ use crate::{
     session::SqlServerSession,
     sources,
 };
-use culprit_model::{Capability, Coverage};
+use culprit_model::{Capability, Coverage, catalog::MissingIndex};
 
 #[derive(Default)]
 pub struct SchemaPart {
@@ -56,6 +56,22 @@ async fn collect_indexes(
     Some(read)
 }
 
+async fn collect_missing_indexes(
+    client: &mut impl SqlServerSession,
+    outcome: &mut Coverage,
+    grant: impl FnOnce() -> String,
+) -> Vec<MissingIndex> {
+    let missing = reads::missing_indexes::application(client).await;
+    let Some(read) = sources::read(outcome, &sources::MISSING_INDEXES, missing, grant) else { return Vec::new() };
+    outcome.completed(&sources::MISSING_INDEXES, read.indexes.len());
+    outcome.unread_counts(&sources::MISSING_INDEXES, &read.unread_counts);
+    if let Some(error) = read.query_link_failure {
+        outcome.source_failed(&sources::MISSING_INDEXES, &error);
+    }
+    outcome.delivered(Capability::MissingIndexes);
+    read.indexes
+}
+
 pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -> SchemaPart {
     let mut part = SchemaPart::default();
     let dmv = probe.can_read_dmvs();
@@ -64,6 +80,7 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     let mut catalog_complete = probe.can_view_definition == Some(true);
     if let Some(read) = sources::read(out, &sources::TABLES, reads::tables::application(client, dmv).await, grant) {
         out.completed(&sources::TABLES, read.tables.len());
+        out.unread_counts(&sources::TABLES, &read.unread_counts);
         catalog_complete &= read.complete_scope;
         part.rows.tables = read.tables;
         out.delivered(Capability::TableStats);
@@ -86,15 +103,7 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
         out.delivered(Capability::Statistics);
     }
     if dmv {
-        let missing = reads::missing_indexes::application(client).await;
-        if let Some(read) = sources::read(out, &sources::MISSING_INDEXES, missing, grant) {
-            out.completed(&sources::MISSING_INDEXES, read.indexes.len());
-            if let Some(error) = read.query_link_failure {
-                out.source_failed(&sources::MISSING_INDEXES, &error);
-            }
-            part.rows.missing_indexes = read.indexes;
-            out.delivered(Capability::MissingIndexes);
-        }
+        part.rows.missing_indexes = collect_missing_indexes(client, out, grant).await;
     }
     match reads::visibility::complete(client).await {
         Ok(complete) => catalog_complete &= complete,
@@ -142,5 +151,39 @@ pub fn restrict_catalog_scope(outcome: &mut Coverage, reason: culprit_model::i18
     }
     if restricted {
         outcome.note(culprit_model::coverage::CATALOG_SOURCE, reason);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::reads::missing_indexes::fixture::row,
+        row::{Val, replace},
+        session::scripted::FakeRead,
+    };
+    use culprit_check_kit::test_support::ScanFixture;
+    use culprit_model::{SourceState, coverage::source_outcome};
+
+    /// Two requests are all we know of, not all there are, so "no missing index" isn't something we can say.
+    #[tokio::test]
+    async fn a_request_without_its_seek_count_is_left_out_and_nothing_is_concluded_from_its_absence() {
+        for (seeks, kept, state) in [(3, 3, SourceState::Collected), (-3, 2, SourceState::Partial)] {
+            let request =
+                |group, seeks| replace(&row(), &[("group_handle", Val::Int(group)), ("user_seeks", Val::Int(seeks))]);
+            let mut reader = FakeRead::new(vec![Ok(vec![request(1, 1), request(2, seeks), request(3, 2)]), Ok(vec![])]);
+            let mut coverage = Coverage::default();
+            let requests = collect_missing_indexes(&mut reader, &mut coverage, String::new).await;
+            assert_eq!(requests.len(), kept);
+            assert!(requests.iter().all(|request| request.seeks > 0.0), "a refused count never becomes 0");
+            let outcomes = coverage.outcomes();
+            let outcome = source_outcome(&outcomes, sources::MISSING_INDEXES.name).unwrap();
+            assert_eq!(outcome.state, state);
+            assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains("user_seeks")), kept == 2);
+            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE)
+                .source(sources::MISSING_INDEXES.name, outcome.state)
+                .admit();
+            assert_eq!(crate::optimizer_index_check::DECLARATION.can_assess_absence(&scan.scan()), kept == 3);
+        }
     }
 }

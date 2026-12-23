@@ -38,6 +38,34 @@ async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocatio
 }
 
 #[tokio::test]
+async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverage() {
+    let negative = replace(&task(1), &[("user_deallocated_pages", Val::Int(-8))]);
+    let mut reader = reader(replies(vec![task(0), negative]));
+    let captured = reader.capture_task_space().await.unwrap();
+    let released = captured.snapshot.observations.iter().map(|row| row.user_deallocated_pages).collect::<Vec<_>>();
+    assert_eq!(released, [Some(Counter::new(0)), None]);
+    let read = culprit_mssql_knowledge::request_work::task_space::TaskSpaceRead {
+        context: culprit_protocol::NativeReadContext {
+            target: captured.context.activity.database.clone().into(),
+            partition: captured.context.source_partition().unwrap(),
+            observed_from: captured.snapshot.observed_from.clone(),
+            observed_until: captured.snapshot.observed_until.clone(),
+            database_writable: captured.context.activity.writable,
+        },
+        snapshot: captured.snapshot,
+        unread_counts: captured.unread_counts,
+        complete_scope: true,
+        error_code: None,
+    };
+    let coverage = read.coverage().unwrap();
+    assert!(coverage.fully_observed());
+    assert_eq!(
+        coverage.unread_counts_message().unwrap().render(),
+        "1 row of task space had a number in user_deallocated_pages that can't be a count, so it's shown without it."
+    );
+}
+
+#[tokio::test]
 async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_stale_sql_or_handles() {
     for (field, value, expected) in [
         ("checked_session_generation", Val::Text("2020-01-01T07:30:00".into()), TaskRequestContext::Changed),

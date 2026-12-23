@@ -52,7 +52,9 @@ impl CatalogSource<'_> {
                 }
             }
             Self::Capture { partial, error } => {
-                let reason = outcome.reason.map(|_| partial()).or_else(|| coverage.failure_message(error));
+                let missing = coverage.state.has_read_gap(complete && count == coverage.records as usize);
+                let recorded = || coverage.failure_message(error).or_else(|| coverage.unread_counts_message());
+                let reason = if missing { Some(partial()) } else { recorded() };
                 outcome.reason = reason.map(culprit_model::LocalizedText::new);
             }
         }

@@ -248,6 +248,40 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
 }
 
 #[tokio::test]
+async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_counts_them_across_batches() {
+    let table = |rows: &str| {
+        replace(
+            &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
+            &[("row_count", Val::Text(rows.into()))],
+        )
+    };
+    let batches = vec![
+        Ok(ReadBatch { rows: vec![table("5"), table("-5")], complete: false }),
+        Ok(ReadBatch { rows: vec![table("-6")], complete: true }),
+    ];
+    let native = FakeRead::new(azure_replies(CatalogRead::Tables));
+    let mut source = reader(Tables, native, batches, false, CollectionBudget::default());
+    source.describe().await.unwrap();
+    source.begin().await.unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        for row in source.next_batch().await.unwrap().rows {
+            let CatalogRow::Table(table) = row else { panic!("decoded table") };
+            counts.push(table.estimated_rows.map(culprit_model::Counter::get));
+        }
+    }
+    assert_eq!(counts, [Some(5), None, None]);
+    let recheck = source.recheck().await.unwrap();
+    let [culprit_protocol::SnapshotScope::Available { complete: true, unread_counts, .. }] = recheck.scopes.as_slice()
+    else {
+        panic!("one readable source")
+    };
+    let [unread] = unread_counts.as_slice() else { panic!("one column") };
+    assert_eq!((unread.column.as_str(), unread.rows, unread.rows_left_out), ("row_count", 2, false));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_errors_and_shutdown() {
     let foreign =
         replace(&culprit_mssql_knowledge::catalog::reads::tables::fixture::row(), &[("database_id", Val::Int(6))]);

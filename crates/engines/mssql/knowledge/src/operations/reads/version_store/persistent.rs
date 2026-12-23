@@ -53,7 +53,7 @@ fn has(row: &NativeRow, name: &str) -> bool {
     row.columns().any(|(column, _)| column == name)
 }
 fn counter(row: &NativeRow, name: &str) -> Result<Option<Counter>> {
-    if has(row, name) { optional_count(row, name) } else { Ok(None) }
+    if has(row, name) { Ok(optional_count(row, name)?) } else { Ok(None) }
 }
 fn native_sequence(row: &NativeRow, name: &str) -> Result<Option<String>> {
     match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
