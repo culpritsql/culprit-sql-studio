@@ -234,3 +234,6 @@ impl Dialect for Yugabyte {
         Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
 }
+
+#[cfg(test)]
+mod tests;
