@@ -1754,10 +1754,22 @@ recorded observations and real source behavior.
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
 | Declare native evidence | Add `knowledge/` for declared reads, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
 | Assemble native reports | Add one entry to [Core’s native registry](../crates/culprit-core/src/engines/native/registry.rs) with the native spec and its analysis policy, or classify a portable-only engine in the [registry test](../crates/culprit-core/src/engines/native/registry/tests.rs). The request roster controls admission independently. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and wire its feature, source list, factory and recipe catalog into the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and add its row, with its feature, source list and factory, to the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof
+
+The [new engine trial](../dev/new_engine_trial.py) adds a small engine to a scratch copy and takes a scan of it through
+the Workspace registry to a report and to a shared copy. The script lists every edit that engine needs in a shared file:
+two enum variants, one name in the [table of answers](../crates/culprit-core/src/facts/ask.rs) and one registry line in
+Core, one registration in Workspace, one roster row, three `mod` lines and two dependency lines. It fails when that
+engine needs anything else. It has one fact and no checks or operational reads of its own: each of those is one more line
+in Core's lists. Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
+the Guards workflow runs it for every pull request.
+
+An engine answers a group of related questions about its facts, or none of them, and the table of answers names the
+engines of each group. Every engine says what in its facts is private through
+[`RequiredAnswers`](../crates/culprit-core/src/facts/required.rs), which has no defaults.
 
 The external [seventh-engine fixture](../tests/seventh_engine_proof.rs) registers a test owner alongside
 a separate SQLite-only roster. It exercises codec detection, the tagged companion, insights, comparison,

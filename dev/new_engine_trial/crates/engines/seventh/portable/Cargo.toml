@@ -1,0 +1,18 @@
+[package]
+name = "culprit-seventh-portable"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+default = []
+plan-codecs = []
+native-profile = ["culprit-model/native-profile", "culprit-sqlite-portable/native-profile"]
+
+[dependencies]
+culprit-model = { path = "../../../culprit-model", default-features = false }
+culprit-sqlite-portable = { path = "../../sqlite/portable", default-features = false }

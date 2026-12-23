@@ -95,6 +95,20 @@ jobs:
           toolchain: 1.100.1
       - run: python3 -B dev/rule_mutation.py --answers
 
+  # Shared code that asks every engine something new makes the next engine dearer.
+  new-engine:
+    name: New engine trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - run: python3 -B dev/new_engine_trial.py "$RUNNER_TEMP"
+
   # A report for now: it says which changed rules no test of their owner noticed, and doesn't fail over them.
   rules:
     name: Changed rules (report)
