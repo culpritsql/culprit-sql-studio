@@ -1,7 +1,8 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
-use culprit_check_kit::test_support::{
-    FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, severity,
+use culprit_check_kit::{
+    SharedCheck,
+    test_support::{FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
 };
 use culprit_model::{
     Counter, Severity,
@@ -36,7 +37,12 @@ fn storage(table: &mut TableStat) -> &mut TableStorage {
 
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
-    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
+    let silent = checks_without_a_scan(
+        env!("CARGO_MANIFEST_DIR"),
+        crate::PostgresCheck::ALL,
+        &[SharedCheck::Config, SharedCheck::TableBloat],
+    );
+    assert_eq!(silent, [""; 0], "a check without `assert_reports`");
 }
 
 #[test]

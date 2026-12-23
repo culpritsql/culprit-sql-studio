@@ -11,7 +11,8 @@ use crate::{
 
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
-    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
+    let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), crate::YugabyteCheck::ALL, &[]);
+    assert_eq!(silent, [""; 0], "a check without `assert_reports`");
 }
 
 #[test]

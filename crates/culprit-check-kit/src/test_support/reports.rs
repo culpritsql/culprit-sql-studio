@@ -14,7 +14,7 @@ use super::{
     FixtureScan,
     measurements::{MAY_SHOW_AS_LOW, SETTING},
 };
-use crate::Check;
+use crate::{Check, ListedCheck, SharedCheck};
 
 /// A finding that says nothing yet, for a test to word.
 pub fn unworded_finding() -> Finding {
@@ -174,14 +174,14 @@ pub fn severity(found: Vec<Finding>) -> Option<Severity> {
     found.first().map(|finding| finding.severity)
 }
 
-/// The checks a package declares and never passes to [`assert_reports`]. Reading the sources also finds a check that was
-/// written but never registered.
-pub fn checks_without_a_scan(package: &str) -> Vec<String> {
+/// The checks a package decides and never passes to [`assert_reports`]: its own, by the list that names them, and the
+/// shared ones that it decides for its engine.
+pub fn checks_without_a_scan(package: &str, own: &[impl ListedCheck], shared: &[SharedCheck]) -> Vec<&'static str> {
+    assert!(!own.is_empty(), "{package} lists no check");
     let sources = sources(&Path::new(package).join("src"));
     let reported: BTreeSet<_> = sources.iter().flat_map(|source| reported(source)).collect();
-    let declared: BTreeSet<_> = sources.iter().flat_map(|source| declared(source)).collect();
-    assert!(!declared.is_empty(), "no check is declared in {package}");
-    declared.difference(&reported).map(|check| check.to_string()).collect()
+    let decided = own.iter().map(|check| check.name()).chain(shared.iter().map(|check| check.name()));
+    decided.filter(|check| !reported.contains(check)).collect()
 }
 
 fn sources(directory: &Path) -> Vec<String> {
@@ -197,23 +197,23 @@ fn sources(directory: &Path) -> Vec<String> {
     found
 }
 
-/// A declaration parses its ID and expects it to be valid. The ID is written there or in a constant beside it. Each
-/// engine judges its own settings under the one ID that Check Kit declares for them.
-fn declared(source: &str) -> impl Iterator<Item = &str> {
-    let settings = source.contains("culprit_check_kit::settings::CONFIGURATION").then_some("config");
-    let calls = source.split("CheckId::parse(").skip(1).filter_map(|call| call.split_once(')'));
-    let expected = calls.filter(|(_, then)| then.starts_with(".expect("));
-    let own = expected.map(move |(id, _)| match id.strip_prefix('"') {
-        Some(id) => id.strip_suffix('"').expect("a literal ID"),
-        None => {
-            let constant = source.split_once("const ID: &str = \"").expect("an ID is a literal or `const ID`").1;
-            constant.split('"').next().unwrap()
-        }
-    });
-    own.chain(settings)
-}
-
 fn reported(source: &str) -> impl Iterator<Item = &str> {
     let calls = source.split("assert_reports(").skip(1);
     calls.filter_map(|finding| finding.trim_start().strip_prefix('"')?.split(':').next())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SharedCheck, checks_without_a_scan};
+
+    #[test]
+    fn a_listed_check_that_no_scan_makes_report_is_named() {
+        crate::check_list! {
+            enum Listed {
+                Silent = "silent",
+            }
+        }
+        let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), Listed::ALL, &[SharedCheck::Config]);
+        assert_eq!(silent, ["silent", "config"]);
+    }
 }

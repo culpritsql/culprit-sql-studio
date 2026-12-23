@@ -1,6 +1,9 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
+use culprit_check_kit::{
+    SharedCheck,
+    test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
+};
 use culprit_model::{Severity, UtcInstant, measurement::CounterReading, workload::LoggedFailure};
 
 use crate::{
@@ -14,7 +17,8 @@ fn healthy() -> ScanFixture {
 
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
-    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
+    let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), crate::SqliteCheck::ALL, &[SharedCheck::Config]);
+    assert_eq!(silent, [""; 0], "a check without `assert_reports`");
 }
 
 #[test]

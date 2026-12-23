@@ -1,6 +1,7 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
 use culprit_check_kit::{
+    SharedCheck,
     index_definition::KeyLayout,
     test_support::{FixtureScan, ScanFixture, checks_without_a_scan, profile::PROFILE},
 };
@@ -84,7 +85,11 @@ pub(crate) fn over_a_day_of_scans(scan: ScanFixture, runs: f64, mean_ms: f64, ot
 
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
-    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
+    // The engine that has the evidence decides these two, so its package needs the scan.
+    let elsewhere = [SharedCheck::Config, SharedCheck::TableBloat];
+    let own: Vec<_> = SharedCheck::ALL.iter().copied().filter(|check| !elsewhere.contains(check)).collect();
+    let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), &own, &[]);
+    assert_eq!(silent, [""; 0], "a check without `assert_reports`");
 }
 
 /// A small improvement can wait. What is graded higher needs attention, whatever its check said.
