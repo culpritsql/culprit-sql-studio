@@ -109,19 +109,34 @@ means complete evaluated coverage or recovery.
 
 ## Optional ADX queued-ingestion batching
 
-No batching policy is in the default helper script. An ADX operator with the existing Table Admin permission may
-review the separate `opt-in-adx-queued-batching` example in the ADX JSON assets for the three Gold tables and their publication table:
+The collector needs no batching policy, and none is in the default helper script. ADX then holds accepted rows back
+for up to five minutes, and a published range waits twice: once for its data and once for its publication row. A
+shorter window only makes that faster. An ADX operator with the existing
+Table Admin permission may review the separate `opt-in-adx-queued-batching` example in the ADX JSON assets. It names
+every table that Culprit writes and the publication table, because a range is published only when all of its tables
+have arrived. One table that is left out keeps the whole delay. Print it from the generated pack:
 
-```kusto
-.alter-merge tables (CulpritIncidentsV1,CulpritFindingsV1,CulpritChangesV1,CulpritPublishedRangesV1)
-policy ingestionbatching '{"MaximumBatchingTimeSpan":"00:00:30"}'
+```sh
+jq -r '.examples[] | select(.name == "opt-in-adx-queued-batching").query' operator-pack.json
 ```
 
+The window in the example is 30 seconds, and the choice is yours. A shorter window makes ADX write more and smaller
+extents, which costs ingestion and merge capacity on every table. Measure that before and after the change, on one
+deployment first:
+
+```kusto
+.show capacity | where Resource in ("Ingestions", "ExtentsMerge")
+.show commands | where StartedOn > ago(1h) and CommandType in ("DataIngestPull", "ExtentsMerge")
+| summarize Operations=count(), Cpu=sum(TotalCpu) by CommandType
+```
+
+Save the policies that `.show table <name> policy ingestionbatching` returns, so you can put them back. Then set
+[`delivery.batching_window_seconds`](collector.md#adx-delivery-modes) to the same window. Without it the collector
+still looks for the rows once a minute.
+
 This is an explicit opt-in change to the customer's queued-ingestion policy, not a ClickHouse or source database
-setting. `alter-merge` retains unspecified batching settings. It does not change the upstream raw tables, collector
-cadence, publication membership gate or native budgets; the publication row is still usable only after the existing
-receipt/membership conditions. Lower batching delay can increase cost and does not establish actual publication
-latency or an SLA. Inspect existing policies, cost and actual workload before applying; retain the prior policy for
-the deployment's own rollback. See [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy)
+setting. `alter-merge` retains unspecified batching settings. It does not change the collector cadence, publication
+membership gate or native budgets; the publication row is still usable only after the existing receipt/membership
+conditions. It does not establish an actual publication latency or an SLA. See [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy)
 and [alter-merge table policy](https://learn.microsoft.com/en-us/kusto/management/alter-merge-table-ingestion-batching-policy).
 This document and asset generation perform no warehouse/cloud mutation.

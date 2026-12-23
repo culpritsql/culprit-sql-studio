@@ -18,7 +18,12 @@ use std::{path::Path, sync::Arc};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
 
 pub fn delivery_policy(destination: &dyn StoreWriteDestination) -> DeliveryPolicy {
-    DeliveryPolicy { visibility_timeout_ms: destination.visibility_timeout_ms(), ..DeliveryPolicy::default() }
+    let policy = DeliveryPolicy::default();
+    DeliveryPolicy {
+        visibility_delay_ms: destination.visibility_check_ms().unwrap_or(policy.visibility_delay_ms),
+        visibility_timeout_ms: destination.visibility_timeout_ms(),
+        ..policy
+    }
 }
 
 pub(super) struct Publication {

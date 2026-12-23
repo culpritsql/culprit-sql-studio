@@ -101,6 +101,7 @@ fn config(root: &Path) -> CollectorConfig {
                         prefix: "test/alpha".into(),
                     },
                 },
+                batching_window_seconds: None,
             },
         }),
         limits: OutboxLimits::default(),
@@ -130,6 +131,20 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
         .validate(&CollectorConfig::from_file(&path).unwrap())
         .unwrap();
     assert!(!config.state.exists());
+}
+
+#[test]
+fn delivery_looks_for_its_rows_as_often_as_the_destination_says() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = config(root.path());
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+        panic!("the fixture delivers to ADX")
+    };
+    delivery.batching_window_seconds = Some(30);
+    let runtime = CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let adapters = ConfiguredAdapters::new(&config, SourceMode::Collect, &runtime).unwrap();
+    let policy = delivery_policy(adapters.destination.as_ref());
+    assert_eq!((policy.visibility_delay_ms, policy.visibility_timeout_ms), (30_000, Some(360_000)));
 }
 
 #[test]

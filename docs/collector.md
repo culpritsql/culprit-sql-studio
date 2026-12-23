@@ -1269,6 +1269,17 @@ completion record are separate stages, so this is a historical telemetry pipelin
 Qualify table batching policies and freshness requirements before using it for urgent activity alerts. See
 [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy).
 
+To shorten the delay, [give every Culprit table a shorter window](operator-pack.md#optional-adx-queued-ingestion-batching)
+in ADX, then tell the collector what it is:
+
+```json
+{"delivery": {"credential": "ingestion", "batching_window_seconds": 30}}
+```
+
+The setting accepts 10 to 1,800 seconds and changes nothing in ADX. A window below a minute is checked as often as it
+ends. A window above five minutes moves the next attempt to a minute after it ends, and a shorter one leaves it at six
+minutes.
+
 To keep the Event Grid route, configure its staging identity and container explicitly:
 
 ```json

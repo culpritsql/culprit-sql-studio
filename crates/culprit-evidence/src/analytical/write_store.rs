@@ -38,6 +38,10 @@ pub trait StoreWriteOptions {
 pub trait StoreWriteDestination: Send + Sync {
     fn destination(&self) -> &str;
     fn schema_digest(&self) -> &str;
+    /// The pause before accepted rows are looked for, and between two looks. None keeps the delivery host's own.
+    fn visibility_check_ms(&self) -> Option<u32> {
+        None
+    }
     fn visibility_timeout_ms(&self) -> Option<u32> {
         None
     }

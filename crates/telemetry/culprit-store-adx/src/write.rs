@@ -1,6 +1,8 @@
 //! ADX write registration. The host supplies independent query, ingestion and recovery credentials.
 
+mod batching;
 mod options;
+pub use batching::BatchingWindow;
 pub use options::{AdxDeliveryConfig, AdxDeliveryTransport, WriteOptions};
 
 use crate::{
@@ -21,9 +23,6 @@ use culprit_evidence::{
 };
 use culprit_model::Result;
 use std::sync::Arc;
-
-// Allow the default five-minute ADX batching window before emitting another physical attempt.
-const VISIBILITY_TIMEOUT_MS: u32 = 6 * 60_000;
 
 pub const WRITE: WriteRegistration = WriteRegistration;
 
@@ -55,6 +54,7 @@ impl WriteRegistration {
         query: &AdxConfig,
         credential: Arc<dyn BearerTokenProvider>,
         staging: Staging<'_>,
+        batching: BatchingWindow,
         validation: Arc<dyn ObjectTransport>,
     ) -> Result<WriteDestination> {
         let (ingestion, staging_scope): (Arc<dyn IngestionTransport>, Option<String>) = match staging {
@@ -68,6 +68,7 @@ impl WriteRegistration {
             ingestion,
             validation,
             staging_scope,
+            batching,
             catalog: SchemaCatalog::new()?,
         })
     }
@@ -83,6 +84,7 @@ pub struct WriteDestination {
     validation: Arc<dyn ObjectTransport>,
     catalog: SchemaCatalog,
     staging_scope: Option<String>,
+    batching: BatchingWindow,
 }
 
 impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteDestination {
@@ -94,8 +96,12 @@ impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteD
         self.catalog.digest()
     }
 
+    fn visibility_check_ms(&self) -> Option<u32> {
+        Some(self.batching.check_ms())
+    }
+
     fn visibility_timeout_ms(&self) -> Option<u32> {
-        Some(VISIBILITY_TIMEOUT_MS)
+        Some(self.batching.timeout_ms())
     }
 
     fn staging_scope(&self) -> Option<&str> {
