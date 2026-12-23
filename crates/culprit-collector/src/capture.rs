@@ -173,7 +173,12 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     let queries = source.query_count();
     // Native shutdown precedes waiting for any outstanding storage operation. A slow disk must not delay Attention.
     if shutdown == SourceShutdown::Unconfirmed {
-        let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.shutdown.unconfirmed");
+        let error = CollectionStop::CancellationUnconfirmed.error();
+        let first = result.as_ref().map_or_else(Some, Option::as_ref);
+        let error = match first {
+            Some(first) => error.with_diagnostic_from(first),
+            None => locate_error!(error, "capture.shutdown.unconfirmed"),
+        };
         return files.finish(queries, metrics, Some(CaptureStop::from_error(error))).await;
     }
     match result {

@@ -4,7 +4,11 @@ use crate::{
     conn::Pool,
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
-use culprit_model::{Result, error::ErrorCode, interactive::ExplainMode};
+use culprit_model::{
+    Result,
+    error::{DatabaseCode, ErrorCode},
+    interactive::ExplainMode,
+};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::{
     sync::{Arc, Mutex},
@@ -262,7 +266,7 @@ async fn a_complete_refusal_has_ended_unless_a_later_request_got_no_answer() {
         let shutdown = if ended { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
         assert_eq!(scripted.source_shutdown(), shutdown, "{call:?}: {error:?}");
         let number = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
-        assert_eq!(number.is_some(), ended, "{call:?}: {error:?}");
+        assert_eq!(number, Some(DatabaseCode::Number(40613)), "{call:?}: {error:?}");
     }
 }
 

@@ -140,12 +140,10 @@ fn start_prepared(
     request: CollectionRequest,
     files: ObservationWriter<BuiltinCaptureFiles>,
     cancellation: CancellationToken,
-) -> tokio::task::JoinHandle<Result<CollectionManifest>> {
+) -> tokio::task::JoinHandle<Result<CaptureResult>> {
     tokio::spawn(async move {
         let window = factory.admission_window();
-        collect_prepared(&gate, &factory, request, files, &cancellation, None, window)
-            .await
-            .map(|result| result.manifest)
+        collect_prepared(&gate, &factory, request, files, &cancellation, None, window).await
     })
 }
 fn assert_no_native(probe: &Probe) {
@@ -290,7 +288,7 @@ async fn a_busy_native_permit_cannot_admit_factory_or_observe_after_start_expiry
     let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     tokio::task::yield_now().await;
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
-    let manifest = capture.await.unwrap().unwrap();
+    let manifest = capture.await.unwrap().unwrap().manifest;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
     assert_eq!(probe.open_calls.load(Ordering::SeqCst), 0);
     assert_no_native(&probe);
@@ -310,7 +308,7 @@ async fn slow_authentication_is_canceled_at_the_original_start_deadline_without_
     let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     probe.opened.notified().await;
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
-    let manifest = capture.await.unwrap().unwrap();
+    let manifest = capture.await.unwrap().unwrap().manifest;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
     tokio::time::advance(Duration::from_secs(30)).await;
     assert_eq!(probe.open_calls.load(Ordering::SeqCst), 1);
@@ -340,7 +338,7 @@ async fn authentication_and_a_wider_later_request_never_extend_the_saved_absolut
     probe.observed.notified().await;
     assert!(probe.active_read.load(Ordering::SeqCst));
     tokio::time::advance(Duration::from_secs(3)).await;
-    let manifest = capture.await.unwrap().unwrap();
+    let manifest = capture.await.unwrap().unwrap().manifest;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
     assert_eq!(*probe.close_started_at.lock().unwrap(), Some(window.finish_before()));
     assert!(probe.close_finished.load(Ordering::SeqCst));
@@ -362,7 +360,7 @@ async fn cancellation_during_authentication_releases_unused_admission_without_la
     let capture = start_prepared(gate.clone(), factory, request, files, cancellation.clone());
     probe.opened.notified().await;
     cancellation.cancel();
-    let manifest = capture.await.unwrap().unwrap();
+    let manifest = capture.await.unwrap().unwrap().manifest;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::Cancelled));
     tokio::time::advance(Duration::from_secs(30)).await;
     assert_no_native(&probe);
@@ -391,7 +389,7 @@ async fn cancellation_drops_the_active_read_and_holds_admission_until_confirmed_
     tokio::pin!(ready);
     tokio::select! { biased; _ = &mut ready => panic!("close still owns native admission"), _ = tokio::task::yield_now() => {} }
     tokio::time::advance(Duration::from_secs(1)).await;
-    let manifest = capture.await.unwrap().unwrap();
+    let manifest = capture.await.unwrap().unwrap().manifest;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::Cancelled));
     assert_eq!(probe.native_reads.load(Ordering::SeqCst), 1);
     assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);
@@ -414,8 +412,10 @@ async fn unconfirmed_close_fences_following_native_work_after_the_bounded_shutdo
     cancellation.cancel();
     probe.closing.notified().await;
     tokio::time::advance(SOURCE_SHUTDOWN_TIMEOUT).await;
-    let manifest = capture.await.unwrap().unwrap();
+    let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+    // What ended the read stays on record, not only that nobody confirmed the stop.
+    assert_eq!(diagnostic.unwrap().locator(), Some("capture.observe.cancelled"));
     assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);
     assert!(!probe.close_finished.load(Ordering::SeqCst));
     assert!(!probe.active_read.load(Ordering::SeqCst));

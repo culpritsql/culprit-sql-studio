@@ -1,4 +1,4 @@
-use culprit_model::{Error, Result, error_detail::CollectionStop};
+use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure, error_detail::CollectionStop};
 use culprit_protocol::{
     provider_observation::{ProviderReadDisposition, ProviderReadKind},
     read_metrics::{NativeSummary, NativeWork},
@@ -10,13 +10,16 @@ enum NoSession {}
 
 #[test]
 fn original_refusals_are_only_exposed_as_settled_after_successful_finalization() {
-    let denied = || Error::new(culprit_model::ErrorCode::PermissionDenied, String::new());
+    let denied = || Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
     let call = |finalization| super::ProviderCall::<(), NoSession>::completed(Err(denied()), finalization, None);
     let refused = call(Ok(())).into_settled().unwrap().unwrap_err();
-    assert_eq!(refused.code, culprit_model::ErrorCode::PermissionDenied);
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
     let stop = CollectionStop::CancellationUnconfirmed;
     let uncertain = call(Err(stop.error())).into_settled().unwrap_err();
     assert_eq!(CollectionStop::from_error(&uncertain), stop);
+    assert_eq!(uncertain.diagnostic(), denied().diagnostic(), "the first failure says why");
+    let unsaved = call(Err(CollectionStop::StorageFailed.error())).into_settled().unwrap_err();
+    assert_eq!(unsaved.diagnostic(), None, "a failed write has its own cause");
     assert!(call(Ok(())).with_publication_check(Err(denied())).into_settled().is_err());
 }
 

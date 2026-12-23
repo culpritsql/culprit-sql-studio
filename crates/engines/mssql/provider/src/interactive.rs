@@ -5,7 +5,7 @@ use crate::{
     read::{CANCELLATION_DRAIN_GRACE, STREAMING_DRAIN_GRACE, stop_confirmed},
 };
 use culprit_model::{Result, i18n::LanguageContext, limits::STOP_CONFIRMATION_TIMEOUT};
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_protocol::{CollectionStop, SourceShutdown, confirm_shutdown};
 use culprit_read::ReadWork;
 use futures_util::future::BoxFuture;
 use std::{
@@ -118,13 +118,11 @@ async fn settle<T: Send>(
     };
     // Without a complete answer, only the acknowledgement proves that nothing runs. It comes after every row
     // SQL Server had already sent, which can be several megabytes.
-    let settled = match &result {
-        Ok(_) | Err(Failure::Refused(_)) => true,
-        Err(Failure::Unsettled(_)) => stop_confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await,
+    let shutdown = match &result {
+        Err(Failure::Unsettled(_)) if !stop_confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await => {
+            SourceShutdown::Unconfirmed
+        }
+        _ => SourceShutdown::Quiescent,
     };
-    if settled {
-        (result.map_err(Failure::into_error), SourceShutdown::Quiescent)
-    } else {
-        (Err(CollectionStop::CancellationUnconfirmed.error()), SourceShutdown::Unconfirmed)
-    }
+    (confirm_shutdown(shutdown, result.map_err(Failure::into_error)), shutdown)
 }

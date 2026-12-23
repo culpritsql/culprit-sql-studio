@@ -311,7 +311,7 @@ impl ReadSession {
                 return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
             }
         };
-        if matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))) {
+        if result.as_ref().is_err_and(ReadError::is_unconfirmed) {
             self.cancellation_confirmed = false;
             self.pool.mark_uncertain();
         }
@@ -361,7 +361,7 @@ async fn read_scripted_owned(
         ReadOutcome::NeedsAttention(error) => Err(error),
     };
     accounting.failed = result.is_err();
-    accounting.unconfirmed = matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)));
+    accounting.unconfirmed = result.as_ref().is_err_and(ReadError::is_unconfirmed);
     metrics.finish(template.as_deref(), started.elapsed(), &progress, &accounting);
     (reader, result)
 }

@@ -79,6 +79,19 @@ impl ReadError {
             Self::Stopped(reason) => reason.error(),
         }
     }
+    /// The stop this failure stands for, also when the error carries what first went wrong.
+    pub fn stop(&self) -> Option<CollectionStop> {
+        match self {
+            Self::Stopped(reason) => Some(*reason),
+            Self::Source(error) => match error.detail {
+                Some(ErrorDetail::CollectionStopped(reason)) => Some(reason),
+                _ => None,
+            },
+        }
+    }
+    pub fn is_unconfirmed(&self) -> bool {
+        self.stop() == Some(CollectionStop::CancellationUnconfirmed)
+    }
 }
 
 pub type ReadResult<T> = std::result::Result<T, ReadError>;

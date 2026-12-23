@@ -4,7 +4,7 @@ use std::{
 };
 
 use culprit_model::{
-    EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
+    EngineId, EngineOwners, Error, ErrorCode, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
     coverage::StateSourceCoverage, identity::DatabaseIdentity, time::SourceContinuity,
 };
 use serde::{Deserialize, Serialize};
@@ -325,6 +325,15 @@ fn unconfirmed_settlement_overrides_provisional_success_and_failure() {
         };
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::CancellationUnconfirmed);
     }
+}
+
+#[test]
+fn an_unconfirmed_settlement_keeps_the_diagnostic_of_the_first_failure() {
+    use culprit_model::error::DatabaseFailure;
+    let cause = Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, None);
+    let error = confirm_shutdown::<()>(SourceShutdown::Unconfirmed, Err(cause.clone())).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(error.diagnostic(), cause.diagnostic());
 }
 
 #[test]

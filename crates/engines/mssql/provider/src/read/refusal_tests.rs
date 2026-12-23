@@ -33,6 +33,8 @@ enum Reply {
     WholeThenClosed(Vec<u8>),
     /// The connection closes before the answer has ended.
     CutOff(Vec<u8>),
+    /// The statement runs on.
+    Never,
     /// The answer goes on in a second packet and ends only when the test says so.
     Held {
         first: Vec<u8>,
@@ -81,6 +83,7 @@ async fn serve(mut client: TcpStream, replies: &mut std::vec::IntoIter<Reply>, c
             Reply::Whole(answer) => reply(&mut client, &answer).await,
             Reply::WholeThenClosed(answer) => return reply(&mut client, &answer).await,
             Reply::CutOff(answer) => return part(&mut client, &answer).await,
+            Reply::Never => {}
             Reply::Held { first, second, sent, end } => {
                 part(&mut client, &first).await;
                 part(&mut client, &second).await;
@@ -168,6 +171,21 @@ async fn an_answer_that_never_ended_blocks_the_source() {
         }
         assert_eq!(SqlServerSession::connection_generation(&reader), None);
         assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    }
+}
+
+#[tokio::test]
+async fn an_unconfirmed_stop_says_what_went_wrong_first() {
+    use culprit_model::error::{DatabaseFailure, FailureClass};
+    let cases =
+        [(Reply::CutOff(unfinished(40613)), DatabaseFailure::Unavailable), (Reply::Never, DatabaseFailure::Timeout)];
+    for (reply, kind) in cases {
+        let (mut reader, _, _) = session(vec![reply], false).await;
+        reader.budget.statement_timeout_ms = 200;
+        let first = read(&mut reader, 1).await.map_err(ReadError::into_error);
+        let error = reader.finish(first).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Database { kind, code: None }));
     }
 }
 

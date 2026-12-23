@@ -21,7 +21,7 @@ use std::{sync::Arc, time::Duration};
 use culprit_driver_stream::{RetentionControl, next_stream_batch, session::StreamingCursor};
 #[cfg(test)]
 use culprit_model::ErrorCode;
-use culprit_model::{Error, Result};
+use culprit_model::{Error, Result, error::DatabaseFailure};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
@@ -398,7 +398,7 @@ impl ReadSession {
         self.active.take();
         let (client, result) =
             joined.unwrap_or_else(|_| (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
-        if matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))) {
+        if result.as_ref().is_err_and(ReadError::is_unconfirmed) {
             self.cancellation_confirmed = false;
             self.pool.mark_uncertain();
         }
@@ -678,6 +678,18 @@ async fn finish_or_interrupt<E: Into<Failure<ReadError>>>(
     }
 }
 
+/// Nobody confirmed that the statement stopped. The record still says what went wrong first.
+fn unconfirmed(cause: ReadError) -> ReadError {
+    let error = CollectionStop::CancellationUnconfirmed.error();
+    let database = |kind| culprit_model::error::FailureClass::Database { kind, code: None };
+    ReadError::Source(match cause {
+        ReadError::Source(cause) => error.with_diagnostic_from(&cause),
+        ReadError::Stopped(CollectionStop::TimedOut) => error.with_class(database(DatabaseFailure::Timeout)),
+        ReadError::Stopped(CollectionStop::Cancelled) => error.with_class(database(DatabaseFailure::Cancelled)),
+        ReadError::Stopped(_) => error,
+    })
+}
+
 async fn read_owned(
     mut client: MsClient,
     query: ReadQuery,
@@ -714,12 +726,12 @@ async fn read_owned(
             if stop_confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await {
                 (None, Err(error))
             } else {
-                (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))
+                (None, Err(unconfirmed(error)))
             }
         }
     };
     accounting.failed = result.is_err();
-    accounting.unconfirmed = matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)));
+    accounting.unconfirmed = result.as_ref().is_err_and(ReadError::is_unconfirmed);
     metrics.finish(template.as_deref(), started.elapsed(), &progress, &accounting);
     if let Some(phase) = connection_phase {
         phase.finish(connection_work::outcome(&result));
