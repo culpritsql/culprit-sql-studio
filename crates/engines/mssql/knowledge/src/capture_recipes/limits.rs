@@ -35,14 +35,9 @@ pub const FULL_TEXT_POPULATIONS: CaptureLimit =
     CaptureLimit::Source(crate::catalog::reads::full_text_populations::capture::bounded_budget);
 pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
     CaptureLimit::Source(crate::resources::hyperscale_log_components::bounded_budget);
-pub const LOCAL_POINT: CaptureLimit = CaptureLimit::Inclusive(crate::local_point::database_counter_budget);
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
-pub const MEMORY_FAILURE: CaptureLimit = CaptureLimit::Source(memory_failure);
-pub const NUMA_NODES: CaptureLimit = CaptureLimit::Inclusive(numa_nodes);
 pub const OPERATIONAL: CaptureLimit = CaptureLimit::Inclusive(operational);
-pub const POOL_CURRENT: CaptureLimit = WAIT_COUNTER;
 pub const POOL_OPERATIONAL: CaptureLimit = CaptureLimit::Source(pool_operational);
-pub const PROCESS_CPU: CaptureLimit = CaptureLimit::Inclusive(process_cpu);
 pub const QUERY_TUNING: CaptureLimit = CaptureLimit::Source(query_tuning);
 pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::recovery::bounded_budget);
@@ -52,10 +47,8 @@ pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 pub const RETAINED_DEFINITIONS: CaptureLimit =
     CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
 pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
-pub const SUSPECT_PAGES: CaptureLimit = CaptureLimit::Inclusive(suspect_pages);
 pub const TABLE_MEMORY: CaptureLimit =
     CaptureLimit::Source(crate::catalog::reads::table_memory::capture::bounded_budget);
-pub const WAIT_COUNTER: CaptureLimit = CaptureLimit::Inclusive(crate::resources::counter_capture::wait_budget);
 
 fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
     // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.
@@ -215,17 +208,17 @@ fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
     crate::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS)
 }
 
-fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
     ProcessorRead::ProcessCpu.budget(caller)
 }
-fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
     ProcessorRead::NumaNodes.budget(caller)
 }
-fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
     LocalPoint::SuspectPages.budget(caller)
 }

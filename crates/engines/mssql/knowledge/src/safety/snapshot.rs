@@ -44,13 +44,8 @@ pub(super) fn cleanup() -> Vec<String> {
     ]
 }
 
-pub(super) fn memory_failures() -> Vec<String> {
-    vec![
-        pool::pool_identity_query(),
-        sql::POOL.latest(),
-        memory_failures::PLATFORM_SQL.to_owned(),
-        memory_failures::history_sql(),
-    ]
+pub(crate) fn memory_failures() -> Vec<String> {
+    vec![memory_failures::PLATFORM_SQL.to_owned(), memory_failures::history_sql()]
 }
 
 pub(super) fn deadlock_history() -> Vec<String> {
@@ -73,14 +68,16 @@ pub(super) fn pool_resource_history() -> Vec<String> {
     vec![pool::pool_identity_query(), sql::POOL.latest(), sql::POOL.inventory(), sql::POOL.windowed()]
 }
 
-pub(super) fn wait_counters() -> Vec<String> {
-    let mut statements = vec![activity::waits_sql(WaitScope::Database), activity::waits_sql(WaitScope::ElasticPool)];
-    statements.extend(pool_authority());
-    statements
+pub(crate) fn process_cpu() -> Vec<String> {
+    vec![processors::topology_sql(true), cpu::native::pool_sql(), cpu::native::history_sql()]
 }
 
-pub(super) fn instance_wait_counters() -> Vec<String> {
-    vec![activity::waits_sql(WaitScope::Server)]
+pub(crate) fn database_counters() -> culprit_model::Result<Vec<String>> {
+    Ok(vec![performance::database::query(PROFILE.database_field_ids.len() + 1)?])
+}
+
+pub(crate) fn suspect_pages() -> Vec<String> {
+    vec![Kind::SuspectPages.sql()]
 }
 
 pub(super) fn cache_entry_memory() -> Vec<String> {

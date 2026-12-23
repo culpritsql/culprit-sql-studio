@@ -101,17 +101,6 @@ impl MssqlBinding {
         let native = self.0.open_operational(&request.subject, &request.budget, approval)?;
         Ok(Box::new(FrozenSource::from_binding(native, binding)?))
     }
-    fn counter_source(
-        &self,
-        point: culprit_mssql_provider::CounterRead,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_counter_capture(point, request)?;
-        let approval = activity_approval(request, admission)?;
-        let native = self.0.open_counter_capture(point, &request.subject, &request.budget, approval)?;
-        Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-    }
     fn query_history_source(
         &self,
         request: &CollectionRequest,
@@ -382,7 +371,6 @@ impl MssqlBinding {
             Constructor::QueryHistory => self.query_history_source(request, admission),
             Constructor::ResourceHistory => self.resource_history_source(request, admission),
             Constructor::Deadlocks => self.deadlock_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Counters(point)) => self.counter_source(point, request, admission),
             Constructor::Frozen(MssqlFrozenKind::MissingIndexes) => self.missing_indexes_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory) => self.cache_entry_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)) => self.query_plan_source(point, request, admission),
@@ -403,16 +391,6 @@ impl MssqlBinding {
             Constructor::ManagedInstance => {
                 let binding = culprit_core::facts::mssql::prepare_managed_instance_capture(request)?;
                 let reader = self.0.open_managed_instance(recipes::managed_instance_selection(request)?)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::Processor(point)) => {
-                let binding = culprit_core::facts::mssql::prepare_processor_capture(point, request)?;
-                let reader = self.0.open_processor_capture(point, &request.subject, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::LocalPoint(point)) => {
-                let binding = culprit_core::facts::mssql::prepare_local_point(point, request)?;
-                let reader = self.0.open_local_point(point, &request.budget)?;
                 Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
             }
             Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups) => {

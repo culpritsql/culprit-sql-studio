@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::resources::test_support::refusal;
-use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
+use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::telemetry::state::tests::clock;
 use crate::{
     read::{Parameter, ReadResult},
@@ -11,7 +11,8 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_mssql_knowledge::resources::counter_capture::{
-    CounterRead::Waits, CounterRows, wait_budget as bounded_budget,
+    CounterRead::{self, Waits},
+    CounterRows, wait_budget as bounded_budget,
 };
 use std::sync::atomic::Ordering;
 
@@ -37,7 +38,7 @@ fn member(at: &str) -> Rec {
             .collect::<Vec<_>>(),
     )
 }
-fn wait() -> Rec {
+pub(in crate::telemetry) fn wait() -> Rec {
     Rec::of(&[
         ("wait_type", Val::Text("WRITELOG".into())),
         ("waiting_tasks_count", Val::Int(2)),
@@ -46,7 +47,7 @@ fn wait() -> Rec {
         ("max_wait_time_ms", Val::Int(3)),
     ])
 }
-fn subject() -> CollectionSubject {
+pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,
@@ -59,7 +60,7 @@ fn subject() -> CollectionSubject {
 fn budget(total: u32) -> CollectionBudget {
     CollectionBudget { max_queries: total, ..Default::default() }
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![member(BEFORE)]),
@@ -70,8 +71,16 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![member(FINAL)]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeCounter {
-    capture(FakeRead::new(rows).with_generation(1), Waits, &subject(), &budget(total), None).unwrap()
+fn capture(
+    io: FakeRead,
+    subject: &CollectionSubject,
+    caller: &CollectionBudget,
+    approval: Option<crate::ActivityApproval>,
+) -> Result<Scripted<CounterRead>> {
+    scripted("mssql.pool-wait-counters", io, Waits, subject, caller, approval)
+}
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<CounterRead> {
+    capture(FakeRead::new(rows).with_generation(1), &subject(), &budget(total), None).unwrap()
 }
 #[tokio::test]
 async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_reads_plus_one_set() {
@@ -229,7 +238,7 @@ async fn cancellation_debt_never_triggers_membership_followup_or_verified_finish
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut io = FakeRead::new(rows).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = capture(io, Waits, &subject(), &budget(8), None).unwrap();
+    let mut source = capture(io, &subject(), &budget(8), None).unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
@@ -281,7 +290,7 @@ async fn failed_effective_server_permission_witness_never_falls_back_to_database
         rows[1] = Err(error);
         let mut io = FakeRead::new(rows).with_generation(1);
         io.shutdown = shutdown;
-        let mut source = capture(io, Waits, &subject(), &budget(8), None).unwrap();
+        let mut source = capture(io, &subject(), &budget(8), None).unwrap();
         assert_eq!(source.observe().await.err().unwrap().code, expected);
         assert_eq!(source.query_count(), 2);
         assert!(source.verify().await.is_err());

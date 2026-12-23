@@ -23,10 +23,13 @@ impl MssqlBinding {
         let approval = approval(read, request, admission)?;
         match read.reader {
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, approval),
+            Reader::Counters => self.frozen_source::<CounterRead>(read, request, approval),
+            Reader::LocalPoint => self.frozen_source::<LocalPoint>(read, request, approval),
             Reader::PageHolders => self.held_source::<HolderRequest>(read, request, approval),
             Reader::PagePopulation => self.held_source::<PagePopulation>(read, request, approval),
             Reader::PageWriters => self.held_source::<WriterRequest>(read, request, approval),
             Reader::PoolSettings => self.frozen_source::<PoolSettingsRequest>(read, request, approval),
+            Reader::Processors => self.frozen_source::<ProcessorRead>(read, request, approval),
             Reader::RequestMemory => self.held_source::<GrantRequest>(read, request, approval),
             Reader::Settings => self.frozen_source::<SettingsRequest>(read, request, approval),
             Reader::TaskSpace => self.held_source::<TaskSpaceRequest>(read, request, approval),

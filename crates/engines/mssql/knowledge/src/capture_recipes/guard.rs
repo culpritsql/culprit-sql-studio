@@ -16,8 +16,6 @@ pub enum GuardedRead {
     DeadlockHistory,
     Cleanup,
     Operational,
-    MemoryFailures,
-    WaitCounters,
     Blocking,
     CacheEntryMemory,
     CurrentExecutionProfile,
@@ -28,5 +26,4 @@ pub enum GuardedRead {
     QueryCompilation,
     SystemHealthDeadlocks,
     SharedOperational,
-    InstanceWaitCounters,
 }

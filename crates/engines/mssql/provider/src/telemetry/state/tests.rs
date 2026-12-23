@@ -284,7 +284,12 @@ async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_v
 }
 
 fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
-    let replies = vec![
+    FakeRead::new(point_replies(reply))
+}
+pub(in crate::telemetry) fn point_replies(
+    reply: crate::read::ReadResult<Vec<Rec>>,
+) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+    vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
         Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
@@ -292,13 +297,13 @@ fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
         reply,
         Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
-    ];
-    FakeRead::new(replies)
+    ]
 }
 fn wait_point_source(
     reply: crate::read::ReadResult<Vec<Rec>>,
-) -> crate::telemetry::counter_capture::fixtures::NativeCounter {
-    crate::telemetry::counter_capture::fixtures::capture(
+) -> crate::telemetry::frozen::tests::Scripted<CounterRead> {
+    crate::telemetry::frozen::tests::scripted(
+        "mssql.wait-counters",
         point_reader(reply),
         CounterRead::Waits,
         &CollectionSubject::Database,

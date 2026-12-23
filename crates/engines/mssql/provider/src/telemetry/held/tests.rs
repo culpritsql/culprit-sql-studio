@@ -124,6 +124,8 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             })
             .await
         }
+        Reader::Counters => frozen::counters(read).await,
+        Reader::LocalPoint => frozen::local_point(read).await,
         Reader::PageHolders => {
             held(read, async |server| vec![page_waits::script::page_holders(read, server).await]).await
         }
@@ -132,6 +134,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             held(read, async |server| vec![page_waits::script::page_writers(read, server).await]).await
         }
         Reader::PoolSettings => frozen::pool_settings(read).await,
+        Reader::Processors => frozen::processors(read).await,
         Reader::RequestMemory => held(read, async |server| request_memory::script(read, server).await).await,
         Reader::Settings => frozen::settings(read).await,
         Reader::TaskSpace => held(read, async |server| vec![task_space::script(read, server).await]).await,

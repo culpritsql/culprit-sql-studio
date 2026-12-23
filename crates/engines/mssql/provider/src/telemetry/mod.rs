@@ -20,18 +20,9 @@ pub(crate) use change_capture::open as open_change_capture;
 mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
-mod counter_capture;
+mod missing_indexes;
 #[cfg(test)]
 mod scripted_profile;
-pub use counter_capture::CounterCapture;
-pub(crate) use counter_capture::open as open_counter_capture;
-mod processor_capture;
-pub use processor_capture::ProcessorCapture;
-pub(crate) use processor_capture::open as open_processor_capture;
-mod local_point;
-pub use local_point::LocalPointCapture;
-pub(crate) use local_point::open as open_local_point;
-mod missing_indexes;
 pub use missing_indexes::MissingIndexCapture;
 pub(crate) use missing_indexes::open as open_missing_indexes;
 mod query_plan;

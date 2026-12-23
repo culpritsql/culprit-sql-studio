@@ -1,23 +1,23 @@
 //! Frame the original SQL Server waits or memory failures with their selected scope and native coverage.
 
+use super::capture_binding::{CaptureBinding, requested};
 use crate::telemetry::NativeDataset;
-use crate::{
-    Observation,
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 
-pub fn prepare_counter_capture(point: CounterRead, request: &CollectionRequest) -> Result<FrozenBinding<CounterFrame>> {
-    request.validate()?;
-    if request.selection
-        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
-    {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for CounterRead {
+    type Frame = CounterFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        requested(request, [Self::Waits, Self::MemoryFailures], Self::dataset)
     }
-    Ok(FrozenBinding::with_envelope_bytes(request.clone(), super::STATE_RECORD_ENVELOPE_BYTES, bind_frame))
+
+    fn bind(frame: CounterFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
 }
 fn bind_frame(frame: CounterFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let TelemetryCollection::Snapshot(dataset @ SnapshotDataset::Native(NativeDataset::Mssql(mssql_dataset))) =

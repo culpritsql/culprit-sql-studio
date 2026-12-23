@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::resources::test_support::refusal;
-use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
+use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
@@ -8,7 +8,8 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_mssql_knowledge::resources::counter_capture::{
-    CounterRead::Waits, CounterRows, wait_budget as bounded_budget,
+    CounterRead::{self, Waits},
+    CounterRows, wait_budget as bounded_budget,
 };
 use std::sync::atomic::Ordering;
 
@@ -22,7 +23,7 @@ fn budget(total: u32) -> CollectionBudget {
 fn member(edition: i64, at: &str) -> Rec {
     replace(&metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
 }
-fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
+pub(in crate::telemetry) fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![member(edition, "2020-01-01T06:00:00Z")]),
         Ok(vec![epoch(100)]),
@@ -36,8 +37,16 @@ fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeCounter {
-    capture(FakeRead::new(rows).with_generation(1), Waits, &super::super::shared_tests::subject(), &budget(total), None)
+fn capture(
+    io: FakeRead,
+    subject: &CollectionSubject,
+    caller: &CollectionBudget,
+    approval: Option<crate::ActivityApproval>,
+) -> Result<Scripted<CounterRead>> {
+    scripted("mssql.instance-wait-counters", io, Waits, subject, caller, approval)
+}
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<CounterRead> {
+    capture(FakeRead::new(rows).with_generation(1), &super::super::shared_tests::subject(), &budget(total), None)
         .unwrap()
 }
 
@@ -92,13 +101,12 @@ async fn foreign_instance_and_missing_owned_lease_refuse_before_wait_dispatch() 
     let mut foreign = super::super::shared_tests::subject();
     let CollectionSubject::Shared { resource } = &mut foreign else { panic!() };
     resource.native.id = "another-native-instance".into();
-    let mut reader = capture(FakeRead::new(replies(3)).with_generation(1), Waits, &foreign, &budget(8), None).unwrap();
+    let mut reader = capture(FakeRead::new(replies(3)).with_generation(1), &foreign, &budget(8), None).unwrap();
     assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut reader = capture(
         FakeRead::new(replies(3)).without_generation(),
-        Waits,
         &super::super::shared_tests::subject(),
         &budget(8),
         None,
@@ -172,7 +180,6 @@ async fn retired_transport_preserves_original_error_without_replacement_native_w
     replies[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = capture(
         FakeRead::new(replies).with_generation(1).change_generation_at(4),
-        Waits,
         &super::super::shared_tests::subject(),
         &budget(8),
         None,
@@ -184,7 +191,6 @@ async fn retired_transport_preserves_original_error_without_replacement_native_w
     for retired_after in [3, 4, 5] {
         let mut source = capture(
             FakeRead::new(self::replies(3)).with_generation(1).change_generation_at(retired_after),
-            Waits,
             &super::super::shared_tests::subject(),
             &budget(8),
             None,
@@ -240,7 +246,7 @@ async fn a_verification_without_its_connection_names_what_ended_it() {
 async fn unconfirmed_close_remains_visible_for_the_held_reader() {
     let mut io = FakeRead::new(replies(3)).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = capture(io, Waits, &super::super::shared_tests::subject(), &budget(8), None).unwrap();
+    let mut source = capture(io, &super::super::shared_tests::subject(), &budget(8), None).unwrap();
     source.observe().await.unwrap();
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
@@ -256,18 +262,4 @@ async fn unsupported_platform_or_native_version_cannot_start_a_server_wait_censu
         assert_eq!(source.query_count(), 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-}
-
-#[tokio::test]
-async fn a_verification_without_its_connection_names_what_ended_it() {
-    let context = source(replies(3), 8).observe().await.unwrap().context;
-    let approval = crate::telemetry::scripted_profile::builtin(context.target, context.partition, None, || true);
-    let subject = super::super::shared_tests::subject();
-    let io = FakeRead::new(replies(3));
-    let mut source = capture(io, Waits, &subject, &budget(8), Some(approval.clone())).unwrap();
-    source.observe().await.unwrap();
-    approval.guard().session_ended(&CollectionStop::TimedOut.error());
-    source.trace.change_generation_at(5);
-    assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::TimedOut);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

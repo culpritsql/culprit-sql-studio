@@ -1,39 +1,27 @@
 //! Bind the independently observed CPU/NUMA populations and the original instance epoch.
 
+use super::capture_binding::{CaptureBinding, requested};
 use crate::telemetry::NativeDataset;
 
-use crate::{
-    Observation,
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
 
-pub fn prepare_processor_capture(
-    point: ProcessorRead,
-    request: &CollectionRequest,
-) -> Result<FrozenBinding<ProcessorFrame>> {
-    request.validate()?;
-    if request.selection
-        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
-    {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for ProcessorRead {
+    type Frame = ProcessorFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        requested(request, [Self::ProcessCpu, Self::NumaNodes], Self::dataset)
     }
-    let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
-    Ok(FrozenBinding::with_envelope_bytes(request, super::STATE_RECORD_ENVELOPE_BYTES, bind_frame))
+
+    fn bind(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
 }
 fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let point = match request.collection() {
-        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))) => {
-            ProcessorRead::ProcessCpu
-        }
-        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))) => {
-            ProcessorRead::NumaNodes
-        }
-        _ => return Err(culprit_mssql::row::invalid_data()),
-    };
+    let point = ProcessorRead::admit(request)?;
     let mut records = Vec::new();
     for population in frame.populations {
         match population {

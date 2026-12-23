@@ -1,9 +1,10 @@
 //! What this crate adds to a declared SQL Server read, whichever route opened it.
 use crate::{
     read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
+    telemetry::{CollectionRequest, CollectionSelection, NativeDataset, SnapshotDataset},
 };
 use culprit_model::Result;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub trait CaptureBinding: Sized {
     type Frame: Send + 'static;
@@ -24,6 +25,18 @@ pub trait CaptureBinding: Sized {
             FrozenBinding { request: request.clone(), envelope_bytes: Self::ENVELOPE_BYTES, bind: Self::bind },
         ))
     }
+}
+
+/// The read whose dataset the request asks for in full.
+pub(super) fn requested<R: Copy, const N: usize>(
+    request: &CollectionRequest,
+    reads: [R; N],
+    dataset: fn(R) -> MssqlDataset,
+) -> Result<R> {
+    reads
+        .into_iter()
+        .find(|read| require_snapshot(request, SnapshotDataset::Native(NativeDataset::Mssql(dataset(*read)))).is_ok())
+        .ok_or_else(culprit_mssql::row::invalid_data)
 }
 
 /// Refuse a request that asks for something other than the whole of this dataset.

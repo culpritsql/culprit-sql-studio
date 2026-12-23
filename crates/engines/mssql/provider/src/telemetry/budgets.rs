@@ -51,9 +51,6 @@ pub fn bounded(id: &str, caller: &CollectionBudget) -> CollectionBudget {
     bind(read.limit, caller)
 }
 
-pub fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
-    bind(limits::PROCESS_CPU, caller)
-}
 /// Reserve the same session SET charge as the reader before allocating a source query.
 pub fn after_setup(
     budget: culprit_protocol::CollectionBudget,
@@ -105,7 +102,7 @@ mod tests {
             assert!(after_setup(bind(recipe.limit, &caller)).is_err());
         }
         let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
-        assert_eq!(declared_budget(&native::SUSPECT_PAGES), source.budget);
+        assert_eq!(bounded(source.id, &upper), source.budget);
         let history = declared_budget(&native::QUERY_HISTORY);
         assert_eq!(history.max_queries, 128);
         assert_eq!(history.statement_timeout_ms, 1_500);

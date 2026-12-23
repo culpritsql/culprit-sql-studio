@@ -33,6 +33,10 @@ pub enum Owner {
     AzureDatabase,
     /// A database of a server or of a managed instance.
     LocalDatabase,
+    Instance,
+    Pool,
+    /// An elastic pool whose own counters are read, so the database that reaches it has to stay in it.
+    CurrentPool,
     /// A database in an elastic pool, whose membership is the proof.
     PoolMember,
 }
@@ -51,6 +55,9 @@ impl Owner {
                 local_source::query(IdentityDetail::Endpoint, Detail::Authority),
                 pressure::instance_pressure_sql(),
             ],
+            Self::Instance => vec![crate::instance::IDENTITY.to_owned(), crate::instance::EPOCH.to_owned()],
+            Self::Pool => vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
+            Self::CurrentPool => vec![platform, pool::current_pool_identity_query(), sql::POOL.latest()],
             Self::PoolMember => vec![platform, pool::pool_settings_membership_query(), sql::DATABASE.latest()],
         }
     }
@@ -107,9 +114,6 @@ impl GuardedRead {
             Cleanup => snapshot::cleanup(),
             Operational => snapshot::operational(),
             SharedOperational => snapshot::shared_operational(),
-            MemoryFailures => snapshot::memory_failures(),
-            WaitCounters => snapshot::wait_counters(),
-            InstanceWaitCounters => snapshot::instance_wait_counters(),
             Blocking => activity::blocking(),
             CacheEntryMemory => snapshot::cache_entry_memory(),
             CurrentExecutionProfile => activity::execution_profile(budget),
@@ -137,7 +141,7 @@ impl GuardedRead {
             pressure::instance_pressure_sql(),
             local_source::query(IdentityDetail::Endpoint, detail),
         ];
-        if !matches!(self, SystemHealthDeadlocks | InstanceWaitCounters | ReadableSecondaryRecovery) {
+        if !matches!(self, SystemHealthDeadlocks | ReadableSecondaryRecovery) {
             statements.push(local_source::query(IdentityDetail::AzureDatabase, detail));
             let projection = if matches!(self, Operational) {
                 GovernanceProjection::ConfiguredLogRates

@@ -1,7 +1,7 @@
 use super::*;
-use crate::telemetry::counter_capture::{
+use crate::telemetry::frozen::{
     self,
-    fixtures::{NativeCounter, capture},
+    tests::{Scripted, scripted},
 };
 use crate::{
     resources::{
@@ -12,10 +12,15 @@ use crate::{
 };
 use culprit_mssql_knowledge::{
     memory_failures::reads::fixture::{platform, row},
-    resources::counter_capture::{CounterRead::MemoryFailures, CounterRows},
+    resources::counter_capture::{
+        CounterRead::{self, MemoryFailures},
+        CounterRows,
+    },
 };
 
-fn subject() -> CollectionSubject {
+const RECIPE: &str = "mssql.memory-failures";
+
+pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,
@@ -28,7 +33,7 @@ fn subject() -> CollectionSubject {
 fn budget() -> CollectionBudget {
     CollectionBudget { page_rows: 1, ..Default::default() }
 }
-fn source(after: Rec, failure: Option<ReadError>) -> NativeCounter {
+fn source(after: Rec, failure: Option<ReadError>) -> Scripted<CounterRead> {
     source_with_budget(after, failure, &subject(), &budget())
 }
 fn source_with_budget(
@@ -36,7 +41,28 @@ fn source_with_budget(
     failure: Option<ReadError>,
     subject: &CollectionSubject,
     budget: &CollectionBudget,
-) -> NativeCounter {
+) -> Scripted<CounterRead> {
+    let io = FakeRead::new(replies(after, failure));
+    scripted(RECIPE, io, MemoryFailures, subject, budget, None).unwrap()
+}
+pub(in crate::telemetry) fn pool_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+    replies(identity_row(), None)
+}
+pub(in crate::telemetry) fn instance_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+    use crate::instance::test_support::{epoch, metadata};
+    let managed = |at: &str| replace(&metadata(), &[("edition", Val::Int(8)), ("observed_at", Val::Text(at.into()))]);
+    vec![
+        Ok(vec![managed("2020-01-01T06:02:00Z")]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![platform(8)]),
+        Ok(vec![row()]),
+        Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![managed("2020-01-01T06:02:02Z")]),
+        Ok(vec![epoch(100)]),
+    ]
+}
+fn replies(after: Rec, failure: Option<ReadError>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let mut replies = vec![
         Ok(vec![platform(5)]),
         Ok(vec![identity_row()]),
@@ -46,12 +72,12 @@ fn source_with_budget(
         failure.map_or_else(|| Ok(vec![row(), row()]), Err),
     ];
     replies.extend([Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]), Ok(vec![after])]);
-    capture(FakeRead::new(replies), MemoryFailures, subject, budget, None).unwrap()
+    replies
 }
 
 #[tokio::test]
 async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_stricter_caller() {
-    let limits = counter_capture::memory_failure_budget(&budget());
+    let limits = crate::capture_budgets::bounded(RECIPE, &budget());
     assert_eq!(limits.max_queries, 9);
     assert_eq!(limits.max_snapshot_rows, 128);
     assert_eq!(limits.statement_timeout_ms, 3000);
@@ -76,8 +102,14 @@ async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_strict
 async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with_independent_caps() {
     let pool =
         Arc::new(crate::conn::Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
-    let mut source =
-        counter_capture::open(pool, MemoryFailures, &subject(), &budget(), "unused.invalid".into(), 1, None).unwrap();
+    let mut source = frozen::open(
+        pool,
+        crate::telemetry::held::tests::row(RECIPE),
+        MemoryFailures,
+        frozen::tests::opening(subject(), budget()),
+        None,
+    )
+    .unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let subject = subject();
@@ -90,7 +122,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     assert_eq!(limits.total_bytes, 8 * 1024 * 1024);
     assert_eq!(limits.statement_timeout_ms, 1000);
     assert_eq!(limits.total_timeout_ms, 15000);
-    assert_eq!(counter_capture::memory_failure_budget(&caller).max_queries, 9, "the OOM ledger remains independent");
+    assert_eq!(crate::capture_budgets::bounded(RECIPE, &caller).max_queries, 9, "the OOM ledger remains independent");
     let mut source =
         NativeOperational::with_io(FakeRead::new(vec![]), &subject, &caller, "route".into(), 1433).unwrap();
     assert_eq!(source.budget, limits);
@@ -173,7 +205,7 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
             }
             _ => unreachable!(),
         }
-        assert!(capture(FakeRead::new(vec![]), MemoryFailures, &invalid, &budget(), None).is_err(), "{fault}");
+        assert!(scripted(RECIPE, FakeRead::new(vec![]), MemoryFailures, &invalid, &budget(), None).is_err(), "{fault}");
     }
     let subject = subject();
     assert!(pool_operational::is_pool(&subject));

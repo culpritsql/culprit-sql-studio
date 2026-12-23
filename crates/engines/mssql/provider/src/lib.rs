@@ -58,8 +58,8 @@ mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CounterCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
-    MissingIndexCapture, OperationalCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture,
+    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
+    OperationalCapture, QueryPlanCapture, RecoveryCapture,
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
@@ -501,38 +501,6 @@ impl MssqlProvider {
             self.endpoint_port,
             profile,
         )
-    }
-    pub fn open_counter_capture(
-        &self,
-        point: CounterRead,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<CounterCapture> {
-        telemetry::open_counter_capture(
-            self.pool.clone(),
-            point,
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-    pub fn open_processor_capture(
-        &self,
-        point: ProcessorRead,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<ProcessorCapture> {
-        telemetry::open_processor_capture(self.pool.clone(), point, subject, budget)
-    }
-    pub fn open_local_point(
-        &self,
-        point: LocalPoint,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<LocalPointCapture> {
-        telemetry::open_local_point(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
     pub fn open_columnstore(
         &self,

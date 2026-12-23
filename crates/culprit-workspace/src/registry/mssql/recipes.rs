@@ -31,9 +31,6 @@ pub(super) enum Constructor {
 #[derive(Clone, Copy)]
 pub(super) enum MssqlFrozenKind {
     Operational,
-    Counters(CounterRead),
-    Processor(ProcessorRead),
-    LocalPoint(LocalPoint),
     ColumnstoreRowgroups,
     FullTextPopulations,
     TableMemory,
@@ -185,20 +182,6 @@ const REGISTRATIONS: &[Registration] = &[
         Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile),
     ),
     Registration::new(
-        native::DATABASE_PERFORMANCE_COUNTERS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::DatabasePerformanceCounters,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::DatabasePerformanceCounters)),
-    ),
-    Registration::new(
-        native::SUSPECT_PAGES,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::SuspectPages,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::SuspectPages)),
-    ),
-    Registration::new(
         native::AGENT_JOBS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
         Constructor::Frozen(MssqlFrozenKind::AgentJobs),
@@ -320,22 +303,6 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .baseline(),
     Registration::new(
-        native::PROCESS_CPU,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::ProcessCpu,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::Processor(ProcessorRead::ProcessCpu)),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
-    Registration::new(
-        native::NUMA_NODES,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::NumaNodes,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::Processor(ProcessorRead::NumaNodes)),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
-    Registration::new(
         native::POOL_OPERATIONAL,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
         Constructor::Frozen(MssqlFrozenKind::Operational),
@@ -348,15 +315,6 @@ const REGISTRATIONS: &[Registration] = &[
         Constructor::Frozen(MssqlFrozenKind::Operational),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .baseline(),
-    Registration::new(
-        native::MEMORY_FAILURES,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::MemoryFailures,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::MemoryFailures)),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance), RecipeSubject::Shared(SharedResourceKind::Pool)])
     .baseline(),
     Registration::new(
         native::NATIVE_FAILURES,
@@ -379,32 +337,6 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .baseline(),
     Registration::query_plan(native::TUNING, QueryPlanPoint::Tuning),
-    Registration::new(
-        native::POOL_WAIT_COUNTERS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::WaitCounters,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .baseline(),
-    Registration::new(
-        native::WAIT_COUNTERS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::WaitCounters,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
-    )
-    .baseline(),
-    Registration::new(
-        native::INSTANCE_WAIT_COUNTERS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::WaitCounters,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .baseline(),
     Registration::new(
         native::REPLICATION,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),

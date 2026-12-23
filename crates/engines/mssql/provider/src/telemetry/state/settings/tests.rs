@@ -509,7 +509,8 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),
     ];
-    let mut waits_src = crate::telemetry::counter_capture::fixtures::capture(
+    let mut waits_src = crate::telemetry::frozen::tests::scripted(
+        "mssql.wait-counters",
         FakeRead::new(waits_rows).with_generation(1),
         CounterRead::Waits,
         &CollectionSubject::Database,

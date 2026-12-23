@@ -77,12 +77,6 @@ pub const CURRENT_EXECUTION_PROFILE: NativeRecipe = NativeRecipe::new("mssql.cur
     .on_editions(platform::CATALOG_EDITIONS)
     .bounded(limits::CURRENT_EXECUTION_PROFILE)
     .guarded(GuardedRead::CurrentExecutionProfile);
-pub const DATABASE_PERFORMANCE_COUNTERS: NativeRecipe = NativeRecipe::new("mssql.database-performance-counters", 3)
-    .on_editions(platform::BOXED_EDITIONS)
-    .bounded(limits::LOCAL_POINT);
-pub const SUSPECT_PAGES: NativeRecipe = NativeRecipe::new(SUSPECT_RECIPE.id, SUSPECT_RECIPE.version)
-    .on_editions(SUSPECT_EDITIONS)
-    .bounded(limits::SUSPECT_PAGES);
 pub const AGENT_JOBS: NativeRecipe = NativeRecipe::new("mssql.agent-jobs", 2).bounded(limits::AGENT_JOBS);
 pub const HYPERSCALE_LOG_COMPONENTS: NativeRecipe = NativeRecipe::new("mssql.hyperscale-log-components", 4)
     .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
@@ -145,11 +139,6 @@ pub const OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.operational", 13)
     .on_editions(platform::CATALOG_EDITIONS)
     .bounded(limits::OPERATIONAL)
     .guarded(GuardedRead::Operational);
-pub const PROCESS_CPU: NativeRecipe =
-    NativeRecipe::new("mssql.process-cpu", 1).on_editions(platform::BOXED_EDITIONS).bounded(limits::PROCESS_CPU);
-pub const NUMA_NODES: NativeRecipe = NativeRecipe::new("mssql.numa-nodes", 1)
-    .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(limits::NUMA_NODES);
 pub const POOL_OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.pool-operational", 2)
     .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(limits::POOL_OPERATIONAL)
@@ -157,10 +146,6 @@ pub const POOL_OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.pool-operati
 pub const SHARED_OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.shared-operational", 13)
     .bounded(limits::OPERATIONAL)
     .guarded(GuardedRead::SharedOperational);
-pub const MEMORY_FAILURES: NativeRecipe = NativeRecipe::new("mssql.memory-failures", 3)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE, platform::ENGINE_EDITION_MANAGED_INSTANCE])
-    .bounded(limits::MEMORY_FAILURE)
-    .guarded(GuardedRead::MemoryFailures);
 pub const NATIVE_FAILURES: NativeRecipe = NativeRecipe::new("mssql.native-failures", 1)
     .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
     .bounded(limits::EXTENDED_EVENTS);
@@ -177,18 +162,6 @@ pub const MISSING_INDEXES: NativeRecipe = NativeRecipe::declared(read_sources::c
     .bounded(limits::CATALOG)
     .guarded(GuardedRead::MissingIndexes);
 pub const TUNING: NativeRecipe = NativeRecipe::new("mssql.tuning", 4).bounded(limits::QUERY_TUNING);
-pub const POOL_WAIT_COUNTERS: NativeRecipe = NativeRecipe::new("mssql.pool-wait-counters", 1)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::POOL_CURRENT)
-    .guarded(GuardedRead::WaitCounters);
-pub const WAIT_COUNTERS: NativeRecipe = NativeRecipe::new("mssql.wait-counters", 3)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::WAIT_COUNTER)
-    .guarded(GuardedRead::WaitCounters);
-pub const INSTANCE_WAIT_COUNTERS: NativeRecipe = NativeRecipe::new("mssql.instance-wait-counters", 2)
-    .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(limits::WAIT_COUNTER)
-    .guarded(GuardedRead::InstanceWaitCounters);
 pub const REPLICATION: NativeRecipe = NativeRecipe::declared(read_sources::replication::REPLICATION_RECIPE)
     .bounded(limits::REPLICATION)
     .guarded(GuardedRead::Replication);
@@ -248,10 +221,13 @@ mod tests {
             for recipe in [TABLES, INDEX_OPERATIONS, workers, CLEANUP, CURRENT_EXECUTION_PROFILE] {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
-            assert_eq!(DATABASE_PERFORMANCE_COUNTERS.advertised_on(code), edition.is_boxed());
-            assert_eq!(SUSPECT_PAGES.advertised_on(code), SUSPECT_RECIPE.editions.contains(&(code as u32)));
+            assert_eq!(declared("mssql.database-performance-counters").advertised_on(code), edition.is_boxed());
+            assert_eq!(
+                declared("mssql.suspect-pages").advertised_on(code),
+                SUSPECT_RECIPE.editions.contains(&(code as u32))
+            );
             assert_eq!(INSTANCE_ACTIVITY.advertised_on(code), edition.supports_instance());
-            assert_eq!(MEMORY_FAILURES.advertised_on(code), edition.is_managed());
+            assert_eq!(declared("mssql.memory-failures").advertised_on(code), edition.is_managed());
             assert_eq!(pool_settings.advertised_on(code), edition.is_azure_database());
             assert_eq!(MANAGED_INSTANCE_RESOURCE_HISTORY.advertised_on(code), edition.is_managed_instance());
             assert_eq!(

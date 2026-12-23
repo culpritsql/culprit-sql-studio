@@ -6,7 +6,7 @@ use crate::resources::processor::{
 };
 use crate::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
 use crate::row::invalid_data;
-use crate::session::{SqlServerSession, clock as native_clock, source_failure};
+use crate::session::{FrozenRequest, Opening, SqlServerSession, clock as native_clock, source_failure};
 use culprit_model::{
     Error, ErrorCode, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
 };
@@ -23,13 +23,14 @@ pub struct Capture {
     observed: Option<OriginalProcess>,
 }
 
-impl Capture {
-    pub fn new(point: ProcessorRead, subject: &CollectionSubject, limit: u32) -> Result<Self> {
+impl FrozenRequest for ProcessorRead {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, .. }: Opening) -> Result<Capture> {
         let CollectionSubject::Shared { resource } = subject else { return Err(invalid_data()) };
         if resource.engine != crate::ID || resource.kind != SharedResourceKind::Instance {
             return Err(invalid_data());
         }
-        Ok(Self { point, resource: resource.clone(), max_rows: limit as usize, observed: None })
+        Ok(Capture { point: self, resource, max_rows: budget.max_snapshot_rows as usize, observed: None })
     }
 }
 

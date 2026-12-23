@@ -575,7 +575,7 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
     };
     assert!(matches!(
         ordinary(&request).unwrap().0,
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::DatabasePerformanceCounters))
+        Constructor::Declared(read) if read.native().id == "mssql.database-performance-counters"
     ));
     let source = unused_provider("original.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
@@ -592,7 +592,7 @@ fn shared_memory_failures_select_the_native_counter_reader() {
     };
     assert!(matches!(
         ordinary(&request).unwrap().0,
-        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::MemoryFailures))
+        Constructor::Declared(read) if read.native().id == "mssql.memory-failures"
     ));
 }
 
@@ -790,7 +790,7 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
         );
     }
     let caller = CollectionBudget::upper_limits();
-    let bounded = budgets::process_cpu(&caller);
+    let bounded = budgets::bounded("mssql.process-cpu", &caller);
     assert_eq!(bounded.max_queries, 10);
     assert_eq!(bounded.max_snapshot_rows, 69);
     assert_eq!(bounded.page_bytes, 64 * 1024);

@@ -2,19 +2,28 @@
 //!
 //! The provider's budget and SQL templates and Workspace's registration come from the row, so no other list names the
 //! recipe. The rows have no names of their own, so none can be written and left out.
+use super::limits;
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
+use crate::activity::{WaitScope, waits_sql};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
+use crate::local_point;
 use crate::local_source::Detail;
 use crate::platform;
 use crate::read_sources::activity::{PAGE_WAIT_TARGETS, WORKER_QUEUE};
+use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::request_work::page_waits::budget;
+use crate::resources::counter_capture;
+use crate::resources::numa_nodes::{MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE};
 use crate::resources::pool;
+use crate::resources::processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE};
+use crate::resources::reads::numa_nodes;
 use crate::safety::{Admission, DeclaredSql, Owner, activity, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
 use crate::sources::{self, SCAN_SOURCES};
+use crate::suspect_pages;
 use culprit_model::SharedResourceKind;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
@@ -57,10 +66,13 @@ pub enum Selects {
 #[derive(Clone, Copy)]
 pub enum Reader {
     CompilerAdmission,
+    Counters,
+    LocalPoint,
     PageHolders,
     PagePopulation,
     PageWriters,
     PoolSettings,
+    Processors,
     RequestMemory,
     Settings,
     TaskSpace,
@@ -354,6 +366,145 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::pool_settings()),
         },
         reader: Reader::PoolSettings,
+    },
+    CaptureRead {
+        id: "mssql.memory-failures",
+        version: 3,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::MemoryFailures)),
+        subjects: &[
+            RecipeSubject::Shared(SharedResourceKind::Instance),
+            RecipeSubject::Shared(SharedResourceKind::Pool),
+        ],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE, platform::ENGINE_EDITION_MANAGED_INSTANCE],
+        sources: &[sources::MEMORY_FAILURES.name],
+        limit: CaptureLimit::Source(limits::memory_failure),
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::Instance, Owner::Pool]),
+            statements: |_, _| Ok(snapshot::memory_failures()),
+        },
+        reader: Reader::Counters,
+    },
+    CaptureRead {
+        id: "mssql.pool-wait-counters",
+        version: 1,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::WaitCounters)),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[sources::WAITS.name],
+        limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::CurrentPool]),
+            statements: |_, _| Ok(vec![waits_sql(WaitScope::ElasticPool)]),
+        },
+        reader: Reader::Counters,
+    },
+    CaptureRead {
+        id: "mssql.wait-counters",
+        version: 3,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::WaitCounters)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[sources::WAITS.name],
+        limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase]),
+            statements: |_, _| Ok(vec![waits_sql(WaitScope::Database)]),
+        },
+        reader: Reader::Counters,
+    },
+    CaptureRead {
+        id: "mssql.instance-wait-counters",
+        version: 2,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::WaitCounters)),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: platform::INSTANCE_RESOURCE_EDITIONS,
+        sources: &[sources::WAITS.name],
+        limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::Instance]),
+            statements: |_, _| Ok(vec![waits_sql(WaitScope::Server)]),
+        },
+        reader: Reader::Counters,
+    },
+    CaptureRead {
+        id: "mssql.process-cpu",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::ProcessCpu)),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: platform::BOXED_EDITIONS,
+        sources: &[PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE],
+        limit: CaptureLimit::Inclusive(limits::process_cpu),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::Instance]),
+            statements: |_, _| Ok(snapshot::process_cpu()),
+        },
+        reader: Reader::Processors,
+    },
+    CaptureRead {
+        id: "mssql.numa-nodes",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::NumaNodes)),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: platform::INSTANCE_RESOURCE_EDITIONS,
+        sources: &[MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE],
+        limit: CaptureLimit::Inclusive(limits::numa_nodes),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::Instance]),
+            statements: |_, _| Ok(numa_nodes::templates()),
+        },
+        reader: Reader::Processors,
+    },
+    CaptureRead {
+        id: "mssql.database-performance-counters",
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::DatabasePerformanceCounters)),
+        subjects: &[RecipeSubject::Database],
+        editions: platform::BOXED_EDITIONS,
+        sources: &[PERFORMANCE_COUNTERS.id],
+        limit: CaptureLimit::Inclusive(local_point::database_counter_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::LocalDatabase]),
+            statements: |_, _| snapshot::database_counters(),
+        },
+        reader: Reader::LocalPoint,
+    },
+    CaptureRead {
+        id: suspect_pages::READ.recipe.id,
+        version: suspect_pages::READ.recipe.version,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::SuspectPages)),
+        subjects: &[RecipeSubject::Database],
+        editions: super::SUSPECT_EDITIONS,
+        sources: &[suspect_pages::READ.source.name],
+        limit: CaptureLimit::Inclusive(limits::suspect_pages),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::LocalDatabase]),
+            statements: |_, _| Ok(snapshot::suspect_pages()),
+        },
+        reader: Reader::LocalPoint,
     },
 ];
 
