@@ -1,8 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.connection_churn.detail.postgres": "0b782e7e70084b19d0a515c6cd3607b95c9f2f48f1f77212c134db9653a446bd",
-      "check.connection_churn.fix.postgres": "53c9f97855af6aa48654b44594499b5d1ca472063c9f2e805fe60c010a83e521",
       "check.unstable_query.wait.storage_checkpoint": "26ee7a28342f85229b14547195e1d44cc08e7f98b6e082e5ac919ea05bb6c9aa",
       "check.untrusted_constraint.fix.validate": "7bf03652f83c094aba0ffa3ec79d479c4569fae0b4c335ec9698a38e9aa0718a",
       "check.untrusted_constraint.summary.data_only": "1a40bf4b1ef55c815acf8d3c4efd4cace583394745a58771f16b29b8048ed63c",
@@ -92,8 +90,6 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
-  "check.connection_churn.detail.postgres": "Cada conexión nueva a PostgreSQL inicia un proceso del servidor y paga TLS y autenticación: milisegundos de CPU y unos pocos MB de memoria antes de la primera consulta.",
-  "check.connection_churn.fix.postgres": "Usa un pool de conexiones en la aplicación (todos los drivers habituales tienen uno), o pon PgBouncer delante en modo transacción para que miles de clientes compartan unas pocas decenas de conexiones al servidor.",
   "check.unstable_query.wait.storage_checkpoint": "al almacenamiento (escribiendo WAL o páginas de datos mientras se ejecuta un punto de control)",
   "check.untrusted_constraint.fix.validate": "Valídala: PostgreSQL recorre la tabla pero solo toma un bloqueo SHARE UPDATE EXCLUSIVE, así que las lecturas y escrituras continúan. Falla si una fila incumple la restricción; corrige antes esas filas.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {se añadió} other {se añadieron}} como NOT VALID: PostgreSQL comprueba las filas nuevas y cambiadas contra {n, plural, one {ella} other {ellas}}, pero nunca comprobó las filas que existían entonces, así que algunas pueden {n, plural, one {incumplirla} other {incumplirlas}}. Suele ser deliberado: NOT VALID añade una restricción sin un recorrido largo con bloqueo. En cualquier caso, el planificador no la lee aquí (la exclusión por restricciones solo mira las restricciones CHECK en los hijos de herencia, salvo que constraint_exclusion esté en on). Validarla demuestra que las filas antiguas cumplen y permite que pasos posteriores se ahorren su propio recorrido completo: SET NOT NULL (12+) y ATTACH PARTITION cuando la restricción los implica.",

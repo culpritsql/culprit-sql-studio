@@ -1,11 +1,11 @@
 //! A synthetic engine that supports every shared check. No production profile is installed.
 
 use culprit_model::{
-    CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec, ConstraintValidation,
-    CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId, IndexState, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
-    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor,
+    Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
+    catalog_key,
     dialect::{
         Backslash, DashCommentRule, DoubleQuote, GrammarProfile, IdentifierQuote, MaintenanceGrammar, PredicateCase,
         PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -355,16 +355,6 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
             query_store_waits_only: false,
             can_log_slow_waits: false,
             storage_comparison: StorageWaitComparison::LogAndStorage,
-        },
-        connection_churn_spec: |_| {
-            Some(ConnectionChurnSpec {
-                min_per_second: 10.0,
-                check_long_session_length: true,
-                check_high_pooled_reuse: true,
-                check_thread_cache: false,
-                detail: ConnectionChurnDetail::None,
-                fix: ConnectionChurnFix::Static(KEY_TEXT),
-            })
         },
         replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
         replica_table_write_counters_unavailable: false,

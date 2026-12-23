@@ -18,12 +18,11 @@ use culprit_model::profile::{
     no_storage_latency_samples, storage_file_name,
 };
 use culprit_model::{
-    Capability, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec, ConstraintValidation,
-    CounterResetBasis, DateCastIndexUse, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording, PlanPolicy, PlanningStep, ProductDescriptor,
-    Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, ServerPolicyInput,
-    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, WriteLog, catalog_key, key, t,
+    Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, DateCastIndexUse, EngineAbilities, Fix,
+    IndexState, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording,
+    PlanPolicy, PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    SequenceAllocationAdvice, ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
 };
 use culprit_model::{i18n::Message, message};
 
@@ -550,7 +549,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::None,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -645,17 +643,6 @@ fn many_keys_phrase(_verb: &str) -> String {
 
 fn sequence_allocation_advice(_server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     SequenceAllocationAdvice::BatchInserts(t!("provider.clickhouse.batch"))
-}
-
-fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::None,
-        fix: ConnectionChurnFix::Static(key!("provider.clickhouse.connections")),
-    })
 }
 
 #[cfg(feature = "native-profile")]

@@ -15,6 +15,7 @@ pub mod blocking_capture;
 pub mod capture_dataset;
 pub mod catalog;
 pub mod checks;
+mod connection_churn;
 pub mod connection_limit_words;
 pub mod digest_history;
 pub mod facts;

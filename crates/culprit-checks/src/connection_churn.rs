@@ -4,14 +4,13 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    OptInCheck, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
+    OptInCheck, Scan, Verdict, Wording, Words,
+    connection_churn::{ConnectionChurnRule, ConnectionEvidence},
+    evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
-use culprit_model::resources::{ConnectionOutcomeRate, Pressure as PortablePressure, signal_id};
-use culprit_model::{
-    CheckId, Engine, Fix, MeasurementScope, MetricKey, Result, ServerInfo, SettingChange, Severity, Unit, format, key,
-    t,
-};
+use culprit_model::resources::{ConnectionOutcomeRate, signal_id};
+use culprit_model::{CheckId, Engine, MeasurementScope, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
@@ -42,7 +41,7 @@ impl ConnectionChurnDiagnosis {
 }
 
 impl Diagnosis for ConnectionChurnDiagnosis {
-    type Case<'s> = ConnectionChurn;
+    type Case<'s> = ConnectionChurn<'s>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
@@ -51,15 +50,13 @@ impl Diagnosis for ConnectionChurnDiagnosis {
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let fields = scan.base().fields();
         let period = self.period.as_ref().map(|period| scan.contribution(period).cloned()).transpose()?;
-        let cache = fields
-            .settings
-            .iter()
-            .find(|setting| setting.name.eq_ignore_ascii_case("thread_cache_size"))
-            .and_then(|setting| setting.value.trim().parse::<f64>().ok());
-        Ok(churn_case(scan.server(), scan.engine(), fields.pressure.as_ref(), period, cache)
-            .into_iter()
-            .map(decision)
-            .collect())
+        let (Some(rule), Some(pressure)) = (scan.policy().and_then(|policy| policy.connection_churn), &fields.pressure)
+        else {
+            return Ok(Vec::new());
+        };
+        let evidence =
+            ConnectionEvidence { pressure, settings: &fields.settings, native_period: matches!(period, Some(Some(_))) };
+        Ok(churn_case(scan.server(), scan.engine(), rule, evidence, period).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -67,104 +64,72 @@ impl Diagnosis for ConnectionChurnDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, |name, value| wording.setting_change(name, value))
+        words(case, wording)
     }
 }
 
 culprit_check_kit::diagnose!(ConnectionChurnDiagnosis);
 
-/// A thread cache this large is enough: the fix raises a smaller one to it, never lowers one.
-const THREAD_CACHE: f64 = 64.0;
-
 /// New connections a second since the server started, above the engine's bar, and what the engine says about them.
-pub struct ConnectionChurn {
+pub struct ConnectionChurn<'s> {
     engine: Engine,
     database: String,
     product_label: &'static str,
-    spec: culprit_model::ConnectionChurnSpec,
+    rule: &'static ConnectionChurnRule,
+    evidence: ConnectionEvidence<'s>,
     rate: f64,
     uptime_hours: f64,
     native_period: Option<ConnectionOutcomeRate>,
-    /// PostgreSQL: how long its sessions last, in seconds.
-    session_length: Option<f64>,
-    /// SQL Server: resets against resets plus new logins, as a percentage.
-    pooled_reuse: Option<f64>,
-    /// MySQL: connections that found the thread cache empty, as a percentage.
-    thread_cache_misses: Option<f64>,
-    /// MySQL: the thread cache it keeps now, and whether the fix raises it to [`THREAD_CACHE`].
-    thread_cache: Option<f64>,
-    raise_thread_cache: bool,
     /// A count of the whole server's connections: said, but not graded on this database.
     shared: bool,
     severity: Severity,
 }
 
-fn churn_case(
+fn churn_case<'s>(
     server: &ServerInfo,
     engine: Engine,
-    pressure: Option<&PortablePressure>,
+    rule: &'static ConnectionChurnRule,
+    evidence: ConnectionEvidence<'s>,
     period: Option<Option<ConnectionOutcomeRate>>,
-    thread_cache: Option<f64>,
-) -> Option<ConnectionChurn> {
-    let p = pressure?;
+) -> Option<ConnectionChurn<'s>> {
     let (rate, uptime_hours, native_period) = if let Some(native) = period {
         let rate = native?;
         (rate.per_second, rate.seconds / 3600.0, Some(rate))
     } else {
-        let rate = p.signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS))?.value;
-        let hours = p.uptime_hours.filter(|hours| *hours >= 1.0)?;
-        (rate, hours, None)
+        let hours = evidence.pressure.uptime_hours.filter(|hours| *hours >= 1.0)?;
+        (evidence.signal(signal_id::NEW_CONNECTIONS)?, hours, None)
     };
     let profile = engine.spec();
-    let Ok(policy) = profile.server_policy(server) else {
-        return None;
-    };
-    let spec = profile.connection_churn_spec(policy)?;
-    let limit = spec.min_per_second;
-    if rate < limit {
-        return None;
-    }
-    let session_length = if native_period.is_none() {
-        p.signal(&MetricKey::from_static(signal_id::SESSION_LENGTH)).map(|s| s.value)
-    } else {
-        None
-    };
-    let pooled_reuse = p.signal(&MetricKey::from_static(signal_id::POOLED_REUSE)).map(|s| s.value);
-    // A large pool can legitimately open many long-lived sessions. Neither a rate nor a thread-cache miss ratio
-    // establishes one connection per request. Known long-lived sessions / frequent pooled resets contradict it.
-    if (spec.check_long_session_length && session_length.is_some_and(|s| s >= 60.0))
-        || (spec.check_high_pooled_reuse && pooled_reuse.is_some_and(|s| s >= 90.0))
-    {
+    let policy = profile.server_policy(server).ok()?;
+    let limit = (rule.reported_from)(policy)?;
+    // A large pool can legitimately open many long-lived sessions, so what the engine knows about them decides. A rate
+    // alone doesn't establish one connection per request.
+    if rate < limit || (rule.kept_open)(&evidence) {
         return None;
     }
     // A count of the whole server's connections is shared: said, with what it counts, but not graded on this
     // database (CLAUDE.md: mark shared counters and don't grade them). PostgreSQL's is this database's own.
     let shared = profile.signal_scope(policy, signal_id::NEW_CONNECTIONS) != MeasurementScope::Database;
-    let severity = if !shared && rate >= limit * 5.0 && session_length.is_some_and(|s| s <= 1.0) {
+    let severity = if !shared && rate >= limit * 5.0 && evidence.session_length().is_some_and(|s| s <= 1.0) {
         Severity::Medium
     } else {
         Severity::Low
     };
-    // A larger thread cache, where the server is configured, and never smaller than it is.
     Some(ConnectionChurn {
         engine,
         database: server.database.clone(),
         product_label: profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label),
-        spec,
+        rule,
+        evidence,
         rate,
         uptime_hours,
         native_period,
-        session_length,
-        pooled_reuse,
-        thread_cache_misses: p.signal(&MetricKey::from_static(signal_id::THREAD_CACHE_MISSES)).map(|s| s.value),
-        thread_cache,
-        raise_thread_cache: spec.check_thread_cache && thread_cache.is_none_or(|n| n < THREAD_CACHE),
         shared,
         severity,
     })
 }
 
-fn verdict(churn: &ConnectionChurn) -> Verdict {
+fn verdict(churn: &ConnectionChurn<'_>) -> Verdict {
     Verdict {
         severity: churn.severity,
         confidence: Confidence::Medium,
@@ -173,7 +138,7 @@ fn verdict(churn: &ConnectionChurn) -> Verdict {
     }
 }
 
-fn decision(case: ConnectionChurn) -> Decision<ConnectionChurn> {
+fn decision(case: ConnectionChurn<'_>) -> Decision<ConnectionChurn<'_>> {
     Decision {
         subject_key: "server".to_owned(),
         subject: Subject { kind: SubjectKind::Database, name: case.database.clone() },
@@ -191,11 +156,7 @@ fn decision(case: ConnectionChurn) -> Decision<ConnectionChurn> {
     }
 }
 
-fn words(
-    churn: &ConnectionChurn,
-    setting_change: impl Fn(&str, &culprit_model::SettingValue<'_>) -> SettingChange,
-) -> Words {
-    use culprit_model::{ConnectionChurnDetail, ConnectionChurnFix};
+fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
     let mut words = Words::default();
     let rate = format::count(churn.rate);
     // PostgreSQL counts sessions to this database; SQL Server's logins and MySQL's connections count the whole server,
@@ -216,28 +177,7 @@ fn words(
             scope = churn.engine.id().as_str()
         )
     }];
-    match churn.spec.detail {
-        ConnectionChurnDetail::None => {}
-        ConnectionChurnDetail::Static(key) => summary.push(culprit_model::i18n::t(key, &[])),
-        ConnectionChurnDetail::SessionLength { explanation } => {
-            summary.push(culprit_model::i18n::t(explanation, &[]));
-            if let Some(s) = churn.session_length {
-                summary.push(t!("check.connection_churn.detail.session_length", length = format::duration(s * 1000.0)));
-            }
-        }
-        ConnectionChurnDetail::PooledReuse { fallback } => summary.push(match churn.pooled_reuse {
-            Some(pct) => {
-                t!("check.connection_churn.detail.pooled_reuse", percent = format::digits(format!("{pct:.0}")))
-            }
-            None => culprit_model::i18n::t(fallback, &[]),
-        }),
-        ConnectionChurnDetail::ThreadCacheMisses { fallback } => summary.push(match churn.thread_cache_misses {
-            Some(pct) => {
-                t!("check.connection_churn.detail.thread_cache_misses", percent = format::digits(format!("{pct:.0}")))
-            }
-            None => culprit_model::i18n::t(fallback, &[]),
-        }),
-    }
+    summary.push((churn.rule.explain)(&churn.evidence));
     summary.push(t!("check.connection_churn.summary.not_proof"));
     words.summary = summary.join(" ");
     if churn.shared {
@@ -245,21 +185,7 @@ fn words(
     }
     words.impact_label = t!("check.connection_churn.impact", rate = &rate);
     words.metric_labels = vec![t!("check.connection_churn.metric.rate")];
-    let cache_change = churn
-        .raise_thread_cache
-        .then(|| setting_change("thread_cache_size", &culprit_model::SettingValue::number(THREAD_CACHE as i64)));
-    words.fix = Some(match churn.spec.fix {
-        ConnectionChurnFix::Static(key) => Fix { summary: culprit_model::i18n::t(key, &[]), sql: None, cost: None },
-        ConnectionChurnFix::ThreadCache { raise, kept, fallback } => Fix {
-            summary: match (&cache_change, churn.thread_cache) {
-                (Some(change), _) => culprit_model::i18n::t(raise, &[("how", (&change.how).into())]),
-                (None, Some(n)) => culprit_model::i18n::t(kept, &[("threads", format::count(n).into())]),
-                (None, None) => culprit_model::i18n::t(fallback, &[]),
-            },
-            sql: cache_change.and_then(|c| c.sql).map(culprit_model::SuggestedSql::advice),
-            cost: None,
-        },
-    });
+    words.fix = Some((churn.rule.fix)(&churn.evidence, wording));
     words.verify = vec![t!("check.connection_churn.verify")];
     words.caveats.push(if churn.native_period.is_some() {
         t!("view.connection_outcomes.limit.current")

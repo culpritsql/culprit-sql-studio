@@ -1133,16 +1133,6 @@ fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]
     s
 }
 
-/// The built-in collectors do not declare these signals. Exercise the wording with a
-/// custom collector that admits the same product and explicitly supports them.
-fn churn_with_operational_signals(name: &str) -> Vec<OwnedFinding> {
-    let snapshot = churn_snapshot(name, &[("new-connections", 12.0)], &[]);
-    super::run_opted_in("connection-churn", &snapshot, OptInCheck::ConnectionChurn)
-        .into_iter()
-        .map(|finding| (snapshot.server.engine.clone(), finding))
-        .collect()
-}
-
 #[test]
 fn connection_churn_on_postgres() {
     let mut findings = churn("postgres-demo", &[("new-connections", 12.0), ("session-length", 0.5)], &[]);
@@ -1222,33 +1212,6 @@ metric: New connections per second
 fix: Pool connections in the application: the thread cache already keeps 100 threads, so each connection still pays for TLS and authentication.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: MySQL counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
-    );
-}
-
-#[test]
-fn connection_churn_on_yugabyte_and_sqlite() {
-    let mut findings = churn_with_operational_signals("yugabyte-demo");
-    findings.extend(churn_with_operational_signals("sqlite-demo"));
-    says(
-        &findings,
-        r#"id: connection-churn:server
-title: The whole server recorded 12 new connections a second on average
-summary: Since YugabyteDB started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average, within the measured YSQL node scope. A YSQL logical client can share a physical backend through Connection Manager; these counts alone do not identify how clients are pooled. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
-impact: 12/s new connections
-metric: New connections per second
-fix: Reuse connections through the application pool or YSQL Connection Manager; compare connection setup latency and client/backend counts before changing pool sizes.
-verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: YugabyteDB counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
-
-id: connection-churn:server
-title: This database recorded 12 new connections a second on average
-summary: Since SQLite started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average. SQLite has no connections to pool: each one opens the file. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
-impact: 12/s new connections
-metric: New connections per second
-fix: Keep one connection open per worker instead of opening the file for each request.
-verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
     );
 }

@@ -21,6 +21,7 @@ pub mod columnstore_rowgroups;
 pub mod commit_evidence;
 pub mod config_check;
 pub mod configured_log_rates;
+mod connection_churn;
 pub mod database_identity;
 pub mod dataset;
 pub mod deadlock_history;

@@ -27,6 +27,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         OptInCheck::UnindexedForeignKey,
         OptInCheck::UnusedIndex,
     ],
+    connection_churn: None,
     statements: StatementPolicy { family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY },
     large_value_advice: None,
     assess_statistics: |_| Default::default(),

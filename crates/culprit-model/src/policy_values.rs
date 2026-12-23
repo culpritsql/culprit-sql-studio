@@ -273,31 +273,6 @@ pub struct UnstableQueryGuidance {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionChurnDetail {
-    None,
-    Static(&'static str),
-    SessionLength { explanation: &'static str },
-    PooledReuse { fallback: &'static str },
-    ThreadCacheMisses { fallback: &'static str },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionChurnFix {
-    Static(&'static str),
-    ThreadCache { raise: &'static str, kept: &'static str, fallback: &'static str },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ConnectionChurnSpec {
-    pub min_per_second: f64,
-    pub check_long_session_length: bool,
-    pub check_high_pooled_reuse: bool,
-    pub check_thread_cache: bool,
-    pub detail: ConnectionChurnDetail,
-    pub fix: ConnectionChurnFix,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplicaLagKind {
     None,
     WalSlots,

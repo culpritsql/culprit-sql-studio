@@ -10,6 +10,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_clickhouse_portable::ID,
     opt_in_checks: &[OptInCheck::ChattyQuery],
+    connection_churn: None,
     statements: StatementPolicy::EMPTY,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),

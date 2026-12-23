@@ -23,6 +23,7 @@ pub mod backend_activity;
 pub mod checkpoint_pressure;
 pub mod checks;
 pub mod commit_evidence;
+mod connection_churn;
 pub mod dead_rows;
 pub mod diagnostic_incident;
 pub mod diagnostic_signal;

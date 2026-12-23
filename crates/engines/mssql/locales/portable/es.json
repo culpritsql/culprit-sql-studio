@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "check.chatty_query.sequence.mssql": "d9fe384c5ffbf799793a892e933bb414075356289c0c52a0a11ce2c221782c24",
-      "check.connection_churn.detail.mssql": "3625c28b97674c73c11f93f0ea182335a76cd5557caa1d8c5e7b3a0eef14bac9",
-      "check.connection_churn.fix.mssql": "2dc9277d0f565888c1e24ade41c7d4d60410355db7bdd1fb60add76fb967a3b8",
       "check.untrusted_constraint.fix.check": "159a700dd75f07820b98182b812c3fae958e9a755daf9dcfb23601e8a6ef1245",
       "check.untrusted_constraint.summary.nocheck": "14fb0ce9c2b62761ad4a180c31aa2b55f796e0539d9dc44dd17d088e788d0b1c",
       "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
@@ -250,8 +248,6 @@
     }
   },
   "check.chatty_query.sequence.mssql": "una SEQUENCE (`NEXT VALUE FOR`)",
-  "check.connection_churn.detail.mssql": "Cada inicio de sesión paga TLS, autenticación y la preparación de la sesión.",
-  "check.connection_churn.fix.mssql": "Mantén activado el pool de conexiones (lo está de forma predeterminada en ADO.NET y Microsoft.Data.SqlClient; JDBC necesita un pool como HikariCP) y cierra o libera las conexiones enseguida para que vuelvan al pool. Cada cadena de conexión distinta tiene su propio pool.",
   "check.untrusted_constraint.fix.check": "Comprueba las filas existentes para que SQL Server vuelva a confiar en {n, plural, one {ella} other {ellas}}. Lee la tabla entera y la bloquea mientras se ejecuta: prográmalo fuera de las horas de mayor carga. Falla si una fila incumple la restricción; corrige antes esas filas.",
   "check.untrusted_constraint.summary.nocheck": "{names} {n, plural, one {se creó o se reactivó} other {se crearon o se reactivaron}} WITH NOCHECK, así que las filas existentes nunca se comprobaron contra {n, plural, one {ella} other {ellas}}. El optimizador solo se basa en restricciones de confianza: no puede quitar una combinación con la tabla referenciada cuando no se usa ninguna de sus columnas, ni descartar valores que excluye una restricción CHECK, así que planifica trabajo que podría ahorrarse.",
   "check.untrusted_constraint.title.untrusted": "SQL Server no confía en la {kind, select, foreign_key {clave foránea} other {restricción CHECK}} {name} de {table}",

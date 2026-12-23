@@ -63,7 +63,6 @@ keys = [
   "core.engines.clickhouse.sort_key",
   "core.engines.clickhouse.waits",
   "provider.clickhouse.batch",
-  "provider.clickhouse.connections",
   "provider.clickhouse.history",
   "provider.clickhouse.plan",
 ]
@@ -209,7 +208,9 @@ prefixes = [
   "view.worker_starvation.",
 ]
 keys = [
+  "check.connection_churn.detail.mssql",
   "check.connection_churn.detail.pooled_reuse",
+  "check.connection_churn.fix.mssql",
   "check.missing_index.fix.literal_include",
   "check.missing_index.fix.literal_index",
   "check.missing_index.fix.literal_nothing",
@@ -355,8 +356,6 @@ prefixes = [
 ]
 keys = [
   "check.chatty_query.sequence.mssql",
-  "check.connection_churn.detail.mssql",
-  "check.connection_churn.fix.mssql",
   "check.untrusted_constraint.fix.check",
   "check.untrusted_constraint.summary.nocheck",
   "check.untrusted_constraint.title.untrusted",
@@ -605,6 +604,10 @@ prefixes = [
 keys = [
   "check.config.my_cnf_and_restart",
   "check.config.reboot_needed",
+  "check.connection_churn.detail.mysql",
+  "check.connection_churn.detail.thread_cache_misses",
+  "check.connection_churn.fix.mysql_cache_kept",
+  "check.connection_churn.fix.mysql_thread_cache",
   "check.held_cleanup.summary.mysql",
   "check.held_cleanup.title.mysql",
   "check.replica_lag.fix.stopped_mysql",
@@ -661,10 +664,6 @@ prefixes = [
 keys = [
   "check.chatty_query.sequence.mariadb",
   "check.chatty_query.sequence.mysql",
-  "check.connection_churn.detail.mysql",
-  "check.connection_churn.fix.mysql",
-  "check.connection_churn.fix.mysql_cache_kept",
-  "check.connection_churn.fix.mysql_thread_cache",
   "check.unstable_query.verify.slow_query_log",
   "core.blocking.advice.prevent.mysql",
   "core.engines.mysql.accepts",
@@ -832,6 +831,9 @@ prefixes = [
 ]
 keys = [
   "check.config.restart_needed",
+  "check.connection_churn.detail.postgres",
+  "check.connection_churn.detail.session_length",
+  "check.connection_churn.fix.postgres",
   "check.deadlocks.counter.title",
   "check.deadlocks.counter.title_no_reset",
   "check.large_rows.summary.compressed",
@@ -941,8 +943,6 @@ prefixes = [
   "insight.workers_short.",
 ]
 keys = [
-  "check.connection_churn.detail.postgres",
-  "check.connection_churn.fix.postgres",
   "check.unstable_query.wait.storage_checkpoint",
   "check.untrusted_constraint.fix.validate",
   "check.untrusted_constraint.summary.data_only",
@@ -1059,8 +1059,6 @@ prefixes = [
 ]
 keys = [
   "check.chatty_query.sequence.sqlite",
-  "check.connection_churn.detail.sqlite",
-  "check.connection_churn.fix.sqlite",
   "core.blocking.advice.prevent.sqlite",
   "core.engines.estimated_plans.explain_query_plan",
   "core.engines.sqlite.accepts",
@@ -1170,8 +1168,6 @@ prefixes = [
   "core.engines.yugabyte.refusal.",
 ]
 keys = [
-  "check.connection_churn.detail.yugabyte",
-  "check.connection_churn.fix.yugabyte",
   "check.untrusted_constraint.fix.cost_ysql",
   "check.untrusted_constraint.fix.validate_ysql",
   "check.untrusted_constraint.summary.deferred",
@@ -1490,8 +1486,6 @@ keys = [
   "check.chatty_query.impact",
   "check.chatty_query.share",
   "check.config.setting_to",
-  "check.connection_churn.detail.session_length",
-  "check.connection_churn.detail.thread_cache_misses",
   "check.connection_churn.impact",
   "check.connection_churn.metric.rate",
   "check.connection_churn.verify",

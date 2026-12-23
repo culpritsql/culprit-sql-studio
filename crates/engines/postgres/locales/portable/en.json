@@ -1,7 +1,5 @@
 {
   "_meta": {},
-  "check.connection_churn.detail.postgres": "Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query.",
-  "check.connection_churn.fix.postgres": "Pool connections in the application (every mainstream driver has a pool), or put PgBouncer in front in transaction mode so thousands of clients share a few dozen server connections.",
   "check.unstable_query.wait.storage_checkpoint": "on storage (writing WAL or data pages while a checkpoint runs)",
   "check.untrusted_constraint.fix.validate": "Validate it: PostgreSQL scans the table but takes only a SHARE UPDATE EXCLUSIVE lock, so reads and writes continue. It fails if a row breaks the constraint; fix those rows first.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {was} other {were}} added NOT VALID: PostgreSQL checks new and changed rows against {n, plural, one {it} other {them}} but never checked the rows that existed then, so some may break {n, plural, one {it} other {them}}. That is often deliberate: NOT VALID adds a constraint without a long scan under lock. The planner doesn't read it here either way (constraint exclusion looks at CHECK constraints only on inheritance children unless constraint_exclusion is on). Validating proves the old rows, and lets later steps skip their own full scan: SET NOT NULL (12+) and ATTACH PARTITION when the constraint implies them.",

@@ -18,12 +18,11 @@ use culprit_model::profile::{
     no_storage_latency_samples, storage_file_name,
 };
 use culprit_model::{
-    Ability, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec, ConstraintValidation,
-    CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture, LockHistory,
-    MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, ProductDescriptor, Profile, ReadUnit,
-    ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
-    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
-    WriteRows, catalog_key, key, t,
+    Ability, CleanupEvidence, ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
+    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
+    UnstableQueryGuidance, WriteLog, WriteRows, catalog_key, key, t,
 };
 use culprit_model::{i18n::Message, message};
 
@@ -419,7 +418,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::None,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -550,17 +548,6 @@ fn many_keys_phrase(verb: &str) -> String {
 
 fn sequence_allocation_advice(_server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.sqlite"))
-}
-
-fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.sqlite")),
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.sqlite")),
-    })
 }
 
 fn leading_wildcard_wording(_: bool, _: &str) -> Message {

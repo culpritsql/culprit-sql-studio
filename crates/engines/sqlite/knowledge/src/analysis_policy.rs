@@ -18,6 +18,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         OptInCheck::RepeatedRequest,
         OptInCheck::UnindexedForeignKey,
     ],
+    connection_churn: None,
     statements: StatementPolicy::EMPTY,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),

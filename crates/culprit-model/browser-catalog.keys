@@ -3,18 +3,6 @@ check.chatty_query.sequence.mssql
 check.chatty_query.sequence.mysql
 check.chatty_query.sequence.postgres
 check.chatty_query.sequence.sqlite
-check.connection_churn.detail.mssql
-check.connection_churn.detail.mysql
-check.connection_churn.detail.postgres
-check.connection_churn.detail.sqlite
-check.connection_churn.detail.yugabyte
-check.connection_churn.fix.mssql
-check.connection_churn.fix.mysql
-check.connection_churn.fix.mysql_cache_kept
-check.connection_churn.fix.mysql_thread_cache
-check.connection_churn.fix.postgres
-check.connection_churn.fix.sqlite
-check.connection_churn.fix.yugabyte
 check.unstable_query.verify.server_log
 check.unstable_query.verify.slow_query_log
 check.unstable_query.wait.storage_checkpoint
@@ -1014,7 +1002,6 @@ plans.parse.xml_limit
 plans.parse.xml_namespace
 plans.parse.xml_tags
 provider.clickhouse.batch
-provider.clickhouse.connections
 provider.clickhouse.history
 provider.clickhouse.plan
 provider.mssql.deadlocks.no_graph

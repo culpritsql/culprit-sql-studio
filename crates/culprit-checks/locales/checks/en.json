@@ -150,8 +150,6 @@
   "check.config.verify.in_effect": "Re-scan once the change has taken effect: this finding is gone.",
   "check.connection_churn.caveat.shared": "{engine} counts connections for the whole server, so other databases' applications are in this number.",
   "check.connection_churn.caveat.since_startup": "A rate since startup: one busy reconnect storm counts for the whole period.",
-  "check.connection_churn.detail.session_length": "Sessions here last {length} on average.",
-  "check.connection_churn.detail.thread_cache_misses": "{percent}% of them needed a new thread because the thread cache was empty.",
   "check.connection_churn.impact": "{rate}/s new connections",
   "check.connection_churn.info.description": "New connections per second since startup (SQL Server logins, PostgreSQL 14+ sessions, MySQL and MariaDB Connections), with how long sessions last and how many came from a pool where the engine says.",
   "check.connection_churn.info.title": "Applications that connect for every request",

@@ -1,8 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.connection_churn.detail.postgres": "0b782e7e70084b19d0a515c6cd3607b95c9f2f48f1f77212c134db9653a446bd",
-      "check.connection_churn.fix.postgres": "53c9f97855af6aa48654b44594499b5d1ca472063c9f2e805fe60c010a83e521",
       "check.unstable_query.wait.storage_checkpoint": "26ee7a28342f85229b14547195e1d44cc08e7f98b6e082e5ac919ea05bb6c9aa",
       "check.untrusted_constraint.fix.validate": "7bf03652f83c094aba0ffa3ec79d479c4569fae0b4c335ec9698a38e9aa0718a",
       "check.untrusted_constraint.summary.data_only": "1a40bf4b1ef55c815acf8d3c4efd4cace583394745a58771f16b29b8048ed63c",
@@ -92,8 +90,6 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
-  "check.connection_churn.detail.postgres": "Jede neue PostgreSQL-Verbindung startet einen Serverprozess und kostet TLS und Authentifizierung: Millisekunden an CPU-Zeit und einige MB Arbeitsspeicher vor der ersten Abfrage.",
-  "check.connection_churn.fix.postgres": "Verwenden Sie in der Anwendung einen Verbindungspool (jeder gängige Treiber hat einen), oder setzen Sie PgBouncer im Transaktionsmodus davor, damit sich Tausende Clients ein paar Dutzend Serververbindungen teilen.",
   "check.unstable_query.wait.storage_checkpoint": "auf das Speichersystem (beim Schreiben von WAL- oder Datenseiten während eines Checkpoints)",
   "check.untrusted_constraint.fix.validate": "Validieren Sie die Einschränkung: PostgreSQL scannt die Tabelle, nimmt aber nur eine Sperre vom Typ SHARE UPDATE EXCLUSIVE, sodass Lese- und Schreibvorgänge weiterlaufen. Das schlägt fehl, wenn eine Zeile die Einschränkung verletzt; korrigieren Sie diese Zeilen zuerst.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {wurde} other {wurden}} mit NOT VALID hinzugefügt: PostgreSQL prüft neue und geänderte Zeilen dagegen, hat aber die damals vorhandenen Zeilen nie geprüft, daher könnten manche davon gegen die Einschränkung verstoßen. Das ist oft Absicht: NOT VALID fügt eine Einschränkung ohne langen Scan unter Sperre hinzu. Der Planer liest sie hier so oder so nicht (Constraint Exclusion betrachtet CHECK-Einschränkungen nur bei Kindtabellen einer Vererbung, sofern constraint_exclusion nicht on ist). Die Validierung bestätigt die alten Zeilen und lässt spätere Schritte ihren eigenen vollständigen Scan überspringen: SET NOT NULL (12+) und ATTACH PARTITION, wenn die Einschränkung sie impliziert.",

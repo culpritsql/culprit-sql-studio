@@ -22,8 +22,6 @@
     }
   },
   "check.chatty_query.sequence.mssql": "a SEQUENCE (`NEXT VALUE FOR`)",
-  "check.connection_churn.detail.mssql": "Every login pays for TLS, authentication and session setup.",
-  "check.connection_churn.fix.mssql": "Keep connection pooling on (it is by default in ADO.NET and Microsoft.Data.SqlClient; JDBC needs a pool such as HikariCP) and close or dispose connections promptly so they go back to the pool. Every distinct connection string gets its own pool.",
   "check.untrusted_constraint.fix.check": "Check the existing rows so SQL Server trusts {n, plural, one {it} other {them}} again. It reads the whole table and locks it while it runs: schedule it off-peak. It fails if a row breaks the constraint; fix those rows first.",
   "check.untrusted_constraint.summary.nocheck": "{names} {n, plural, one {was} other {were}} created or re-enabled WITH NOCHECK, so existing rows were never checked against {n, plural, one {it} other {them}}. The optimizer only relies on trusted constraints: it can't remove a join to the referenced table when no columns from it are used, or rule out values a check constraint excludes, so it plans work it could skip.",
   "check.untrusted_constraint.title.untrusted": "SQL Server doesn't trust the {kind, select, foreign_key {foreign key} other {check constraint}} {name} on {table}",

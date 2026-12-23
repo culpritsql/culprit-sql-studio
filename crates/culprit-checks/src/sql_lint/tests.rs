@@ -296,7 +296,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec: |_| None,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,

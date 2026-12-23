@@ -10,11 +10,11 @@ use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, Sess
 use crate::{EngineId, Platform};
 
 use crate::{
-    CleanupEvidence, Connect, ConnectionChurnSpec, ConstraintValidation, CounterResetBasis, EvidencePresentation,
-    IndexWriteAccounting, LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor,
-    QueryFamilyGrouping, ReadUnit, Refusal, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
-    StatementMetrics, StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage,
-    WaitSampling, WriteLog, WriteRows,
+    CleanupEvidence, Connect, ConstraintValidation, CounterResetBasis, EvidencePresentation, IndexWriteAccounting,
+    LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, QueryFamilyGrouping, ReadUnit,
+    Refusal, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
+    StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    WriteRows,
 };
 
 /// An engine can supply a counter period that uptime alone cannot describe.
@@ -683,7 +683,6 @@ pub struct ReportingProfile {
     pub sequence_allocation_advice: fn(ServerPolicyInput<'_>) -> SequenceAllocationAdvice,
     pub deadlocks_keep_latest_only: bool,
     pub unstable_query_guidance: UnstableQueryGuidance,
-    pub connection_churn_spec: fn(ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec>,
     pub replica_lag_kind: ReplicaLagKind,
     /// Table writes and modifications since analyze are unavailable when the provider marks the member as a replica.
     pub replica_table_write_counters_unavailable: bool,
@@ -1625,10 +1624,6 @@ impl Profile {
 
     pub fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
         self.reporting.unstable_query_guidance
-    }
-
-    pub fn connection_churn_spec(&self, server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-        (self.reporting.connection_churn_spec)(server)
     }
 
     pub fn replica_lag_kind(&self) -> ReplicaLagKind {

@@ -10,6 +10,7 @@ use culprit_model::plan::PlanRuleId;
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
 use crate::OptInCheck;
+use crate::connection_churn::ConnectionChurnRule;
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
@@ -112,6 +113,8 @@ pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
     /// The shared checks whose evidence this engine collects.
     pub opt_in_checks: &'static [OptInCheck],
+    /// How the engine judges new connections, if it runs that check.
+    pub connection_churn: Option<&'static ConnectionChurnRule>,
     pub statements: StatementPolicy,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
@@ -132,6 +135,7 @@ impl EngineAnalysisPolicy {
         Self {
             id,
             opt_in_checks: &[],
+            connection_churn: None,
             statements: StatementPolicy::EMPTY,
             large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),

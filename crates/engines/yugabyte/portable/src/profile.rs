@@ -2,14 +2,14 @@
 
 use crate::dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 use culprit_model::{
-    Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
-    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
-    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
-    LockHistory, PartitionTail, PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile,
-    PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind,
-    RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange,
-    StatementMetricValues, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key,
+    Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
+    ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
+    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCatalogNumbers, PlanCostInput,
+    PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
+    ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile,
+    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -528,7 +528,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: true,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -610,17 +609,6 @@ fn index_advice_sources(_: ServerPolicyInput<'_>, has_workload: bool) -> Option<
         t!("core.engines.yugabyte.index_advice_sources.workload")
     } else {
         t!("core.engines.yugabyte.index_advice_sources.no_workload")
-    })
-}
-
-fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.yugabyte")),
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.yugabyte")),
     })
 }
 

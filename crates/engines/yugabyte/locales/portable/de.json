@@ -1,8 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.connection_churn.detail.yugabyte": "63d12cfa60123738d5bb813debb938ec85cf40acae414c370bb3ef130e5fe8d7",
-      "check.connection_churn.fix.yugabyte": "4373d92a8c7284f1f237afab5073237a0d99f1647dd51a6300bd2000efdb66f5",
       "check.untrusted_constraint.fix.cost_ysql": "c368407db572680fffa71152c9a58a93ff3ebbcb3cc50e587b4b29566d7e468d",
       "check.untrusted_constraint.fix.validate_ysql": "6dcd5c99525ef848908962926516ebf5b7209014024d05492a2f4f3efd5f14e0",
       "check.untrusted_constraint.summary.deferred": "4ed1c7845131d9a150caf17ef88260fee38a1fb2b1d538773ffcdbeecd2e213f",
@@ -50,8 +48,6 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
-  "check.connection_churn.detail.yugabyte": "Ein logischer YSQL-Client kann sich über Connection Manager ein physisches Backend teilen; diese Zahlen allein zeigen nicht, wie Clients gepoolt werden.",
-  "check.connection_churn.fix.yugabyte": "Verwenden Sie Verbindungen über den Pool der Anwendung oder YSQL Connection Manager wieder; vergleichen Sie die Latenz des Verbindungsaufbaus und die Zahl der Clients und Backends, bevor Sie Poolgrößen ändern.",
   "check.untrusted_constraint.fix.cost_ysql": "Verteilte Tabellenscans und Validierungssperren",
   "check.untrusted_constraint.fix.validate_ysql": "Validieren Sie die vorhandenen Zeilen in einem geplanten Wartungsfenster, nachdem Sie geprüft haben, wie diese YugabyteDB-Version die Validierung unterstützt. Die Validierung kann verteilte Scans auslösen und Sperren anfordern. Sie schlägt fehl, wenn eine Zeile eine Einschränkung verletzt; korrigieren Sie diese Zeilen zuerst. Gehen Sie nicht von den Garantien aus, die PostgreSQL für Sperren oder gleichzeitige Schreibvorgänge gibt.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {wurde} other {wurden}} mit NOT VALID hinzugefügt. YugabyteDB prüft neue und geänderte Zeilen, hat aber die Zeilen, die beim Hinzufügen dieser Einschränkungen vorhanden waren, nicht geprüft. Manche alten Zeilen könnten sie verletzen. Eine verzögerte Validierung kann während einer Migration Absicht sein; dieser Katalogzustand belegt keine Regression von Abfrageplänen.",

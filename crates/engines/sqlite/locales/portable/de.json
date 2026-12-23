@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "check.chatty_query.sequence.sqlite": "ad2476d1105c4ea68bfba3a3dd3b7c35a35dc0bf2c2e1d7b7e474513dafedbd3",
-      "check.connection_churn.detail.sqlite": "72980449fc4af1a69c0faccbbb91598415e37b6de59d270f2afdee0f9bca992c",
-      "check.connection_churn.fix.sqlite": "6835712f7d825005085ab2dca3d898c68a21675e01f3d0895c67900c39956d6c",
       "core.blocking.advice.prevent.sqlite": "d21f052c266e9e7bd2469201cc28c4c9d621d7a445e265959f69ea91decf7899",
       "core.engines.estimated_plans.explain_query_plan": "24f913565f1f46bbbedb8512bdd06ec9222e226a8b26d906bcb6ba2c68536852",
       "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
@@ -67,8 +65,6 @@
     }
   },
   "check.chatty_query.sequence.sqlite": "einen INTEGER PRIMARY KEY",
-  "check.connection_churn.detail.sqlite": "SQLite hat keine Verbindungen, die sich poolen ließen: Jede öffnet die Datei.",
-  "check.connection_churn.fix.sqlite": "Halten Sie pro Worker eine Verbindung offen, statt die Datei für jede Anfrage zu öffnen.",
   "core.blocking.advice.prevent.sqlite": "Halten Sie Schreibtransaktionen kurz: SQLite erlaubt jeweils nur einen Schreiber, die anderen warten busy_timeout lang und scheitern dann mit SQLITE_BUSY.",
   "core.engines.estimated_plans.explain_query_plan": "Geschätzte Pläne (EXPLAIN QUERY PLAN)",
   "core.engines.sqlite.accepts": "Die Datenbankdatei. Culprit öffnet sie schreibgeschützt und braucht nichts von Ihrer App.",

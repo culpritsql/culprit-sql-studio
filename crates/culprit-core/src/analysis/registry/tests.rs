@@ -440,3 +440,17 @@ fn registered_check_wording_tracks_the_active_language_without_changing_eligibil
         });
     }
 }
+
+#[test]
+fn an_engine_that_runs_the_connection_check_says_how_to_judge_connections() {
+    let policies = crate::engines::builtin_analysis_policies();
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let policy = policies.get(engine).unwrap();
+        assert_eq!(
+            policy.opt_in_checks.contains(&OptInCheck::ConnectionChurn),
+            policy.connection_churn.is_some(),
+            "{}",
+            engine.id()
+        );
+    }
+}

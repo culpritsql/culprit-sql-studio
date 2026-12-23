@@ -47,6 +47,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         OptInCheck::UnusedIndex,
         OptInCheck::WorkerPressure,
     ],
+    connection_churn: Some(&crate::connection_churn::RULE),
     statements: crate::settings::STATEMENT_POLICY,
     large_value_advice: Some(&crate::json_columns::ADVICE),
     assess_statistics: crate::stale_statistics::assess,

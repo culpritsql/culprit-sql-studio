@@ -17,12 +17,12 @@ use culprit_model::profile::{
     no_storage_latency_samples, wait_per_unit,
 };
 use culprit_model::{
-    Capability, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec, ConstraintValidation,
-    CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture, LockHistory,
-    MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, Platform, ProductDescriptor, Profile,
-    QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionAction,
-    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key, key, t,
+    Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep,
+    Platform, ProductDescriptor, Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    SequenceAllocationAdvice, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{FileKind, SignalScope, WaitScope};
@@ -643,7 +643,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::DatabaseFiles,
@@ -1005,20 +1004,6 @@ fn many_keys_phrase(verb: &str) -> String {
 
 fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.mssql"))
-}
-
-fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    if server.on(Platform::AzureSqlDatabase) {
-        return None;
-    }
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: true,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::PooledReuse { fallback: key!("check.connection_churn.detail.mssql") },
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
-    })
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {

@@ -3,15 +3,14 @@
 use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
 use crate::timescale::Timescale;
 use culprit_model::{
-    Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
-    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
-    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
-    LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail, PlanCatalogNumbers, PlanCostInput,
-    PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
-    ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile,
-    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
-    WriteRows, catalog_key,
+    Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
+    ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
+    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit,
+    PartitionTail, PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep,
+    ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys,
+    ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange,
+    StatementMetricValues, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
+    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -612,7 +611,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: true,
         storage_comparison: StorageWaitComparison::Checkpoint,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::WalSlots,
     replica_table_write_counters_unavailable: true,
     storage_file_grouping: StorageFileGrouping::ClusterFiles,
@@ -695,17 +693,6 @@ fn wait_not_per_statement(_: ServerPolicyInput<'_>, category: &str) -> String {
 
 fn index_advice_sources(_: ServerPolicyInput<'_>, _: bool) -> Option<String> {
     Some(t!("core.engines.postgres.index_advice_sources"))
-}
-
-fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 2.0,
-        check_long_session_length: true,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::SessionLength { explanation: key!("check.connection_churn.detail.postgres") },
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.postgres")),
-    })
 }
 
 fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {

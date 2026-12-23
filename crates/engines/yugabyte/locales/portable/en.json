@@ -1,7 +1,5 @@
 {
   "_meta": {},
-  "check.connection_churn.detail.yugabyte": "A YSQL logical client can share a physical backend through Connection Manager; these counts alone do not identify how clients are pooled.",
-  "check.connection_churn.fix.yugabyte": "Reuse connections through the application pool or YSQL Connection Manager; compare connection setup latency and client/backend counts before changing pool sizes.",
   "check.untrusted_constraint.fix.cost_ysql": "Distributed table scans and validation locks",
   "check.untrusted_constraint.fix.validate_ysql": "Validate existing rows in a planned maintenance window after checking this YugabyteDB version's validation support. Validation can issue distributed scans and acquire locks. It fails if a row breaks a constraint; fix those rows first. Do not assume PostgreSQL lock or concurrent-write guarantees.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {was} other {were}} added NOT VALID. YugabyteDB checks new and changed rows but has not checked the rows that existed when these constraints were added. Some old rows may violate them. Deferred validation can be deliberate during a migration; this catalog state does not establish a query-plan regression.",

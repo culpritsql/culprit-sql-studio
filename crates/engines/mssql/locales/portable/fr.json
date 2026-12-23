@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "check.chatty_query.sequence.mssql": "d9fe384c5ffbf799793a892e933bb414075356289c0c52a0a11ce2c221782c24",
-      "check.connection_churn.detail.mssql": "3625c28b97674c73c11f93f0ea182335a76cd5557caa1d8c5e7b3a0eef14bac9",
-      "check.connection_churn.fix.mssql": "2dc9277d0f565888c1e24ade41c7d4d60410355db7bdd1fb60add76fb967a3b8",
       "check.untrusted_constraint.fix.check": "159a700dd75f07820b98182b812c3fae958e9a755daf9dcfb23601e8a6ef1245",
       "check.untrusted_constraint.summary.nocheck": "14fb0ce9c2b62761ad4a180c31aa2b55f796e0539d9dc44dd17d088e788d0b1c",
       "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
@@ -250,8 +248,6 @@
     }
   },
   "check.chatty_query.sequence.mssql": "une SEQUENCE (`NEXT VALUE FOR`)",
-  "check.connection_churn.detail.mssql": "Chaque connexion paie le coût du TLS, de l’authentification et de l’initialisation de la session.",
-  "check.connection_churn.fix.mssql": "Laissez le pool de connexions activé (il l’est par défaut dans ADO.NET et Microsoft.Data.SqlClient ; JDBC a besoin d’un pool comme HikariCP) et fermez ou libérez les connexions sans attendre pour qu’elles retournent au pool. Chaque chaîne de connexion distincte a son propre pool.",
   "check.untrusted_constraint.fix.check": "Vérifiez les lignes existantes pour que SQL Server {n, plural, one {l’approuve} other {les approuve}} de nouveau. L’opération lit toute la table et la verrouille pendant qu’elle s’exécute : planifiez-la en heures creuses. Elle échoue si une ligne enfreint la contrainte ; corrigez d’abord ces lignes.",
   "check.untrusted_constraint.summary.nocheck": "{names} {n, plural, one {a été créée ou réactivée} other {ont été créées ou réactivées}} WITH NOCHECK : les lignes existantes n’ont donc jamais été vérifiées par rapport à {n, plural, one {elle} other {elles}}. L’optimiseur ne s’appuie que sur les contraintes approuvées : il ne peut ni supprimer une jointure vers la table référencée dont aucune colonne n’est utilisée, ni écarter les valeurs qu’une contrainte de vérification exclut ; il planifie donc du travail qu’il pourrait éviter.",
   "check.untrusted_constraint.title.untrusted": "{kind, select, foreign_key {La clé étrangère} other {La contrainte de vérification}} {name} sur {table} n’est pas approuvée par SQL Server",

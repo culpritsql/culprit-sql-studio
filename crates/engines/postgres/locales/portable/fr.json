@@ -1,8 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.connection_churn.detail.postgres": "0b782e7e70084b19d0a515c6cd3607b95c9f2f48f1f77212c134db9653a446bd",
-      "check.connection_churn.fix.postgres": "53c9f97855af6aa48654b44594499b5d1ca472063c9f2e805fe60c010a83e521",
       "check.unstable_query.wait.storage_checkpoint": "26ee7a28342f85229b14547195e1d44cc08e7f98b6e082e5ac919ea05bb6c9aa",
       "check.untrusted_constraint.fix.validate": "7bf03652f83c094aba0ffa3ec79d479c4569fae0b4c335ec9698a38e9aa0718a",
       "check.untrusted_constraint.summary.data_only": "1a40bf4b1ef55c815acf8d3c4efd4cace583394745a58771f16b29b8048ed63c",
@@ -92,8 +90,6 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
-  "check.connection_churn.detail.postgres": "Chaque nouvelle connexion PostgreSQL démarre un processus serveur et paie le coût du TLS et de l’authentification : des millisecondes de CPU et quelques Mo de mémoire avant la première requête.",
-  "check.connection_churn.fix.postgres": "Mettez les connexions en pool dans l’application (tous les pilotes courants en ont un), ou placez PgBouncer devant en mode transaction pour que des milliers de clients partagent quelques dizaines de connexions serveur.",
   "check.unstable_query.wait.storage_checkpoint": "le stockage (l’écriture du WAL ou de pages de données pendant un point de contrôle)",
   "check.untrusted_constraint.fix.validate": "Validez-la : PostgreSQL parcourt la table mais ne prend qu’un verrou SHARE UPDATE EXCLUSIVE, si bien que les lectures et les écritures continuent. L’opération échoue si une ligne enfreint la contrainte ; corrigez d’abord ces lignes.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {a été ajoutée} other {ont été ajoutées}} NOT VALID : PostgreSQL vérifie que les lignes nouvelles et modifiées {n, plural, one {la} other {les}} respectent, mais n’a jamais vérifié les lignes qui existaient alors, donc certaines {n, plural, one {l’enfreignent} other {les enfreignent}} peut-être. C’est souvent voulu : NOT VALID ajoute une contrainte sans long parcours sous verrou. De toute façon, le planificateur ne la lit pas ici (l’exclusion de contraintes ne regarde les contraintes CHECK que sur les tables enfants d’héritage, sauf si constraint_exclusion vaut on). La validation prouve que les anciennes lignes la respectent et permet aux étapes suivantes d’éviter leur propre parcours complet : SET NOT NULL (12+) et ATTACH PARTITION quand la contrainte les implique.",

@@ -20,13 +20,13 @@ use culprit_model::profile::{
     storage_file_name, wait_per_unit,
 };
 use culprit_model::{
-    Ability, Capability, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
-    ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse, EngineAbilities, Fix, HistogramStrategy,
-    IndexState, IndexVisibility, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail,
-    PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep, ProductDescriptor, Profile,
-    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, ServerPolicyInput, SessionAction,
-    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, catalog_key, key, t,
+    Ability, Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse,
+    EngineAbilities, Fix, HistogramStrategy, IndexState, IndexVisibility, IndexWriteAccounting, LockCapture,
+    LockHistory, MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy,
+    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    SequenceAllocationAdvice, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
@@ -631,7 +631,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         can_log_slow_waits: true,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::BinlogRelay,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -950,21 +949,6 @@ fn many_keys_phrase(verb: &str) -> String {
 fn sequence_allocation_advice(server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     let advice = mysql_product(server.product).sequence_advice.expect("MySQL-family products declare sequence advice");
     SequenceAllocationAdvice::CounterSequence(advice.render())
-}
-
-fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: true,
-        detail: ConnectionChurnDetail::ThreadCacheMisses { fallback: key!("check.connection_churn.detail.mysql") },
-        fix: ConnectionChurnFix::ThreadCache {
-            raise: key!("check.connection_churn.fix.mysql_thread_cache"),
-            kept: key!("check.connection_churn.fix.mysql_cache_kept"),
-            fallback: key!("check.connection_churn.fix.mysql"),
-        },
-    })
 }
 
 fn mutating_function(_: &str) -> bool {

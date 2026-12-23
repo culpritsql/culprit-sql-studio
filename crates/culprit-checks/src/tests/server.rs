@@ -1,9 +1,12 @@
 use culprit_check_kit::{
     Contributed,
+    connection_churn::ConnectionChurnRule,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+    test_support::profile::PROFILE,
     test_support::{ScanFixture, assert_reports, findings, severity},
 };
 use culprit_model::{
-    FileKind, MeasurementScope, RedactionToken, Severity,
+    FileKind, Fix, MeasurementScope, RedactionToken, Severity,
     catalog::{ConstraintIssue, ConstraintKind},
     finding::Finding,
     measurement::CounterReading,
@@ -27,12 +30,23 @@ use crate::{
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
+/// An owner that reports ten new connections a second unless its sessions last a minute.
+static CHURN: ConnectionChurnRule = ConnectionChurnRule {
+    reported_from: |_| Some(10.0),
+    kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
+    explain: |_| "Each connection costs a handshake.".into(),
+    fix: |_, _| Fix { summary: "Pool connections.".into(), sql: None, cost: None },
+};
+static OWNER: EngineAnalysisPolicy =
+    EngineAnalysisPolicy { connection_churn: Some(&CHURN), ..EngineAnalysisPolicy::default_for(PROFILE.id) };
+
 /// New connections a second, each session lasting `seconds`.
 fn connections(rate: f64, seconds: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .signal(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
         .signal(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
-        .admit();
+        .admit()
+        .with_policies(AnalysisPolicies::new([&OWNER]).unwrap());
     findings(&fixture, &ConnectionChurnDiagnosis::bind(None))
 }
 
