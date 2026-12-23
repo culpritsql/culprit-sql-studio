@@ -1,19 +1,17 @@
+use super::fixture::{decode, row};
 use super::*;
-use crate::read::ReadError;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::row::{Val, replace};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::CollectionStop;
 
-pub(crate) use super::fixture::row;
 fn layout(with_dmvs: bool) -> Layout {
     Layout { with_dmvs, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
 }
-fn cold() -> Rec {
+fn cold() -> NativeRow {
     replace(
         &row(),
         &[
@@ -109,19 +107,7 @@ async fn only_a_completed_permission_refusal_allows_catalog_fallback() {
     }
 }
 
-pub(crate) fn columnstore_row() -> Rec {
-    replace(&crate::indexes::tests::row(), &[
-        ("type",Val::Int(5)),("type_desc",Val::Text("CLUSTERED COLUMNSTORE".into())),
-        ("has_filter",Val::Int(0)),("filter_bytes",Val::Null),("filter_value",Val::Null),
-        ("compression_delay",Val::Int(15)),("clustering_availability",Val::Int(1)),
-        ("index_columns",Val::Text(serde_json::json!([
-            {"index_column_id":1,"column_id":3,"name":"event_type","key_ordinal":0,"descending":false,"included":true,"column_store_order_ordinal":1,"data_clustering_ordinal":null},
-            {"index_column_id":2,"column_id":1,"name":"id","key_ordinal":0,"descending":false,"included":true,"column_store_order_ordinal":0,"data_clustering_ordinal":null}
-        ]).to_string())),
-    ])
-}
-
-fn indexed_view_row() -> Rec {
+fn indexed_view_row() -> NativeRow {
     replace(
         &cold(),
         &[

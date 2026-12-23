@@ -81,7 +81,14 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
                     )
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
-                rows.iter().map(|row| partitions::decode(row, MAX_CATALOG_EXPRESSION_BYTES)).collect::<Result<Vec<_>>>()
+                rows.iter()
+                    .map(|row| {
+                        culprit_mssql_knowledge::catalog::reads::partitions::fixture::decode(
+                            row,
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()
             })
         })
         .await
@@ -146,7 +153,12 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                     .map_err(crate::read::ReadError::into_error)?;
                 let column = rows
                     .iter()
-                    .map(|row| crate::columns::decode(row, MAX_CATALOG_EXPRESSION_BYTES))
+                    .map(|row| {
+                        culprit_mssql_knowledge::catalog::reads::columns::fixture::decode(
+                            row,
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        )
+                    })
                     .collect::<Result<Vec<_>>>()?
                     .into_iter()
                     .find(|column| {
@@ -164,7 +176,12 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                     .map_err(crate::read::ReadError::into_error)?;
                 let checks = checks
                     .iter()
-                    .map(|row| crate::check_constraints::decode(row, MAX_CATALOG_EXPRESSION_BYTES))
+                    .map(|row| {
+                        culprit_mssql_knowledge::catalog::check_constraints::fixture::decode(
+                            row,
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        )
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 let check = checks.iter().find(|check| check.name == "ck_amount_fixture").unwrap();
                 assert!(check.disabled && !check.trusted);

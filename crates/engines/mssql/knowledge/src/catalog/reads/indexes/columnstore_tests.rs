@@ -1,15 +1,13 @@
-use crate::value::Rec;
-use crate::{
-    indexes::{Layout, decode},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use super::fixture::decode;
+use crate::catalog::MssqlCatalogAvailability;
+use crate::catalog::reads::indexes::Layout;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
-use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
 use serde_json::json;
 
-fn row() -> Rec {
-    crate::indexes::tests::columnstore_row()
+fn row() -> NativeRow {
+    crate::catalog::reads::indexes::fixture::columnstore_row()
 }
 
 fn layout() -> Layout {
@@ -29,7 +27,7 @@ async fn the_same_native_projection_reaches_scan_and_snapshot_with_exact_owner_a
     assert_eq!(expected.data_clustering_availability, MssqlCatalogAvailability::Unsupported);
     assert_eq!(raw.project().unwrap().native.and_then(|m| m.columnstore), Some(expected.clone()));
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    let read = crate::indexes::application(&mut reader, false).await.unwrap();
+    let read = crate::catalog::reads::indexes::application(&mut reader, false).await.unwrap();
     assert!(!read.with_usage);
     let indexes = read.table_indexes;
     assert_eq!(indexes[0].native.as_ref().and_then(|m| m.columnstore.clone()), Some(expected));
@@ -62,14 +60,16 @@ fn automatic_null_zero_and_unavailable_fields_do_not_collapse_into_each_other() 
 #[tokio::test]
 async fn optional_denied_or_unsupported_configuration_keeps_ordinary_indexes_without_a_retry() {
     for status in [1, 2, 3] {
-        let mut value: serde_json::Value =
-            serde_json::from_str(&crate::read::text(&crate::indexes::tests::row(), "index_columns").unwrap()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(
+            &crate::row::text(&crate::catalog::reads::indexes::fixture::row(), "index_columns").unwrap(),
+        )
+        .unwrap();
         for column in value.as_array_mut().unwrap() {
             column["column_store_order_ordinal"] = serde_json::Value::Null;
             column["data_clustering_ordinal"] = serde_json::Value::Null;
         }
         let row = replace(
-            &crate::indexes::tests::row(),
+            &crate::catalog::reads::indexes::fixture::row(),
             &[
                 ("compression_availability", Val::Int(status)),
                 ("ordering_availability", Val::Int(status)),
@@ -78,7 +78,7 @@ async fn optional_denied_or_unsupported_configuration_keeps_ordinary_indexes_wit
             ],
         );
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
-        let indexes = crate::indexes::application(&mut reader, false).await.unwrap().table_indexes;
+        let indexes = crate::catalog::reads::indexes::application(&mut reader, false).await.unwrap().table_indexes;
         assert_eq!(indexes.len(), 1);
         assert!(indexes[0].native.as_ref().and_then(|m| m.columnstore.as_ref()).is_none());
         assert_eq!(indexes[0].row.columns, ["id", "owner\u{1f}name DESC"]);
@@ -109,7 +109,7 @@ fn contradictory_statuses_native_numbers_and_missing_nullable_fields_are_refused
         ["missing-order", "missing-clustering", "negative", "fractional", "too-wide", "unknown-field", "duplicate-id"]
     {
         let mut value: serde_json::Value =
-            serde_json::from_str(&crate::read::text(&row(), "index_columns").unwrap()).unwrap();
+            serde_json::from_str(&crate::row::text(&row(), "index_columns").unwrap()).unwrap();
         match change {
             "missing-order" => {
                 value[0].as_object_mut().unwrap().remove("column_store_order_ordinal");
@@ -133,7 +133,7 @@ fn contradictory_statuses_native_numbers_and_missing_nullable_fields_are_refused
 
 #[test]
 fn optional_catalog_references_compile_only_in_the_selected_typed_native_layout() {
-    let sql = crate::indexes::select_sql(&layout());
+    let sql = crate::catalog::reads::indexes::select_sql(&layout());
     assert_eq!(sql.matches("sys.sp_executesql").count(), 1);
     for (field, native_type, minimum) in [
         ("compression_delay", "int", 13),

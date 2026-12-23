@@ -1,8 +1,8 @@
-pub(crate) use super::fixture::row;
-use super::*;
-use crate::{resources::test_support::replace, value::Val};
+use super::fixture::{decode, row};
+use crate::row::{Val, replace};
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+
 #[test]
 fn native_flags_and_literal_versions_survive_redaction_without_turning_unknown_bodies_into_absence() {
     let native = decode(&row(), MAX_CATALOG_EXPRESSION_BYTES).unwrap();

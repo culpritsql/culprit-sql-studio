@@ -11,13 +11,13 @@ use std::sync::Arc;
 pub fn row(read: CatalogRead) -> NativeRow {
     match read {
         CatalogRead::Tables => culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
-        CatalogRead::Indexes => crate::indexes::fixture::row(),
+        CatalogRead::Indexes => culprit_mssql_knowledge::catalog::reads::indexes::fixture::row(),
         CatalogRead::IndexOperations => culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(),
-        CatalogRead::Partitions => crate::partitions::fixture::row(),
-        CatalogRead::Columns => crate::columns::fixture::row(),
+        CatalogRead::Partitions => culprit_mssql_knowledge::catalog::reads::partitions::fixture::row(),
+        CatalogRead::Columns => culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
         CatalogRead::Statistics => culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(),
         CatalogRead::ForeignKeys => culprit_mssql_knowledge::catalog::reads::foreign_keys::fixture::row(),
-        CatalogRead::CheckConstraints => crate::check_constraints::fixture::row(),
+        CatalogRead::CheckConstraints => culprit_mssql_knowledge::catalog::check_constraints::fixture::row(),
         CatalogRead::Objects => culprit_mssql_knowledge::catalog::objects::fixture::row(),
         CatalogRead::Triggers => culprit_mssql_knowledge::catalog::reads::triggers::fixture::row(),
     }

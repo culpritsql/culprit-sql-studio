@@ -1,13 +1,10 @@
-use crate::value::Rec;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::catalog::indexes::{MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexUsage};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::Result;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
-use culprit_mssql_knowledge::catalog::indexes::MAX_MSSQL_CONFIGURATION_PARTITIONS;
-use culprit_mssql_knowledge::catalog::indexes::MssqlIndexUsage;
 use serde_json::json;
+
 fn partitions(index: u32, count: usize) -> String {
     let rows=(1..=count).map(|number| json!({
         "object_id":100,"index_id":index,"partition_id":(9_007_199_254_740_993_u64+number as u64).to_string(),
@@ -17,13 +14,16 @@ fn partitions(index: u32, count: usize) -> String {
     })).collect::<Vec<_>>();
     serde_json::to_string(&rows).unwrap()
 }
-fn row() -> Rec {
-    replace(&crate::indexes::tests::row(), &[("configuration_partitions", Val::Text(partitions(2, 2)))])
+fn row() -> NativeRow {
+    replace(
+        &crate::catalog::reads::indexes::fixture::row(),
+        &[("configuration_partitions", Val::Text(partitions(2, 2)))],
+    )
 }
-fn decoded(row: &Rec) -> Result<crate::indexes::NativeIndex> {
-    crate::indexes::decode(
+fn decoded(row: &NativeRow) -> Result<crate::catalog::reads::indexes::NativeIndex> {
+    crate::catalog::reads::indexes::fixture::decode(
         row,
-        &crate::indexes::Layout { with_dmvs: true, expression_limit: MAX_CATALOG_EXPRESSION_BYTES },
+        &crate::catalog::reads::indexes::Layout { with_dmvs: true, expression_limit: MAX_CATALOG_EXPRESSION_BYTES },
     )
 }
 #[tokio::test]
@@ -37,7 +37,7 @@ async fn one_existing_index_query_retains_native_options_and_each_exact_partitio
     assert_eq!(configuration.partitions[1].data_compression, Some(2));
     assert_eq!(configuration.partitions[0].partition_id, "9007199254740994");
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    let indexes = crate::indexes::application(&mut reader, true).await.unwrap().table_indexes;
+    let indexes = crate::catalog::reads::indexes::application(&mut reader, true).await.unwrap().table_indexes;
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(indexes[0].native.as_ref().and_then(|m| m.configuration.as_ref()), Some(configuration));
     let query = &reader.calls[0].sql;
@@ -112,20 +112,25 @@ fn malformed_missing_or_wrong_owner_rows_never_become_a_default_or_an_index_wide
 #[test]
 fn heap_partition_configuration_stays_on_the_existing_table_projection_without_index_population_expansion() {
     let heap = replace(
-        &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
+        &crate::catalog::reads::tables::fixture::row(),
         &[("is_heap", Val::Int(1)), ("configuration_partitions", Val::Text(partitions(0, 2)))],
     );
-    let decoded = crate::tables::decode(&heap, &crate::tables::Layout::new(true)).unwrap();
+    let decoded =
+        crate::catalog::reads::tables::decode(&heap, &crate::catalog::reads::tables::Layout::new(true)).unwrap();
     let configuration = decoded.heap_configuration.unwrap();
     assert_eq!(configuration.index_id, 0);
     assert!(configuration.name.is_none() && configuration.options.is_none());
     assert_eq!(configuration.partitions.len(), 2);
-    let query = crate::tables::select_sql(&crate::tables::Layout::new(true));
+    let query = crate::catalog::reads::tables::select_sql(&crate::catalog::reads::tables::Layout::new(true));
     assert!(query.contains("cp.index_id=0"));
     assert!(query.contains("AS nvarchar(max)"), "preserve Root's intermediate-concatenation fix");
     assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
     assert!(
-        crate::tables::decode(&replace(&heap, &[("is_heap", Val::Int(0))]), &crate::tables::Layout::new(true)).is_err()
+        crate::catalog::reads::tables::decode(
+            &replace(&heap, &[("is_heap", Val::Int(0))]),
+            &crate::catalog::reads::tables::Layout::new(true)
+        )
+        .is_err()
     );
 }
 
@@ -150,13 +155,13 @@ fn missing_partition_layout_withholds_only_its_companion_not_the_original_index_
 
 #[test]
 fn an_available_empty_companion_keeps_a_non_heap_table_without_accepting_missing_partition_data() {
-    let native = culprit_mssql_knowledge::catalog::reads::tables::fixture::row();
-    let layout = crate::tables::Layout::new(true);
-    let table = crate::tables::decode(&native, &layout).unwrap();
+    let native = crate::catalog::reads::tables::fixture::row();
+    let layout = crate::catalog::reads::tables::Layout::new(true);
+    let table = crate::catalog::reads::tables::decode(&native, &layout).unwrap();
     assert_eq!(table.is_heap, Some(false));
     assert!(table.heap_configuration.is_none());
     let missing = replace(&native, &[("configuration_partitions", Val::Null)]);
-    assert!(crate::tables::decode(&missing, &layout).is_err());
+    assert!(crate::catalog::reads::tables::decode(&missing, &layout).is_err());
     let malformed = replace(&native, &[("configuration_partitions", Val::Text("not JSON".into()))]);
-    assert!(crate::tables::decode(&malformed, &layout).is_err());
+    assert!(crate::catalog::reads::tables::decode(&malformed, &layout).is_err());
 }

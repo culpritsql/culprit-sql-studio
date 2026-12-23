@@ -1,9 +1,14 @@
-//! Native catalog rows shared with the host capture fixture.
-use crate::value::{Rec, Val};
+use crate::catalog::partitions::Boundary;
+use crate::row::{NativeRow, Val};
+use culprit_model::Result;
 
-pub(crate) fn row() -> Rec {
+pub fn decode(row: &NativeRow, maximum_bytes: usize) -> Result<Boundary> {
+    Boundary::decode(row, maximum_bytes, crate::test_support::engine().grammar())
+}
+
+pub fn row() -> NativeRow {
     let display = "N'2026-11-10T00:00:00.1234567'";
-    Rec::of(&[
+    NativeRow::of(&[
         ("database_id", Val::Int(5)),
         ("object_id", Val::Int(100)),
         ("schema_name", Val::Text("dbo".into())),

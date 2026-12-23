@@ -1,14 +1,12 @@
+use super::fixture::row;
 use super::*;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
-fn decode(row: &Rec) -> Result<NativeColumn> {
-    super::decode(row, MAX_CATALOG_EXPRESSION_BYTES)
-}
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
 
-pub(crate) use super::fixture::row;
+fn decode(row: &NativeRow) -> Result<NativeColumn> {
+    crate::catalog::reads::columns::fixture::decode(row, MAX_CATALOG_EXPRESSION_BYTES)
+}
 
 #[tokio::test]
 async fn app_preserves_native_default_and_export_redacts_it_without_losing_its_version() {

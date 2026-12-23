@@ -19,6 +19,8 @@ use culprit_protocol::CollectionStop;
 
 mod columnstore;
 pub(super) mod configuration;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub const APPLICATION_INDEXES: usize = MAX_CURRENT_MSSQL_INDEX_ROWS;
 pub struct Layout {
     pub with_dmvs: bool,
@@ -180,3 +182,12 @@ impl NativeIndex {
             .ok_or_else(invalid_data)
     }
 }
+
+#[cfg(test)]
+mod columnstore_tests;
+
+#[cfg(test)]
+mod configuration_tests;
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,14 @@
-//! Native catalog rows shared with the host capture fixture.
-use crate::value::{Rec, Val};
+use crate::catalog::check_constraints::MssqlCheckConstraint;
+use crate::row::{NativeRow, Val};
+use culprit_model::Result;
 
-pub(crate) fn row() -> Rec {
+pub fn decode(row: &NativeRow, limit: usize) -> Result<MssqlCheckConstraint> {
+    MssqlCheckConstraint::decode(row, limit, crate::test_support::engine().grammar())
+}
+
+pub fn row() -> NativeRow {
     let definition = "([amount]>=(42))";
-    Rec::of(&[
+    NativeRow::of(&[
         ("database_id", Val::Int(5)),
         ("object_id", Val::Int(102)),
         ("constraint_schema", Val::Text("dbo".into())),

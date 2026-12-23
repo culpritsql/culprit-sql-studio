@@ -254,7 +254,8 @@ mod tests {
             let mut native = FakeRead::new(vec![reply]);
             let mut coverage = culprit_model::Coverage::default();
             coverage.completed(&crate::sources::INDEXES, 1);
-            let mut catalog = FakeRead::new(vec![Ok(vec![crate::indexes::tests::row()])]);
+            let mut catalog =
+                FakeRead::new(vec![Ok(vec![culprit_mssql_knowledge::catalog::reads::indexes::fixture::row()])]);
             let mut indexes = crate::indexes::application(&mut catalog, true).await.unwrap().table_indexes;
             let index = &mut indexes[0];
             let reads = index.row.reads;

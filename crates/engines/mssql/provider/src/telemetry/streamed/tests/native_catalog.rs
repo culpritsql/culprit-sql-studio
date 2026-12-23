@@ -159,8 +159,10 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
 #[tokio::test]
 async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_columns_and_index_operations() {
     let budget = CollectionBudget { max_sql_bytes: 1024, max_snapshot_rows: 17, ..Default::default() };
-    let row =
-        replace(&crate::columns::fixture::row(), &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)]);
+    let row = replace(
+        &culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
+        &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)],
+    );
     let mut columns =
         reader(Columns, FakeRead::new(azure_replies(CatalogRead::Columns)), vec![batch(row, true)], false, budget);
     let header = columns.describe().await.unwrap();
@@ -213,7 +215,12 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
         replies.insert(5, Ok(vec![replace(&pressure(), &[("avg_instance_cpu_percent", Val::Float(load))])]));
         let columns = |begin, end| {
             (begin..=end)
-                .map(|column| replace(&crate::columns::fixture::row(), &[("column_id", Val::Int(column))]))
+                .map(|column| {
+                    replace(
+                        &culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
+                        &[("column_id", Val::Int(column))],
+                    )
+                })
                 .collect()
         };
         let batches = vec![

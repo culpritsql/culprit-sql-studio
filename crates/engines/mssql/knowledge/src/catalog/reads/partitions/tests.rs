@@ -1,13 +1,13 @@
-pub(crate) use super::fixture::row;
+use super::fixture::{decode, row};
 use super::*;
-use crate::read::ReadError;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::catalog::sql::{PartitionSelection as Selection, partitions as select_sql};
+use crate::row::{Val, replace};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::CollectionStop;
+
 #[test]
 fn native_layout_direction_and_fingerprints_survive_export_while_dates_and_tenant_values_do_not() {
     let native = decode(&row(), MAX_CATALOG_EXPRESSION_BYTES).unwrap();

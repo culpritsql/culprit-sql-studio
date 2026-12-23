@@ -1,8 +1,13 @@
-//! Native catalog rows shared with the host capture fixture.
-use crate::value::{Rec, Val};
+use crate::catalog::columns::NativeColumn;
+use crate::row::{NativeRow, Val};
+use culprit_model::Result;
 
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
+pub fn decode(row: &NativeRow, limit: usize) -> Result<NativeColumn> {
+    NativeColumn::decode(row, limit, crate::test_support::engine().grammar())
+}
+
+pub fn row() -> NativeRow {
+    NativeRow::of(&[
         ("database_id", Val::Int(5)),
         ("object_id", Val::Int(100)),
         ("created_without_offset", Val::Text("2026-11-10T07:00:00.123".into())),

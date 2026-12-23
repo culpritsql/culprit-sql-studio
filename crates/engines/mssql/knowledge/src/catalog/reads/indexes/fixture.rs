@@ -1,9 +1,14 @@
-//! Native catalog rows shared with the host capture fixture.
-use crate::value::{Rec, Val};
+use crate::catalog::reads::indexes::{Layout, NativeIndex, decode_in};
+use crate::row::{NativeRow, Val, replace};
+use culprit_model::Result;
 
-pub(crate) fn row() -> Rec {
+pub fn decode(row: &NativeRow, layout: &Layout) -> Result<NativeIndex> {
+    Ok(decode_in(row, layout, crate::test_support::engine().grammar())?)
+}
+
+pub fn row() -> NativeRow {
     let filter = "([owner]=N'private-owner')";
-    Rec::of(&[
+    NativeRow::of(&[
         ("configuration_fill_factor_availability",Val::Int(0)),("configuration_fill_factor",Val::Int(0)),
         ("configuration_is_padded_availability",Val::Int(0)),("configuration_is_padded",Val::Int(0)),
         ("configuration_ignore_dup_key_availability",Val::Int(0)),("configuration_ignore_dup_key",Val::Int(0)),
@@ -28,5 +33,17 @@ pub(crate) fn row() -> Rec {
         ("last_user_seek",Val::Text("2026-11-10T07:00:10.123".into())),("last_user_scan",Val::Null),
         ("last_user_lookup",Val::Null),("last_user_update",Val::Text("2026-11-10T07:00:10.123".into())),
         ("display_last_read",Val::Text("2026-11-10T05:00:10Z".into())),
+    ])
+}
+
+pub fn columnstore_row() -> NativeRow {
+    replace(&row(), &[
+        ("type",Val::Int(5)),("type_desc",Val::Text("CLUSTERED COLUMNSTORE".into())),
+        ("has_filter",Val::Int(0)),("filter_bytes",Val::Null),("filter_value",Val::Null),
+        ("compression_delay",Val::Int(15)),("clustering_availability",Val::Int(1)),
+        ("index_columns",Val::Text(serde_json::json!([
+            {"index_column_id":1,"column_id":3,"name":"event_type","key_ordinal":0,"descending":false,"included":true,"column_store_order_ordinal":1,"data_clustering_ordinal":null},
+            {"index_column_id":2,"column_id":1,"name":"id","key_ordinal":0,"descending":false,"included":true,"column_store_order_ordinal":0,"data_clustering_ordinal":null}
+        ]).to_string())),
     ])
 }
