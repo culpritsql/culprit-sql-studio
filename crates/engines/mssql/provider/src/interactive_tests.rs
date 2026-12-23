@@ -164,13 +164,17 @@ async fn server(behavior: Behavior, rows: Rows) -> Scripted {
     let state = Arc::new(State::default());
     let shared = state.clone();
     tokio::spawn(async move { serve(login(&listener).await, behavior, rows, shared).await });
+    Scripted { provider: provider(port), state }
+}
+
+fn provider(port: u16) -> Arc<MssqlProvider> {
     let mut config = tiberius::Config::new();
     config.host("127.0.0.1");
     config.port(port);
     config.authentication(tiberius::AuthMethod::sql_server("fixture", "fixture"));
     config.encryption(tiberius::EncryptionLevel::NotSupported);
     let pool = Arc::new(Pool::new(config, None));
-    Scripted { provider: Arc::new(crate::test_support::scan_provider(pool, "127.0.0.1", port)), state }
+    Arc::new(crate::test_support::scan_provider(pool, "127.0.0.1", port))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +241,30 @@ impl Engine for Scripted {
 }
 
 interruptions!(Scripted);
+
+/// SQL Server refuses the statement in full, as during a failover, and then closes the connection.
+#[tokio::test]
+async fn a_complete_refusal_has_ended_unless_a_later_request_got_no_answer() {
+    for (call, ended) in [(Call::Change, true), (Call::Run, false)] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let provider = provider(listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            let mut client = login(&listener).await;
+            reply(&mut client, &DONE).await;
+            batch(&mut client).await;
+            reply(&mut client, &DONE).await;
+            message(&mut client).await;
+            reply(&mut client, &rejection(40613, "scripted refusal")).await;
+        });
+        let scripted = Scripted { provider, state: Arc::default() };
+        let error = scripted.call(call).await.unwrap_err();
+        // A read is followed by a rollback of its own, and nobody answered that one.
+        let shutdown = if ended { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
+        assert_eq!(scripted.source_shutdown(), shutdown, "{call:?}: {error:?}");
+        let number = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
+        assert_eq!(number.is_some(), ended, "{call:?}: {error:?}");
+    }
+}
 
 /// A reply left in the middle of a row makes the driver lose its place, and then it misses SQL Server's confirmation.
 #[tokio::test]

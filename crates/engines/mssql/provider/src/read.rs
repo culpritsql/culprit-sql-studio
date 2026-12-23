@@ -19,13 +19,13 @@ pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
 use culprit_driver_stream::{RetentionControl, next_stream_batch, session::StreamingCursor};
-use culprit_model::Result;
 #[cfg(test)]
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
+use culprit_model::{Error, Result};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
-use culprit_mssql_knowledge::session::refused_only_this_statement;
+use culprit_mssql_knowledge::session::stops_remaining_reads;
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
@@ -33,7 +33,8 @@ use tiberius::{Query, QueryItem};
 use tokio::time::Instant;
 
 use crate::{
-    conn::{MsClient, Pool, map_error},
+    conn::{MsClient, Pool},
+    failure::Failure,
     value::Rec,
 };
 
@@ -631,11 +632,13 @@ pub(crate) async fn stop_confirmed(client: &mut MsClient, within: Duration) -> b
 pub(crate) enum ReadOutcome {
     Completed(Vec<Rec>),
     QuiescentStop(CollectionStop),
+    /// SQL Server's complete answer is this error.
+    Refused(Error),
     NeedsAttention(ReadError),
 }
 
-async fn finish_or_interrupt(
-    work: impl std::future::Future<Output = ReadResult<Vec<Rec>>>,
+async fn finish_or_interrupt<E: Into<Failure<ReadError>>>(
+    work: impl std::future::Future<Output = std::result::Result<Vec<Rec>, E>>,
     timeout: Duration,
     cancelled: tokio::sync::oneshot::Receiver<()>,
     retention: RetentionControl,
@@ -655,7 +658,10 @@ async fn finish_or_interrupt(
         _ = tokio::time::sleep(timeout) => CollectionStop::TimedOut,
         result = &mut tracked => return match result {
             Ok(rows) => ReadOutcome::Completed(rows),
-            Err(error) => ReadOutcome::NeedsAttention(error),
+            Err(failure) => match failure.into() {
+                Failure::Refused(error) => ReadOutcome::Refused(error),
+                Failure::Unsettled(error) => ReadOutcome::NeedsAttention(error),
+            },
         },
     };
     if !started.load(Ordering::Relaxed) {
@@ -698,9 +704,15 @@ async fn read_owned(
         ReadOutcome::NeedsAttention(error) if progress.drained.load(std::sync::atomic::Ordering::Relaxed) => {
             (None, Err(error))
         }
+        ReadOutcome::Refused(error) => {
+            // The answer proves that the statement ended. The connection serves the next one only once it also
+            // confirms the stop.
+            let keep = !stops_remaining_reads(&error) && stop_confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await;
+            (keep.then_some(client), Err(ReadError::Source(error)))
+        }
         ReadOutcome::NeedsAttention(error) => {
             if stop_confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await {
-                (refused_only_this_statement(&error).then_some(client), Err(error))
+                (None, Err(error))
             } else {
                 (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))
             }
@@ -719,28 +731,28 @@ async fn read(
     client: &mut MsClient,
     request: ReadQuery,
     progress: Arc<crate::read_metrics::Progress>,
-) -> ReadResult<Vec<Rec>> {
+) -> std::result::Result<Vec<Rec>, Failure<ReadError>> {
     let ReadQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
     let mut query = Query::new(&sql);
     for parameter in &parameters {
         bind_parameter(&mut query, parameter);
     }
-    let mut stream = query.query(&mut **client).await.map_err(map_error)?;
+    let mut stream = query.query(&mut **client).await?;
     let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     let mut sets = 0;
-    while let Some(item) = stream.try_next().await.map_err(map_error)? {
+    while let Some(item) = stream.try_next().await? {
         match item {
             QueryItem::Metadata(_) => {
                 sets += 1;
                 if sets > 1 {
-                    return Err(ReadError::Stopped(CollectionStop::InvalidPage));
+                    return Err(ReadError::Stopped(CollectionStop::InvalidPage).into());
                 }
             }
             QueryItem::Row(row) => {
                 // Hand the socket to Attention at a complete row boundary. Reading on until
                 // the grace timer expires can drop the decoder partway through the next row.
                 if output.discarding() {
-                    return Err(ReadError::Stopped(CollectionStop::Cancelled));
+                    return Err(ReadError::Stopped(CollectionStop::Cancelled).into());
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
                 let row = crate::value::from_tds(&row);
@@ -1051,7 +1063,7 @@ mod tests {
     async fn cancellation_before_start_never_polls_the_native_request() {
         let (owner, cancelled) = tokio::sync::oneshot::channel();
         drop(owner);
-        let outcome = finish_or_interrupt(
+        let outcome = finish_or_interrupt::<ReadError>(
             async { panic!("a cancelled request must never start") },
             Duration::from_secs(5),
             cancelled,
@@ -1076,7 +1088,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
             drop(owner);
         });
-        let outcome = finish_or_interrupt(
+        let outcome = finish_or_interrupt::<ReadError>(
             work,
             Duration::from_secs(5),
             cancelled,
@@ -1096,7 +1108,7 @@ mod tests {
             drop(owner);
         });
         let started = Instant::now();
-        let outcome = finish_or_interrupt(
+        let outcome = finish_or_interrupt::<ReadError>(
             std::future::pending(),
             Duration::from_secs(5),
             cancelled,
@@ -1120,7 +1132,9 @@ mod tests {
                 Ok(vec![])
             };
             let start = Instant::now();
-            let outcome = finish_or_interrupt(work, timeout, cancelled, RetentionControl::default(), &progress).await;
+            let outcome =
+                finish_or_interrupt::<ReadError>(work, timeout, cancelled, RetentionControl::default(), &progress)
+                    .await;
             assert_eq!(start.elapsed(), timeout + remaining.min(STREAMING_DRAIN_GRACE));
             if remaining < STREAMING_DRAIN_GRACE {
                 assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::TimedOut)));

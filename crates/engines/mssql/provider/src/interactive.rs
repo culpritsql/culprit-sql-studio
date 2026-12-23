@@ -1,6 +1,7 @@
 //! A statement a person started keeps its session until SQL Server answers it, or confirms that it stopped.
 use crate::{
     conn::{MsClient, Pool},
+    failure::{Answer, Failure},
     read::{CANCELLATION_DRAIN_GRACE, STREAMING_DRAIN_GRACE, stop_confirmed},
 };
 use culprit_model::{Result, i18n::LanguageContext, limits::STOP_CONFIRMATION_TIMEOUT};
@@ -40,7 +41,7 @@ impl Progress {
 pub(crate) async fn until_settled<T: Send + 'static>(
     pool: &Arc<Pool>,
     limit: Duration,
-    work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Result<T>> + Send + 'static,
+    work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Answer<T>> + Send + 'static,
 ) -> Result<T> {
     if let Some(observer) = &pool.observation {
         observer.untracked_enrichment();
@@ -66,7 +67,7 @@ async fn settle<T: Send>(
     pool: Arc<Pool>,
     worker: &ReadWork,
     limit: Duration,
-    work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Result<T>> + Send,
+    work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Answer<T>> + Send,
     mut cancelled: oneshot::Receiver<()>,
 ) -> (Result<T>, SourceShutdown) {
     let started = Instant::now();
@@ -93,10 +94,10 @@ async fn settle<T: Send>(
             biased;
             _ = &mut cancelled => Err(CollectionStop::Cancelled),
             _ = tokio::time::sleep(limit) => Err(CollectionStop::TimedOut),
-            result = &mut reply => Ok(result),
+            answer = &mut reply => Ok(answer),
         };
         match reason {
-            Ok(result) => result,
+            Ok(answer) => answer,
             Err(reason) if !progress.sent.load(Ordering::Relaxed) => {
                 return (Err(reason.error()), SourceShutdown::Quiescent);
             }
@@ -110,15 +111,19 @@ async fn settle<T: Send>(
                 // A statement that finishes now keeps its result: it may have committed a change.
                 match tokio::time::timeout(grace, &mut reply).await {
                     Ok(Ok(result)) => Ok(result),
-                    _ => Err(reason.error()),
+                    _ => Err(Failure::Unsettled(reason.error())),
                 }
             }
         }
     };
-    // An error can arrive while the rest of a batch still runs. Only the acknowledgement proves that nothing does.
-    // It comes after every row SQL Server had already sent, which can be several megabytes.
-    if result.is_ok() || stop_confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await {
-        (result, SourceShutdown::Quiescent)
+    // Without a complete answer, only the acknowledgement proves that nothing runs. It comes after every row
+    // SQL Server had already sent, which can be several megabytes.
+    let settled = match &result {
+        Ok(_) | Err(Failure::Refused(_)) => true,
+        Err(Failure::Unsettled(_)) => stop_confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await,
+    };
+    if settled {
+        (result.map_err(Failure::into_error), SourceShutdown::Quiescent)
     } else {
         (Err(CollectionStop::CancellationUnconfirmed.error()), SourceShutdown::Unconfirmed)
     }

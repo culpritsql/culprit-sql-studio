@@ -5,7 +5,8 @@ use culprit_mssql_knowledge::plan_capture::MssqlPlan;
 use futures_util::TryStreamExt;
 use tiberius::QueryItem;
 
-use crate::conn::{MsClient, execute, map_error};
+use crate::conn::{MsClient, execute};
+use crate::failure::{Answer, Failure, then};
 use crate::interactive::Progress;
 use crate::statement_origin::OWN_QUERY_MARKER;
 use crate::value::to_json;
@@ -28,14 +29,12 @@ fn unmarked(xml: String) -> (String, bool) {
     if xml.contains(&added) { (xml.replace(&added, ""), false) } else { (xml, true) }
 }
 
-pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str, progress: &Progress) -> Result<MssqlPlan> {
-    execute(client, "SET SHOWPLAN_XML ON").await.map_err(map_error)?;
+pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str, progress: &Progress) -> Answer<MssqlPlan> {
+    execute(client, "SET SHOWPLAN_XML ON").await?;
     let documents = collect_plans(client, sql, progress).await;
     progress.go_on()?;
-    let reset = execute(client, "SET SHOWPLAN_XML OFF").await;
-    let documents = documents?;
-    reset.map_err(map_error)?;
-    best_plan(&documents)
+    let documents = then(documents, execute(client, "SET SHOWPLAN_XML OFF").await)?;
+    Ok(best_plan(&documents)?)
 }
 
 /// The server's own reading of a batch, without running it: SHOWPLAN compiles every statement and executes none.
@@ -43,18 +42,16 @@ pub(crate) async fn statement_types(
     client: &mut MsClient,
     sql: &str,
     progress: &Progress,
-) -> Result<Option<Vec<String>>> {
+) -> Answer<Option<Vec<String>>> {
     const SHOWPLAN_DENIED: u32 = 262;
     match execute(client, "SET SHOWPLAN_XML ON").await {
         Ok(_) => {}
         Err(tiberius::error::Error::Server(token)) if token.code() == SHOWPLAN_DENIED => return Ok(None),
-        Err(error) => return Err(map_error(error)),
+        Err(error) => return Err(error.into()),
     }
     let documents = collect_plans(client, sql, progress).await;
     progress.go_on()?;
-    let reset = execute(client, "SET SHOWPLAN_XML OFF").await;
-    let documents = documents?;
-    reset.map_err(map_error)?;
+    let documents = then(documents, execute(client, "SET SHOWPLAN_XML OFF").await)?;
     let mut types = Vec::new();
     for xml in &documents {
         types.extend(mssql::statement_types(xml)?);
@@ -65,21 +62,16 @@ pub(crate) async fn statement_types(
 /// Runs the statement to measure it. SQL Server has no read-only transactions, so it always runs inside one that is
 /// rolled back: a write measured on a non-production connection changes nothing (the Workspace never lets a write
 /// reach here on production).
-pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str, progress: &Progress) -> Result<MssqlPlan> {
-    execute(client, "SET STATISTICS XML ON").await.map_err(map_error)?;
+pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str, progress: &Progress) -> Answer<MssqlPlan> {
+    execute(client, "SET STATISTICS XML ON").await?;
     let documents = collect_plans(client, &measured_batch(&marked(sql)), progress).await;
     progress.go_on()?;
-    let rollback = execute(client, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await;
-    let reset = execute(client, "SET STATISTICS XML OFF").await;
-    let documents = documents?;
-    rollback.map_err(map_error)?;
-    reset.map_err(map_error)?;
+    let documents = then(documents, execute(client, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await);
+    let documents = then(documents, execute(client, "SET STATISTICS XML OFF").await)?;
     let own: Vec<_> = documents.into_iter().filter(|xml| !is_wrapper_plan(xml)).map(unmarked).collect();
-    best_plan_documents(own.iter().map(|(xml, positioned)| (xml.as_str(), *positioned))).map(|mut plan| {
-        plan.facts_mut().execution_protection =
-            Some(culprit_model::plan_facts::ExecutionProtection::RolledBackTransaction);
-        plan
-    })
+    let mut plan = best_plan_documents(own.iter().map(|(xml, positioned)| (xml.as_str(), *positioned)))?;
+    plan.facts_mut().execution_protection = Some(culprit_model::plan_facts::ExecutionProtection::RolledBackTransaction);
+    Ok(plan)
 }
 
 const WRAPPER_START: &str = "SET XACT_ABORT ON; BEGIN TRANSACTION;";
@@ -100,10 +92,10 @@ pub(crate) async fn run_read_only(
     sql: &str,
     limit: usize,
     progress: &Progress,
-) -> Result<ResultSet> {
+) -> Answer<ResultSet> {
     let result = run(client, &measured_batch(sql), limit, progress).await;
     if result.is_err() && progress.go_on().is_ok() {
-        let _ = execute(client, WRAPPER_END).await;
+        return then(result, execute(client, WRAPPER_END).await);
     }
     result
 }
@@ -122,9 +114,9 @@ fn is_wrapper_plan(xml: &str) -> bool {
 }
 
 /// Advice for application statements copied with their parameter declarations or without their parameter values.
-fn statement_error(native: tiberius::error::Error) -> Error {
+fn statement_error(native: tiberius::error::Error) -> Failure {
     let code = native.code();
-    let mut error = map_error(native);
+    let failure = Failure::from(native);
     let (message, hint) = match code {
         Some(1050) => (
             culprit_model::message!("provider.mssql.statement.parameter_list"),
@@ -134,14 +126,16 @@ fn statement_error(native: tiberius::error::Error) -> Error {
             culprit_model::message!("provider.mssql.statement.undeclared_unnamed"),
             culprit_model::message!("provider.mssql.statement.undeclared.hint"),
         ),
-        _ => return error,
+        _ => return failure,
     };
-    error.code = ErrorCode::InvalidInput;
-    error.with_message(message).with_hint(hint)
+    failure.map(|mut error| {
+        error.code = ErrorCode::InvalidInput;
+        error.with_message(message).with_hint(hint)
+    })
 }
 
 /// Every plan document the batch produced; SHOWPLAN returns one per batch, STATISTICS XML one per statement.
-async fn collect_plans(client: &mut MsClient, sql: &str, progress: &Progress) -> Result<Vec<String>> {
+async fn collect_plans(client: &mut MsClient, sql: &str, progress: &Progress) -> Answer<Vec<String>> {
     let mut stream = client.simple_query(sql).await.map_err(statement_error)?.into_row_stream();
     let mut documents = Vec::new();
     while let Some(row) = stream.try_next().await.map_err(statement_error)? {
@@ -194,7 +188,7 @@ fn best_plan_documents<'a>(documents: impl Iterator<Item = (&'a str, bool)>) -> 
 }
 
 /// Retain bounded display rows and drain the batch, including late errors and write completion.
-pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize, progress: &Progress) -> Result<ResultSet> {
+pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize, progress: &Progress) -> Answer<ResultSet> {
     let started = Instant::now();
     let mut stream = client.simple_query(marked(sql)).await.map_err(statement_error)?;
     let mut columns: Vec<String> = Vec::new();
@@ -273,7 +267,7 @@ pub(crate) fn committed() -> String {
 
 /// A statement that changes data and returns no rows (INSERT/UPDATE/DELETE/MERGE without OUTPUT, DDL): run it through
 /// the RPC path, which reports how many rows each statement touched. It runs in autocommit, so it is committed.
-pub(crate) async fn run_changes(client: &mut MsClient, sql: &str) -> Result<ResultSet> {
+pub(crate) async fn run_changes(client: &mut MsClient, sql: &str) -> Answer<ResultSet> {
     let started = Instant::now();
     let done = client.execute(marked(sql), &[]).await.map_err(statement_error)?;
     let affected: u64 = done.rows_affected().iter().sum();

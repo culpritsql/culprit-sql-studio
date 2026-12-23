@@ -255,7 +255,7 @@ async fn a_statement_the_server_refuses_leaves_its_connection_for_the_next_one()
     let queries = reader.queries();
     let shutdown = reader.close().await;
     assert_quiet(&mut observer, &session).await;
-    assert!(result.is_err_and(|error| refused_only_this_statement(&error)));
+    assert!(matches!(result, Err(ReadError::Source(error)) if !stops_remaining_reads(&error)));
     assert_eq!(after_error, Some(original_generation));
     assert_eq!(next.unwrap().len(), 1);
     assert_eq!(queries, 3, "the fixture's identity, the refused statement and the one after it");

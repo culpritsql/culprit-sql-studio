@@ -1,6 +1,6 @@
 //! A session that answers with the rows a test wrote, so a declared read is tested beside its declaration, without a
 //! driver or a server.
-use super::{ReadError, ReadResult, SqlServerSession, refused_only_this_statement};
+use super::{ReadError, ReadResult, SqlServerSession, stops_remaining_reads};
 use crate::{row::NativeRow, sql_parameter::SqlParameter};
 use culprit_model::{
     Error, ErrorCode,
@@ -24,6 +24,14 @@ pub struct Call {
 pub fn refusal(code: ErrorCode, number: u32) -> ReadError {
     let class = if code == ErrorCode::PermissionDenied { DatabaseFailure::Permission } else { DatabaseFailure::Other };
     ReadError::Source(Error::database(code, class, Some(DatabaseCode::Number(number))))
+}
+
+/// The driver marks a complete answer by its type. In a script, the server's error number stands for one. The
+/// connection can then serve the next statement unless the error also stops the whole read.
+pub fn refused_only_this_statement(error: &ReadError) -> bool {
+    let ReadError::Source(error) = error else { return false };
+    let answered = error.diagnostic().and_then(|diagnostic| diagnostic.native_code()).is_some();
+    answered && !stops_remaining_reads(error)
 }
 
 /// The connection a scripted session holds. It is lost by the same rule as the driver's.
