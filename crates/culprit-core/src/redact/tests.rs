@@ -1960,10 +1960,7 @@ fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
         "unquoted recommendation reason canary leaked into shared snapshot: {wire}"
     );
     assert!(!wire.contains("Secret"), "unquoted recommendation reason prose leaked into shared snapshot: {wire}");
-    assert_eq!(
-        shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations[0].reason.as_deref(),
-        Some("Recommendation details omitted from shared data.")
-    );
+    assert_eq!(shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations[0].reason.as_deref(), Some("…"));
     let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&again).unwrap());
 }

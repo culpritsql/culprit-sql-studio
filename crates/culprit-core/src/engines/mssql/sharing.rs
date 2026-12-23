@@ -51,13 +51,7 @@ impl NativeSnapshotRedaction for Mssql {
     ) {
         match facts {
             None => {}
-            Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(
-                facts,
-                grammar,
-                lookup,
-                || culprit_model::t!("core.redact.failure_omitted"),
-                || culprit_model::t!("core.redact.recommendation_reason_omitted"),
-            ),
+            Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(facts, grammar, lookup),
         }
     }
 

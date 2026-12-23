@@ -13,6 +13,7 @@ use culprit_model::redact::{
 };
 use culprit_model::redact::{visit_native_identity, visit_native_qualifiers, visit_resource_identity};
 use culprit_model::resources::ReplicaRole;
+use culprit_model::sql::ProseSource;
 use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup};
 use culprit_protocol::redact::{redact_read_context, visit_read_context};
 use culprit_protocol::{CollectionStop, ObservationReadContext};
@@ -226,8 +227,6 @@ pub fn redact_snapshot_facts(
     facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
     lookup: &StampLookup<'_>,
-    failure_omitted: impl Fn() -> String,
-    recommendation_reason_omitted: impl Fn() -> String,
 ) {
     let crate::snapshot_facts::MssqlSnapshotFacts {
         plan_cache,
@@ -239,7 +238,7 @@ pub fn redact_snapshot_facts(
     } = facts;
     culprit_model::redact::public((plan_cache, suspect_pages));
     if let Some(tuning) = tuning {
-        redact_tuning_advice(tuning, grammar, failure_omitted, recommendation_reason_omitted);
+        redact_tuning_advice(tuning, grammar);
     }
     if let Some(EscalationBaseline { taken_at, tables, reference }) = escalations_before {
         culprit_model::redact::public(taken_at);
@@ -280,41 +279,31 @@ fn redact_scan(reference: &mut Option<culprit_model::identity::ScanReference>, l
 fn redact_tuning_advice(
     tuning: &mut crate::workload_advice::TuningAdvice,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
-    failure_omitted: impl Fn() -> String,
-    recommendation_reason_omitted: impl Fn() -> String,
 ) {
+    use crate::workload_advice::{AutomaticTuningReason, FailureReason};
+    // The server's own words can quote a value. Only the codes that it documents are known not to.
+    let words = |text: &str| culprit_model::sql::redact_prose_for_grammar(text, grammar, ProseSource::Engine);
+    let failure = |reason: &str| match FailureReason::classify(reason) {
+        FailureReason::Code(code) => code.as_str().into(),
+        FailureReason::Other(other) => words(&other),
+    };
     for option in &mut tuning.automatic_tuning {
-        option.reason = option.reason.as_deref().map(|reason| {
-            match crate::workload_advice::AutomaticTuningReason::classify(reason) {
-                crate::workload_advice::AutomaticTuningReason::Code(code) => code.as_str().into(),
-                crate::workload_advice::AutomaticTuningReason::Other(_) => failure_omitted(),
-            }
+        option.reason = option.reason.as_deref().map(|reason| match AutomaticTuningReason::classify(reason) {
+            AutomaticTuningReason::Code(code) => code.as_str().into(),
+            AutomaticTuningReason::Other(other) => words(&other),
         });
     }
     for recommendation in &mut tuning.recommendations {
         recommendation.script =
             recommendation.script.as_deref().map(|sql| culprit_model::sql::redact_sql_for_grammar(sql, grammar));
-        recommendation.reason = recommendation
-            .reason
-            .as_deref()
-            .map(|reason| if reason.is_empty() { String::new() } else { recommendation_reason_omitted() });
+        recommendation.reason = recommendation.reason.as_deref().map(words);
     }
     for forced in &mut tuning.forced_plans {
-        forced.last_failure_reason = forced.last_failure_reason.as_deref().map(|reason| {
-            match crate::workload_advice::FailureReason::classify(reason) {
-                crate::workload_advice::FailureReason::Code(code) => code.as_str().into(),
-                crate::workload_advice::FailureReason::Other(_) => failure_omitted(),
-            }
-        });
+        forced.last_failure_reason = forced.last_failure_reason.as_deref().map(failure);
     }
     for hint in &mut tuning.hints {
         hint.hint = culprit_model::sql::redact_expression_for_grammar(&hint.hint, grammar);
-        hint.last_failure_reason = hint.last_failure_reason.as_deref().map(|reason| {
-            match crate::workload_advice::FailureReason::classify(reason) {
-                crate::workload_advice::FailureReason::Code(code) => code.as_str().into(),
-                crate::workload_advice::FailureReason::Other(_) => failure_omitted(),
-            }
-        });
+        hint.last_failure_reason = hint.last_failure_reason.as_deref().map(failure);
     }
 }
 

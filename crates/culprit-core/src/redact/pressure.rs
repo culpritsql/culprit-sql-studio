@@ -12,9 +12,10 @@ pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &S
 
 #[cfg(test)]
 fn replica_status(replica: &mut Replica, profile: &Profile) {
-    let names = crate::engines::native_spec_for_id(profile.id).source_vocabulary().replica_statuses(replica.role);
-    culprit_model::redact::redact_replica_status(replica, names, || {
-        culprit_model::t!("core.redact.replication_omitted")
+    let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
+    let names = vocabulary.replica_statuses(replica.role);
+    culprit_model::redact::redact_replica_status(replica, names, |error| {
+        vocabulary.public_statement_error(profile, error)
     });
 }
 
@@ -32,7 +33,7 @@ pub(super) fn redact<'a, 's>(
         lookup,
         profile.session_states(),
         |role| vocabulary.replica_statuses(role),
-        || culprit_model::t!("core.redact.replication_omitted"),
+        |error| vocabulary.public_statement_error(profile, error),
     )
 }
 

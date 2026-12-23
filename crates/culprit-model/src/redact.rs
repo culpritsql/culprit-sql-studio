@@ -814,15 +814,13 @@ fn redact_signal_health(signal: &mut crate::resources::Signal, profile: &crate::
 pub fn redact_replica_status(
     replica: &mut crate::resources::Replica,
     names: ReplicaStatuses,
-    replication_omitted: impl FnOnce() -> String,
+    known_error: impl FnOnce(&str) -> Option<String>,
 ) {
     keep_declared(&mut replica.state, names.states);
     keep_declared(&mut replica.sync, names.sync_modes);
     keep_declared(&mut replica.wal_status, names.wal_states);
-    if let Some(error) = &mut replica.error
-        && !error.is_empty()
-    {
-        *error = replication_omitted();
+    if let Some(error) = &mut replica.error {
+        *error = known_error(error).unwrap_or_else(|| "…".into());
     }
 }
 
@@ -835,7 +833,7 @@ pub fn redact_pressure_base<'a, 's>(
     lookup: &'a StampLookup<'s>,
     transaction_states: &[&str],
     replica_statuses: impl Fn(crate::resources::ReplicaRole) -> ReplicaStatuses,
-    replication_omitted: impl Fn() -> String,
+    known_error: impl Fn(&str) -> Option<String>,
 ) -> PressureLabels<'a, 's> {
     let labels =
         p.redact_labels(selected, lookup, profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));
@@ -846,7 +844,7 @@ pub fn redact_pressure_base<'a, 's>(
         redact_signal_health(signal, profile);
     }
     for replica in &mut p.replicas {
-        redact_replica_status(replica, replica_statuses(replica.role), &replication_omitted);
+        redact_replica_status(replica, replica_statuses(replica.role), &known_error);
     }
     labels
 }
