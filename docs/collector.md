@@ -1471,6 +1471,10 @@ An object that an incomplete capture doesn't have can still exist. It can belong
 collector and the warehouse's functions for the current state therefore use complete captures only. The rows of every part
 are in the tables of the warehouse.
 
+`max_snapshot_rows` and `max_pages` in the configuration can lower the limit of 10,000 rows. The shipped values of 10,000 and
+64 don't. With 250 rows for each page of the file and up to 12 statements, 10,000 rows need at most 53 pages, and the
+32 MiB of a catalog's file leave about 3 KB for each row.
+
 The statements alone were measured on SQL Server 2022 and 2025 with 4,000 small tables. Of the boxed versions, the collector
 reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale nobody has measured them yet.
 

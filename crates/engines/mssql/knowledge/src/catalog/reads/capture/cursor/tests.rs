@@ -173,3 +173,20 @@ fn a_capture_goes_on_behind_the_last_row_of_the_one_before_and_says_which_part_i
     assert!(next(&[-7, 2], CatalogRead::Objects).is_err());
     assert!(next(&[-7], CatalogRead::IndexOperations).is_err(), "the server doesn't sort the operation counters");
 }
+
+/// The configuration may lower the limit of a catalog, but the files that Culprit ships don't.
+#[test]
+fn the_shipped_configurations_and_the_documentation_name_the_limit_that_a_catalog_has() {
+    const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
+    let read = |path: &str| std::fs::read_to_string(format!("{ROOT}/{path}")).unwrap();
+    let example: serde_json::Value = serde_json::from_str(&read("deploy/collector/config.example.json")).unwrap();
+    let shipped: CollectionBudget = serde_json::from_value(example["monitoring"]["budget"].clone()).unwrap();
+    let tables = crate::capture_recipes::DECLARED.iter().find(|read| read.id == "mssql.tables").unwrap();
+    let crate::capture_recipes::CaptureLimit::Source(bounded) = tables.limit else { panic!("a source limit") };
+    let limit = bounded(&CollectionBudget::upper_limits());
+    assert_eq!(kept_rows(&bounded(&shipped)), limit.max_snapshot_rows);
+    assert!(read("docs/collector.md").contains("A capture has at most 10,000 rows, 12 pages and 10 seconds."));
+    assert_eq!((limit.max_snapshot_rows, MAX_PAGES), (10_000, 12));
+    let values = read("deploy/helm/culprit-collector/values.yaml");
+    assert!(values.contains("max_snapshot_rows: 10000\n") && values.contains("max_pages: 64\n"));
+}
