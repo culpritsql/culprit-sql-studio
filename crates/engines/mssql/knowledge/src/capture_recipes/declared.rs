@@ -1158,7 +1158,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.foreign-keys",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::ForeignKeys),
         subjects: &[RecipeSubject::Database],
@@ -1226,7 +1226,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.check-constraints",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::CheckConstraints),
         subjects: &[RecipeSubject::Database],
@@ -1243,7 +1243,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.objects",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Objects),
         subjects: &[RecipeSubject::Database],
@@ -1260,7 +1260,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.triggers",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Triggers),
         subjects: &[RecipeSubject::Database],

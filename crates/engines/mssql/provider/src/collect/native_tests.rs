@@ -76,7 +76,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
                 let rows = reader
                     .query(
                         &partitions::select_sql(partitions::Selection::AllIndexes, MAX_CATALOG_EXPRESSION_BYTES),
-                        vec![Parameter::Integer(101)],
+                        [101, i64::from(i32::MIN), 0, 0].map(Parameter::Integer).to_vec(),
                         101,
                     )
                     .await
@@ -118,7 +118,11 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>) {
         .observe(|reader| {
             Box::pin(async move {
                 let rows = reader
-                    .query(&triggers::select_sql(triggers::Selection::AllDml), vec![Parameter::Integer(101)], 101)
+                    .query(
+                        &triggers::select_sql(triggers::Selection::AllDml),
+                        [101, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
+                        101,
+                    )
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
                 rows.iter()
@@ -298,7 +302,7 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     let rows = reader
         .query(
             &culprit_mssql_knowledge::catalog::sql::objects(false),
-            vec![crate::read::Parameter::Integer(10_001)],
+            [10_001, i64::from(i32::MIN)].map(crate::read::Parameter::Integer).to_vec(),
             10_001,
         )
         .await

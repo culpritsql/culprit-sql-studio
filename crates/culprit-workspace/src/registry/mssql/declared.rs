@@ -15,8 +15,8 @@ use culprit_model::Result;
 use culprit_mssql_provider::LogicalRead;
 use culprit_mssql_provider::{
     ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRequest,
-    Census, CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
-    LocalPoint, LogicalRequest, MissingIndexesRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
+    CatalogRequest, Census, CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest,
+    HolderRequest, LocalPoint, LogicalRequest, MissingIndexesRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
     MssqlFullTextPopulationTarget, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
     PoolSettingsRequest, ProcessorRead, QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest,
     StreamRequest, TableMemoryRequest, TaskSpaceRequest, WriterRequest,
@@ -46,7 +46,9 @@ impl MssqlBinding {
                 self.streamed_source(read, CacheRequest { read: kind, focus }, binding, request, approval)
             }
             Reader::Catalog(kind) => {
-                self.streamed_source(read, kind, prepare_catalog_capture(request, kind)?, request, approval)
+                let after = request.selection.catalog_position().cloned();
+                let binding = prepare_catalog_capture(request, kind)?;
+                self.streamed_source(read, CatalogRequest { read: kind, after }, binding, request, approval)
             }
             Reader::Logical(kind) => {
                 let (binding, focus) = LogicalBinding::admit(request, kind)?;

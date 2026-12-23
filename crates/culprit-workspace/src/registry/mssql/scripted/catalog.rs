@@ -14,14 +14,16 @@ use culprit_model::{
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql_provider::{CatalogRead, StreamedCapture, sources};
+use culprit_mssql_provider::{CatalogRead, CatalogRequest, StreamedCapture, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
+#[cfg(feature = "collector")]
+mod parts;
 mod records;
 
-type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRead>, CatalogBinding>;
+type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRequest>, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -40,7 +42,8 @@ fn identity() -> NativeRow {
 fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
     request.budget = bounded_budget(read, &request.budget);
-    let (capture, trace) = script.catalog(read, &request.budget).unwrap();
+    let after = request.selection.catalog_position().cloned();
+    let (capture, trace) = script.catalog(CatalogRequest { read, after }, &request.budget).unwrap();
     let binding = prepare_catalog_capture(&request, read).unwrap();
     (SnapshotSource::new(capture, binding, &request).unwrap(), trace)
 }
@@ -51,6 +54,21 @@ fn azure_catalog_source(
     visible: bool,
     final_visible: bool,
     budget: CollectionBudget,
+) -> (Source, Arc<ReadTrace>) {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
+        budget,
+    };
+    azure_catalog_capture(read, &request, vec![row], visible, final_visible)
+}
+
+fn azure_catalog_capture(
+    read: CatalogRead,
+    request: &CollectionRequest,
+    rows: Vec<NativeRow>,
+    visible: bool,
+    final_visible: bool,
 ) -> (Source, Arc<ReadTrace>) {
     let metadata_at =
         |at, visible| replace(&native::clock(at), &[("metadata_visibility", Val::Int(i64::from(visible)))]);
@@ -68,13 +86,8 @@ fn azure_catalog_source(
         Ok(vec![identity()]),
         Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)]),
     ]);
-    let script = StreamScript { replies, batches: vec![batch(row, true)], ..Default::default() };
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
-        budget,
-    };
-    bind(read, &request, script)
+    let batches = vec![Ok(ReadBatch { rows, complete: true })];
+    bind(read, request, StreamScript { replies, batches, ..Default::default() })
 }
 
 #[tokio::test]

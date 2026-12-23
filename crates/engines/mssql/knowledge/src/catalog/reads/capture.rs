@@ -72,12 +72,17 @@ pub struct CatalogCapture<D: CatalogRecipe> {
     budget: CollectionBudget,
     host: String,
     port: u16,
+    after: Option<Vec<i32>>,
     ends: Option<Instant>,
     observed: Option<ObservedCatalog<D::Layout>>,
 }
 impl<D: CatalogRecipe> CatalogCapture<D> {
     pub fn new(recipe: D, budget: CollectionBudget, host: String, port: u16) -> Self {
-        Self { recipe, budget, host, port, ends: None, observed: None }
+        Self { recipe, budget, host, port, after: None, ends: None, observed: None }
+    }
+    /// Go on behind the last row of an earlier capture.
+    pub fn after(self, row: Option<Vec<i32>>) -> Self {
+        Self { after: row, ..self }
     }
     fn needs_visibility(&self) -> bool {
         D::READ != CatalogRead::IndexOperations
@@ -115,7 +120,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
-        let cursor = CatalogCursor::new(D::READ, &self.budget);
+        let cursor = CatalogCursor::new(D::READ, self.after.clone(), &self.budget)?;
         self.observed = Some(ObservedCatalog { authority, layout, cursor, unread_counts: Vec::new() });
         Ok(CatalogHeader {
             read: D::READ,
@@ -203,32 +208,41 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 complete: complete && !cursor.is_cut_short(),
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
                 unread_counts: unread_counts.clone(),
+                part: cursor.part(),
             }],
         })
     }
 }
 
-impl StreamRequest for CatalogRead {
+/// A catalog from its beginning, or behind the last row of an earlier capture.
+#[derive(Clone)]
+pub struct CatalogRequest {
+    pub read: CatalogRead,
+    pub after: Option<Vec<i32>>,
+}
+
+impl StreamRequest for CatalogRequest {
     type Header = CatalogHeader;
     type Row = CatalogRow;
     fn declare<H: StreamHolder<CatalogHeader, CatalogRow>>(self, opening: Opening, holder: H) -> H::Held {
         let Opening { budget, host, port, .. } = opening;
+        let Self { read, after } = self;
         macro_rules! hold {
             ($recipe:expr) => {
-                holder.hold(CatalogCapture::new($recipe, budget, host, port))
+                holder.hold(CatalogCapture::new($recipe, budget, host, port).after(after))
             };
         }
-        match self {
-            Self::Tables => hold!(tables::Tables),
-            Self::Indexes => hold!(indexes::Indexes),
-            Self::IndexOperations => hold!(index_operations::IndexOperations),
-            Self::Statistics => hold!(statistics::Statistics),
-            Self::Columns => hold!(columns::Columns),
-            Self::CheckConstraints => hold!(check_constraints::CheckConstraints),
-            Self::ForeignKeys => hold!(foreign_keys::ForeignKeys),
-            Self::Objects => hold!(objects::Objects),
-            Self::Triggers => hold!(triggers::Triggers),
-            Self::Partitions => hold!(partitions::Partitions),
+        match read {
+            CatalogRead::Tables => hold!(tables::Tables),
+            CatalogRead::Indexes => hold!(indexes::Indexes),
+            CatalogRead::IndexOperations => hold!(index_operations::IndexOperations),
+            CatalogRead::Statistics => hold!(statistics::Statistics),
+            CatalogRead::Columns => hold!(columns::Columns),
+            CatalogRead::CheckConstraints => hold!(check_constraints::CheckConstraints),
+            CatalogRead::ForeignKeys => hold!(foreign_keys::ForeignKeys),
+            CatalogRead::Objects => hold!(objects::Objects),
+            CatalogRead::Triggers => hold!(triggers::Triggers),
+            CatalogRead::Partitions => hold!(partitions::Partitions),
         }
     }
 }

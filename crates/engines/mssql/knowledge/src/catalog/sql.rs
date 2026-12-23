@@ -61,6 +61,14 @@ pub(crate) fn index_page() -> String {
 }
 
 pub fn foreign_keys() -> String {
+    foreign_key_window(CatalogWindow::FromStart)
+}
+
+pub(crate) fn foreign_key_window(window: CatalogWindow) -> String {
+    let predicate = match window {
+        CatalogWindow::FromStart => "",
+        CatalogWindow::Seek => "AND fk.object_id>=CONVERT(int,@P2)",
+    };
     format!(
         r#"
 SELECT TOP (@P1) DB_ID() AS database_id,fk.object_id,fk.name,ks.name AS constraint_schema,
@@ -82,7 +90,7 @@ SELECT TOP (@P1) DB_ID() AS database_id,fk.object_id,fk.name,ks.name AS constrai
 JOIN sys.schemas ks ON ks.schema_id=fk.schema_id
 JOIN sys.tables rt ON rt.object_id=fk.referenced_object_id
 JOIN sys.schemas rs ON rs.schema_id=rt.schema_id
-WHERE fk.is_ms_shipped=0 AND t.is_ms_shipped=0
+WHERE fk.is_ms_shipped=0 AND t.is_ms_shipped=0 {predicate}
 ORDER BY fk.object_id OPTION(MAXDOP 1)
 "#
     )
@@ -138,7 +146,7 @@ DROP TABLE #culprit_stats;
 pub fn triggers(selection: TriggerSelection) -> String {
     let predicate = match selection {
         TriggerSelection::ActiveTables => "AND tr.is_disabled=0 AND parent.type='U'",
-        TriggerSelection::AllDml => "",
+        TriggerSelection::AllDml => "AND tr.object_id>=CONVERT(int,@P2)",
     };
     format!(
         r#"SELECT TOP (@P1) DB_ID() AS database_id,tr.object_id,tr.parent_id,
@@ -161,13 +169,14 @@ ORDER BY tr.object_id OPTION(MAXDOP 1)"#
 }
 
 pub fn objects(changed_since: bool) -> String {
-    let (estimates, predicate) = if changed_since {
+    let (estimates, predicate, order) = if changed_since {
         (
             format!(",{} AS created,{} AS modified", utc_local_iso("o.create_date"), utc_local_iso("o.modify_date")),
             "AND DATEADD(minute,DATEDIFF(minute,GETDATE(),GETUTCDATE()),o.modify_date)>CAST(@P2 AS datetime2(0))",
+            "o.modify_date DESC,o.object_id",
         )
     } else {
-        (String::new(), "")
+        (String::new(), "AND o.object_id>=CONVERT(int,@P2)", "o.object_id")
     };
     format!(
         r#"SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
@@ -178,7 +187,7 @@ pub fn objects(changed_since: bool) -> String {
  {estimates}
 FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
 WHERE o.is_ms_shipped=0 AND o.type IN('U','V','P','FN','IF','TF','TR') {predicate}
-ORDER BY o.modify_date DESC,o.object_id OPTION(MAXDOP 1)"#
+ORDER BY {order} OPTION(MAXDOP 1)"#
     )
 }
 
@@ -213,7 +222,10 @@ WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id OPTION(MAXD
 pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String {
     let predicate = match selection {
         PartitionSelection::BaseStorage => "AND i.index_id IN(0,1)",
-        PartitionSelection::AllIndexes => "",
+        PartitionSelection::AllIndexes => {
+            "AND (t.object_id>CONVERT(int,@P2) OR (t.object_id=CONVERT(int,@P2) AND (i.index_id>CONVERT(int,@P3)
+ OR (i.index_id=CONVERT(int,@P3) AND ISNULL(prv.boundary_id,0)>CONVERT(int,@P4)))))"
+        }
     };
     let display = expression_projection("display.value", "boundary", maximum_bytes);
     format!(
@@ -256,7 +268,7 @@ SELECT TOP (@P1) DB_ID() AS database_id,cc.object_id,ks.name AS constraint_schem
  cc.parent_column_id,cc.is_disabled,cc.is_not_trusted,cc.is_not_for_replication,
  cc.is_system_named,cc.uses_database_collation,{definition}
 {CHECK_CONSTRAINT_RELATION} JOIN sys.schemas ks ON ks.schema_id=cc.schema_id
-WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0 ORDER BY cc.object_id OPTION(MAXDOP 1)
+WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0 AND cc.object_id>=CONVERT(int,@P2) ORDER BY cc.object_id OPTION(MAXDOP 1)
 "#
     )
 }

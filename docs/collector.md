@@ -1455,10 +1455,21 @@ page that took more than half a second, the next is half as large. A page of tab
 tables only, not of the whole database. This keeps each statement short. It doesn't make the whole catalog cheaper: four
 pages of 1,000 tables cost more than one statement over all of them.
 
-A catalog still has at most 10,000 rows, 12 pages and 10 seconds. If the pages or the time run out first, or if a page of 10
-rows still takes more than half a second, the capture ends in good order with what it has. Its source is then marked
-incomplete, with the number of rows that were read. A statement that does run into its second ends the connection. Then the
-capture is incomplete, and its earlier pages are kept for inspection but don't count as evidence.
+A capture has at most 10,000 rows, 12 pages and 10 seconds. If it reaches one of these limits or the size limit of its
+file, or if a page of 10 rows still takes more than half a second, it ends in good order with the rows it has. Its source
+is then marked incomplete, with the number of rows that were read. A statement that does run into its second ends the
+connection. Then the capture is incomplete, and its earlier pages are kept for inspection but don't count as evidence.
+
+The next capture of an incomplete catalog goes on behind the last row, and after the end the one after it starts at the
+beginning again. Each capture says which part it has: the object IDs of the row that it starts behind and of its last row.
+A catalog that needs four captures is read once a day, because a catalog is due every six hours. Foreign keys, check
+constraints, triggers, objects and partition boundaries have one statement for each capture and go on in the same way. If
+two captures in a row fail at the same place, the next one starts at the beginning. The operation counters of indexes come
+in no order, so a capture that reaches a limit there always starts at the beginning.
+
+An object that an incomplete capture doesn't have can still exist. It can belong to another part. The findings of the
+collector and the warehouse's functions for the current state therefore use complete captures only. The rows of every part
+are in the tables of the warehouse.
 
 The statements alone were measured on SQL Server 2022 and 2025 with 4,000 small tables. Of the boxed versions, the collector
 reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale nobody has measured them yet.

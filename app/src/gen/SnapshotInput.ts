@@ -2,4 +2,4 @@
 import type { SnapshotSelectionFocus } from "./SnapshotSelectionFocus";
 import type { SourcePartition } from "./SourcePartition";
 
-export type SnapshotInput<Row, Target> = { "kind": "source", "data": string } | { "kind": "focused", "data": { focus: SnapshotSelectionFocus<Row>, partition?: SourcePartition, } } | { "kind": "target", "data": Target };
+export type SnapshotInput<Row, Target> = { "kind": "source", "data": string } | { "kind": "focused", "data": { focus: SnapshotSelectionFocus<Row>, partition?: SourcePartition, } } | { "kind": "target", "data": Target } | { "kind": "after", "data": Array<number> };

@@ -7,7 +7,10 @@ use crate::{
 };
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_mssql_knowledge::{
-    catalog::capture::{CatalogRead, CatalogRow},
+    catalog::{
+        capture::{CatalogRead, CatalogRow},
+        reads::capture::CatalogRequest,
+    },
     session::StreamQuery,
 };
 use culprit_protocol::{CollectionSubject, SnapshotScope};
@@ -102,7 +105,8 @@ END;"#
         (CatalogRead::Tables, crate::tables::select_sql(&crate::tables::Layout::new(true))),
         (CatalogRead::Indexes, crate::indexes::select_sql(&indexes)),
     ] {
-        let (mut reader, page) = read.declare(opening(), FirstPage(session())).await;
+        let request = CatalogRequest { read, after: None };
+        let (mut reader, page) = request.clone().declare(opening(), FirstPage(session())).await;
         // One key for tables and two for indexes.
         let start = |rows: i64, from: i64| [vec![rows, from], vec![0; page.parameters.len() - 2]].concat();
         for rows in [50, 200, 1_000] {
@@ -128,7 +132,7 @@ END;"#
         assert_eq!(changed.stop(), Some(CollectionStop::SourceChanged));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
-        let mut whole = read.declare(opening(), OnSession(session()));
+        let mut whole = request.declare(opening(), OnSession(session()));
         whole.describe().await.unwrap();
         whole.begin().await.unwrap();
         let mut ids = Vec::new();

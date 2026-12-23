@@ -205,6 +205,7 @@ impl Recipe {
                 complete: self.complete_scope(meta),
                 error_code: None,
                 unread_counts: Vec::new(),
+                part: None,
             }
         }
     }

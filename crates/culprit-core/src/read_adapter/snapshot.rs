@@ -20,7 +20,7 @@ impl SnapshotDomain for BuiltinCaptureFiles {
 
     fn snapshot_question(request: &CollectionRequest) -> Result<Option<SourceReadQuestion>> {
         match &request.selection {
-            CollectionSelection::Snapshot { input: None, .. } => Ok(None),
+            CollectionSelection::Snapshot { input: None | Some(SnapshotInput::After(_)), .. } => Ok(None),
             CollectionSelection::SourceRead { focus, .. } => Ok(Some(focus.question)),
             _ => Err(invalid_source()),
         }

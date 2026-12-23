@@ -10,7 +10,9 @@ use crate::{
     valid_key,
 };
 use chrono::{DateTime, Utc};
-use culprit_model::{Error, Result, identity::SharedResourceKind, locate_error, t, valid_digest};
+use culprit_model::{
+    Error, Result, coverage::CatalogPart, identity::SharedResourceKind, locate_error, t, valid_digest,
+};
 
 pub trait SnapshotAdmission<Row>: NativeDatasetRules {
     fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool;
@@ -166,6 +168,9 @@ fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<Row
             return D::validate_focus(dataset, focus, partition.as_ref(), subject);
         }
         Some(SnapshotInput::Target(target)) => target.is_valid_snapshot_selection(subject, dataset),
+        Some(SnapshotInput::After(row)) => {
+            dataset.is_read_in_parts() && matches!(subject, CollectionSubject::Database) && CatalogPart::names_row(row)
+        }
     };
     valid.then_some(()).ok_or_else(|| locate_error!(invalid_page()))
 }

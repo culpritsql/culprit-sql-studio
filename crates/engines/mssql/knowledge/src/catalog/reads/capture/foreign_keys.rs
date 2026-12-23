@@ -1,6 +1,6 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
-use crate::catalog::reads::foreign_keys;
+use crate::catalog::sql::{CatalogWindow, foreign_key_window};
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -14,7 +14,7 @@ impl CatalogRecipe for ForeignKeys {
         Ok(())
     }
     fn query(&self, _: &()) -> String {
-        foreign_keys::select_sql()
+        foreign_key_window(CatalogWindow::Seek)
     }
     fn decode(&self, row: &NativeRow, _: &()) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::ForeignKey(Box::new(crate::catalog::foreign_keys::MssqlForeignKey::decode(row)?)))

@@ -5,7 +5,10 @@ use super::{
 };
 use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
 use culprit_mssql_knowledge::session::{Opening, StreamRequest};
-use culprit_mssql_knowledge::{catalog::capture::CatalogRead, row::NativeRow};
+use culprit_mssql_knowledge::{
+    catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
+    row::NativeRow,
+};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 pub fn row(read: CatalogRead) -> NativeRow {
@@ -37,10 +40,10 @@ pub fn pressure() -> NativeRow {
 impl StreamScript {
     pub fn catalog(
         self,
-        read: CatalogRead,
+        request: CatalogRequest,
         budget: &CollectionBudget,
-    ) -> culprit_model::Result<(StreamedCapture<CatalogRead>, Arc<ReadTrace>)> {
-        let budget = crate::capture_budgets::catalog(read, budget);
+    ) -> culprit_model::Result<(StreamedCapture<CatalogRequest>, Arc<ReadTrace>)> {
+        let budget = crate::capture_budgets::catalog(request.read, budget);
         let (io, trace) = self.reader(&budget)?;
         let opening = Opening {
             subject: CollectionSubject::Database,
@@ -49,6 +52,6 @@ impl StreamScript {
             port: 1433,
             approval: None,
         };
-        Ok((read.declare(opening, OnSession(io)), trace))
+        Ok((request.declare(opening, OnSession(io)), trace))
     }
 }

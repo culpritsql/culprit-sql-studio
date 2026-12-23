@@ -184,6 +184,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 complete: context.partition.is_qualified() && before.database_wide && after.database_wide,
                 error_code: None,
                 unread_counts: original.unread_counts.clone(),
+                part: None,
             }
         };
         Ok(SnapshotRecheck {

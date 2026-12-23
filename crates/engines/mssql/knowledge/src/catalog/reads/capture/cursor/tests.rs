@@ -16,7 +16,7 @@ fn budget(max_rows: u32) -> CollectionBudget {
 }
 
 fn cursor(read: CatalogRead, max_rows: u32) -> CatalogCursor {
-    CatalogCursor::new(read, &budget(max_rows))
+    CatalogCursor::new(read, None, &budget(max_rows)).unwrap()
 }
 
 fn index(object: i64, id: i64) -> NativeRow {
@@ -77,11 +77,13 @@ fn a_repeated_key_and_a_row_too_many_are_refused() {
 /// The file would refuse the page and with it the whole capture.
 #[test]
 fn a_capture_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
-    let mut cursor =
-        CatalogCursor::new(CatalogRead::Tables, &CollectionBudget { total_bytes: 3 * 2_000, ..budget(10_000) });
+    let small = CollectionBudget { total_bytes: 3 * 2_000, ..budget(10_000) };
+    let mut cursor = CatalogCursor::new(CatalogRead::Tables, None, &small).unwrap();
     let rows = tables(1..5);
     assert_eq!(rows.iter().filter(|row| cursor.keep(row, 2_000 - EXPORT_BYTES).unwrap()).count(), 3);
     assert!(cursor.is_cut_short());
+    let mut cursor = CatalogCursor::new(CatalogRead::Tables, None, &small).unwrap();
+    assert!(cursor.keep(&rows[0], 6_000).is_err(), "without a single row there is no place to go on from");
     for (max_pages, rows) in [(64, 10_000), (32, 4_750), (13, 250), (1, 250)] {
         assert_eq!(kept_rows(&CollectionBudget { max_pages, ..budget(10_000) }), rows);
     }
@@ -125,8 +127,9 @@ fn read_all(mut cursor: CatalogCursor, took: Duration, left: Duration) -> (u32, 
 
 #[test]
 fn a_catalog_that_reaches_a_limit_ends_in_order_and_says_that_it_is_not_whole() {
-    let tables =
-        |max_queries| CatalogCursor::new(CatalogRead::Tables, &CollectionBudget { max_queries, ..budget(10_000) });
+    let tables = |max_queries| {
+        CatalogCursor::new(CatalogRead::Tables, None, &CollectionBudget { max_queries, ..budget(10_000) }).unwrap()
+    };
     assert_eq!(read_all(tables(MAX_QUERIES), QUICK, PLENTY), (12, 10_000, false));
     assert_eq!(read_all(tables(MAX_QUERIES), QUICK, Duration::from_millis(1_900)), (1, 50, false));
     assert_eq!(read_all(tables(MAX_QUERIES), Duration::from_millis(400), PLENTY), (12, 600, false));
@@ -134,4 +137,39 @@ fn a_catalog_that_reaches_a_limit_ends_in_order_and_says_that_it_is_not_whole() 
     assert_eq!(read_all(tables(4), QUICK, PLENTY), (1, 50, false));
     // Smaller pages don't help this server: 50, 25, 12 and 10 tables, and then it stops before one runs out of time.
     assert_eq!(read_all(tables(MAX_QUERIES), Duration::from_millis(900), PLENTY), (4, 97, false));
+}
+
+#[test]
+fn a_capture_goes_on_behind_the_last_row_of_the_one_before_and_says_which_part_it_has() {
+    let part = |after: Option<&[i32]>, through: Option<&[i32]>| {
+        Some(CatalogPart { after: after.map(<[i32]>::to_vec), through: through.map(<[i32]>::to_vec) })
+    };
+    let boundary = |index, boundary| {
+        NativeRow::of(&[("object_id", Val::Int(-7)), ("index_id", Val::Int(index)), ("boundary_id", boundary)])
+    };
+    // The first index has a partition function without a boundary.
+    let rows = [boundary(1, Val::Null), boundary(2, Val::Int(1)), boundary(2, Val::Int(2))];
+    let mut first = cursor(CatalogRead::Partitions, 2);
+    assert_eq!(parameters(&first), [3, i64::from(i32::MIN), 0, 0].map(SqlParameter::Integer));
+    assert_eq!(observe(&mut first, &rows).unwrap(), 2);
+    assert!(!first.advance(QUICK, PLENTY));
+    assert_eq!(first.part(), part(None, Some(&[-7, 2, 1])));
+
+    let next = |after: &[i32], read| CatalogCursor::new(read, Some(after.to_vec()), &budget(2));
+    let mut last = next(&[-7, 2, 1], CatalogRead::Partitions).unwrap();
+    assert_eq!(parameters(&last), [3, -7, 2, 1].map(SqlParameter::Integer));
+    assert!(last.keep(&rows[1], 100).is_err(), "the capture before has this row");
+    assert_eq!(observe(&mut last, &rows[2..]).unwrap(), 1);
+    assert!(!last.advance(QUICK, PLENTY));
+    assert_eq!(last.part(), part(Some(&[-7, 2, 1]), None));
+
+    let mut whole = cursor(CatalogRead::Partitions, 3);
+    observe(&mut whole, &rows).unwrap();
+    assert!(!whole.advance(QUICK, PLENTY));
+    assert_eq!(whole.part(), None);
+
+    // Views, tables and procedures have one statement, which names the first ID that it wants.
+    assert_eq!(parameters(&next(&[-7], CatalogRead::Objects).unwrap()), [3, -6].map(SqlParameter::Integer));
+    assert!(next(&[-7, 2], CatalogRead::Objects).is_err());
+    assert!(next(&[-7], CatalogRead::IndexOperations).is_err(), "the server doesn't sort the operation counters");
 }

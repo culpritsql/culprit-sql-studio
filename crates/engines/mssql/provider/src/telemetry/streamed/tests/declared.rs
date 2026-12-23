@@ -4,7 +4,7 @@ use crate::telemetry::held::tests::server::{Answer, HOST, PORT, ScriptedSession,
 use crate::telemetry::held::tests::{Captured, owner};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
-    catalog::capture::CatalogRead,
+    catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
     plan_cache::reads::capture::CacheRequest,
     plan_capture::cache::{CacheFocus, CacheRead},
     safety::{Admission, Owner},
@@ -91,7 +91,8 @@ pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead)
                 (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
                 (&[], vec![in_this_database(&rows::row(kind))]),
             ]);
-            captured.push(play(read, kind, server, answers, kind.source()).await);
+            let request = CatalogRequest { read: kind, after: None };
+            captured.push(play(read, request, server, answers, kind.source()).await);
         }
     }
     captured

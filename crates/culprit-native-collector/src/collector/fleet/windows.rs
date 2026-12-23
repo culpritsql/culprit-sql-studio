@@ -46,7 +46,10 @@ pub(super) fn request(
     let mut gap = None;
     let selection = match &schedule.collection {
         ScheduledCollection::Activity { .. } => CollectionSelection::plain_activity(),
-        ScheduledCollection::Snapshot { dataset } => CollectionSelection::plain_snapshot(*dataset),
+        ScheduledCollection::Snapshot { dataset } => match &checkpoint.catalog {
+            Some(position) => CollectionSelection::continued_snapshot(*dataset, position.after.clone()),
+            None => CollectionSelection::plain_snapshot(*dataset),
+        },
         ScheduledCollection::ResourceHistory { window_seconds, overlap_seconds }
         | ScheduledCollection::DeadlockHistory { window_seconds, overlap_seconds } => {
             let window = TimeDelta::seconds(i64::from(*window_seconds));

@@ -54,6 +54,12 @@ pub(super) fn retain(
     let Some(dataset) = dataset(source) else {
         return Ok(());
     };
+    // Few versions are kept. The later parts of a large catalog would push out the last whole one.
+    let continues =
+        |source: &culprit_model::StateSourceCoverage| source.part.as_ref().is_some_and(|part| part.after.is_some());
+    if source.observation.snapshot().is_some_and(|snapshot| snapshot.sources.iter().any(continues)) {
+        return Ok(());
+    }
     let Some(scope) = scope(source)? else {
         return Ok(());
     };

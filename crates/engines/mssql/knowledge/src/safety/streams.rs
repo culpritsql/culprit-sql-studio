@@ -1,7 +1,7 @@
 //! What the streamed reads send, in every layout that a server can report.
 use crate::catalog::{
     capture::CatalogRead,
-    reads::{foreign_keys, index_operations, indexes, partitions, statistics, tables, triggers},
+    reads::{index_operations, indexes, partitions, statistics, tables, triggers},
     sql::{self, CatalogWindow},
 };
 use crate::plan_cache::reads::{
@@ -29,7 +29,7 @@ pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<Strin
         }
         CatalogRead::Columns => sql::column_window(limit, CatalogWindow::Seek),
         CatalogRead::CheckConstraints => sql::check_constraints(limit),
-        CatalogRead::ForeignKeys => foreign_keys::select_sql(),
+        CatalogRead::ForeignKeys => sql::foreign_key_window(CatalogWindow::Seek),
         CatalogRead::Statistics => statistics::window_sql(CatalogWindow::Seek),
         CatalogRead::Objects => sql::objects(false),
         CatalogRead::Triggers => triggers::select_sql(triggers::Selection::AllDml),

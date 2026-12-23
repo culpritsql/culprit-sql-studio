@@ -537,6 +537,49 @@ impl UnreadCount {
     }
 }
 
+/// The part of a catalog that one capture read. A row is named by the ID of its object, followed by the IDs of what
+/// belongs to the object, such as an index and its partition. Both ends are in the order of these IDs.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CatalogPart {
+    /// The last row of the capture before. Absent when this one starts at the beginning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub after: Option<Vec<i32>>,
+    /// The last row of this capture. Absent when it reaches the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub through: Option<Vec<i32>>,
+}
+
+impl CatalogPart {
+    /// Whether these IDs can name a row.
+    pub fn names_row(ids: &[i32]) -> bool {
+        (1..=3).contains(&ids.len())
+    }
+
+    fn is_valid(&self) -> bool {
+        self.after.iter().chain(&self.through).all(|ids| Self::names_row(ids))
+            && match (&self.after, &self.through) {
+                (Some(after), Some(through)) => after < through,
+                (after, through) => after.is_some() || through.is_some(),
+            }
+    }
+
+    fn message(&self, source: &str) -> crate::i18n::Message {
+        let object = |ids: &Option<Vec<i32>>| ids.as_ref().and_then(|ids| ids.first()).map(ToString::to_string);
+        match (object(&self.after), object(&self.through)) {
+            (Some(from), Some(to)) => {
+                crate::message!("collection.catalog_part.middle", source = source, from = from, to = to)
+            }
+            (Some(from), None) => crate::message!("collection.catalog_part.end", source = source, from = from),
+            (None, to) => {
+                crate::message!("collection.catalog_part.start", source = source, to = to.unwrap_or_default())
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
@@ -549,8 +592,22 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<UnreadCount>>", optional)]
     pub unread_counts: Vec<UnreadCount>,
+    /// Set when the capture has only a part of a catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub part: Option<CatalogPart>,
 }
 impl StateSourceCoverage {
+    /// A part of a catalog can't establish that an object doesn't exist.
+    pub fn with_part(mut self, part: Option<CatalogPart>) -> Self {
+        if part.is_some() {
+            self.complete_scope = false;
+            self.state = SourceState::Partial;
+        }
+        self.part = part;
+        self
+    }
+
     /// A source without some of its rows can't establish absence.
     pub fn with_unread_counts(mut self, counts: Vec<UnreadCount>) -> Self {
         if counts.iter().any(|count| count.rows_left_out) {
@@ -563,6 +620,13 @@ impl StateSourceCoverage {
 
     pub fn unread_counts_message(&self) -> Option<crate::i18n::Message> {
         let messages = self.unread_counts.iter().map(|count| count.message(&self.source)).collect::<Vec<_>>();
+        (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
+    }
+
+    /// What the capture lacks although its read ended in good order.
+    fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
+        let part = self.part.as_ref().map(|part| part.message(&self.source));
+        let messages = part.into_iter().chain(self.unread_counts_message()).collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
@@ -596,6 +660,7 @@ impl StateSourceCoverage {
             error_code: None,
             stopped: None,
             unread_counts: Vec::new(),
+            part: None,
         }
     }
     pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
@@ -607,6 +672,7 @@ impl StateSourceCoverage {
             error_code: Some(error_code),
             stopped,
             unread_counts: Vec::new(),
+            part: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -618,6 +684,7 @@ impl StateSourceCoverage {
             error_code: None,
             stopped: None,
             unread_counts: Vec::new(),
+            part: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -642,6 +709,7 @@ impl StateSourceCoverage {
             && observed
             && self.records <= 100_000
             && self.unread_counts_are_valid()
+            && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -681,7 +749,7 @@ pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: 
     let mut outcome =
         coverage.state.recorded_outcome(coverage.source_id()?, read_complete && rows == coverage.records as usize);
     if outcome.reason.is_none() {
-        outcome.reason = coverage.unread_counts_message().map(crate::LocalizedText::new);
+        outcome.reason = coverage.missing_rows_message().map(crate::LocalizedText::new);
     }
     Ok(outcome)
 }
@@ -743,6 +811,30 @@ mod tests {
     const PRIMARY: Source =
         Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats] };
     const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
+
+    #[test]
+    fn a_part_of_a_catalog_is_never_the_whole_and_says_where_it_starts_and_ends() {
+        let part = |after: &[i32], through: &[i32]| {
+            let ids = |ids: &[i32]| (!ids.is_empty()).then(|| ids.to_vec());
+            Some(CatalogPart { after: ids(after), through: ids(through) })
+        };
+        let read = |part| StateSourceCoverage::collected("sys.columns".into(), 2).with_part(part);
+        assert_eq!(read(None), StateSourceCoverage::collected("sys.columns".into(), 2));
+        for (after, through, reason) in [
+            (vec![], vec![7, 2], "sys.columns was read only up to object ID 7. "),
+            (vec![-7, 2], vec![7], "sys.columns was read only from object ID -7 to 7. "),
+            (vec![-7], vec![], "sys.columns was read only from object ID -7 on. "),
+        ] {
+            let source = read(part(&after, &through));
+            assert!(source.is_valid() && !source.fully_observed());
+            let outcome = read_outcome(&source, 2, true).unwrap();
+            assert_eq!(outcome.state, SourceState::Partial);
+            assert!(outcome.reason_text().unwrap().starts_with(reason));
+        }
+        for (after, through) in [(vec![], vec![]), (vec![7], vec![7]), (vec![7], vec![-7]), (vec![1; 4], vec![])] {
+            assert!(!read(part(&after, &through)).is_valid());
+        }
+    }
 
     #[test]
     fn stopped_reads_retain_the_same_reason_in_notes_and_outcomes() {

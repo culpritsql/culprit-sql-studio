@@ -296,6 +296,26 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
+#[tokio::test]
+async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_again() {
+    let page = Ok(ReadBatch { rows: (1..=4).map(|id| table(id, "5")).collect(), complete: true });
+    let native = FakeRead::new(azure_replies(CatalogRead::Tables));
+    let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
+    let mut source = reader(Tables, native, vec![page], false, budget);
+    source.describe().await.unwrap();
+    source.begin().await.unwrap();
+    let batch = source.next_batch().await.unwrap();
+    assert_eq!((batch.rows.len(), batch.complete), (3, true));
+    let recheck = source.recheck().await.unwrap();
+    let [culprit_protocol::SnapshotScope::Available { complete: false, error_code: None, part: Some(part), .. }] =
+        recheck.scopes.as_slice()
+    else {
+        panic!("an incomplete source without an error")
+    };
+    assert_eq!((&part.after, &part.through), (&None, &Some(vec![3])));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
 /// A table list that leaves out a table whose row count can't be read.
 struct CountedTables;
 #[async_trait::async_trait]

@@ -25,7 +25,7 @@ use crate::{
     invalid_page,
     source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
 };
-use culprit_model::{CaptureIdentity, Result, SourceContinuity, SourceState, locate_error};
+use culprit_model::{CaptureIdentity, Result, SourceContinuity, SourceState, StateSourceCoverage, locate_error};
 
 type SelectedRequest<D, Row, Target, Focus, Execution> =
     CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>>;
@@ -239,17 +239,23 @@ where
                             | SnapshotCaptureHeader::FileFeed(_),
                         ),
                     scope: None,
-                    ..
+                    snapshot,
                 },
-                CollectionSelection::Snapshot { dataset, input: None },
-            ) => observation.matches_completed_snapshot(*dataset, &request.budget),
+                CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) },
+            ) => {
+                let asked = request.selection.catalog_position();
+                if snapshot.sources.iter().any(|source| start(source) != asked) {
+                    return Err(locate_error!(invalid_page(), "telemetry.request.catalog_part_matches"));
+                }
+                observation.matches_completed_snapshot(*dataset, &request.budget)
+            }
             (
                 Self::PagedSnapshot {
                     snapshot,
                     header: None | Some(PagedCaptureHeader::Acquisition { .. }),
                     scope: None,
                 },
-                CollectionSelection::Snapshot { dataset, input: None },
+                CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) },
             ) => snapshot.matches_dataset(*dataset),
             _ => Self::matches_history_request(source, request),
         }
@@ -373,4 +379,9 @@ impl<Row> ActivityRequestFocus<Row> {
         }
         Ok(())
     }
+}
+
+/// Behind which row this source was read.
+fn start(source: &StateSourceCoverage) -> Option<&Vec<i32>> {
+    source.part.as_ref()?.after.as_ref()
 }

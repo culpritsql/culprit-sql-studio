@@ -59,6 +59,7 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
             complete: true,
             error_code: None,
             unread_counts: vec![unread.clone()],
+            part: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
         assert!(snapshot.is_valid());

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     ErrorCode, ObservationBounds, Result, UtcInstant,
-    coverage::{SourceState, StateSourceCoverage, UnreadCount},
+    coverage::{CatalogPart, SourceState, StateSourceCoverage, UnreadCount},
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
@@ -31,13 +31,31 @@ impl<R> SnapshotRecord<R> {
 
 /// The source owner qualifies coverage after observing the native rows.
 pub enum SnapshotScope {
-    Available { source: String, complete: bool, error_code: Option<ErrorCode>, unread_counts: Vec<UnreadCount> },
-    NotApplicable { source: String },
-    Unavailable { source: String, error_code: ErrorCode },
+    Available {
+        source: String,
+        complete: bool,
+        error_code: Option<ErrorCode>,
+        unread_counts: Vec<UnreadCount>,
+        /// Set when the read ended before the catalog did, or started where an earlier one had ended.
+        part: Option<CatalogPart>,
+    },
+    NotApplicable {
+        source: String,
+    },
+    Unavailable {
+        source: String,
+        error_code: ErrorCode,
+    },
 }
 impl SnapshotScope {
     pub fn complete(source: impl Into<String>) -> Self {
-        Self::Available { source: source.into(), complete: true, error_code: None, unread_counts: Vec::new() }
+        Self::Available {
+            source: source.into(),
+            complete: true,
+            error_code: None,
+            unread_counts: Vec::new(),
+            part: None,
+        }
     }
     pub fn source(&self) -> &str {
         match self {

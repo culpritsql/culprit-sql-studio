@@ -2,12 +2,12 @@
 //! limits ends with the rows it has. One more row than it may keep is asked for, to see whether there are more.
 use crate::{
     catalog::capture::CatalogRead,
-    row::{NativeRow, integer, invalid_data, signed_integer},
+    row::{NativeRow, invalid_data, narrow, optional_integer, signed_integer},
     session::StreamQuery,
     sql_parameter::{SqlParameter, limit_parameter},
 };
-use culprit_model::Result;
-use culprit_protocol::CollectionBudget;
+use culprit_model::{Result, coverage::CatalogPart};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::time::Duration;
 
 /// A page that runs into its time limit ends the session, so nobody can ask for it again in smaller pieces. The first
@@ -26,17 +26,52 @@ const RECHECK_RESERVE: Duration = Duration::from_secs(1);
 /// What the file adds to a row: the record around it, the capture's identity and the digests.
 const EXPORT_BYTES: usize = 1_024;
 
-/// Object IDs can be negative, so a page starts at the lowest one and not at 0.
-enum Seek {
-    Objects { from: i64 },
-    Members { column: &'static str, after: (i64, i64) },
+/// A catalog in the order of its object IDs, and of the IDs of what belongs to an object.
+struct Seek {
+    members: &'static [&'static str],
+    /// The last row that a capture has.
+    after: Option<Vec<i32>>,
+}
+
+impl Seek {
+    /// Object IDs can be negative, so a catalog starts at the lowest one and not at 0.
+    fn parameters(&self) -> Vec<i64> {
+        let lowest = i64::from(i32::MIN);
+        match &self.after {
+            // With one row for each object, the statement names the first one that it wants.
+            Some(row) if self.members.is_empty() => vec![i64::from(row[0]) + 1],
+            Some(row) => row.iter().copied().map(i64::from).collect(),
+            None => std::iter::once(lowest).chain(self.members.iter().map(|_| 0)).collect(),
+        }
+    }
+
+    fn move_to(&mut self, row: &NativeRow) -> Result<()> {
+        let mut ids = vec![narrow(signed_integer(row, "object_id")?)?];
+        for member in self.members {
+            // The only member without an ID is the boundary of a partition function that has none.
+            ids.push(narrow(optional_integer(row, member)?.unwrap_or(0))?);
+        }
+        if self.after.as_ref().is_some_and(|after| ids <= *after) {
+            return Err(invalid_data());
+        }
+        self.after = Some(ids);
+        Ok(())
+    }
+
+    fn is_past_the_last_id(&self) -> bool {
+        self.members.is_empty() && self.after.as_deref() == Some(&[i32::MAX])
+    }
 }
 
 pub(super) struct CatalogCursor {
+    /// Absent for the operation counters, which the server doesn't sort.
     seek: Option<Seek>,
+    /// The last row of the capture that this one goes on from.
+    began_after: Option<Vec<i32>>,
     /// What the capture may still keep.
     rows_left: usize,
     bytes_left: usize,
+    kept_nothing: bool,
     /// How many rows this statement asks for, and how many it has sent.
     limit: usize,
     received: usize,
@@ -47,39 +82,44 @@ pub(super) struct CatalogCursor {
 }
 
 impl CatalogCursor {
-    pub(super) fn new(read: CatalogRead, budget: &CollectionBudget) -> Self {
-        let members = |column| Seek::Members { column, after: (i64::from(i32::MIN), 0) };
-        let seek = match read {
-            CatalogRead::Tables => Some(Seek::Objects { from: i64::from(i32::MIN) }),
-            CatalogRead::Indexes => Some(members("index_id")),
-            CatalogRead::Columns => Some(members("column_id")),
-            CatalogRead::Statistics => Some(members("stats_id")),
-            _ => None,
+    pub(super) fn new(read: CatalogRead, after: Option<Vec<i32>>, budget: &CollectionBudget) -> Result<Self> {
+        let members: Option<&[&str]> = match read {
+            CatalogRead::Indexes => Some(&["index_id"]),
+            CatalogRead::Columns => Some(&["column_id"]),
+            CatalogRead::Statistics => Some(&["stats_id"]),
+            CatalogRead::Partitions => Some(&["index_id", "boundary_id"]),
+            CatalogRead::Tables
+            | CatalogRead::ForeignKeys
+            | CatalogRead::CheckConstraints
+            | CatalogRead::Objects
+            | CatalogRead::Triggers => Some(&[]),
+            CatalogRead::IndexOperations => None,
         };
+        if after.as_ref().is_some_and(|row| members.is_none_or(|members| row.len() != 1 + members.len())) {
+            return Err(invalid_data());
+        }
+        let paged =
+            matches!(read, CatalogRead::Tables | CatalogRead::Indexes | CatalogRead::Columns | CatalogRead::Statistics);
         let rows_left = kept_rows(budget) as usize;
-        let limit = if seek.is_some() { FIRST_PAGE_ROWS.min(rows_left + 1) } else { rows_left + 1 };
+        let limit = if paged { FIRST_PAGE_ROWS.min(rows_left + 1) } else { rows_left + 1 };
         let pages = budget.max_queries.saturating_sub(AUTHORITY_AND_RECHECK) / 2;
-        Self {
-            seek,
+        Ok(Self {
+            seek: members.map(|members| Seek { members, after: after.clone() }),
+            began_after: after,
             rows_left,
             bytes_left: budget.total_bytes as usize,
+            kept_nothing: true,
             limit,
             received: 0,
             pages_left: pages.clamp(1, MAX_PAGES) - 1,
             statement_limit: Duration::from_millis(budget.statement_timeout_ms.into()),
             cut_short: false,
-        }
+        })
     }
 
     pub(super) fn statement(&self, sql: String) -> Result<StreamQuery> {
         let mut parameters = limit_parameter(self.limit)?;
-        match self.seek {
-            Some(Seek::Objects { from }) => parameters.push(SqlParameter::Integer(from)),
-            Some(Seek::Members { after, .. }) => {
-                parameters.extend([SqlParameter::Integer(after.0), SqlParameter::Integer(after.1)]);
-            }
-            None => {}
-        }
+        parameters.extend(self.seek.iter().flat_map(Seek::parameters).map(SqlParameter::Integer));
         Ok(StreamQuery { sql, parameters, row_limit: self.limit })
     }
 
@@ -96,26 +136,16 @@ impl CatalogCursor {
         }
         self.received += 1;
         let Some(bytes_left) = self.bytes_left.checked_sub(bytes + EXPORT_BYTES) else {
+            if self.kept_nothing {
+                return Err(CollectionStop::ByteLimit.error());
+            }
             self.cut_short = true;
             return Ok(false);
         };
-        match &mut self.seek {
-            Some(Seek::Objects { from }) => {
-                let object = signed_integer(row, "object_id")?;
-                if object < *from {
-                    return Err(invalid_data());
-                }
-                *from = object + 1;
-            }
-            Some(Seek::Members { column, after }) => {
-                let key = (signed_integer(row, "object_id")?, integer(row, column)?);
-                if key <= *after {
-                    return Err(invalid_data());
-                }
-                *after = key;
-            }
-            None => {}
+        if let Some(seek) = &mut self.seek {
+            seek.move_to(row)?;
         }
+        self.kept_nothing = false;
         self.bytes_left = bytes_left;
         self.rows_left -= 1;
         Ok(true)
@@ -125,9 +155,16 @@ impl CatalogCursor {
         self.cut_short
     }
 
+    /// Which part of the catalog the capture has, unless it has all of it.
+    pub(super) fn part(&self) -> Option<CatalogPart> {
+        let last = &self.seek.as_ref()?.after;
+        (self.cut_short || self.began_after.is_some())
+            .then(|| CatalogPart { after: self.began_after.clone(), through: last.clone().filter(|_| self.cut_short) })
+    }
+
     /// Whether another page follows. `took` is the time of this page, and `left` what the whole capture still has.
     pub(super) fn advance(&mut self, took: Duration, left: Duration) -> bool {
-        let past_the_last_id = matches!(self.seek, Some(Seek::Objects { from }) if from > i64::from(i32::MAX));
+        let past_the_last_id = self.seek.as_ref().is_some_and(Seek::is_past_the_last_id);
         if self.cut_short || self.received < self.limit || past_the_last_id {
             return false;
         }
@@ -141,7 +178,6 @@ impl CatalogCursor {
         self.received = 0;
         true
     }
-
 }
 
 /// The rows that fit into the pages of the file. Each statement can end with a page that isn't full, and one that has

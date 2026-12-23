@@ -21,10 +21,14 @@ pub struct CatalogBinding;
 pub fn prepare_catalog_capture(request: &CollectionRequest, read: CatalogRead) -> Result<CatalogBinding> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(catalog_dataset(read)) {
-        return Err(CollectionStop::InvalidPage.error());
+    match &request.selection {
+        CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) }
+            if *dataset == catalog_dataset(read) =>
+        {
+            Ok(CatalogBinding)
+        }
+        _ => Err(CollectionStop::InvalidPage.error()),
     }
-    Ok(CatalogBinding)
 }
 impl PageBinding<BuiltinCaptureFiles, CatalogHeader, CatalogRow> for CatalogBinding {
     fn description(&self, header: &CatalogHeader) -> Result<CollectionDescription> {

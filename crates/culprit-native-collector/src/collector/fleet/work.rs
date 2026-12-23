@@ -21,8 +21,10 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+mod catalog;
 mod progress;
 mod retained;
+use catalog::CatalogPosition;
 use progress::Refusal;
 use retained::Retained;
 
@@ -35,6 +37,8 @@ pub struct Checkpoint {
     pub(super) pending_gap: Option<TelemetryRange>,
     /// What the source last said about how far back its resource history reaches.
     pub(super) retained: Option<Retained>,
+    /// Where the next capture of a large catalog goes on. Absent when it starts at the beginning.
+    pub(super) catalog: Option<CatalogPosition>,
     pub(super) history: Option<history::Scan>,
     pub(super) recent: history::Reconciliations,
 }
@@ -313,6 +317,7 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
+    mod catalogs;
     mod checkpoints;
     mod expiry;
 

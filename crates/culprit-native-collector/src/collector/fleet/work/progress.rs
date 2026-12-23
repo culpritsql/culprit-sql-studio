@@ -1,7 +1,7 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
+use super::{CatalogPosition, Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
@@ -65,7 +65,15 @@ impl Checkpoint {
             durable_gaps.push(gap(range, reason)?);
         }
         let mut expired = None;
-        if action != Action::Retry {
+        if action == Action::Retry {
+            if let Some(position) = self.catalog.take() {
+                self.catalog = position.after_failure(&manifest.status);
+                if self.catalog.is_none() {
+                    self.pending = None;
+                }
+            }
+        } else {
+            self.catalog = CatalogPosition::following(manifest);
             if let Some((from, until)) = history_window(&request) {
                 let expired_at = (action == Action::NativeRetention).then_some(now);
                 let history = manifest.description.as_ref().and_then(|source| source.observation.sample_history());
