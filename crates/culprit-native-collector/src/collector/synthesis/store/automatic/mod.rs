@@ -19,7 +19,7 @@ mod heads;
 mod journal;
 mod points;
 use context::{decode_plan, encode_plan};
-pub(crate) use journal::{before_remove, committed, pending, reserve_allowance};
+pub(crate) use journal::{before_remove, committed, pending};
 pub(crate) use points::pin_diagnostic_history;
 
 impl Outbox {

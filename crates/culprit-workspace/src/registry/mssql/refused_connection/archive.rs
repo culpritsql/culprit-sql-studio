@@ -23,7 +23,8 @@ use culprit_protocol::{
 };
 use serde::Serialize;
 
-const OUTBOX_CAPTURE_LIMIT: u32 = 2;
+/// The read, its record and a diagnosis.
+const OUTBOX_CAPTURE_LIMIT: u32 = 3;
 const OBSERVATION_POLL: Duration = Duration::from_millis(10);
 
 pub(super) struct Archive {

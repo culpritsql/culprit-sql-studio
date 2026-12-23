@@ -18,7 +18,7 @@ fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
             None,
             None,
             |_, space, _| {
-                assert_eq!((space.used, space.count, space.charge), (0, 0, charge));
+                assert_eq!(space.charge, charge);
                 Ok(())
             },
             |tx, identity| connection_control::enroll(tx, &identity.observation_id, PENDING),

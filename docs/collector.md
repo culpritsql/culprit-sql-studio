@@ -2352,8 +2352,13 @@ as an attempt or a successful observation. The schedule can still report overdue
 
 Monitor both outbox limits. Subtract `culprit_collector_outbox_captures` and
 `culprit_collector_outbox_connection_controls_pending` from `culprit_collector_outbox_limit_captures`
-to get free slots. A baseline read needs one slot for the capture and one for its connection receipt.
-When fewer than two slots remain, check archive failures and pinned evidence even if byte usage is low.
+to get free slots. A read starts only when its connection receipt, one diagnosis and one analysis fit beside it.
+Diagnoses and analyses are written one after the other, so that is enough for any number of waiting samples.
+Any read except an activity or deadlock poll also leaves room for one more poll, so it is the first to wait. It
+goes on as soon as the archive frees room. With the default read budget a poll needs four free slots and 126 MiB,
+and any other read six slots and 191 MiB, plus 4 MiB for each connection with a sample that waits for its diagnosis.
+When less is free, check archive failures and pinned evidence. The collector doesn't start with limits that would
+refuse one of its scheduled reads even in an empty outbox.
 A full outbox does not stop the collector. Work that finds no room waits until a capture is archived, and the service
 reports the event `outbox-full` with the limit that ran out: `captures-full`, `bytes-full` or `analysis-full`.
 Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to

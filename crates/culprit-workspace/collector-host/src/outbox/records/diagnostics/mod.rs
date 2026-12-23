@@ -14,6 +14,11 @@ mod inputs;
 mod steps;
 pub use inputs::*;
 pub const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_UPDATE_BYTES: usize = 2 * MAX_CHECKPOINT_BYTES;
+/// The budget of the capture that a diagnosis is written to.
+pub const MAX_DIAGNOSIS_BYTES: usize = 16 * 1024 * 1024;
+/// Room kept for the earlier incidents that one diagnosis continues. Most need a few kilobytes.
+pub const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
 pub use steps::*;
 

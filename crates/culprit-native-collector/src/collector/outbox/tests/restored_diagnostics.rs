@@ -310,3 +310,19 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     journal_fault(&resumed, "UPDATE diagnostic_inputs SET local_manifest=zeroblob(length(local_manifest))").await;
     assert!(resumed.diagnostic_evidence_for_saved(&reference, route.id).await.is_err());
 }
+
+/// The diagnosis takes a slot of its own. A read that took it would leave the queue full of captures that nothing
+/// can finish.
+#[tokio::test]
+async fn a_read_waits_while_only_the_owed_diagnosis_fits() {
+    let root = tempfile::tempdir().unwrap();
+    let limits = culprit_protocol::OutboxLimits { max_captures: 2, ..Default::default() };
+    let admission = crate::collector::capture::test_capture_admission();
+    let mut outbox = Outbox::create(admission, &root.path().join("outbox"), limits).unwrap();
+    super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", None).await;
+    let refused = outbox.reserve("fixture", &request()).await.err().unwrap();
+    assert_eq!(kind(&refused), culprit_model::error_detail::OutboxProblem::CapturesFull);
+    let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    outbox.commit_diagnostics(input.clone(), pending_update(&input, "owed")).await.unwrap();
+    assert_eq!(outbox.status(10, None).await.unwrap().captures, 2);
+}

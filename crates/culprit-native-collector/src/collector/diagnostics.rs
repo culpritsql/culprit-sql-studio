@@ -142,8 +142,9 @@ impl DiagnosticQueue for NativeQueue<'_> {
         self.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION)
     }
 
-    fn process(&mut self, input: Self::Input) -> impl Future<Output = Result<DiagnosticTurn>> + Send {
-        Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation))
+    async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
+        self.outbox.queue_room().await?.admit_diagnosis()?;
+        Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation)).await
     }
 }
 

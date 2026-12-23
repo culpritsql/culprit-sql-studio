@@ -3,6 +3,7 @@
 use super::repository::{CaptureTx, Journal, JournalRead};
 use super::*;
 use culprit_collector_host::outbox::records::connection_control as record;
+use culprit_collector_host::outbox::room::{RECORD_METADATA_BYTES, RECORD_REQUEST_BYTES};
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -12,9 +13,8 @@ use culprit_model::{
 };
 use culprit_protocol::connection_control::{
     CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
-    MAX_CONNECTION_CONTROL_BYTES,
 };
-use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
+use culprit_protocol::{OutboxCaptureState, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use serde::{Deserialize, Serialize};
 
 mod evidence;
@@ -23,11 +23,6 @@ mod writer;
 pub(super) use writer::complete_output;
 #[cfg(test)]
 mod tests;
-
-const REQUEST_BYTES: usize = 4096;
-const METADATA_BYTES: usize = MAX_CONNECTION_CONTROL_BYTES + REQUEST_BYTES;
-const OUTPUT_ALLOWANCE: u64 = MAX_CONNECTION_CONTROL_BYTES as u64 + CAPTURE_ALLOWANCE + REQUEST_BYTES as u64;
-const PENDING_ALLOWANCE: u64 = OUTPUT_ALLOWANCE + METADATA_BYTES as u64;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +86,7 @@ pub(super) fn enroll(tx: &CaptureTx<'_>, id: &str, registration: &Registration) 
     record::enroll(tx, id, &encode(&pending)?)
 }
 fn encode(value: &impl Serialize) -> Result<String> {
-    let mut buffer = durable_fs::LimitedBuffer::new(METADATA_BYTES);
+    let mut buffer = durable_fs::LimitedBuffer::new(RECORD_METADATA_BYTES);
     serde_json::to_writer(&mut buffer, value)
         .map_err(|_| locate_error!(if buffer.exceeded() { problem(OutboxProblem::Capacity) } else { integrity() }))?;
     String::from_utf8(buffer.into_bytes()).map_err(|_| locate_error!(integrity()))
@@ -99,7 +94,7 @@ fn encode(value: &impl Serialize) -> Result<String> {
 fn decode_pending(id: &str, encoded: Option<String>) -> Result<Option<Pending>> {
     encoded
         .map(|value| {
-            if value.len() > METADATA_BYTES {
+            if value.len() > RECORD_METADATA_BYTES {
                 return Err(locate_error!(integrity()));
             }
             let pending: Pending = repository::decode(&value)?;
@@ -200,34 +195,17 @@ pub(super) fn seal(
     save_pending(tx, &capture.identity.observation_id, &pending)
 }
 
-pub(super) fn reserve_allowance(
-    tx: &JournalRead<'_>,
-    request: &CollectionRequest,
-    registration: Option<&Registration>,
-    count: u32,
-    used: u64,
-    charge: u64,
-    limits: &OutboxLimits,
-) -> Result<()> {
-    let mut pending = record::pending_count(tx)?;
-    if let CollectionSelection::CollectorConnection { attempt } = &request.selection {
-        let control = read_pending(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
-        if control.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
-            || *request != writer::request(&control)?
-            || registration.is_some()
-            || repository::encode(request)?.len() > REQUEST_BYTES
-        {
-            return Err(locate_error!(integrity()));
-        }
-        pending = pending.checked_sub(1).ok_or_else(|| locate_error!(integrity()))?;
+/// A record is written for exactly the read that owes it.
+pub(super) fn check_request(tx: &JournalRead<'_>, request: &CollectionRequest) -> Result<()> {
+    let CollectionSelection::CollectorConnection { attempt } = &request.selection else { return Ok(()) };
+    let control = read_pending(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
+    if control.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
+        || *request != writer::request(&control)?
+        || repository::encode(request)?.len() > RECORD_REQUEST_BYTES
+    {
+        return Err(locate_error!(integrity()));
     }
-    if registration.is_some() {
-        pending = pending.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
-    }
-    let headroom = u64::from(pending).checked_mul(PENDING_ALLOWANCE).ok_or_else(|| locate_error!(integrity()))?;
-    let captures = count.checked_add(1).and_then(|value| value.checked_add(pending));
-    let bytes = used.checked_add(charge).and_then(|bytes| bytes.checked_add(headroom));
-    repository::require_room(limits, captures, bytes)
+    Ok(())
 }
 fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)

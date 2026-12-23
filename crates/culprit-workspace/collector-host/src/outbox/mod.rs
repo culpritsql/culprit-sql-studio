@@ -15,6 +15,7 @@ mod fixture;
 mod lifecycle;
 pub mod records;
 pub mod repository;
+pub mod room;
 use culprit_model::{Error, Result, error_detail::OutboxProblem, locate_error};
 use culprit_protocol::{OutboxLimits, QuarantineCounts, RecoveredQuarantine};
 pub use lifecycle::{RevisionAuthority, StoreLifecycle};

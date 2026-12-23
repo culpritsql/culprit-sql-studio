@@ -40,6 +40,7 @@ mod eviction;
 mod file_feeds;
 #[cfg(test)]
 use culprit_collector_host::outbox::CAPTURE_ACCOUNTING;
+use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 pub(crate) use culprit_collector_host::outbox::{
     CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OriginalHistoryWitness, OutboxQuarantines, RevisionAuthority, StoreLifecycle,
     problem, records, storage, valid_id, validate_limits,
@@ -92,6 +93,8 @@ pub(crate) struct CaptureStore {
     pub(crate) lifecycle: StoreLifecycle,
     pub(crate) authority: RevisionAuthority,
     recovery_quarantines: Option<OutboxQuarantines>,
+    /// The largest poll of the running schedule. Every other read leaves room for one.
+    poll: Option<Space>,
 }
 
 pub(crate) struct Files {
@@ -125,9 +128,13 @@ struct ReservationLinks<'a> {
     binding: Option<&'a completed_capture::CaptureBinding>,
 }
 
+fn queue_room(conn: &repository::JournalRead<'_>, limits: &OutboxLimits, poll: Option<Space>) -> Result<QueueRoom> {
+    QueueRoom::read(conn, limits, DIAGNOSTIC_CONTROLLER_VERSION, poll)
+}
+
 fn reserve_capture(
     journal: &mut repository::Journal,
-    extensions: &dyn extensions::OutboxExtensions,
+    poll: Option<Space>,
     connection: &str,
     request: &CollectionRequest,
     lifecycle: &mut StoreLifecycle,
@@ -141,16 +148,13 @@ fn reserve_capture(
         lifecycle.epoch(),
         binding,
         |journal, space, limits| {
-            extensions.reserve_allowance(journal, request, space.count, space.used, space.charge, limits)?;
-            connection_control::reserve_allowance(
-                journal,
-                request,
-                control,
-                space.count,
-                space.used,
-                space.charge,
-                limits,
-            )
+            connection_control::check_request(journal, request)?;
+            let collection = request.collection();
+            let entrant = match control {
+                Some(_) => Entrant::collected(collection),
+                None => Entrant::local(collection),
+            };
+            queue_room(journal, limits, poll)?.admit(entrant, collection, Space::capture(space.charge))
         },
         |tx, identity| {
             if let Some(control) = control {
@@ -252,6 +256,7 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
+                poll: None,
             },
             extensions,
             _owner: owner,
@@ -278,6 +283,7 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
+                poll: None,
             },
             extensions,
             _owner: owner,
@@ -634,7 +640,7 @@ impl Files {
         self.extensions.verify_reservation_prerequisites(&mut self.store, request)?;
         let capture = reserve_capture(
             &mut self.store.journal,
-            self.extensions.as_ref(),
+            self.store.poll,
             connection,
             request,
             &mut self.store.lifecycle,

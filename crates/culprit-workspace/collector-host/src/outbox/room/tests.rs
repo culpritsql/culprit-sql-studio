@@ -1,0 +1,110 @@
+use super::*;
+use culprit_model::{ErrorDetail, error_detail::OutboxProblem};
+
+const READ: Space = Space::capture(1_000_000);
+
+fn queue(limits: Space) -> QueueRoom {
+    QueueRoom {
+        limits: OutboxLimits { max_captures: limits.captures, max_bytes: limits.bytes },
+        used: Space { captures: 10, bytes: 10_000_000 },
+        records: 2,
+        undiagnosed: 3,
+        analysis: Some(queue::Backlog::default()),
+        poll: READ.and(RECORD),
+    }
+}
+
+fn refusal(queue: &QueueRoom, entrant: Entrant) -> Option<OutboxProblem> {
+    queue.fits(entrant, READ).err().map(|error| match error.detail {
+        Some(ErrorDetail::Outbox(problem)) => problem,
+        other => panic!("{other:?}"),
+    })
+}
+
+/// Every entrant with exactly the room it needs: itself, what the queue already owes, and what it will owe.
+fn needs() -> [(Entrant, Space); 6] {
+    let used = queue(Space::default()).used.and(READ);
+    let records = used.and_each(2, RECORD);
+    let analysis = records.and(ANALYSIS);
+    let diagnosis = analysis.and(DIAGNOSIS).and_each(3, CHECKPOINT);
+    let poll = diagnosis.and(RECORD);
+    [
+        (Entrant::Record, used),
+        (Entrant::Analysis, records),
+        (Entrant::Diagnosis, analysis),
+        (Entrant::Manual, diagnosis),
+        (Entrant::Poll, poll),
+        (Entrant::Background, poll.and(READ).and(RECORD)),
+    ]
+}
+
+#[test]
+fn each_limit_alone_refuses_whatever_would_take_the_room_of_work_before_it() {
+    for (entrant, exact) in needs() {
+        assert_eq!(refusal(&queue(exact), entrant), None, "{entrant:?}");
+        let few_captures = Space { captures: exact.captures - 1, ..exact };
+        assert_eq!(refusal(&queue(few_captures), entrant), Some(OutboxProblem::CapturesFull), "{entrant:?}");
+        let few_bytes = Space { bytes: exact.bytes - 1, ..exact };
+        assert_eq!(refusal(&queue(few_bytes), entrant), Some(OutboxProblem::BytesFull), "{entrant:?}");
+    }
+}
+
+#[test]
+fn a_filling_queue_refuses_background_reads_before_polls_and_polls_before_its_own_work() {
+    let needs = needs();
+    for (position, (_, limits)) in needs.iter().enumerate() {
+        let admitted = needs.map(|(entrant, _)| refusal(&queue(*limits), entrant).is_none());
+        assert_eq!(admitted, std::array::from_fn(|entrant| entrant <= position), "{:?}", needs[position].0);
+    }
+}
+
+#[test]
+fn limits_that_no_empty_queue_could_satisfy_are_told_apart_from_a_full_queue() {
+    let mut queue = queue(needs()[5].1);
+    queue.used = Space { captures: u32::MAX, bytes: u64::MAX };
+    assert_eq!(refusal(&queue, Entrant::Background), Some(OutboxProblem::CapturesFull));
+    assert!(queue.could_admit(Entrant::Background, READ));
+    queue.limits.max_bytes = DIAGNOSIS.bytes;
+    assert!(!queue.could_admit(Entrant::Poll, READ));
+}
+
+#[test]
+fn polls_and_deadlocks_go_before_every_other_collected_read() {
+    type Read = TelemetryCollection<crate::outbox::fixture::FixtureDataset>;
+    for (collection, entrant) in [
+        (Read::Activity, Entrant::Poll),
+        (Read::DeadlockHistory, Entrant::Poll),
+        (Read::QueryHistory, Entrant::Background),
+        (Read::ResourceHistory, Entrant::Background),
+    ] {
+        assert_eq!(Entrant::collected(collection), entrant);
+        assert_eq!(Entrant::local(collection), Entrant::Manual);
+    }
+    assert_eq!(Entrant::local(Read::CollectorConnections), Entrant::Record);
+    assert_eq!(Entrant::local(Read::Diagnostics), Entrant::Diagnosis);
+    assert_eq!(Entrant::local(Read::DerivedDiagnosis), Entrant::Analysis);
+}
+
+/// An archive that is away for an hour leaves many samples without a diagnosis. Reads go on as long as one fits.
+#[test]
+fn a_poll_needs_the_same_room_however_many_samples_of_its_database_wait() {
+    let mut queue = queue(needs()[4].1);
+    assert_eq!(refusal(&queue, Entrant::Poll), None);
+    queue.undiagnosed += 1;
+    assert_eq!(refusal(&queue, Entrant::Poll), Some(OutboxProblem::BytesFull), "each database keeps a checkpoint");
+}
+
+/// After a diagnosis was written and archived, only its checkpoint is left, and the next one fits as well.
+#[test]
+fn the_room_a_read_leaves_is_enough_for_the_diagnoses_of_all_databases() {
+    let mut queue = queue(needs()[4].1);
+    queue.used = queue.used.and(READ).and_each(3, RECORD);
+    (queue.records, queue.undiagnosed) = (0, 4);
+    for _ in 0..4 {
+        queue.admit_diagnosis().unwrap();
+        let with_diagnosis = QueueRoom { used: queue.used.and(DIAGNOSIS), ..queue.clone() };
+        with_diagnosis.fits(Entrant::Analysis, ANALYSIS).unwrap();
+        queue.used = queue.used.and(CHECKPOINT);
+        queue.undiagnosed -= 1;
+    }
+}

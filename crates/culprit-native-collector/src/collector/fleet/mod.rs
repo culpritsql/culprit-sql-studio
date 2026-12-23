@@ -10,6 +10,7 @@ mod history;
 mod investigations;
 mod journal;
 pub mod onboarding;
+mod room;
 mod schedule;
 mod storage;
 #[cfg(any(test, feature = "test-support"))]
@@ -249,6 +250,7 @@ impl<'a> FleetRunner<'a> {
                 self.scheduler.persisted(clock)?;
             }
         }
+        self.plan_room().await?;
         self.reconcile(cancellation).await?;
         self.initialized = true;
         Ok(())
@@ -283,8 +285,14 @@ impl<'a> FleetRunner<'a> {
             if cancellation.is_cancelled() {
                 break;
             }
-            let Some((job, admitted_at)) = self.next_work(cancellation).await? else {
-                wait(cancellation, self.next_delay(), diagnosis_waits.then_some(&mut freed)).await;
+            let turn = self.look_for_room().await?;
+            let next = self.next_work(&turn, cancellation).await?;
+            // Asking for the delay may refuse a read that has only just come due.
+            let delay = next.is_none().then(|| self.next_delay(&turn));
+            let read_waits = turn.refusal().is_some_and(|error| self.storage.outbox.refused_for_room(error));
+            let Some((job, admitted_at)) = next else {
+                let waits = diagnosis_waits || read_waits;
+                wait(cancellation, delay.unwrap_or_default(), waits.then_some(&mut freed)).await;
                 continue;
             };
             self.save_admission(admitted_at).await?;
@@ -324,28 +332,41 @@ impl<'a> FleetRunner<'a> {
             }
             report(&result.event)?;
             if let Some(error) = result.refused {
-                // Delivery uses separate dependencies and remains runnable while source capacity is exhausted.
                 self.storage.outbox.refused_for_room(&error);
-                wait(cancellation, Duration::from_secs(60), Some(&mut freed)).await;
+                // Another writer took the room between the look and the read, so the next look will tell. Without
+                // an archive nothing makes room, and trying again at once would not help.
+                let pause = if self.storage.recovery.is_some() { room::RETRY } else { room::WITHOUT_ARCHIVE };
+                wait(cancellation, pause, Some(&mut freed)).await;
             }
         }
         Ok(summary)
     }
-    fn next_delay(&self) -> Duration {
-        self.scheduler.wait_allowed(self.started.elapsed(), |job| self.investigations.route_available(job))
+    fn next_delay(&self, turn: &room::Turn) -> Duration {
+        self.scheduler.wait_fitting(
+            self.started.elapsed(),
+            |job| self.investigations.route_available(job),
+            |due| turn.fits(due),
+        )
+    }
+    fn take_work(&mut self, turn: &room::Turn, now: Duration) -> Result<Option<Work>> {
+        self.scheduler.take_fitting(now, |job| self.investigations.route_available(job), |due| turn.fits(due))
     }
 
-    async fn next_work(&mut self, cancellation: &CancellationToken) -> Result<Option<(Work, Duration)>> {
+    async fn next_work(
+        &mut self,
+        turn: &room::Turn,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<(Work, Duration)>> {
         let mut admitted_at = self.started.elapsed();
-        let mut next = self.scheduler.take_allowed(admitted_at, |job| self.investigations.route_available(job))?;
-        if next.is_none() && self.next_delay() >= self.investigations.planning_time() {
+        let mut next = self.take_work(turn, admitted_at)?;
+        if next.is_none() && self.next_delay(turn) >= self.investigations.planning_time() {
             let prepared = self
                 .investigations
                 .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
                 .await;
             self.unless_full(prepared.map(drop))?;
             admitted_at = self.started.elapsed();
-            next = self.scheduler.take_allowed(admitted_at, |job| self.investigations.route_available(job))?;
+            next = self.take_work(turn, admitted_at)?;
         }
         Ok(next.map(|job| (job, admitted_at)))
     }

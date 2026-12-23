@@ -8,6 +8,7 @@ use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
     capture::CaptureAdmission,
 };
+use culprit_collector_host::outbox::room::{QueueRoom, Space};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
@@ -238,6 +239,27 @@ impl Outbox {
             .run(|| {
                 let key = key.clone();
                 move |files| files.captured_range(&key)
+            })
+            .await
+    }
+    /// Room for the largest poll stays free from now on.
+    pub(crate) async fn keep_room_for_poll(&self, poll: Option<Space>) -> Result<()> {
+        self.files
+            .run(|| {
+                move |files| {
+                    files.store.poll = poll;
+                    Ok(())
+                }
+            })
+            .await
+    }
+    pub(crate) async fn queue_room(&self) -> Result<QueueRoom> {
+        self.files
+            .run(|| {
+                |files| {
+                    let limits = files.journal.limits();
+                    files.journal.with_conn(|conn| super::queue_room(conn, limits, files.store.poll))
+                }
             })
             .await
     }

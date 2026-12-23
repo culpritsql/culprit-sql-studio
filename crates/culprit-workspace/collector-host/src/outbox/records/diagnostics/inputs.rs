@@ -101,6 +101,16 @@ pub fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<Stored
             .optional()
             .map_err(failed_here!())
 }
+/// Each connection watches one database, and each database keeps one checkpoint.
+pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> Result<u32> {
+    conn.db()
+        .query_row(
+            "SELECT count(DISTINCT connection) FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1",
+            [controller_version],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())
+}
 pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
     conn.db().query_row(
                 "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",

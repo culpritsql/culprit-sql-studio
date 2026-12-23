@@ -46,18 +46,6 @@ impl OutboxExtensions for CollectorExtensions {
         )
     }
 
-    fn reserve_allowance(
-        &self,
-        tx: &JournalRead<'_>,
-        request: &CollectionRequest,
-        count: u32,
-        used: u64,
-        charge: u64,
-        limits: &OutboxLimits,
-    ) -> Result<()> {
-        synthesis::store::automatic::reserve_allowance(tx, request.collection(), count, used, charge, limits)
-    }
-
     fn verify_reservation_prerequisites(
         &mut self,
         store: &mut CaptureStore,

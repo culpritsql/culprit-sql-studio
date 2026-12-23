@@ -13,6 +13,7 @@ use culprit_native_collector::collector::{delivery::recovery::RecoveryStore as _
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ArchiveOutbox as _, CollectionStatus, OutboxCaptureState, connection_control::CollectorCaptureOutcome,
+    source_observation::SourceObservation,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -135,13 +136,35 @@ enum Limit {
 enum Fills {
     /// Startup finds a diagnosis that no longer fits.
     BeforeStart,
-    /// Startup finds nothing to do. The first activity sample, or its diagnosis, is what no longer fits.
+    /// Startup finds nothing to do. The first activity sample is what no longer fits.
     WhileRunning,
+    /// Every slot but two holds a sample that still waits for its diagnosis.
+    Undiagnosed,
+}
+const UNDIAGNOSED: i64 = 6;
+
+/// The same sample as if it had been taken this many minutes later.
+fn sampled_later(source: &QualificationFixture, minutes: i64) -> QualificationFixture {
+    let mut later = source.clone();
+    let SourceObservation::Activity { snapshot, .. } = &mut later.source.observation else { panic!("no activity") };
+    for at in [&mut snapshot.observed_from, &mut snapshot.at, &mut snapshot.observed_until] {
+        let shifted = chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::TimeDelta::minutes(minutes);
+        *at = shifted.to_rfc3339();
+    }
+    later
 }
 
-/// Archive work in every slot or byte that the case needs taken.
+fn undiagnosed(state: &Path) -> i64 {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let journal = rusqlite::Connection::open_with_flags(state.join("outbox/journal.sqlite3"), flags).unwrap();
+    let waiting = "SELECT count(*) FROM diagnostic_inputs WHERE acknowledged=0";
+    journal.query_row(waiting, [], |row| row.get(0)).unwrap()
+}
+
+/// Leave only archive work, and take the last free slot or byte. No read would start with so little room, so the
+/// limits are lowered to what the queue holds.
 async fn fill(
-    config: &CollectorConfig,
+    config: &mut CollectorConfig,
     local: &OpenAdapters<Workspace>,
     source: &QualificationFixture,
     limit: Limit,
@@ -155,21 +178,34 @@ async fn fill(
     if fills == Fills::BeforeStart {
         complete_read(&mut outbox, source, source.request()).await;
     }
-    refused_read(&mut outbox).await;
+    if fills == Fills::Undiagnosed {
+        for minutes in 0..UNDIAGNOSED {
+            complete_read(&mut outbox, &sampled_later(source, minutes), source.request()).await;
+        }
+    } else {
+        for _ in 0..4 {
+            refused_read(&mut outbox).await;
+        }
+    }
+    let held = outbox.status(10, None).await.unwrap();
+    drop(outbox);
+    let journal = rusqlite::Connection::open(config.state.join("outbox/journal.sqlite3")).unwrap();
     match limit {
-        Limit::Captures => refused_read(&mut outbox).await,
+        Limit::Captures if fills == Fills::Undiagnosed => config.limits.max_captures = held.captures + 2,
+        Limit::Captures => config.limits.max_captures = held.captures,
         Limit::Bytes => {
-            let free = config.limits.max_bytes - outbox.status(10, None).await.unwrap().charged_bytes;
-            drop(outbox);
+            config.limits.max_bytes = 128 * 1024 * 1024;
             // Stands in for a large sample; the archive frees whatever this capture was charged.
-            let journal = rusqlite::Connection::open(config.state.join("outbox/journal.sqlite3")).unwrap();
             let changed = journal.execute(
-                "UPDATE captures SET charged_bytes=charged_bytes+?1 WHERE collection LIKE '%collector-connections%'",
-                [(free - 1024) as i64],
+                "UPDATE captures SET charged_bytes=charged_bytes+?1 WHERE sequence=
+                 (SELECT max(sequence) FROM captures WHERE collection LIKE '%collector-connections%')",
+                [(config.limits.max_bytes - held.charged_bytes - 1024) as i64],
             );
             assert_eq!(changed.unwrap(), 1);
         }
     }
+    let limits = serde_json::to_string(&config.limits).unwrap();
+    assert_eq!(journal.execute("UPDATE metadata SET limits_json=?1", [limits]).unwrap(), 1);
 }
 
 /// The archive is held back until the operator was told which limit is reached. From then on nothing may need help.
@@ -177,11 +213,6 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
     let root = tempfile::tempdir().unwrap();
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
-    config.limits = match (limit, fills) {
-        (Limit::Captures, Fills::BeforeStart) => OutboxLimits { max_captures: 5, ..OutboxLimits::default() },
-        (Limit::Captures, Fills::WhileRunning) => OutboxLimits { max_captures: 6, ..OutboxLimits::default() },
-        (Limit::Bytes, _) => OutboxLimits { max_bytes: 96 * 1024 * 1024, ..OutboxLimits::default() },
-    };
     let uploads = HeldUploads::default();
     let service = ActivityService::new();
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
@@ -196,7 +227,7 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
         .open(RecoveryStart::Initialize)
         .await
         .unwrap();
-    fill(&config, &local, &service.fixture, limit, fills).await;
+    fill(&mut config, &local, &service.fixture, limit, fills).await;
 
     let (progress, cancellation) = (Progress::default(), CancellationToken::new());
     let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);
@@ -204,9 +235,14 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
     let drained = async {
         uploads.refused.notified().await;
         until(|| async { !progress.full.lock().unwrap().is_empty() }).await;
+        if fills == Fills::Undiagnosed {
+            assert!(undiagnosed(&config.state) >= UNDIAGNOSED - 1, "there is room for one diagnosis at most");
+            assert_eq!(progress.collected.load(Ordering::SeqCst), 0);
+        }
         uploads.released.store(true, Ordering::SeqCst);
         until(|| async {
             progress.collected.load(Ordering::SeqCst) > 0
+                && undiagnosed(&config.state) == 0
                 && !recovery.diagnostic_heads(None, 10).await.unwrap().heads.is_empty()
         })
         .await;
@@ -247,7 +283,7 @@ async fn a_restart_drains_a_queue_without_free_bytes() {
 }
 
 #[tokio::test]
-async fn a_diagnosis_that_finds_no_capture_slot_waits_for_the_archive() {
+async fn a_read_that_finds_no_capture_slot_resumes_when_the_archive_frees_one() {
     survives_a_full_queue(Limit::Captures, Fills::WhileRunning).await;
 }
 
@@ -256,13 +292,20 @@ async fn a_read_that_finds_no_free_bytes_resumes_when_the_archive_frees_them() {
     survives_a_full_queue(Limit::Bytes, Fills::WhileRunning).await;
 }
 
+/// Only a diagnosis lets a sample leave, and only an analysis lets that diagnosis leave. A read that took one of the
+/// last two slots would leave the queue full for good.
+#[tokio::test]
+async fn a_queue_full_of_undiagnosed_samples_starts_no_read_and_empties_itself() {
+    survives_a_full_queue(Limit::Captures, Fills::Undiagnosed).await;
+}
+
 /// Reads that failed after they had reached the database. Before a record carried them out, each kept its slot.
 #[tokio::test]
 async fn a_queue_of_failed_reads_empties_itself_and_names_the_one_that_needs_an_operator() {
     let root = tempfile::tempdir().unwrap();
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
-    config.limits = OutboxLimits { max_captures: 8, ..OutboxLimits::default() };
+    config.limits = OutboxLimits { max_captures: 10, ..OutboxLimits::default() };
     let (uploads, service) = (HeldUploads::default(), ActivityService::new());
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_recovery_provider(Arc::new(ExternalRecovery::new(uploads.clone())))
@@ -287,7 +330,7 @@ async fn a_queue_of_failed_reads_empties_itself_and_names_the_one_that_needs_an_
         }
         let unconfirmed = failed_read(&mut outbox, &service.fixture, QualificationFixtureCase::Unconfirmed).await;
         let status = outbox.status(10, None).await.unwrap();
-        assert_eq!(status.captures + status.connection_controls_pending, config.limits.max_captures);
+        assert_eq!(status.captures + status.connection_controls_pending, 8, "a fifth read would have no room");
         unconfirmed
     };
 

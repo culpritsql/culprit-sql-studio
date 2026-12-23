@@ -173,6 +173,11 @@ struct ResourceAdmission {
     attempts: u64,
     max_reservation: Duration,
 }
+/// A read that could start now, if there is room for it.
+pub enum Due<'a, N> {
+    Scheduled(&'a FleetSchedule<N>),
+    Focused(&'a FocusedJob),
+}
 struct Admission {
     key: WorkKey,
     started: Duration,
@@ -283,11 +288,24 @@ impl<N: Clone + Eq> Scheduler<N> {
             clock: None,
         })
     }
+    pub fn schedules(&self) -> impl Iterator<Item = &FleetSchedule<N>> {
+        self.jobs.iter().map(|pending| &pending.job.schedule)
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
         self.take_allowed(now, |_| true)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take_allowed(&mut self, now: Duration, allowed: impl Fn(&FocusedJob) -> bool) -> Result<Option<Work<N>>> {
+        self.take_fitting(now, allowed, |_| true)
+    }
+    /// `fits` is asked only about a read that is due. One that doesn't fit keeps its turn and lets others pass.
+    pub fn take_fitting(
+        &mut self,
+        now: Duration,
+        allowed: impl Fn(&FocusedJob) -> bool,
+        fits: impl Fn(Due<'_, N>) -> bool,
+    ) -> Result<Option<Work<N>>> {
         if self.active.is_some()
             || self.clock.as_ref().is_some_and(|clock| clock.pending_job.is_some() || clock.sequence != self.sequence)
         {
@@ -298,13 +316,19 @@ impl<N: Clone + Eq> Scheduler<N> {
             .jobs
             .iter()
             .enumerate()
-            .filter(|(_, pending)| self.periodic_admission_at(pending, now, &deadlines) == Some(now))
+            .filter(|(_, pending)| {
+                self.periodic_admission_at(pending, now, &deadlines) == Some(now)
+                    && fits(Due::Scheduled(&pending.job.schedule))
+            })
             .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
             .map(|(index, _)| index);
         let selected_focus = self
             .focused
             .iter()
-            .filter(|(_, pending)| self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now))
+            .filter(|(_, pending)| {
+                self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now)
+                    && fits(Due::Focused(&pending.job))
+            })
             .min_by(|(left_key, left), (right_key, right)| {
                 left.turn.cmp(&right.turn).then_with(|| left_key.cmp(right_key))
             })
@@ -337,6 +361,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     && ScheduleClass::bounded(&pending.job.budget)
                     && self.focus_ready_at(pending) <= now
                     && allowed(&pending.job)
+                    && fits(Due::Focused(&pending.job))
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
@@ -406,16 +431,31 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.wait_allowed(now, |_| true)
     }
     pub fn wait_allowed(&self, now: Duration, allowed: impl Fn(&FocusedJob) -> bool) -> Duration {
+        self.wait_fitting(now, allowed, |_| true)
+    }
+    /// The time until the next read is due. One that is due but doesn't fit waits for room instead.
+    pub fn wait_fitting(
+        &self,
+        now: Duration,
+        allowed: impl Fn(&FocusedJob) -> bool,
+        fits: impl Fn(Due<'_, N>) -> bool,
+    ) -> Duration {
         let deadlines = self.periodic_deadlines();
         let periodic = self
             .jobs
             .iter()
-            .filter_map(|pending| self.periodic_admission_at(pending, now, &deadlines))
+            .filter_map(|pending| {
+                let at = self.periodic_admission_at(pending, now, &deadlines)?;
+                (at > now || fits(Due::Scheduled(&pending.job.schedule))).then_some(at)
+            })
             .min()
             .unwrap_or(now.saturating_add(RESOURCE_GAP));
         self.focused
             .values()
-            .filter_map(|pending| self.focus_admission_at(pending, now, &allowed, &deadlines))
+            .filter_map(|pending| {
+                let at = self.focus_admission_at(pending, now, &allowed, &deadlines)?;
+                (at > now || fits(Due::Focused(&pending.job))).then_some(at)
+            })
             .fold(periodic, Duration::min)
             .saturating_sub(now)
     }

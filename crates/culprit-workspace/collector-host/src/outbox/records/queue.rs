@@ -1,13 +1,11 @@
 //! Queue metadata shares the canonical Ready transaction and the existing original-pin owner.
 use super::{registration::*, *};
 use crate::outbox::{
-    CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, repository as capture_journal,
+    repository as capture_journal,
     repository::selection::{self, Position},
 };
 use culprit_collector::synthesis_health::*;
-use culprit_protocol::{
-    DiagnosticCaptureRef, MAX_DERIVED_OUTPUT_BYTES, OutboxLimits, SnapshotStreams, TelemetryCollection, canonical_time,
-};
+use culprit_protocol::{DiagnosticCaptureRef, SnapshotStreams, TelemetryCollection, canonical_time};
 
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
@@ -112,34 +110,32 @@ pub fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
         && collection.streams().iter().any(|stream| stream.delivery_required())
 }
 
-pub fn reserve_allowance(
-    conn: &JournalRead<'_>,
-    collection: TelemetryCollection<impl SnapshotStreams>,
-    count: u32,
-    used: u64,
-    charge: u64,
-    limits: &OutboxLimits,
-) -> Result<()> {
-    if registration(conn)?.is_none()
-        || matches!(collection, TelemetryCollection::DerivedDiagnosis | TelemetryCollection::CollectorConnections)
-    {
-        return Ok(());
+/// The jobs waiting for the analysis worker. Finished analyses make room here, not delivery.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Backlog {
+    jobs: u32,
+    bytes: u64,
+}
+impl Backlog {
+    pub fn admit(self, collection: TelemetryCollection<impl SnapshotStreams>) -> Result<()> {
+        if matches!(collection, TelemetryCollection::DerivedDiagnosis | TelemetryCollection::CollectorConnections) {
+            return Ok(());
+        }
+        let plan = self.bytes.saturating_add(MAX_SYNTHESIS_PLAN_BYTES as u64);
+        if eligible(collection) && self.jobs >= MAX_PENDING_SYNTHESIS_JOBS || plan > MAX_SYNTHESIS_METADATA_BYTES {
+            return Err(analysis_full());
+        }
+        Ok(())
     }
-    // Every admitted input leaves one real output reservation and its canonical artifact allowance free.
-    let headroom = MAX_DERIVED_OUTPUT_BYTES as u64 + CAPTURE_ALLOWANCE + MAX_REQUEST_BYTES as u64;
-    let bytes = used.checked_add(charge).and_then(|bytes| bytes.checked_add(headroom));
-    capture_journal::require_room(limits, count.checked_add(2), bytes)?;
-    if eligible(collection) && pending_count(conn)? >= MAX_PENDING_SYNTHESIS_JOBS
-        || charged_bytes(conn)?
-            .checked_add(MAX_SYNTHESIS_PLAN_BYTES as u64)
-            .is_none_or(|bytes| bytes > MAX_SYNTHESIS_METADATA_BYTES)
-    {
-        return Err(analysis_full());
+}
+/// None when this queue analyses nothing.
+pub fn waiting(conn: &JournalRead<'_>) -> Result<Option<Backlog>> {
+    if registration(conn)?.is_none() {
+        return Ok(None);
     }
-    Ok(())
+    Ok(Some(Backlog { jobs: pending_count(conn)?, bytes: charged_bytes(conn)? }))
 }
 
-/// The analysis worker makes this room, not delivery.
 fn analysis_full() -> culprit_model::Error {
     locate_error!(problem(OutboxProblem::AnalysisFull), "outbox.room.analysis")
 }

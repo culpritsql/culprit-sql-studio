@@ -1,8 +1,8 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
 use super::records::{connection_control, file_feeds};
 use super::{
-    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, storage, valid_id,
-    validate_limits,
+    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, room::Space, storage,
+    valid_id, validate_limits,
 };
 use crate::failure::{io_failure, io_failure_at};
 use crate::{durable_fs, quarantine};
@@ -135,8 +135,6 @@ pub struct ReservationSpace {
     request_json: String,
     request_bytes: u64,
     pub charge: u64,
-    pub count: u32,
-    pub used: u64,
 }
 
 #[derive(Clone)]
@@ -326,9 +324,8 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let request_bytes = request_json.len() as u64;
         let charge = reservation_charge::<D>(request, request_bytes)?;
         let tx = self.conn.transaction().map_err(failed_here!())?;
-        let (count, used) = capture_usage(&tx)?;
-        let diagnostic_bytes = metadata_bytes(&tx)?;
-        let used = used.checked_add(diagnostic_bytes).ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
+        let (count, _) = capture_usage(&tx)?;
+        let used = used_bytes(&JournalRead(&tx))?;
         let debts: u32 = tx
             .query_row(
                 "SELECT count(*) FROM captures WHERE source_work IN (?1,?2)",
@@ -350,7 +347,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         require_room(&self.limits, count.checked_add(1), used.checked_add(charge))?;
-        Ok((tx, ReservationSpace { request_json, request_bytes, charge, count, used }))
+        Ok((tx, ReservationSpace { request_json, request_bytes, charge }))
     }
 
     fn allocate(
@@ -892,6 +889,11 @@ pub fn require_room(limits: &OutboxLimits, captures: Option<u32>, bytes: Option<
         return Err(locate_error!(problem(OutboxProblem::BytesFull), "outbox.room.bytes"));
     }
     Ok(())
+}
+
+pub fn used(conn: &JournalRead<'_>) -> Result<Space> {
+    let (captures, _) = capture_usage(conn.db())?;
+    Ok(Space { captures, bytes: used_bytes(conn)? })
 }
 
 /// What the journal's limits count: every capture and every record store's rows.

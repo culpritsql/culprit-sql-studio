@@ -27,7 +27,7 @@ fn local_budget() -> CollectionBudget {
         page_rows: 128,
         max_snapshot_rows: (MAX_DIAGNOSTIC_EPISODES * 2) as u32,
         page_bytes: DIAGNOSTIC_PAGE_BYTES,
-        total_bytes: 16 * 1024 * 1024,
+        total_bytes: stored::MAX_DIAGNOSIS_BYTES as u32,
         max_pages: 128,
         max_queries: 1,
         ..Default::default()
@@ -269,7 +269,7 @@ impl Files {
             || update.checkpoint.input != input.parent
             || update.checkpoint.target != *current.controller_target()?
             || update.checkpoint.controller_version != input.controller_version
-            || culprit_model::serialization::json_size(update, 2 * MAX_CHECKPOINT_BYTES).is_err()
+            || culprit_model::serialization::json_size(update, stored::MAX_UPDATE_BYTES).is_err()
         {
             return Err(locate_error!(integrity()));
         }

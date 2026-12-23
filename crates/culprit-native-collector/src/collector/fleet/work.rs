@@ -38,7 +38,7 @@ pub(super) struct WorkResult {
     pub source: Option<CollectionDescription>,
     pub outcome: Outcome,
     pub cost: culprit_protocol::read_metrics::ReadCost,
-    /// The full queue that refused this read. No other read would fit either.
+    /// The full queue that refused this read.
     pub refused: Option<Error>,
 }
 pub(super) struct WorkIdentity<'a> {

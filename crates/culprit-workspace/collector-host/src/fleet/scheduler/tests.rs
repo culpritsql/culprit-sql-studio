@@ -308,3 +308,34 @@ fn frequent_observations_do_not_wait_behind_an_entire_catalog_sweep_and_never_ac
     assert!(activity_times.windows(2).all(|pair| pair[1] - pair[0] <= 180), "{activity_times:?}");
     assert_eq!(catalogs.len(), catalog_count, "infrequent sources must still receive service");
 }
+
+#[test]
+fn a_read_without_room_lets_polls_pass_and_starts_as_soon_as_it_fits() {
+    let mut fleet = inventory();
+    fleet.targets[2].schedules[0].collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings };
+    let is_poll = |schedule: &FleetSchedule| schedule.collection.collection() == TelemetryCollection::Activity;
+    let only_polls = |due: Due<'_, Native>| matches!(due, Due::Scheduled(schedule) if is_poll(schedule));
+    let five_minutes = |room_for_all: bool| {
+        let (mut scheduler, mut polls, mut others) = (Scheduler::new(&fleet, "one").unwrap(), 0, 0);
+        for now in (0..=300).step_by(10).map(seconds) {
+            while let Some(work) = scheduler.take_fitting(now, |_| true, |due| room_for_all || only_polls(due)).unwrap()
+            {
+                if is_poll(&scheduled(work).schedule) {
+                    polls += 1
+                } else {
+                    others += 1
+                }
+                scheduler.finish(now, Outcome::Complete).unwrap();
+            }
+        }
+        (scheduler, polls, others)
+    };
+    let (_, polls, others) = five_minutes(true);
+    assert!(polls > 1 && others > 1);
+    let (mut full, polls_when_full, others_when_full) = five_minutes(false);
+    assert_eq!((polls_when_full, others_when_full), (polls, 0));
+    let now = seconds(300);
+    assert!(full.wait_fitting(now, |_| true, only_polls) > Duration::ZERO, "a full queue must not spin");
+    assert_eq!(full.wait_allowed(now, |_| true), Duration::ZERO);
+    assert_eq!(scheduled(full.take(now).unwrap().unwrap()).target, "c");
+}
