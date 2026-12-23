@@ -484,21 +484,12 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
         assert_no_literals(&stats);
         if tool == "plan_insights" {
             assert!(original["note"].as_str().is_some_and(|note| !note.is_empty()));
-            assert_eq!(stats["note"], "…");
-            original["note"] = json!("…");
         }
         let tree = stats.as_object_mut().unwrap().remove("tree").unwrap();
         let tree = tree.as_str().unwrap();
         assert!(tree.contains("Nested Loops") && tree.contains("Index Scan"), "{tool}: {tree}");
         original.as_object_mut().unwrap().remove("tree");
-        for insight in original["insights"].as_array_mut().unwrap() {
-            for key in ["title", "detail", "fix", "verify"] {
-                if insight[key].as_str().is_some_and(|text| !text.is_empty()) {
-                    insight[key] = json!("…");
-                }
-            }
-        }
-        assert_eq!(stats, original, "{tool}");
+        assert_eq!(stats, original, "{tool}: our own sentences are the same with either access");
     }
 }
 
@@ -531,14 +522,13 @@ async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let detail = success(&s, "plan_insights", args.clone()).await;
     let summary = success(&s, "query_plan", args.clone()).await;
-    assert_eq!(detail["note"], summary["note"]);
-    assert!(detail["note"].as_str().unwrap().contains("2026-11-22T12:00:00Z"));
+    let note = &detail["note"];
+    assert_eq!(note, &summary["note"]);
+    assert!(note.as_str().unwrap().contains("2026-11-22T12:00:00Z"));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let detail = success(&s, "plan_insights", args.clone()).await;
-    let summary = success(&s, "query_plan", args).await;
-    assert_eq!(detail["note"], summary["note"]);
-    assert_eq!(detail["note"], "…");
-    for reply in [&detail, &summary] {
+    for tool in ["plan_insights", "query_plan"] {
+        let reply = success(&s, tool, args.clone()).await;
+        assert_eq!(&reply["note"], note, "{tool}");
         let items = reply["insights"].as_array().unwrap();
         assert!(items.iter().any(|i| i["rule"] == "missing-index-hint"));
         assert!(items.iter().all(|i| i["severity"] == "low" && i["fix_sql"].is_null()));
@@ -557,11 +547,6 @@ fn masked_live_response(tool: &str, mut original: Value) -> Value {
     } else {
         let chain = &mut original["chains"][0];
         assert_eq!(chain["head"], "41");
-        for words in ["headline", "advice"] {
-            if chain[words] != "" {
-                chain[words] = json!("…");
-            }
-        }
         // The native capture records no maintenance classification on any participant.
         for node in ["", "/children/0", "/children/0/children/0"] {
             assert_eq!(chain["tree"].pointer(&format!("{node}/context/maintenance")), None);
@@ -596,7 +581,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         let stats = success(&s, tool, args.clone()).await;
         assert_no_literals(&stats);
-        assert_eq!(stats, expected, "{tool} changed something other than statements and prose");
+        assert_eq!(stats, expected, "{tool} changed something other than statements");
     }
 }
 

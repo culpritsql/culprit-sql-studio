@@ -561,10 +561,9 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
 
 fn assert_stats_blocking_prose(blocking: &Value) {
     use culprit_model::t;
-    const OPAQUE: &str = "…";
 
-    // Display-only strings remain opaque. Typed messages can retain catalog words and counts.
-    assert_eq!(blocking["title"], OPAQUE);
+    // Our own sentences, and names, sessions and modes in them. None of it is a customer's value.
+    assert_eq!(blocking["title"], t!("view.blocking.title"));
     assert_eq!(blocking["summary"], t!("view.blocking.summary.observed", n = 2, count = "2"));
     assert_eq!(blocking["investigation"], t!("view.blocking.investigation"));
     assert_eq!(blocking["verify"], t!("view.blocking.verify"));
@@ -578,7 +577,7 @@ fn assert_stats_blocking_prose(blocking: &Value) {
     );
 
     let queue = &blocking["metadata_queue"];
-    assert_eq!(queue["summary"], OPAQUE);
+    assert_eq!(queue["summary"], t!("view.metadata_queue.summary.observed", count = 1));
     assert_eq!(
         queue["limitations"],
         json!([
@@ -597,9 +596,10 @@ fn assert_stats_blocking_prose(blocking: &Value) {
     let explanation = &explanations[0];
     assert_eq!(explanation["key"], cascade["key"]);
     assert_eq!(explanation["victim_summary"], t!("view.metadata_queue.victim", count = 1, gate = gate));
+    let mode = cascade["requested_mode"].as_str().expect("the mode that the gatekeeper waits for");
     assert_eq!(
         explanation["mechanism"],
-        t!("view.metadata_queue.mechanism", gate = gate, mode = OPAQUE, resource = resource, holders = 1)
+        t!("view.metadata_queue.mechanism", gate = gate, mode = mode, resource = resource, holders = 1)
     );
     assert_eq!(explanation["investigation"], t!("view.metadata_queue.investigation"));
     assert_eq!(explanation["verify"], t!("view.metadata_queue.verify"));
