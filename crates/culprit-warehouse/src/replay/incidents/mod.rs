@@ -244,7 +244,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     fn render_incidents(&mut self) -> Result<()> {
         for incident in self.incidents.values_mut() {
             self.session.check()?;
-            incident.refresh_language()?;
+            incident.refresh_for_reader()?;
         }
         Ok(())
     }

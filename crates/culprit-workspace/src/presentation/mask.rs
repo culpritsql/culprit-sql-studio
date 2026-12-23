@@ -394,9 +394,7 @@ pub fn mask_activity_key(key: &ActivityKey, policy: SqlDisclosure, masker: &Iden
 /// The client as its engine reports it, without a password in its name. A stored record keeps the name as it was, and a
 /// password is shown to nobody.
 pub(crate) fn shown_client(client: Option<&ActivityClient>) -> Option<ActivityClient> {
-    let mut client = client?.clone();
-    client.hide_secrets();
-    Some(client)
+    client.map(ActivityClient::shown)
 }
 
 pub fn mask_native_identity(

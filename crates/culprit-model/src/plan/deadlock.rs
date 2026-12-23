@@ -35,6 +35,14 @@ pub struct DeadlockProcess {
     pub log_used: Option<f64>,
 }
 
+impl DeadlockProcess {
+    fn hide_secrets(&mut self) {
+        for name in [&mut self.login, &mut self.host, &mut self.application].into_iter().flatten() {
+            name.hide_secrets();
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct LockHolder {
@@ -345,11 +353,14 @@ impl<'de> Deserialize<'de> for Deadlock {
                 messages: fix.messages,
             });
         }
+        // A saved scan can still hold a password in the name that a client reported.
+        let mut processes = wire.processes;
+        processes.iter_mut().for_each(DeadlockProcess::hide_secrets);
         Ok(Deadlock {
             id: wire.id,
             at: wire.at,
             source: wire.source,
-            processes: wire.processes,
+            processes,
             resources: wire.resources,
             pattern: wire.pattern,
             objects: wire.objects,
@@ -891,9 +902,7 @@ fn redact_processes(processes: &mut [DeadlockProcess], grammar: &crate::dialect:
             .procedure
             .as_deref()
             .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar));
-        for name in [&mut process.login, &mut process.host, &mut process.application].into_iter().flatten() {
-            name.hide_secrets();
-        }
+        process.hide_secrets();
     }
 }
 

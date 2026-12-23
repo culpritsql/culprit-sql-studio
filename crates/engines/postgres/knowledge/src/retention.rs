@@ -1,6 +1,6 @@
 //! Observed cleanup retainers keep native horizons and lifecycle context separate from causal claims.
 use culprit_check_kit::maintenance::RetentionSlotProof;
-use culprit_model::Counter;
+use culprit_model::{ClientName, Counter};
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
     ids::valid_evidence_key as valid_key,
@@ -166,13 +166,19 @@ impl RetentionObservation {
             .filter_map(|horizon| horizon.transactions_behind.map(Counter::get))
             .max()
     }
+    /// What holds the rows back, as its client names itself, or its login when it doesn't.
+    fn program(&self) -> Option<ClientName> {
+        let client = self.client.as_ref()?;
+        client.application.as_ref().or(client.user.as_ref()).map(ClientName::shown)
+    }
+
     /// Existing presentation vocabulary, projected from a selected native horizon; never used as a fallback read.
     pub fn display(&self, kind: CleanupHorizon) -> OpenTransaction {
         OpenTransaction {
             catalog_only: kind != CleanupHorizon::Data,
             session: self.name.clone(),
             seconds: self.age_seconds.unwrap_or(0.0),
-            program: self.client.as_ref().and_then(|client| client.application.clone().or_else(|| client.user.clone())),
+            program: self.program(),
             activity: self.activity,
             state: self.native_state.clone(),
             holder: self.holder,
@@ -414,10 +420,7 @@ pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::mai
                 horizon,
                 complete,
                 tied,
-                program: row
-                    .client
-                    .as_ref()
-                    .and_then(|client| client.application.clone().or_else(|| client.user.clone())),
+                program: row.program(),
             });
         }
     }

@@ -106,6 +106,20 @@ mod tests {
         assert_eq!(a.id, b.id);
     }
 
+    #[test]
+    fn a_saved_deadlock_is_read_without_the_password_in_a_clients_name() {
+        let mut saved =
+            serde_json::to_value(Deadlock::new("x", None, vec![process("p1", "61", true)], vec![])).unwrap();
+        for name in ["login", "host", "application"] {
+            saved["processes"][0][name] = "App=orders;Pwd=pa55".into();
+        }
+        let read: Deadlock = serde_json::from_value(saved).unwrap();
+        let process = &read.processes[0];
+        for name in [&process.login, &process.host, &process.application] {
+            assert_eq!(name.as_deref(), Some("App=orders;Pwd=…"));
+        }
+    }
+
     /// R49b-H3: a saved deadlock refuses a field its recorded shape does not declare.
     #[test]
     fn unknown_fields_on_a_deadlock_and_its_recorded_messages_are_refused() {

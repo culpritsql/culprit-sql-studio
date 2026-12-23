@@ -94,6 +94,36 @@ fn mars_groups_sessions_once_and_keeps_measured_session_totals_separate_from_req
 }
 
 #[test]
+fn sessions_that_differ_only_by_the_password_in_their_name_are_one_group_without_it() {
+    let read = read();
+    let stored = |password: &str| serde_json::from_value(format!("App=orders;Pwd={password}").into()).unwrap();
+    let session = |id: &str, password: &str| {
+        let mut row = read.observations[0].clone();
+        row.key.session.id = id.into();
+        row.session_counters.logical_reads = Some(culprit_model::Counter::new(7));
+        let client = row.client.as_mut().unwrap();
+        (client.application, client.host, client.user) =
+            (Some(stored(password)), Some(stored(password)), Some(stored(password)));
+        row.session_context.as_deref_mut().unwrap().client_library = Some(stored(password));
+        row
+    };
+    let rows = vec![session("61", "first-pa55"), session("62", "second-pa55")];
+    let census = report(&with_rows(read.clone(), rows));
+    let groups = &census.client_groups;
+    assert_eq!((groups.available_groups, groups.grouped_sessions), (1, 2));
+    let group = &groups.entries[0];
+    assert_eq!((group.observed_sessions, value(group, "session_logical_reads")), (2, Some("14")));
+    for field in ["application", "host", "library"] {
+        assert_eq!(value(group, field), Some("App=orders;Pwd=…"));
+    }
+    let recent = &census.recent_clients.groups.entries[0];
+    assert_eq!(value(recent, "reported_login"), Some("App=orders;Pwd=…"));
+    assert_eq!(value(recent, "reported_login_labels"), Some("1"));
+    let output = serde_json::to_string(&census).unwrap();
+    assert!(!output.contains("pa55"), "{output}");
+}
+
+#[test]
 fn every_contradictory_mars_session_projection_withdraws_the_whole_session_in_either_order() {
     for changed in
         ["application", "host", "library", "database-id", "database-name", "end", "reads", "session_writes", "elapsed"]

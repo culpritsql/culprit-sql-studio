@@ -171,21 +171,30 @@ impl<Session, Cached> DerivedIncident<Session, Cached> {
             self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
         {
             query.sql.redact_for_grammar(grammar);
-            if let Some(caller) = &mut query.caller {
-                caller.hide_secrets();
-            }
         }
-        if let Some(caller) = &mut self.caller {
-            caller.hide_secrets();
-        }
+        self.hide_secrets();
         Ok(())
     }
 
-    /// Render again only on a reader-owned copy. Never rewrite a saved artifact to select a language.
-    pub fn refresh_language(&mut self) -> Result<()> {
+    fn hide_secrets(&mut self) {
+        let callers = self
+            .affected_queries
+            .iter_mut()
+            .chain(&mut self.culprit_queries)
+            .chain(&mut self.candidate_queries)
+            .map(|query| &mut query.caller);
+        for caller in callers.chain([&mut self.caller]).flatten() {
+            caller.hide_secrets();
+        }
+    }
+
+    /// Make a stored incident ready for its reader: in the reader's language, and without the passwords that a client
+    /// reported in its name. Never change the stored one.
+    pub fn refresh_for_reader(&mut self) -> Result<()> {
         if !self.has_recorded_wording() {
             return Err(invalid());
         }
+        self.hide_secrets();
         self.render_wording()
     }
 

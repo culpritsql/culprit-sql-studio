@@ -141,11 +141,7 @@ impl TransactionMetadataAnswer {
                     statement: None,
                 }),
                 sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                caller: client.map(|client| DerivedCaller {
-                    client: Some(client.clone()),
-                    session_context: None,
-                    evidence: reference.clone(),
-                }),
+                caller: client.map(|client| DerivedCaller::from_client(client.clone(), reference.clone())),
                 evidence: vec![reference.clone()],
             });
         }

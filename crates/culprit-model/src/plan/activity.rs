@@ -4,7 +4,7 @@ use crate::ClientName;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct ActivityClient {
     pub application: Option<ClientName>,
@@ -16,6 +16,13 @@ impl ActivityClient {
         [&self.application, &self.user, &self.host]
             .into_iter()
             .all(|value| value.as_deref().is_none_or(|value| value.len() <= 512))
+    }
+
+    /// See [`ClientName::shown`].
+    pub fn shown(&self) -> Self {
+        let mut shown = self.clone();
+        shown.hide_secrets();
+        shown
     }
 
     /// See [`ClientName::hide_secrets`].

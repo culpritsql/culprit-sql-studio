@@ -7,7 +7,7 @@ use culprit_protocol::{
 };
 
 use super::super::writers::{PageWaitWriterCandidate, PageWaitWriterObservation, PageWaitWriterRequest};
-use culprit_model::NativeActivityIdentity;
+use culprit_model::{NativeActivityIdentity, plan::ActivityClient};
 use culprit_protocol::{
     activity::ActivityIndex,
     maintenance::{MaintenanceClassification, MaintenanceClassificationIssue},
@@ -156,7 +156,7 @@ fn render<N: RequestSession, L: ActivityLock>(
         request_state,
         relation,
         sql: request.map(|request| request.statement.clone_redacted_for_grammar(engine.grammar())),
-        client: request.and_then(|request| request.client.clone()),
+        client: request.and_then(|request| request.client.as_ref()).map(ActivityClient::shown),
         plan_identity: request.and(current.plan_identity.as_ref()).cloned(),
         accesses: request.and(current.binding.as_ref()).map_or_else(Vec::new, |binding| binding.accesses.clone()),
         maintenance,

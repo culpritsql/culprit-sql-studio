@@ -1,5 +1,5 @@
 //! Report a retained census using its session index, preserving request and session lifetimes.
-use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, t};
+use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, plan::ActivityClient, t};
 use culprit_protocol::activity::ActivityFrameEvidence;
 use culprit_protocol::{
     ActivityPopulation, DiagnosticEvidenceRef,
@@ -119,7 +119,7 @@ pub struct Participant<'a, Native> {
 impl<Native> Participant<'_, Native> {
     pub fn entry(self, reference: Option<&DiagnosticEvidenceRef>) -> SessionCensusEntry {
         let point = self.point;
-        let client = point.client;
+        let client = point.client.map(ActivityClient::shown).unwrap_or_default();
         let context = self.context;
         let mut fields = vec![
             Field::text("actor_state", t!("view.session_census.field.actor_state"), Some(point.state.to_owned())),
@@ -142,22 +142,14 @@ impl<Native> Participant<'_, Native> {
             Field::text(
                 "application",
                 t!("view.session_census.field.application"),
-                client.and_then(|value| value.application.clone()).map(String::from),
+                client.application.map(String::from),
             ),
-            Field::text(
-                "login",
-                t!("view.session_census.field.login"),
-                client.and_then(|value| value.user.clone()).map(String::from),
-            ),
-            Field::text(
-                "host",
-                t!("view.session_census.field.host"),
-                client.and_then(|value| value.host.clone()).map(String::from),
-            ),
+            Field::text("login", t!("view.session_census.field.login"), client.user.map(String::from)),
+            Field::text("host", t!("view.session_census.field.host"), client.host.map(String::from)),
             Field::text(
                 "library",
                 t!("view.session_census.field.library"),
-                context.and_then(|value| value.client_library.clone()).map(String::from),
+                context.and_then(|value| value.client_library.as_ref()).map(|name| name.shown().into()),
             ),
             Field::number(
                 "client_process",

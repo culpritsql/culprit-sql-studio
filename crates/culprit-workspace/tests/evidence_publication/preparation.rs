@@ -276,6 +276,22 @@ fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sq
 }
 
 #[test]
+fn a_client_column_of_the_archive_holds_no_password_from_an_old_record() {
+    let (_, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let TelemetryRecord::Activity(mut activity) = records[0].clone() else { panic!() };
+    activity.client = Some(culprit_model::plan::ActivityClient {
+        application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
+        user: Some("reader".into()),
+        host: None,
+    });
+    let projected = fixture_projection(&TelemetryRecord::Activity(activity));
+    let columns = wire(schema::activity::observations(&[]).unwrap(), &projected);
+    assert_eq!(columns["ClientApplication"], "App=orders;Pwd=…");
+    assert_eq!(columns["ClientUser"], "reader");
+    assert!(columns["ClientHost"].is_null());
+}
+
+#[test]
 fn activity_facts_keep_unknowns_and_native_statement_identity_without_copying_full_sql_into_projection() {
     let (source, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(native) = &records[0] else { panic!() };

@@ -230,10 +230,12 @@ fn long_unicode_statement_and_client_context_are_bounded_without_hiding_verifica
 }
 
 #[test]
-fn the_text_hides_the_password_in_a_stored_clients_name() {
+fn nobody_sees_the_password_in_a_stored_clients_name() {
     let mut row = observation();
     row.request.as_mut().unwrap().client =
         Some(ActivityClient { application: Some(stored_client()), user: None, host: None });
-    let output = task_space(&report(&[row], SourceState::Collected));
-    assert!(output.contains(SHOWN_CLIENT) && !output.contains(PASSWORD), "{output}");
+    let report = report(&[row], SourceState::Collected);
+    for output in [task_space(&report), serde_json::to_string(&report).unwrap()] {
+        assert!(output.contains(SHOWN_CLIENT) && !output.contains(PASSWORD), "{output}");
+    }
 }

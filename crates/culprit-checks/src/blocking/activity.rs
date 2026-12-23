@@ -4,7 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 
 use super::graph::Graph;
-use culprit_model::{Counter, Digest, Result, error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_model::{
+    Counter, Digest, Result,
+    error_detail::CollectionStop,
+    plan::{ActivityClient, DefinitionPayload},
+};
 use culprit_protocol::{
     NativeReadContext, Session, SessionStatementContext,
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner},
@@ -68,6 +72,7 @@ fn number(value: Option<Counter>) -> Option<f64> {
     value.map(|value| value.get() as f64)
 }
 fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Session {
+    let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
     Session {
         resource_usage: None,
         progress_eligible: None,
@@ -76,9 +81,9 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
         activity_key: Some(row.key.clone()),
         id: row.key.session.id.clone(),
         action_target: None,
-        user: row.client.as_ref().and_then(|client| client.user.clone()),
-        application: row.client.as_ref().and_then(|client| client.application.clone()),
-        host: row.client.as_ref().and_then(|client| client.host.clone()),
+        user: client.user,
+        application: client.application,
+        host: client.host,
         database: row.database.clone(),
         state: row.state.clone(),
         command: row.command.clone(),
@@ -111,7 +116,7 @@ mod tests {
     use crate::blocking::made_up_engine::{
         ENGINE, Point, context, idle_session, index, request, session_owner, waits_on,
     };
-    use culprit_model::{StatementMaintenance, dialect::MaintenanceKind};
+    use culprit_model::{StatementMaintenance, dialect::MaintenanceKind, plan::ActivityClient};
     use culprit_protocol::{
         ActivityWaitOwner, NativeReadContext, SessionStatementContext, SourcePartition, TransactionWaitOwner,
         activity::{ActivityIndex, LockWait},
@@ -138,6 +143,20 @@ mod tests {
 
     fn lock(object: &str) -> LockWait<Infallible> {
         LockWait { session: "42".into(), object: Some(object.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn a_blocker_from_a_saved_capture_is_named_without_its_password() {
+        let mut rows = waiting();
+        rows[1].client = Some(ActivityClient {
+            application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
+            user: Some("reader".into()),
+            host: Some("app-2".into()),
+        });
+        let graph = graph(&rows);
+        let head = graph.chains[0].tree.context.as_ref().unwrap();
+        assert_eq!(head.application.as_deref(), Some("App=orders;Pwd=…"));
+        assert_eq!((head.user.as_deref(), head.host.as_deref()), (Some("reader"), Some("app-2")));
     }
 
     #[test]

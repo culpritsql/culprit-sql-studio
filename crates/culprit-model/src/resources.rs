@@ -548,6 +548,8 @@ pub struct OpenTransaction {
     pub session: String,
     /// How long it has been open. Zero when the engine doesn't say (a replication slot).
     pub seconds: f64,
+    /// A saved scan can still hold a password in it.
+    #[serde(default, deserialize_with = "saved_program")]
     pub program: Option<ClientName>,
     /// What it's doing, as a fact: what held-cleanup decides on, and what [`OpenTransaction::state_words`] says.
     pub activity: TransactionActivity,
@@ -1109,6 +1111,10 @@ pub struct Replica {
     pub database: Option<String>,
 }
 
+fn saved_program<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Option<ClientName>, D::Error> {
+    Ok(Option::<ClientName>::deserialize(saved)?.map(|name| name.shown()))
+}
+
 fn without_secrets<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<String, D::Error> {
     Ok(crate::without_secrets(&String::deserialize(saved)?).into_owned())
 }
@@ -1558,6 +1564,15 @@ mod signal_tests {
         assert_eq!(serde_json::from_value::<Replica>(saved.clone()).unwrap().name, "App=orders;Pwd=…");
         saved.as_object_mut().unwrap().remove("condition");
         assert!(serde_json::from_value::<Replica>(saved).is_err());
+    }
+
+    #[test]
+    fn a_saved_transaction_is_read_without_the_password_in_its_program() {
+        let mut saved = serde_json::to_value(OpenTransaction::default()).unwrap();
+        assert_eq!(serde_json::from_value::<OpenTransaction>(saved.clone()).unwrap().program, None);
+        saved["program"] = "App=orders;Pwd=pa55".into();
+        let read: OpenTransaction = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.program.as_deref(), Some("App=orders;Pwd=…"));
     }
 
     #[test]

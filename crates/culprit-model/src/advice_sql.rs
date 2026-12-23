@@ -2358,6 +2358,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_printed_record_hides_the_password_that_a_stored_one_keeps() {
+        let stored: crate::ClientName = serde_json::from_str("\"password=pa55\"").unwrap();
+        assert_eq!(serde_json::to_value(&stored).unwrap(), "password=pa55");
+        for access in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+            let reader = AdvicePresentation::new(access, &QuoteDoubleDialect, &TEST_GRAMMAR, 2);
+            assert_eq!(present_json_value(&stored, reader).unwrap(), "password=…");
+        }
+    }
+
+    #[test]
     fn advice_sql_redact_is_idempotent_zero_canary_and_presentation_switches_wire_to_string() {
         let mut b = AdviceSql::builder();
         b.fragment(ALTER_DB)

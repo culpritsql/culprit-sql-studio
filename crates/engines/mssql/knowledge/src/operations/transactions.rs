@@ -111,7 +111,7 @@ pub fn oldest_open_transaction(
         catalog_only: false,
         session: row.session.id.clone(),
         seconds: row.age_seconds?.get() as f64,
-        program: row.program.clone().filter(|value| !value.trim().is_empty()),
+        program: row.program.as_ref().filter(|value| !value.trim().is_empty()).map(ClientName::shown),
         activity: match (row.native_status.as_deref(), row.snapshot_isolation == Some(true)) {
             (Some("sleeping"), _) => TransactionActivity::IdleInTransaction,
             (_, true) => TransactionActivity::Snapshot,

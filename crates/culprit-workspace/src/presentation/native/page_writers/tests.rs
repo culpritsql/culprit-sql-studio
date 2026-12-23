@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
+use crate::disclosure_probe::{PASSWORD, SHOWN_CLIENT, stored_client};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
@@ -104,6 +105,17 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
         assert!(text.contains(limitation.as_str()));
     }
     assert_eq!(before, serde_json::to_string(&report).unwrap());
+}
+
+#[test]
+fn nobody_sees_the_password_in_a_stored_clients_name() {
+    let report = report_with(PageWriterCase::TargetWriter, true, true, |row| {
+        let request = row.candidates[0].request.as_mut().unwrap();
+        request.client = Some(ActivityClient { application: Some(stored_client()), user: None, host: None });
+    });
+    for output in [page_wait_writers(&report), serde_json::to_string(&report).unwrap()] {
+        assert!(output.contains(SHOWN_CLIENT) && !output.contains(PASSWORD), "{output}");
+    }
 }
 
 #[test]

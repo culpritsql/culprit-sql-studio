@@ -1142,6 +1142,28 @@ mod leak {
         }
     }
 
+    /// The owner of the data sees its values, and the names of the clients without a password in them.
+    #[test]
+    fn a_saved_scan_shows_nobody_a_password() {
+        struct Everything;
+        impl culprit_model::disclosure::QueryAccess for Everything {
+            fn allows_original_sql(&self, _: &EngineId) -> bool {
+                true
+            }
+        }
+        let roster = crate::fixture_admission::fixture_roster();
+        for engine in engines() {
+            let owner = roster.require(&engine).unwrap();
+            let saved = serde_json::to_value(plant(&engine, &planted_sql())).unwrap();
+            let snapshot: SnapshotDraft = serde_json::from_value(saved).unwrap();
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+            let reader = SqlDisclosure::at_publication(owner, &Everything).advice_presentation();
+            let output = culprit_model::present_json_string(&report, reader).unwrap();
+            assert!(output.contains(VALUE) && output.contains(SHOWN_CLIENT), "{}", engine.as_str());
+            assert_eq!(window(&output, PASSWORD), None, "{}", engine.as_str());
+        }
+    }
+
     /// Scans of real servers. They hold what the planted ones don't: plans, and statements that a library writes.
     const DEMOS: [&str; 6] = [
         "mssql-demo.report.json",

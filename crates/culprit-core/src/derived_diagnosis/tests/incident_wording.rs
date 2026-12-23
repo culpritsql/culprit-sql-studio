@@ -1,8 +1,9 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
-use super::{DerivedIncident, capture, incident};
+use super::{DerivedCaller, DerivedIncident, DerivedIncidentQuery, capture, incident};
 use culprit_model::{
     i18n::{Message, MessageValue, scope},
     message,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
@@ -194,7 +195,7 @@ fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
     scope("fr", || {
         let mut read: DerivedIncident = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(bytes, serde_json::to_vec(&read).unwrap());
-        read.refresh_language().unwrap();
+        read.refresh_for_reader().unwrap();
         assert_eq!(read.messages, original.messages);
         assert_eq!(read.revision_reference, original.revision_reference);
         assert_eq!(read.entry.title.as_str(), original.messages.title.render());
@@ -205,6 +206,32 @@ fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
             assert_ne!(read.entry.title, original.entry.title);
         }
     });
+}
+
+#[test]
+fn nobody_reads_the_password_in_the_name_of_a_caller() {
+    let client = || ActivityClient {
+        application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
+        user: Some("reader".into()),
+        host: None,
+    };
+    let evidence = super::reference("original");
+    let query = DerivedIncidentQuery::from_event(
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        Some(client()),
+        evidence.clone(),
+    );
+    let mut row = recorded();
+    row.caller = Some(DerivedCaller { client: Some(client()), session_context: None, evidence });
+    row.candidate_queries = vec![query.clone()];
+    row.candidate_queries[0].caller = row.caller.clone();
+    let mut read = row.clone();
+    read.refresh_for_reader().unwrap();
+    for caller in [query.caller, read.caller, read.candidate_queries.remove(0).caller] {
+        let client = caller.unwrap().client.unwrap();
+        assert_eq!(client.application.as_deref(), Some("App=orders;Pwd=…"));
+        assert_eq!(client.user.as_deref(), Some("reader"));
+    }
 }
 
 #[test]
@@ -250,7 +277,7 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     row.victim_summary.push_str("stale");
     let before = row.clone();
     assert!(row.redact_for_grammar(owner.grammar()).is_err());
-    assert!(row.refresh_language().is_err());
+    assert!(row.refresh_for_reader().is_err());
     assert_eq!(row, before);
 }
 

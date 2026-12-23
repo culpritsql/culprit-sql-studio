@@ -223,7 +223,7 @@ fn qualified<R: TaskSpaceRequest>(
         observed_from: row.before_check.as_ref()?.observed_at.clone(),
         observed_until: row.after_check.as_ref()?.observed_at.clone(),
         statement,
-        client: request.client().cloned(),
+        client: request.client().map(ActivityClient::shown),
     })
 }
 

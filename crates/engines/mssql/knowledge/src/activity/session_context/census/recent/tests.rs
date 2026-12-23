@@ -5,7 +5,7 @@ fn session<'a>(application: Option<&'a str>, last_end_age_ms: Option<u64>) -> Re
         client: ClientDetails {
             last_end_age_ms: last_end_age_ms.map(Counter::new),
             application,
-            login: Some("reported-login"),
+            login: Some("reported-login".into()),
             protocol: Some("42"),
             physical_reads: Some(Counter::new(200)),
             idle_connection: None,

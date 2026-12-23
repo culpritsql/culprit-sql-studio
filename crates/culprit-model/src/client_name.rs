@@ -8,19 +8,34 @@ use ts_rs::TS;
 /// The application or the host that a client reports. The client chooses the text, and some report their whole
 /// connection string. A password in it is replaced here, so no new record, ID or finding holds it.
 ///
-/// Reading a stored record keeps the name as it is, because the record's digest covers it. A shared copy of the record
-/// calls [`ClientName::hide_secrets`].
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners,
-)]
+/// Reading a stored record keeps the name as it is, because the record's digest covers it. What is made of the record
+/// for a reader takes [`ClientName::shown`], and JSON for a reader is written that way.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[ts(type = "string")]
 pub struct ClientName(String);
 
 impl ClientName {
+    /// This name without the passwords that a stored record can still hold in it.
+    pub fn shown(&self) -> Self {
+        Self::from(&self.0)
+    }
+
     /// Takes the passwords out of a name that was read from a stored record.
     pub fn hide_secrets(&mut self) {
-        *self = Self::from(&self.0);
+        *self = self.shown();
+    }
+}
+
+/// A record that is printed as it was stored still holds its names as they were written, so they are cleaned here.
+/// Without a reader it's being stored or checked against its digest, and the name stays the same.
+impl Serialize for ClientName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if crate::advice_sql::active_presentation_disclosure().is_some() {
+            without_secrets(&self.0).serialize(serializer)
+        } else {
+            self.0.serialize(serializer)
+        }
     }
 }
 
