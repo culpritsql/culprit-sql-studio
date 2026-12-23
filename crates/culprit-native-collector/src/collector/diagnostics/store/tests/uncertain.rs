@@ -83,7 +83,7 @@ async fn full_state(path: &std::path::Path, lifecycle: DiagnosticLifecycle) -> (
     assert!(room < 16, "{room} bytes are free");
     full.episodes.extend(incidents.iter().cloned());
     let key = full.key().unwrap();
-    let mut files = Files::open(test_capture_admission(), &path).unwrap();
+    let mut files = Files::open(test_capture_admission(), path).unwrap();
     files.recover().unwrap();
     let filled = files.journal.with_accounted_tx(|tx| {
         let (receipt, _) = stored::saved_checkpoint::<DiagnosticEpisode>(tx, &key)?.unwrap();
