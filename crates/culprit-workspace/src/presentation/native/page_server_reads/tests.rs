@@ -212,11 +212,14 @@ fn partial_unverified_statement_evidence_stays_visible_with_native_counts_and_no
         preview: None,
         preview_truncated: false,
         unavailable: Some(PayloadUnavailable::NotCollected),
-        unavailable_explanation: Some(t!(
-            "view.query_store_statement.unavailable",
-            reason = t!("engine.cached_plans.reason.not_collected")
-        )),
-        explanation: t!("view.page_server_reads.statement.unverified"),
+        unavailable_explanation: Some(
+            culprit_model::message!(
+                "view.query_store_statement.unavailable",
+                reason = culprit_model::message!("engine.cached_plans.reason.not_collected")
+            )
+            .into(),
+        ),
+        explanation: culprit_model::message!("view.page_server_reads.statement.unverified").into(),
     }));
     let text = page_server_reads(&report);
     for qualification in &report.limitations {
@@ -250,7 +253,7 @@ fn captured_statement_text_and_json_keep_the_binders_preview_while_namespace_rem
         preview_truncated: true,
         unavailable: None,
         unavailable_explanation: None,
-        explanation: t!("view.page_server_reads.statement.captured"),
+        explanation: culprit_model::message!("view.page_server_reads.statement.captured").into(),
     }));
     let text = page_server_reads(&report);
     assert!(text.contains(preview));

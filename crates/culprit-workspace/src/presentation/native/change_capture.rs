@@ -12,7 +12,7 @@ pub(super) fn render(history: ChangeCaptureHistory<'_>) -> String {
             limitations: history.limitations,
         },
         history.entries(crate::presentation::text::BRIEF_FINDING_LIMIT, DISPLAY_FIELDS).map(|entry| {
-            let mut details = vec![entry.explanation.to_owned()];
+            let mut details = vec![entry.explanation.to_string()];
             details.extend(entry.fields.iter().map(|field| {
                 t!(
                     "view.counter_ratios.cli.metric",
@@ -24,8 +24,8 @@ pub(super) fn render(history: ChangeCaptureHistory<'_>) -> String {
                         .unwrap_or_else(|| t!("view.wait_counters.unknown"))
                 )
             }));
-            details.extend([entry.investigation.to_owned(), entry.verify.to_owned()]);
-            (entry.title, details)
+            details.extend([entry.investigation.to_string(), entry.verify.to_string()]);
+            (entry.title.as_str(), details)
         }),
     );
     if let Some(bounds) = &history.original_read_bounds {

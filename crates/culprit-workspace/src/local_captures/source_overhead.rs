@@ -125,7 +125,9 @@ mod tests {
             connection: connection.into(),
             bytes_read: 0,
             original: RecordedSourceAcquisition::Captured { read: Box::new(original) },
-            report: HistoricalSourceOverhead::Unavailable { reason: "unused".into() },
+            report: HistoricalSourceOverhead::Unavailable {
+                reason: culprit_model::i18n::ReportText::display_only("unused"),
+            },
             route: Some(binding),
         }
     }

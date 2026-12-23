@@ -30,7 +30,7 @@ pub fn page_server_reads(report: &PageServerReadReport) -> String {
                 ));
             }
             if let Some(statement) = &entry.statement {
-                details.push(statement.explanation.clone());
+                details.push(statement.explanation.to_string());
                 if let Some(preview) = &statement.preview {
                     details.push(t!("evidence.cli.page_server_reads.statement", statement = preview));
                 }
@@ -38,7 +38,7 @@ pub fn page_server_reads(report: &PageServerReadReport) -> String {
                     details.push(t!("view.query_store_statement.shortened"));
                 }
                 if let Some(unavailable) = &statement.unavailable_explanation {
-                    details.push(unavailable.clone());
+                    details.push(unavailable.to_string());
                 }
             }
             details.extend(entry.explanation.limitations.iter().cloned());

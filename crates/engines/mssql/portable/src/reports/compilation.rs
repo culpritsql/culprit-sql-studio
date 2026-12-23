@@ -152,6 +152,8 @@ pub struct QueryStoreStatementExplanation<EvidenceRef> {
     pub preview_truncated: bool,
     pub unavailable: Option<PayloadUnavailable>,
     /// Rust-rendered availability; surfaces retain the typed reason without duplicating its vocabulary.
-    pub unavailable_explanation: Option<String>,
-    pub explanation: String,
+    #[ts(as = "Option<String>")]
+    pub unavailable_explanation: Option<ReportText>,
+    #[ts(as = "String")]
+    pub explanation: ReportText,
 }

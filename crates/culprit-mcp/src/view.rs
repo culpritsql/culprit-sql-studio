@@ -410,17 +410,19 @@ pub fn table_at_publication(
     let policy = policy.for_owner(owner);
     let native_catalog = NativeCatalog::from_snapshot(s, owner);
     let matches = selected_tables(&s.tables, wanted, owner);
+    // What was asked for can be anything, so only a name is repeated.
+    let named = |wanted: &str| policy.object_name(wanted).unwrap_or_else(|| "…".into());
     let t = match matches.as_slice() {
         [one] => *one,
         [] => {
-            return Err(Error::not_found(culprit_model::t!("mcp.error.no_table", wanted = policy.opaque(wanted)))
+            return Err(Error::not_found(culprit_model::t!("mcp.error.no_table", wanted = named(wanted)))
                 .with_hint(culprit_model::t!("mcp.error.no_table_hint")));
         }
         many => {
             let names: Vec<String> = many.iter().map(|t| qualified_subject(&t.schema, &t.name)).collect();
             return Err(Error::invalid(culprit_model::t!(
                 "mcp.error.ambiguous_table",
-                wanted = policy.opaque(wanted),
+                wanted = named(wanted),
                 tables = names.join(", ")
             )));
         }

@@ -33,7 +33,7 @@ pub fn value_with(
             })
         }
         HistoricalSourceOverhead::Unavailable { reason } => json!({
-            "kind":"unavailable", "reason":policy.opaque(reason), "historical_context":true,
+            "kind":"unavailable", "reason":policy.report_text(reason), "historical_context":true,
         }),
     }
 }
@@ -46,7 +46,7 @@ pub(super) fn attach(
     let mut original = crate::source_overhead::explain_snapshot(&report.snapshot);
     if original.is_empty() && !report.sections.source_acquisitions().unwrap_or_default().is_empty() {
         original.push(HistoricalSourceOverhead::Unavailable {
-            reason: culprit_model::t!("view.source_overhead.invalid_saved"),
+            reason: culprit_model::message!("view.source_overhead.invalid_saved").into(),
         });
     }
     if !original.is_empty() {

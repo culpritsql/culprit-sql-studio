@@ -869,7 +869,7 @@ mod tests {
             preview_truncated: true,
             unavailable: None,
             unavailable_explanation: None,
-            explanation: String::new(),
+            explanation: culprit_model::i18n::ReportText::display_only(""),
         };
         assert!(query_store_preview(&statement, policy).is_none());
 

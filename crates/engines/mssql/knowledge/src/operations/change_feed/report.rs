@@ -5,7 +5,8 @@ use crate::operations::change_capture::{
 };
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
-    i18n::Message,
+    i18n::{Message, MessageValue},
+    message,
     sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
     t,
 };
@@ -80,8 +81,8 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlChangeFeedObservation>) -> ChangeCaptu
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlChangeFeedData::Error(error) => (
             ChangeCaptureEntryKind::Error,
-            t!("view.change_feed.entry.error", number = format::digits(error.error_number.to_string())),
-            t!("view.change_feed.entry.error_context"),
+            message!("view.change_feed.entry.error", number = MessageValue::Digits(error.error_number.to_string())),
+            message!("view.change_feed.entry.error_context"),
             vec![
                 field("session_id", t!("view.change_feed.field.scan_id"), Some(error.session_id.to_string())),
                 field("source_task", t!("view.change_feed.field.task"), error.source_task.map(|v| v.to_string())),
@@ -97,22 +98,22 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlChangeFeedObservation>) -> ChangeCaptu
                 field("entry_time", t!("view.change_feed.field.entered"), error.entered_without_offset.clone()),
                 field("command_id", t!("view.change_feed.field.command"), error.command_id.map(|v| v.to_string())),
             ],
-            t!("view.change_feed.error.investigate"),
-            t!("view.change_feed.error.verify"),
+            message!("view.change_feed.error.investigate"),
+            message!("view.change_feed.error.verify"),
         ),
         MssqlChangeFeedData::ScanSession(scan) => {
             let aggregate = scan.session_id == 0;
             (
                 if aggregate { ChangeCaptureEntryKind::Aggregate } else { ChangeCaptureEntryKind::ScanSession },
                 if aggregate {
-                    t!("view.change_feed.entry.aggregate")
+                    message!("view.change_feed.entry.aggregate")
                 } else {
-                    t!("view.change_feed.entry.scan", id = format::digits(scan.session_id.to_string()))
+                    message!("view.change_feed.entry.scan", id = MessageValue::Digits(scan.session_id.to_string()))
                 },
                 if aggregate {
-                    t!("view.change_feed.entry.aggregate_context")
+                    message!("view.change_feed.entry.aggregate_context")
                 } else {
-                    t!("view.change_feed.entry.scan_context")
+                    message!("view.change_feed.entry.scan_context")
                 },
                 vec![
                     field("batch_processing_phase", t!("view.change_feed.field.phase"), scan.native_phase.clone()),
@@ -141,8 +142,8 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlChangeFeedObservation>) -> ChangeCaptu
                         scan.processed_commit_without_offset.clone(),
                     ),
                 ],
-                t!("view.change_feed.scan.investigate"),
-                t!("view.change_feed.scan.verify"),
+                message!("view.change_feed.scan.investigate"),
+                message!("view.change_feed.scan.verify"),
             )
         }
         MssqlChangeFeedData::Availability(_) => unreachable!("availability is not an incident entry"),
@@ -152,11 +153,11 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlChangeFeedObservation>) -> ChangeCaptu
         observation_key: row.key.to_owned(),
         kind,
         observed_at: point.observed_at.clone(),
-        title,
-        explanation,
+        title: title.into(),
+        explanation: explanation.into(),
         fields,
-        investigation,
-        verify,
+        investigation: investigation.into(),
+        verify: verify.into(),
     }
 }
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {
@@ -198,7 +199,7 @@ mod tests {
             .map(|(point, position)| {
                 let point = point.bind(&request_memory::context(), position);
                 let shown = entry(&ChangeCaptureRow { source: point.source(), key: "key", point: &point });
-                (shown.kind, shown.title, shown.explanation)
+                (shown.kind, shown.title.to_string(), shown.explanation.to_string())
             })
             .collect();
         assert_eq!(

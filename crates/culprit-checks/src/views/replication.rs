@@ -21,7 +21,7 @@ pub fn invalid_read() -> Error {
 pub fn unknown(scope: MeasurementScope) -> Details {
     Details::new(
         scope,
-        t!("view.replication.unknown.title"),
+        culprit_model::message!("view.replication.unknown.title"),
         culprit_model::message!("view.replication.unknown.detail"),
     )
 }

@@ -65,7 +65,7 @@ impl MemberReportView<'_> {
 pub struct Details {
     pub scope: MeasurementScope,
     pub conditions: Vec<ReplicationCondition>,
-    pub title: String,
+    pub title: ReportText,
     pub explanation: ReportText,
     pub fields: Vec<ReplicationField>,
     pub groups: Vec<ReplicationFieldGroup>,
@@ -74,11 +74,11 @@ pub struct Details {
 }
 
 impl Details {
-    pub fn new(scope: MeasurementScope, title: String, explanation: Message) -> Self {
+    pub fn new(scope: MeasurementScope, title: Message, explanation: Message) -> Self {
         Self {
             scope,
             conditions: Vec::new(),
-            title,
+            title: title.into(),
             explanation: explanation.into(),
             fields: Vec::new(),
             groups: Vec::new(),

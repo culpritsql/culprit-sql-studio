@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use culprit_model::{
     Error, MeasurementScope, ResetMarker, Result, SharedResourceKind, SourceOutcome, SourceState, StateSourceCoverage,
     coverage::consistent_source,
-    format, locate_error,
+    format,
+    i18n::{Message, MessageValue},
+    locate_error,
     measurement::CounterUnit,
     message,
     native_counters::{CounterNature, NativeCounterSet},
@@ -176,12 +178,13 @@ fn entry(point: &MssqlSchedulerPoint<'_>, observation_key: String) -> Result<Sch
             availability,
             unqualified,
             explanation: match field.kind {
-                MssqlNativeFieldKind::UnqualifiedCounter { required_global_trace_flag, .. } => Some(t!(
+                MssqlNativeFieldKind::UnqualifiedCounter { required_global_trace_flag, .. } => Some(message!(
                     "view.schedulers.counter.instrumentation",
-                    flag = format::digits(required_global_trace_flag.to_string())
+                    flag = MessageValue::Digits(required_global_trace_flag.to_string())
                 )),
                 _ => explanation(field.name, unit, nature),
-            },
+            }
+            .map(Into::into),
             unit,
             nature,
             reset,
@@ -195,16 +198,16 @@ fn entry(point: &MssqlSchedulerPoint<'_>, observation_key: String) -> Result<Sch
     })
 }
 
-fn explanation(name: &str, unit: Option<CounterUnit>, nature: Option<CounterNature>) -> Option<String> {
+fn explanation(name: &str, unit: Option<CounterUnit>, nature: Option<CounterNature>) -> Option<Message> {
     match name {
-        "queued_disk_io_count" => Some(t!("view.schedulers.counter.queued_io")),
-        "total_enqueued_tasks" => Some(t!("view.schedulers.counter.enqueued")),
-        "total_signal_time" => Some(t!("view.schedulers.counter.signal")),
-        "total_waits_completed" => Some(t!("view.schedulers.counter.waits_completed")),
-        "total_completed_tasks" => Some(t!("view.schedulers.counter.removed")),
+        "queued_disk_io_count" => Some(message!("view.schedulers.counter.queued_io")),
+        "total_enqueued_tasks" => Some(message!("view.schedulers.counter.enqueued")),
+        "total_signal_time" => Some(message!("view.schedulers.counter.signal")),
+        "total_waits_completed" => Some(message!("view.schedulers.counter.waits_completed")),
+        "total_completed_tasks" => Some(message!("view.schedulers.counter.removed")),
         _ => match (unit, nature) {
-            (Some(CounterUnit::Unknown), _) => Some(t!("view.schedulers.counter.unknown")),
-            (_, Some(CounterNature::Cumulative)) => Some(t!("view.schedulers.counter.cumulative")),
+            (Some(CounterUnit::Unknown), _) => Some(message!("view.schedulers.counter.unknown")),
+            (_, Some(CounterNature::Cumulative)) => Some(message!("view.schedulers.counter.cumulative")),
             _ => None,
         },
     }
@@ -485,8 +488,8 @@ mod tests {
             assert_eq!(field(&report, "total_signal_time").unit, Some(CounterUnit::Milliseconds));
             assert_eq!(field(&report, "total_signal_time").reset, Some(ResetMarker::Unknown));
             assert_eq!(
-                field(&report, "total_completed_tasks").explanation,
-                Some(t!("view.schedulers.counter.removed"))
+                field(&report, "total_completed_tasks").explanation.as_deref(),
+                Some(t!("view.schedulers.counter.removed").as_str())
             );
         }
     }

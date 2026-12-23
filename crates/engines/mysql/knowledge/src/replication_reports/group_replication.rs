@@ -170,10 +170,11 @@ fn entry(
         scope: MeasurementScope::Server,
         conditions: Vec::new(),
         title: if member.is_some() {
-            t!("view.group_replication.member_title")
+            message!("view.group_replication.member_title")
         } else {
-            t!("view.group_replication.statistics_title")
-        },
+            message!("view.group_replication.statistics_title")
+        }
+        .into(),
         explanation,
         fields: vec![
             field("member_id", key!("view.group_replication.field.member"), Some(member_id)),

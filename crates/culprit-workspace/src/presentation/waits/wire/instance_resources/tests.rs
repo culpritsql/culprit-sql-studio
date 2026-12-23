@@ -255,12 +255,19 @@ fn shared_instance_resources_withhold_free_text_and_keep_ids_and_counts() {
     let schedulers = report.schedulers.as_mut().unwrap();
     schedulers.source_reason = Some(culprit_model::i18n::ReportText::display_only("CANARY_SCHED_REASON"));
     schedulers.entries[0].observation_key = "canary-sched-obs-key".into();
-    schedulers.entries[0].fields[0].explanation = Some("CANARY_FIELD_EXPLANATION".into());
+    schedulers.entries[0].fields[0].explanation =
+        Some(culprit_model::i18n::ReportText::display_only("CANARY_FIELD_EXPLANATION"));
+    schedulers.entries[1].fields[0].explanation =
+        Some(culprit_model::message!("view.schedulers.counter.queued_io").into());
     let value = value(&report, redacted_policy());
     let schedulers = &value["schedulers"];
     assert!(schedulers["source_reason"].is_null());
     assert_eq!(schedulers["entries"][0]["fields"][0]["value"], "9007199254740993");
     assert!(schedulers["entries"][0]["fields"][0]["explanation"].is_null());
+    assert_eq!(
+        schedulers["entries"][1]["fields"][0]["explanation"],
+        culprit_model::t!("view.schedulers.counter.queued_io")
+    );
     let encoded = value.to_string();
     assert!(encoded.contains("canary-sched-obs-key"));
     for secret in ["CANARY_SCHED_REASON", "CANARY_FIELD_EXPLANATION"] {

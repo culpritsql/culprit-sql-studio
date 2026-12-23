@@ -53,7 +53,7 @@ fn availability(sample: &AvailabilityReplicaSample) -> Details {
     let conditions = availability_conditions(sample);
     let mut result = Details::new(
         MeasurementScope::Database,
-        t!("view.replication.mssql.availability.title"),
+        message!("view.replication.mssql.availability.title"),
         availability_explanation(sample, &conditions),
     );
     result.conditions = conditions;
@@ -128,8 +128,11 @@ fn geo(sample: &GeoReplicationSample) -> Details {
     } else if sample.state == Some(1) {
         words.push(message!("view.replication.mssql.geo.seeding"));
     }
-    let mut result =
-        Details::new(MeasurementScope::Database, t!("view.replication.mssql.geo.title"), Message::paragraph(words));
+    let mut result = Details::new(
+        MeasurementScope::Database,
+        message!("view.replication.mssql.geo.title"),
+        Message::paragraph(words),
+    );
     result.conditions = conditions;
     let primary = sample.role == Some(0);
     result.fields = vec![
@@ -178,7 +181,7 @@ fn geo(sample: &GeoReplicationSample) -> Details {
 fn hyperscale(sample: &MssqlHyperscaleReplica) -> Details {
     let mut result = Details::new(
         MeasurementScope::Database,
-        t!("view.replication.mssql.hyperscale.title"),
+        message!("view.replication.mssql.hyperscale.title"),
         message!("view.replication.mssql.hyperscale.explanation"),
     );
     result.fields = vec![
@@ -226,7 +229,7 @@ fn hyperscale(sample: &MssqlHyperscaleReplica) -> Details {
 fn azure_local(point: &MssqlAzureReplicaState) -> Details {
     let mut result = Details::new(
         MeasurementScope::Database,
-        t!("view.replication.mssql.azure_local.title"),
+        message!("view.replication.mssql.azure_local.title"),
         message!("view.replication.mssql.azure_local.explanation"),
     );
     result.conditions = database_conditions(&point.progress);

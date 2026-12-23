@@ -7,8 +7,9 @@ use crate::query_store::{
 };
 use culprit_model::{
     Error, Metric, Result, SourceOutcome, SourceState, format,
+    i18n::Message,
     identity::{NativePlanIdentity, NativeQueryIdentity},
-    key, locate_error,
+    key, locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::NativeMeasurementKey,
     t,
@@ -86,12 +87,14 @@ fn render_statement(
     let resolved = index.resolve(identity, recorded_id)?;
     let binding = resolved.state();
     let qualification = match binding {
-        QueryStoreStatementBinding::Captured => t!("view.page_server_reads.statement.captured"),
-        QueryStoreStatementBinding::Matched => t!("view.page_server_reads.statement.matched"),
-        QueryStoreStatementBinding::NotObserved => t!("view.page_server_reads.statement.not_observed"),
-        QueryStoreStatementBinding::SourceUnverified => t!("view.page_server_reads.statement.unverified"),
-        QueryStoreStatementBinding::SourceChanged => t!("view.page_server_reads.statement.changed"),
-        QueryStoreStatementBinding::IdentityUnavailable => t!("view.page_server_reads.statement.identity_unavailable"),
+        QueryStoreStatementBinding::Captured => message!("view.page_server_reads.statement.captured"),
+        QueryStoreStatementBinding::Matched => message!("view.page_server_reads.statement.matched"),
+        QueryStoreStatementBinding::NotObserved => message!("view.page_server_reads.statement.not_observed"),
+        QueryStoreStatementBinding::SourceUnverified => message!("view.page_server_reads.statement.unverified"),
+        QueryStoreStatementBinding::SourceChanged => message!("view.page_server_reads.statement.changed"),
+        QueryStoreStatementBinding::IdentityUnavailable => {
+            message!("view.page_server_reads.statement.identity_unavailable")
+        }
     };
     let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let evidence = match resolved.definition() {
@@ -111,14 +114,14 @@ fn render_statement(
         },
     };
     let origin = match evidence.origin {
-        StatementOrigin::Application => t!("view.page_server_reads.statement.origin.application"),
+        StatementOrigin::Application => message!("view.page_server_reads.statement.origin.application"),
         StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring => {
-            t!("view.page_server_reads.statement.origin.culprit")
+            message!("view.page_server_reads.statement.origin.culprit")
         }
-        StatementOrigin::EngineInternal => t!("view.page_server_reads.statement.origin.internal"),
-        StatementOrigin::Unknown => t!("view.page_server_reads.statement.origin.unknown"),
+        StatementOrigin::EngineInternal => message!("view.page_server_reads.statement.origin.internal"),
+        StatementOrigin::Unknown => message!("view.page_server_reads.statement.origin.unknown"),
     };
-    Ok(Box::new(evidence.explanation(format!("{qualification} {origin}"))))
+    Ok(Box::new(evidence.explanation(Message::append_paragraph(qualification, origin))))
 }
 
 fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: bool, limitations: &mut Vec<String>) {

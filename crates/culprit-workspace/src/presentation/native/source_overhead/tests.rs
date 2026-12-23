@@ -140,8 +140,9 @@ fn bounded_saved_history_uses_the_same_canonical_observations_and_marks_withdraw
         manifest_sha256: "private-archive-digest".into(),
         report: Box::new(view),
     };
-    let withheld =
-        culprit_core::HistoricalSourceOverhead::Unavailable { reason: t!("view.source_overhead.invalid_saved") };
+    let withheld = culprit_core::HistoricalSourceOverhead::Unavailable {
+        reason: culprit_model::message!("view.source_overhead.invalid_saved").into(),
+    };
     let text = historical_source_overhead(&[first.clone(), withheld.clone(), withheld.clone(), first]);
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.source_overhead.limit.historical")));
@@ -153,7 +154,7 @@ fn bounded_saved_history_uses_the_same_canonical_observations_and_marks_withdraw
 #[test]
 fn withdrawn_saved_metadata_has_no_borrowed_total_clock_or_current_identity() {
     let text = historical_source_overhead(&[culprit_core::HistoricalSourceOverhead::Unavailable {
-        reason: t!("view.source_overhead.invalid_saved"),
+        reason: culprit_model::message!("view.source_overhead.invalid_saved").into(),
     }]);
     assert!(text.contains(&t!("view.source_overhead.invalid_saved")));
     assert!(!text.contains("2026-11-17"));

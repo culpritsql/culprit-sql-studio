@@ -16,7 +16,7 @@ pub(super) fn explain(label: String, capture: Option<InspectedCaptureManifest>) 
             connection: label,
             bytes_read: 0,
             original: RecordedSourceAcquisition::Unavailable { reason: reason.clone() },
-            report: HistoricalSourceOverhead::Unavailable { reason: reason.render() },
+            report: HistoricalSourceOverhead::Unavailable { reason: reason.into() },
             route: None,
         });
     };

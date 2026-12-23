@@ -1,5 +1,5 @@
 //! Query compilation explanations and counter comparisons reference retained native facts independently of execution.
-use culprit_model::i18n::ReportText;
+use culprit_model::i18n::{Message, ReportText};
 use culprit_model::message;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -348,24 +348,24 @@ fn statement_report(
     definition: Option<DiagnosticEvidenceRef>,
 ) -> QueryStoreStatementExplanation {
     let binding_explanation = match binding {
-        QueryStoreStatementBinding::Captured => t!("view.compilation.statement.captured"),
-        QueryStoreStatementBinding::Matched => t!("view.compilation.statement.matched"),
+        QueryStoreStatementBinding::Captured => message!("view.compilation.statement.captured"),
+        QueryStoreStatementBinding::Matched => message!("view.compilation.statement.matched"),
         QueryStoreStatementBinding::IdentityUnavailable | QueryStoreStatementBinding::NotObserved => {
-            t!("view.compilation.statement.not_observed")
+            message!("view.compilation.statement.not_observed")
         }
-        QueryStoreStatementBinding::SourceUnverified => t!("view.compilation.statement.unverified"),
-        QueryStoreStatementBinding::SourceChanged => t!("view.compilation.statement.changed"),
+        QueryStoreStatementBinding::SourceUnverified => message!("view.compilation.statement.unverified"),
+        QueryStoreStatementBinding::SourceChanged => message!("view.compilation.statement.changed"),
     };
     let provenance = match origin {
-        StatementOrigin::Application => t!("view.compilation.statement.origin.application"),
+        StatementOrigin::Application => message!("view.compilation.statement.origin.application"),
         StatementOrigin::CulpritMonitoring | StatementOrigin::Culprit => {
-            t!("view.compilation.statement.origin.culprit")
+            message!("view.compilation.statement.origin.culprit")
         }
-        StatementOrigin::EngineInternal => t!("view.compilation.statement.origin.internal"),
-        StatementOrigin::Unknown => t!("view.compilation.statement.origin.unknown"),
+        StatementOrigin::EngineInternal => message!("view.compilation.statement.origin.internal"),
+        StatementOrigin::Unknown => message!("view.compilation.statement.origin.unknown"),
     };
     StatementEvidence { binding, payload, origin, monitoring_template_id, definition }
-        .explanation(format!("{binding_explanation} {provenance}"))
+        .explanation(Message::append_paragraph(binding_explanation, provenance))
 }
 
 fn readable(state: Option<SourceState>) -> bool {

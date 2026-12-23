@@ -24,7 +24,7 @@ where
             let Ok(record) = record else { return invalid() };
             match record {
                 RecordedSourceAcquisition::Unavailable { reason } => {
-                    HistoricalSourceOverhead::Unavailable { reason: reason.render() }
+                    HistoricalSourceOverhead::Unavailable { reason: reason.clone().into() }
                 }
                 RecordedSourceAcquisition::Captured { read: original }
                     if original.seal == SourceAcquisitionSeal::Sealed =>
@@ -47,13 +47,13 @@ where
                 shown = MessageValue::Digits(MAX_RECORDED_SOURCE_ACQUISITIONS.to_string()),
                 recorded = MessageValue::Digits(count.to_string())
             )
-            .render(),
+            .into(),
         });
     }
     reports
 }
 fn invalid<Summary>() -> HistoricalSourceOverhead<Summary> {
-    HistoricalSourceOverhead::Unavailable { reason: message!("view.source_overhead.invalid_saved").render() }
+    HistoricalSourceOverhead::Unavailable { reason: message!("view.source_overhead.invalid_saved").into() }
 }
 
 #[cfg(test)]

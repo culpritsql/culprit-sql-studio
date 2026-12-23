@@ -21,9 +21,9 @@ fn cdc_human_output_preserves_original_actions_qualifications_and_unavailable_st
             assert!(text.contains(limitation));
         }
         for entry in report.entries.iter().take(3) {
-            assert!(text.contains(&entry.title));
-            assert!(text.contains(&entry.investigation));
-            assert!(text.contains(&entry.verify));
+            assert!(text.contains(entry.title.as_str()));
+            assert!(text.contains(entry.investigation.as_str()));
+            assert!(text.contains(entry.verify.as_str()));
         }
         for private in
             ["00000016:00000058:0001", "original-instance", "original.invalid", "observation_key", "source_sha256"]
@@ -39,7 +39,7 @@ fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
     while report.entries.len() < crate::presentation::text::BRIEF_FINDING_LIMIT {
         report.entries.push(entry.clone());
     }
-    entry.title = "omitted-native-entry".into();
+    entry.title = culprit_model::i18n::ReportText::display_only("omitted-native-entry");
     report.entries.push(entry);
     report.entries[1].fields[0].value = Some(format!("native\n\u{1b}[31m{}", "界".repeat(200)));
     let text = cdc(&report);

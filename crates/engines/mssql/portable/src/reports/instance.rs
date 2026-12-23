@@ -98,7 +98,8 @@ pub struct SchedulerField {
     pub value: Option<String>,
     pub unqualified: Option<SchedulerUnqualifiedValue>,
     pub availability: SchedulerFieldAvailability,
-    pub explanation: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub explanation: Option<culprit_model::i18n::ReportText>,
     /// Properties have no invented numeric unit or counter semantics.
     pub unit: Option<CounterUnit>,
     pub nature: Option<CounterNature>,

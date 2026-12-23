@@ -23,7 +23,9 @@ fn change_feed_text_preserves_canonical_native_context_actions_unknowns_and_no_d
             assert!(text.contains(limitation));
         }
         for e in r.entries.iter().take(3) {
-            assert!(text.contains(&e.title) && text.contains(&e.investigation) && text.contains(&e.verify));
+            for words in [&e.title, &e.investigation, &e.verify] {
+                assert!(text.contains(words.as_str()));
+            }
         }
         for private in
             ["error_message", "00000016:00000058:0001", "original-instance", "original.invalid", "source_sha256"]

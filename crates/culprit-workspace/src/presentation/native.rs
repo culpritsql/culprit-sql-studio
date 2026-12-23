@@ -334,7 +334,7 @@ pub fn compilation(report: &CompilationReport) -> String {
             let mut details = vec![entry.explanation.to_string()];
             details.extend(native_metrics(&entry.metrics));
             if let Some(statement) = &entry.statement {
-                details.push(statement.explanation.clone());
+                details.push(statement.explanation.to_string());
                 if let Some(sql) = &statement.preview {
                     details.push(t!("evidence.cli.compilation.statement", sql = sql));
                 }
@@ -920,7 +920,7 @@ mod tests {
                     },
                     scope: culprit_model::MeasurementScope::Server,
                     conditions: vec![culprit_model::replication::ReplicationCondition::ReceiverStopped],
-                    title: format!("Channel-{i}"),
+                    title: culprit_model::i18n::ReportText::display_only(format!("Channel-{i}")),
                     explanation: culprit_model::message!("view.replication.mysql.explanation").into(),
                     fields: vec![ReplicationField {
                         key: "received-source-log-position".into(),

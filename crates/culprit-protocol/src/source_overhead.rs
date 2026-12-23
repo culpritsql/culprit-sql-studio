@@ -10,6 +10,7 @@ use crate::{
 use culprit_model::{
     CaptureIdentity, Digest, EngineId, Result,
     error_detail::DeliveryProblem,
+    i18n::ReportText,
     reports::source_overhead::{SourceConnectionExplanation, SourceNativeIntervalExplanation},
     valid_digest,
 };
@@ -232,8 +233,14 @@ pub type RecordedSourceAcquisition<Summary> = RecordedRead<CapturedSourceAcquisi
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum HistoricalSourceOverhead<Summary> {
-    Available { manifest_sha256: String, report: Box<SourceOverheadReport<Summary>> },
-    Unavailable { reason: String },
+    Available {
+        manifest_sha256: String,
+        report: Box<SourceOverheadReport<Summary>>,
+    },
+    Unavailable {
+        #[ts(as = "String")]
+        reason: ReportText,
+    },
 }
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()

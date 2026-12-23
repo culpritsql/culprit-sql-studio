@@ -66,20 +66,12 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
                 )
             }
             PreparedSection::Cdc(views) => {
-                changes["cdc"] = json!(
-                    views
-                        .iter()
-                        .map(|view| change_capture::value_with(view.into(), policy, masker))
-                        .collect::<Vec<_>>()
-                )
+                changes["cdc"] =
+                    json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
             }
             PreparedSection::ChangeFeed(views) => {
-                changes["change_feed"] = json!(
-                    views
-                        .iter()
-                        .map(|view| change_capture::value_with(view.into(), policy, masker))
-                        .collect::<Vec<_>>()
-                )
+                changes["change_feed"] =
+                    json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
             }
             PreparedSection::GroupReplication(views) => {
                 response["group_replication"] = json!(
@@ -611,7 +603,7 @@ pub fn replication_value_with(
             let mut masked = entry.clone();
             masked.reference.observation_key =
                 masker.mask(SensitiveKind::ObservationId, &entry.reference.observation_key);
-            masked.title = policy.opaque(&entry.title).to_owned();
+            masked.title = policy.report_text(&entry.title);
             masked.explanation = project_report_text(&entry.explanation, policy, masker);
             masked.fields =
                 entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy, masker)).collect();
@@ -678,8 +670,8 @@ fn compilation_entry(
                 .map(|preview| crate::presentation::statement::bounded_text(preview, 512)),
             "preview_truncated": statement.preview_truncated,
             "unavailable": statement.unavailable,
-            "unavailable_explanation": statement.unavailable_explanation.as_deref().map(|text| policy.opaque(text)),
-            "explanation": policy.opaque(&statement.explanation),
+            "unavailable_explanation": statement.unavailable_explanation.as_ref().map(|text| policy.report_text(text)),
+            "explanation": policy.report_text(&statement.explanation),
         });
     }
     Ok(value)

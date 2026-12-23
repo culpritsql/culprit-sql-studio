@@ -2,6 +2,7 @@
 use crate::reports::catalog::MssqlCatalogAvailability;
 use culprit_model::SourceState;
 use culprit_model::StateSourceCoverage;
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,7 +15,8 @@ pub struct ManagedInstanceResourceField {
     pub availability: MssqlCatalogAvailability,
     pub native_value: Option<String>,
     pub value: Option<String>,
-    pub missing_reason: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub missing_reason: Option<ReportText>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

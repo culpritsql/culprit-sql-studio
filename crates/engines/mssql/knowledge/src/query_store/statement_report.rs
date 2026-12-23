@@ -1,7 +1,8 @@
 //! A statement link preserves the independently captured definition, namespace and payload availability.
 use culprit_model::{
+    i18n::Message,
+    message,
     plan::{DefinitionPayload, PayloadUnavailable},
-    t,
     workload::StatementOrigin,
 };
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -26,7 +27,7 @@ pub struct StatementEvidence<'a> {
 }
 
 impl StatementEvidence<'_> {
-    pub fn explanation(self, explanation: String) -> QueryStoreStatementExplanation {
+    pub fn explanation(self, explanation: Message) -> QueryStoreStatementExplanation {
         let (preview, preview_truncated, unavailable) = match self.payload {
             DefinitionPayload::Available { text, .. } => {
                 let prefix = culprit_model::sql::scanner::template_prefix(
@@ -46,23 +47,23 @@ impl StatementEvidence<'_> {
             preview,
             preview_truncated,
             unavailable,
-            unavailable_explanation: unavailable.map(payload_unavailable),
-            explanation,
+            unavailable_explanation: unavailable.map(|reason| payload_unavailable(reason).into()),
+            explanation: explanation.into(),
         }
     }
 }
 
-fn payload_unavailable(reason: PayloadUnavailable) -> String {
+fn payload_unavailable(reason: PayloadUnavailable) -> Message {
     let reason = match reason {
-        PayloadUnavailable::Missing => t!("engine.cached_plans.reason.missing"),
-        PayloadUnavailable::Restricted => t!("engine.cached_plans.reason.restricted"),
-        PayloadUnavailable::Encrypted => t!("engine.cached_plans.reason.encrypted"),
-        PayloadUnavailable::Oversized => t!("engine.cached_plans.reason.oversized"),
-        PayloadUnavailable::RedactionFailed => t!("engine.cached_plans.reason.redaction"),
-        PayloadUnavailable::NotCollected => t!("engine.cached_plans.reason.not_collected"),
-        PayloadUnavailable::SourceUnavailable => t!("engine.cached_plans.reason.source"),
+        PayloadUnavailable::Missing => message!("engine.cached_plans.reason.missing"),
+        PayloadUnavailable::Restricted => message!("engine.cached_plans.reason.restricted"),
+        PayloadUnavailable::Encrypted => message!("engine.cached_plans.reason.encrypted"),
+        PayloadUnavailable::Oversized => message!("engine.cached_plans.reason.oversized"),
+        PayloadUnavailable::RedactionFailed => message!("engine.cached_plans.reason.redaction"),
+        PayloadUnavailable::NotCollected => message!("engine.cached_plans.reason.not_collected"),
+        PayloadUnavailable::SourceUnavailable => message!("engine.cached_plans.reason.source"),
     };
-    t!("view.query_store_statement.unavailable", reason = reason)
+    message!("view.query_store_statement.unavailable", reason = reason)
 }
 
 #[cfg(test)]
@@ -82,7 +83,7 @@ mod tests {
             monitoring_template_id: None,
             definition: None,
         }
-        .explanation("captured".into());
+        .explanation(Message::from("captured"));
         assert!(rendered.preview_truncated);
         assert_eq!(rendered.preview.as_deref(), Some(prefix.as_str()));
         assert!(rendered.unavailable.is_none());
@@ -95,10 +96,13 @@ mod tests {
             monitoring_template_id: None,
             definition: None,
         }
-        .explanation("not observed".into());
+        .explanation(Message::from("not observed"));
         assert!(!unavail.preview_truncated);
         assert_eq!(unavail.unavailable, Some(PayloadUnavailable::Restricted));
-        assert_eq!(unavail.unavailable_explanation, Some(payload_unavailable(PayloadUnavailable::Restricted)));
+        assert_eq!(
+            unavail.unavailable_explanation.as_deref(),
+            Some(payload_unavailable(PayloadUnavailable::Restricted).render().as_str())
+        );
     }
 
     #[test]
@@ -132,7 +136,7 @@ mod tests {
                 monitoring_template_id: expected_template.clone(),
                 definition: None,
             }
-            .explanation("captured".into());
+            .explanation(Message::from("captured"));
             assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
             assert_eq!(statement.origin, origin);
             assert_eq!(statement.monitoring_template_id, expected_template);

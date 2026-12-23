@@ -107,7 +107,7 @@ fn entry(row: &MemberRow<'_, MariadbGaleraPoint>, point: &MariadbGaleraPoint) ->
         reference: row.reference(),
         scope: MeasurementScope::Server,
         conditions: Vec::new(),
-        title: t!("view.galera.node_title"),
+        title: culprit_model::message!("view.galera.node_title").into(),
         explanation: culprit_model::message!("view.galera.node_context").into(),
         fields: vec![
             text(point, "wsrep_ready", key!("view.galera.ready"), point.ready.map(boolean).as_deref()),

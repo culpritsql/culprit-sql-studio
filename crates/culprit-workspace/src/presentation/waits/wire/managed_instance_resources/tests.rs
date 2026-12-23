@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_report as report;
 use culprit_model::coverage::SourceState;
+use culprit_model::i18n::ReportText;
 fn granted_policy() -> SqlDisclosure {
     let engine =
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
@@ -63,15 +64,19 @@ fn compact_history_bounds_unicode_and_whole_withdrawal_without_known_zero_or_a_s
 }
 
 #[test]
-fn redacted_mi_history_withholds_free_text_and_keeps_exact_interval_numbers() {
+fn redacted_mi_history_names_the_instance_and_withholds_a_reason_that_nobody_worded() {
     let mut report = report(ManagedInstanceResourceCase::Complete);
-    report.intervals[0].fields[8].value = Some("CANARY_MI_FREE_TEXT".into());
-    report.intervals[0].fields[8].missing_reason = Some("CANARY_MI_MISSING_REASON".into());
+    report.intervals[0].fields[7].missing_reason =
+        Some(culprit_model::message!("view.mi_resources.field_permission").into());
+    report.intervals[0].fields[8].value = Some("shop-instance".into());
+    report.intervals[0].fields[8].missing_reason = Some(ReportText::display_only("CANARY_MI_MISSING_REASON"));
     let value = value(&report, redacted_policy());
     assert_eq!(value["intervals"][0]["fields"][4]["native_value"], "9007199254740993");
     assert_eq!(value["intervals"][0]["fields"][5]["native_value"], "9223372036854775807");
-    assert!(value["intervals"][0]["fields"][8]["missing_reason"].is_null());
-    let encoded = value.to_string();
-    assert!(!encoded.contains("CANARY_MI_FREE_TEXT"));
-    assert!(!encoded.contains("CANARY_MI_MISSING_REASON"));
+    assert_eq!(
+        value["intervals"][0]["fields"][7]["missing_reason"],
+        culprit_model::t!("view.mi_resources.field_permission")
+    );
+    assert_eq!(value["intervals"][0]["fields"][8]["value"], "shop-instance");
+    assert!(!value.to_string().contains("CANARY_MI_MISSING_REASON"));
 }

@@ -1,4 +1,5 @@
 //! Portable change history entries and their bounded display fields.
+use crate::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -25,11 +26,15 @@ pub struct ChangeCaptureEntry {
     pub observation_key: String,
     pub kind: ChangeCaptureEntryKind,
     pub observed_at: String,
-    pub title: String,
-    pub explanation: String,
+    #[ts(as = "String")]
+    pub title: ReportText,
+    #[ts(as = "String")]
+    pub explanation: ReportText,
     pub fields: Vec<ChangeCaptureField>,
-    pub investigation: String,
-    pub verify: String,
+    #[ts(as = "String")]
+    pub investigation: ReportText,
+    #[ts(as = "String")]
+    pub verify: ReportText,
 }
 
 /// A bounded row for display. Native source and observation keys stay on the original.
@@ -38,14 +43,14 @@ pub struct PresentedChangeCaptureEntry<'a> {
     /// The caller can publish an opaque reference without exposing the original observation key.
     #[serde(skip)]
     pub observation_key: &'a str,
-    pub title: &'a str,
-    pub explanation: &'a str,
+    pub title: &'a ReportText,
+    pub explanation: &'a ReportText,
     pub kind: ChangeCaptureEntryKind,
     pub observed_at: &'a str,
     pub fields_available: usize,
     pub fields: &'a [ChangeCaptureField],
-    pub investigation: &'a str,
-    pub verify: &'a str,
+    pub investigation: &'a ReportText,
+    pub verify: &'a ReportText,
 }
 
 impl ChangeCaptureEntry {

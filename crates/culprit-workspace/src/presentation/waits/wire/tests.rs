@@ -629,7 +629,7 @@ fn native_compilation_preview_requires_its_query_grant() {
                 preview_truncated: true,
                 unavailable: None,
                 unavailable_explanation: None,
-                explanation: "Recorded definition".into(),
+                explanation: culprit_model::i18n::ReportText::display_only("Recorded definition"),
             }));
         },
     );
