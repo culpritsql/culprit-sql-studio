@@ -1,8 +1,8 @@
 //! Interpret cleanup evidence on the holding mechanism declared by the admitted engine.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, Scan,
-    SignalGradeKind, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, OptInCheck,
+    Scan, SignalGradeKind, Verdict, Wording, Words,
     evidence::requirements::Requirement,
     maintenance::{CleanupWords, RetainedCleanup},
     workload_finding::number,
@@ -34,7 +34,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.held_cleanup.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn(OptInCheck::HeldCleanup);
     // A selected holder does not establish that the holder population was fully measured.
     declaration.dashboard_slot = Some(DashboardSignalSlot::HeldCleanup);
     declaration.refine_role = Some(FindingRole::HeldCleanup);

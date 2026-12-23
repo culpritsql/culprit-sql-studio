@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
-    evidence::requirements::Requirement, workload_finding::number,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, OptInCheck, Scan, Verdict, Wording,
+    Words, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
@@ -32,7 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.replica_lag.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn(OptInCheck::ReplicaLag);
     declaration.refine_role = Some(FindingRole::ReplicaLag);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
     // Normalized rows alone cannot qualify complete native replication coverage.

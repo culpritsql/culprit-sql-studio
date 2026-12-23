@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
-    Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, OptInCheck,
+    Scan, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
@@ -26,7 +26,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.repeated_request.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().repeated_request);
+    declaration.applicability = Applicability::OptIn(OptInCheck::RepeatedRequest);
     declaration.capabilities = &[Capability::QueryLog];
     declaration
 });

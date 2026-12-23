@@ -9,6 +9,7 @@ use culprit_model::finding::BriefRules;
 use culprit_model::plan::PlanRuleId;
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
+use crate::OptInCheck;
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
@@ -110,6 +111,7 @@ impl PlanAnalysisPolicy {
 /// through an admitted engine handle or roster without consulting a closed engine-id table.
 pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn engine_id(&self) -> &'static EngineId;
+    fn opt_in_checks(&self) -> &'static [OptInCheck];
     fn statement_policy(&self) -> StatementPolicy {
         StatementPolicy::EMPTY
     }
@@ -162,6 +164,8 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
 pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
+    /// The shared checks whose evidence this engine collects.
+    pub opt_in_checks: &'static [OptInCheck],
     pub statements: StatementPolicy,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
@@ -181,6 +185,7 @@ impl EngineAnalysisPolicy {
     pub const fn default_for(id: &'static EngineId) -> Self {
         Self {
             id,
+            opt_in_checks: &[],
             statements: StatementPolicy::EMPTY,
             large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),
@@ -201,6 +206,10 @@ impl EngineAnalysisPolicy {
 impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
     fn engine_id(&self) -> &'static EngineId {
         self.id
+    }
+
+    fn opt_in_checks(&self) -> &'static [OptInCheck] {
+        self.opt_in_checks
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
@@ -286,6 +295,10 @@ impl AnalysisPolicies {
             return Err(RosterBuildError::DuplicateId(id.clone()));
         }
         Ok(self)
+    }
+
+    pub fn opt_in_checks(&self, engine: Engine) -> &'static [OptInCheck] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.opt_in_checks())
     }
 
     pub fn foreign_key_words(&self, engine: Engine) -> ForeignKeyWords {

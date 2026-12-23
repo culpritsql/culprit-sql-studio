@@ -1,5 +1,6 @@
 //! YugabyteDB plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::OptInCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
 use culprit_check_kit::query_health::StatementPolicy;
 use culprit_yugabyte_portable as portable;
@@ -10,6 +11,22 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    opt_in_checks: &[
+        OptInCheck::BackupRetentionShort,
+        OptInCheck::BigResult,
+        OptInCheck::ChattyQuery,
+        OptInCheck::DuplicateIndex,
+        OptInCheck::FilteredScan,
+        OptInCheck::OverlappingIndex,
+        OptInCheck::PlanInsights,
+        OptInCheck::PlanWarnings,
+        OptInCheck::PublicEndpoint,
+        OptInCheck::Regression,
+        OptInCheck::RepeatedRequest,
+        OptInCheck::UnencryptedConnections,
+        OptInCheck::UnindexedForeignKey,
+        OptInCheck::UnusedIndex,
+    ],
     statements: StatementPolicy { family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY },
     large_value_advice: None,
     assess_statistics: |_| Default::default(),

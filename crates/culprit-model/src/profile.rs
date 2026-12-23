@@ -10,11 +10,11 @@ use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, Sess
 use crate::{EngineId, Platform};
 
 use crate::{
-    CheckSupport, CleanupEvidence, Connect, ConnectionChurnSpec, ConstraintValidation, CounterResetBasis,
-    EvidencePresentation, IndexWriteAccounting, LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep,
-    ProductDescriptor, QueryFamilyGrouping, ReadUnit, Refusal, ReplicaLagKind, SequenceAllocationAdvice,
-    SessionIdFormat, SettingChange, StatementMetrics, StatisticsFreshness, StorageFileGrouping, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    CleanupEvidence, Connect, ConnectionChurnSpec, ConstraintValidation, CounterResetBasis, EvidencePresentation,
+    IndexWriteAccounting, LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor,
+    QueryFamilyGrouping, ReadUnit, Refusal, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
+    StatementMetrics, StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage,
+    WaitSampling, WriteLog, WriteRows,
 };
 
 /// An engine can supply a counter period that uptime alone cannot describe.
@@ -579,7 +579,6 @@ pub struct CapabilityProfile {
     pub supports_vacuum_and_not_valid_constraints: bool,
     pub refusals: &'static [(Ability, RefusalKeys)],
     pub refusal_fallback: RefusalKeys,
-    pub check_support: CheckSupport,
     pub preserves_generated_index_name_case: bool,
     pub requires_sharding_for_index_catalog: bool,
     pub counts_per_index_writes: bool,
@@ -1437,10 +1436,6 @@ impl Profile {
             .find(|(candidate, _)| *candidate == ability)
             .map_or(&self.capabilities.refusal_fallback, |(_, keys)| keys)
             .to_wire()
-    }
-
-    pub fn check_support(&self) -> CheckSupport {
-        self.capabilities.check_support
     }
 
     pub fn preserves_generated_index_name_case(&self) -> bool {

@@ -64,7 +64,7 @@ impl<'s> AdmittedScan<'s> {
     }
 
     fn evaluate_declared(&self, check: &dyn Check, declaration: &CheckDecl) -> Result<Vec<Finding>> {
-        if !declaration.applies(self.scan.engine()) {
+        if !self.scan.runs(declaration) {
             return Ok(Vec::new());
         }
         let returned = check.run(self.scan)?;

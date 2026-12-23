@@ -1,6 +1,7 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
+use culprit_check_kit::OptInCheck;
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::{FileKind, resources::FileScope};
 
@@ -1136,7 +1137,7 @@ fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]
 /// custom collector that admits the same product and explicitly supports them.
 fn churn_with_operational_signals(name: &str) -> Vec<OwnedFinding> {
     let snapshot = churn_snapshot(name, &[("new-connections", 12.0)], &[]);
-    super::run_with_additional_support("connection-churn", &snapshot, |support| &mut support.operational_signals)
+    super::run_opted_in("connection-churn", &snapshot, OptInCheck::ConnectionChurn)
         .into_iter()
         .map(|finding| (snapshot.server.engine.clone(), finding))
         .collect()
@@ -1479,8 +1480,8 @@ fn failure_counts_without_an_owner_policy_cannot_borrow_another_engines_error_ad
             ..Default::default()
         },
     );
-    let findings = super::run_with_additional_support("failing-query", &source, |support| &mut support.failing_query);
-    assert!(findings.is_empty(), "a support flag does not declare a native failure source");
+    let findings = super::run_opted_in("failing-query", &source, OptInCheck::FailingQuery);
+    assert!(findings.is_empty(), "opting in does not declare a native failure source");
 }
 
 #[test]

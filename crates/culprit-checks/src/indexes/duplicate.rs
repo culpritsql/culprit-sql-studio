@@ -11,7 +11,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.duplicate_index.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().duplicate_index);
+    declaration.applicability = Applicability::OptIn(OptInCheck::DuplicateIndex);
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::TableStats];
     declaration

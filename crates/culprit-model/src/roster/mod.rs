@@ -1,6 +1,6 @@
 //! An immutable set of admitted profiles and an independent comparison order.
 
-use crate::{CheckSupport, Engine, EngineId, Profile};
+use crate::{Engine, EngineId, Profile};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -119,10 +119,6 @@ impl Roster {
     pub fn compare(&self, left: &EngineId, right: &EngineId) -> Ordering {
         let rank = |id: &EngineId| self.comparison_rank.get(id).copied().unwrap_or(usize::MAX);
         rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
-    }
-
-    pub fn engines_where(&self, applies: impl Fn(CheckSupport) -> bool) -> Vec<EngineId> {
-        self.engines().filter(|engine| applies(engine.spec().check_support())).map(|engine| engine.id()).collect()
     }
 }
 

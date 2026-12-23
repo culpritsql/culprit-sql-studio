@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, OptInCheck,
+    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{
         MEDIUM_MS_A_DAY, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -36,7 +36,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.chatty_query.info.description"),
         },
     );
-    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
+    decl.applicability = Applicability::OptIn(OptInCheck::ChattyQuery);
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl.refine_role = Some(FindingRole::ChattyQuery);
     decl

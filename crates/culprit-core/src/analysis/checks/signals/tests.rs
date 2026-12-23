@@ -8,6 +8,10 @@ use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, TableStorage, WaitStat};
+use culprit_check_kit::{
+    OptInCheck,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+};
 use culprit_model::SignalScope;
 use culprit_model::{Unit, finding::Confidence};
 use culprit_model::{
@@ -1686,7 +1690,12 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
             .contains("TYPE jsonb USING raw_event::jsonb")
     );
     let roster = culprit_portable_roster::builtin_roster();
-    let no_advice = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+    static OWNER_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
+    static NO_ADVICE: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        opt_in_checks: &[OptInCheck::LargeRows],
+        ..EngineAnalysisPolicy::default_for(&OWNER_ID)
+    };
+    let no_advice = AnalysisPolicies::default().with_entry(&NO_ADVICE).unwrap();
     let source = crate::ResolvedSnapshot::resolve(&s, &roster).unwrap().with_policies(&no_advice);
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let slots = culprit_check_kit::Contributions::default();

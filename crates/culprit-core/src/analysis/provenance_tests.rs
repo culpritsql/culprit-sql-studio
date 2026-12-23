@@ -222,7 +222,7 @@ impl Check for ObservedDescription {
             title: format!("observation-{count}"),
             category: culprit_model::finding::Category::Queries,
             description: String::new(),
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![],
         }
     }

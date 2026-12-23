@@ -90,7 +90,7 @@ pub fn analyze_portable_snapshot(
     let mut findings = Vec::new();
     for check in checks::builtins() {
         let declaration = check.declaration();
-        if ids.insert(&declaration.id) && declaration.applies(source.engine()) {
+        if ids.insert(&declaration.id) && scan.runs(declaration) {
             // The portable contract does not carry native-only finding attachments.
             findings.extend(
                 check.diagnose(&context)?.into_iter().map(|finding| finding.base.map_facts(|facts| facts.base)),

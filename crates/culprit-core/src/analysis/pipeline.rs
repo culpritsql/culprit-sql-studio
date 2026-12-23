@@ -364,7 +364,7 @@ impl Pipeline {
             &self.checks,
             &snapshot.server,
             roster,
-            |check| check.admitted_info_in(engines),
+            |check| check.admitted_info_in(engines, source.policies()),
             |check| check.evidence_in(snapshot, source.access()),
             |check| check.run_prepared(&checks),
         )?;

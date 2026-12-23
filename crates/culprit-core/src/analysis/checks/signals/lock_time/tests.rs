@@ -1,6 +1,10 @@
 use super::{Finding, LockTimeCheck, QueryStat, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::WaitStat;
+use culprit_check_kit::{
+    OptInCheck,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+};
 use culprit_model::waits::{QueryWaitCoverage, WaitClass};
 
 fn capture(recorded_ms: f64) -> Snapshot {
@@ -67,8 +71,14 @@ fn the_pipeline_uses_one_policy_registry_for_failures_and_lock_exclusions() {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let analyze = |pipeline: Pipeline| pipeline.run_admitted(snapshot.clone(), &roster, owner).unwrap();
+    static OWNER_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::MYSQL;
+    static WITHOUT_ERRORS: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        opt_in_checks: &[OptInCheck::FailingQuery],
+        ..EngineAnalysisPolicy::default_for(&OWNER_ID)
+    };
     let native = analyze(Pipeline::builtin());
-    let custom = analyze(Pipeline::builtin().with_policies(Arc::default()));
+    let without_errors = AnalysisPolicies::default().with_entry(&WITHOUT_ERRORS).unwrap();
+    let custom = analyze(Pipeline::builtin().with_policies(Arc::new(without_errors)));
     assert!(native.findings.iter().any(|finding| finding.check == "failing-query"));
     assert!(native.findings.iter().all(|finding| finding.check != "lock-time"));
     assert!(custom.findings.iter().all(|finding| finding.check != "failing-query"));

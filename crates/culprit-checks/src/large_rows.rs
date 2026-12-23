@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use crate::refine::{MAX_REFINE_SQL_BYTES, RefineTable, admitted_query_plan};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, Verdict, Wording,
-    Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, OptInCheck, Scan, Verdict,
+    Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::requirements::{Requirement, TableMeasure},
     statement_handle::{TableTarget, is_write_statement},
@@ -48,7 +48,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.large_rows.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().large_rows);
+    declaration.applicability = Applicability::OptIn(OptInCheck::LargeRows);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });

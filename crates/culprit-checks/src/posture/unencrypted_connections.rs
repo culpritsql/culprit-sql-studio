@@ -4,7 +4,7 @@ use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
-    applicability: Applicability::Where(network_posture),
+    applicability: Applicability::OptIn(OptInCheck::UnencryptedConnections),
     ..CheckDecl::new(
         CheckId::parse("unencrypted-connections").expect("declared check ID"),
         Category::Posture,

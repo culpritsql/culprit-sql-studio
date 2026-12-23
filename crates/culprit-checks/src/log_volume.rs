@@ -10,7 +10,7 @@ use culprit_model::sql::main_statement;
 use std::cell::OnceCell;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, OptInCheck, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{
         RateBasis, complete_workload, query_stopped,
@@ -50,7 +50,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.log_volume.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().log_volume);
+    declaration.applicability = Applicability::OptIn(OptInCheck::LogVolume);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.refine_role = Some(FindingRole::LogVolume);
     declaration

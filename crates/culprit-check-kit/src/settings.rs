@@ -1,7 +1,7 @@
 use crate::evidence::requirements::Requirement;
 use std::sync::LazyLock;
 
-use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
+use crate::{Applicability, CheckDecl, Decision, Evidence, OptInCheck, ScoreBasis, Tense, Words, severity_score};
 use culprit_model::{
     AdviceSql, CheckId, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
     SourceState, WorkloadKind,
@@ -24,7 +24,7 @@ pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.config.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().config);
+    declaration.applicability = Applicability::OptIn(OptInCheck::Config);
     declaration
 });
 

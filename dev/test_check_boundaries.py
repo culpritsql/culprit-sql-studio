@@ -3848,20 +3848,20 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 pub reporting: ReportingProfile,
             }
             pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
-            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
+            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CleanupEvidence>, redirect: AllowsRedirectTarget }
             pub type QueryLogDecoder = fn(&str) -> QueryLogStatus;
             pub enum QueryLogStatus { Success, Failure(&'static str), Unknown }
             pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity, log: Option<QueryLogDecoder> }
             pub enum SessionActivity { Idle, Running }
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
-            pub struct CheckSupport { detail: Choice }
+            pub struct CleanupEvidence { detail: Choice }
             pub enum Choice { Portable, MssqlReview }
             impl Profile {
                 pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
                     unimplemented!()
                 }
-                pub fn check(&self, witness: &str) -> Option<CheckSupport> { None }
+                pub fn check(&self, witness: &str) -> Option<CleanupEvidence> { None }
             }
         """)
         self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), 1)
@@ -3871,7 +3871,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             ("fn(TypeParameters)", "fn(crate::Snapshot)", "PlanProfile:.*Snapshot"),
             ("fn(&str) -> QueryLogStatus", "fn(&str) -> crate::Snapshot", "profile type graph reaches crate::Snapshot"),
             ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
-            ("Option<CheckSupport> { None }",
+            ("Option<CleanupEvidence> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
             ("-> SessionActivity", "-> crate::Snapshot", "ReportingProfile:.*Snapshot"),
             ("detail: Choice", "detail: crate::Snapshot", "profile type graph reaches crate::Snapshot"),

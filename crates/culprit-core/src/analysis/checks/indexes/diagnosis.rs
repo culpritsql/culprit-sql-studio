@@ -321,7 +321,7 @@ mod tests {
         let catalog: [&dyn kit::Check; 8] =
             [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
-            if check.declaration().applies(resolved.engine()) {
+            if scan.runs(check.declaration()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);
             } else {
                 assert!(check.run(&another).unwrap().is_empty(), "{} skips this engine", check.declaration().id);

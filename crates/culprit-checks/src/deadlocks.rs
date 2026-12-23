@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 pub mod incident;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, OptInCheck, Scan,
+    ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
 };
 use culprit_model::finding::{
@@ -163,7 +163,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.deadlocks.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
+    declaration.applicability = Applicability::OptIn(OptInCheck::Deadlocks);
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
     declaration
 });

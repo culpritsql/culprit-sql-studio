@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, OptInCheck, Scan, Tense, Verdict, Wording, Words,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -33,7 +33,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.planning_time.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().planning_time);
+    declaration.applicability = Applicability::OptIn(OptInCheck::PlanningTime);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::checks::context::CheckContext;
-use culprit_check_kit::Contributions;
+use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
 use crate::SnapshotDraft as Snapshot;
@@ -52,17 +52,22 @@ impl RegisteredCheck {
     }
 
     /// The current language and roster can change between runs. The registered identity cannot.
-    pub(super) fn admitted_info_in(&self, engines: CheckEngines<'_>) -> Result<CheckInfo> {
-        let info = self.info_in(engines);
+    pub(super) fn admitted_info_in(&self, engines: CheckEngines<'_>, policies: &AnalysisPolicies) -> Result<CheckInfo> {
+        let info = self.info_with(engines, policies);
         if matches!(&self.0, Registration::Extension { id, .. } if id != &info.id) {
             return Err(EngineRefusal::InvalidSource.into());
         }
         Ok(info)
     }
 
+    /// The check as the shipped engines run it.
     pub fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
+        self.info_with(engines, crate::engines::builtin_analysis_policies())
+    }
+
+    fn info_with(&self, engines: CheckEngines<'_>, policies: &AnalysisPolicies) -> CheckInfo {
         match &self.0 {
-            Registration::Builtin(check) => check.info_in(engines),
+            Registration::Builtin(check) => check.declaration().info(engines.roster().engines(), policies),
             Registration::Extension { check, .. } => engines.restrict(check.info_in(engines)),
         }
     }
@@ -76,7 +81,10 @@ impl RegisteredCheck {
 
     /// Run one registered check without report refinement. The pipeline shares the admitted scan across Kit slots.
     pub fn run_in(&self, snapshot: &Snapshot, access: EngineAccess, plans: CheckPlans<'_>) -> Result<Vec<Finding>> {
-        let source = ResolvedSnapshot::open(snapshot, plans.roster(), access.resolved())?;
+        self.run(ResolvedSnapshot::open(snapshot, plans.roster(), access.resolved())?)
+    }
+
+    pub fn run(&self, source: ResolvedSnapshot<'_>) -> Result<Vec<Finding>> {
         match &self.0 {
             Registration::Builtin(check) => {
                 let inputs = ScanInputs::new(source)?;
@@ -84,9 +92,9 @@ impl RegisteredCheck {
                 check.diagnose(&CheckContext::new(source, &inputs.scan(&contributions)?)?)
             }
             Registration::Extension { id, check } => {
-                self.admitted_info_in(CheckEngines::Admitted(plans.roster()))?;
+                self.admitted_info_in(CheckEngines::Admitted(source.roster()), source.policies())?;
                 let findings = run_extension(check.as_ref(), id, source)?;
-                plans.roster().admit_value(&findings)?;
+                source.roster().admit_value(&findings)?;
                 Ok(findings)
             }
         }

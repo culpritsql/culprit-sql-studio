@@ -4,7 +4,7 @@ use std::borrow::Borrow;
 
 pub use crate::plan::AdmittedPlan as PlanView;
 use crate::{
-    Ability, CheckSupport, Engine, EngineId, Error, GrammarProfile, Profile, Result, Roster,
+    Ability, Engine, EngineId, Error, GrammarProfile, Profile, Result, Roster,
     finding::CheckInfo,
     plan::{NativePlanFacts, PlanWire},
 };
@@ -26,9 +26,8 @@ impl<'a> CheckEngines<'a> {
         CheckPlans::new(roster)
     }
 
-    pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<EngineId> {
-        let Self::Admitted(roster) = self;
-        roster.engines_where(predicate)
+    pub fn ids(self) -> Vec<EngineId> {
+        self.roster().engines().map(|engine| engine.id()).collect()
     }
 
     pub fn restrict(self, mut info: CheckInfo) -> CheckInfo {

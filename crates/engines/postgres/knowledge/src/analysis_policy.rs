@@ -1,5 +1,6 @@
 //! PostgreSQL plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::OptInCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, PlanAnalysisPolicy};
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
 use culprit_postgres_portable as portable;
@@ -13,6 +14,39 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    opt_in_checks: &[
+        OptInCheck::AuditDisabled,
+        OptInCheck::BackupRetentionShort,
+        OptInCheck::BigResult,
+        OptInCheck::ChattyQuery,
+        OptInCheck::Config,
+        OptInCheck::ConnectionChurn,
+        OptInCheck::Deadlocks,
+        OptInCheck::DuplicateIndex,
+        OptInCheck::FilteredScan,
+        OptInCheck::HeldCleanup,
+        OptInCheck::IntegrityCheckOverdue,
+        OptInCheck::LargeRows,
+        OptInCheck::LogVolume,
+        OptInCheck::OperationalErrors,
+        OptInCheck::OverIndexed,
+        OptInCheck::OverlappingIndex,
+        OptInCheck::PasswordAuthEnabled,
+        OptInCheck::PlanInsights,
+        OptInCheck::PlanWarnings,
+        OptInCheck::PlanningTime,
+        OptInCheck::PublicEndpoint,
+        OptInCheck::Regression,
+        OptInCheck::RepeatedRequest,
+        OptInCheck::ReplicaLag,
+        OptInCheck::ScanHeavy,
+        OptInCheck::SequenceCapacity,
+        OptInCheck::StaleStatistics,
+        OptInCheck::UnencryptedConnections,
+        OptInCheck::UnindexedForeignKey,
+        OptInCheck::UnusedIndex,
+        OptInCheck::WorkerPressure,
+    ],
     statements: crate::settings::STATEMENT_POLICY,
     large_value_advice: Some(&crate::json_columns::ADVICE),
     assess_statistics: crate::stale_statistics::assess,

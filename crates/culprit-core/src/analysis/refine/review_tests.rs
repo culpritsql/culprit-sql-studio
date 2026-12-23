@@ -138,8 +138,11 @@ fn split_automatic_index_workload() -> Snapshot {
 
 #[test]
 fn partial_automatic_index_transfer_keeps_the_callers_analysis_policy() {
-    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy};
-    use culprit_check_kit::plan_rule_labels::{InsightRole, InsightRule};
+    use culprit_check_kit::{
+        OptInCheck,
+        engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
+        plan_rule_labels::{InsightRole, InsightRule},
+    };
     use culprit_portable_roster::engine_ids::SQLITE;
     use culprit_sqlite_portable::plan::SqlitePlanRule;
     use std::sync::Arc;
@@ -148,6 +151,7 @@ fn partial_automatic_index_transfer_keeps_the_callers_analysis_policy() {
     // after its FK evidence moves must use the same policy as the original.
     static OWNER_ID: culprit_model::EngineId = SQLITE;
     static OWNER: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        opt_in_checks: &[OptInCheck::PlanInsights, OptInCheck::UnindexedForeignKey],
         plan: &PlanAnalysisPolicy {
             insight_rules: &[InsightRule::new(
                 SqlitePlanRule::AutomaticIndex.id(),

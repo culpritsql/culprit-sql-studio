@@ -3,6 +3,7 @@
 //! the statements that need it; nothing the plan doesn't have (costs, a hottest step) is invented.
 
 use culprit_model::Severity;
+use culprit_portable_roster::engine_ids::SQLITE;
 use {culprit_core::SnapshotDraft as Snapshot, culprit_model::reports::advice::CandidateSource};
 
 pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_mb: Option<f64>) {
@@ -330,6 +331,36 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
             verify: Compare equivalent request groups before and after: unnecessary SQL records and total time should fall while results, permission boundaries and retry correctness remain the same.",
         ]
     );
+}
+
+#[test]
+fn request_support_keeps_absent_empty_and_repeated_observations_distinct() {
+    use culprit_model::{check_evidence::CheckStatus, i18n, workload::RequestEvidence};
+    let roster = culprit_portable_roster::builtin_subset(&[SQLITE]).unwrap();
+    let owner = roster.require(&SQLITE).unwrap();
+    let assess = |language, requests| {
+        let mut snapshot = demo();
+        let workload = snapshot.workload.as_mut().unwrap();
+        for query in &mut workload.queries {
+            query.requests = None;
+        }
+        let query = &mut workload.queries[0];
+        let id = format!("repeated-request:{}", query.id);
+        query.requests = requests;
+        let report =
+            i18n::scope(language, || culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap());
+        let status =
+            report.assessments.iter().find(|assessment| assessment.check == "repeated-request").unwrap().status;
+        (status, report.findings.iter().any(|finding| finding.id.as_str() == id))
+    };
+    for language in ["en", "fr"] {
+        assert_eq!(assess(language, None), (CheckStatus::InsufficientEvidence, false));
+        let counts = |requests, repeated_requests, most_calls| {
+            Some(RequestEvidence { requests, repeated_requests, most_calls, sample_truncated: false })
+        };
+        assert_eq!(assess(language, counts(0, 0, 0)), (CheckStatus::Assessed, false));
+        assert_eq!(assess(language, counts(4, 3, 10)), (CheckStatus::Findings, true));
+    }
 }
 
 #[test]

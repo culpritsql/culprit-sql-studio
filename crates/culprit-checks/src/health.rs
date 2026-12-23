@@ -36,7 +36,8 @@ pub fn select_measurements<M>(
     resources.dedup_by_key(|s| epoch(&s.at));
 }
 
-/// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules.
+/// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules. An owner's
+/// signal rules name only signals it reads.
 pub fn grade_signals<'a, Facts: 'a>(
     owner: Engine,
     pressure: &mut Pressure,
@@ -44,8 +45,7 @@ pub fn grade_signals<'a, Facts: 'a>(
     findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
 ) {
     for rule in owner.spec().signal_rules() {
-        let Some((check, kind)) = graded_check(rule.key, checks.iter().copied().filter(|check| check.applies(owner)))
-        else {
+        let Some((check, kind)) = graded_check(rule.key, checks.iter().copied()) else {
             continue;
         };
         let Ok(key) = culprit_model::MetricKey::parse(rule.key) else { continue };

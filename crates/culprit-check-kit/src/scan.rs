@@ -1,4 +1,7 @@
-use crate::engine_policy::{AnalysisPolicies, PlanAnalysisPolicy};
+use crate::{
+    CheckDecl, OptInCheck,
+    engine_policy::{AnalysisPolicies, PlanAnalysisPolicy},
+};
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::workload::QueryStat;
 use culprit_model::{
@@ -131,6 +134,7 @@ pub struct Scan<'s> {
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
     plan_rules: &'static PlanAnalysisPolicy,
+    pub(crate) opt_in_checks: &'static [OptInCheck],
 }
 
 impl<'s> Scan<'s> {
@@ -152,6 +156,7 @@ impl<'s> Scan<'s> {
             file_stamps: None,
             application_positions: OnceLock::new(),
             plan_rules: policies.plan_for_engine(engine),
+            opt_in_checks: policies.opt_in_checks(engine),
         };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
@@ -162,6 +167,11 @@ impl<'s> Scan<'s> {
             || EngineRefusal::InvalidSource,
         )?;
         Ok(scan)
+    }
+
+    /// Whether this scan's engine runs the check.
+    pub fn runs(&self, declaration: &CheckDecl) -> bool {
+        declaration.applies(self.engine, self.opt_in_checks)
     }
 
     pub fn plan_rules(&self) -> &'static PlanAnalysisPolicy {

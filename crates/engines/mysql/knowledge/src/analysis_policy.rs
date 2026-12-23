@@ -1,5 +1,6 @@
 //! MySQL and MariaDB plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::OptInCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
 
@@ -11,6 +12,36 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_mysql_portable::ID,
+    opt_in_checks: &[
+        OptInCheck::AuditDisabled,
+        OptInCheck::BackupRetentionShort,
+        OptInCheck::BigResult,
+        OptInCheck::ChattyQuery,
+        OptInCheck::Config,
+        OptInCheck::ConnectionChurn,
+        OptInCheck::Deadlocks,
+        OptInCheck::DuplicateIndex,
+        OptInCheck::FailingQuery,
+        OptInCheck::FilteredScan,
+        OptInCheck::HeldCleanup,
+        OptInCheck::IntegrityCheckOverdue,
+        OptInCheck::OperationalErrors,
+        OptInCheck::OverIndexed,
+        OptInCheck::OverlappingIndex,
+        OptInCheck::PasswordAuthEnabled,
+        OptInCheck::PlanInsights,
+        OptInCheck::PlanWarnings,
+        OptInCheck::PublicEndpoint,
+        OptInCheck::Regression,
+        OptInCheck::RepeatedRequest,
+        OptInCheck::ReplicaLag,
+        OptInCheck::ScanHeavy,
+        OptInCheck::SequenceCapacity,
+        OptInCheck::UnencryptedConnections,
+        OptInCheck::UnindexedForeignKey,
+        OptInCheck::UnusedIndex,
+        OptInCheck::WorkerPressure,
+    ],
     statements: crate::failure_advice::STATEMENT_POLICY,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),

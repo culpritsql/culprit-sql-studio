@@ -9,6 +9,7 @@ use culprit_model::{
 
 use crate::{
     Scan, Wording,
+    engine_policy::AnalysisPolicies,
     evidence::{
         RateBasis,
         requirements::{self, Requirement},
@@ -20,6 +21,85 @@ pub enum Applicability {
     All,
     Engines(&'static [EngineId]),
     Where(fn(Engine) -> bool),
+    /// The engines whose policy lists this check run it.
+    OptIn(OptInCheck),
+}
+
+/// The shared checks that rely on evidence not every engine has. Each engine's Knowledge package lists the ones it
+/// runs in its [analysis policy](crate::engine_policy::EngineAnalysisPolicy), and says nothing about the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OptInCheck {
+    AuditDisabled,
+    BackupRetentionShort,
+    BigResult,
+    ChattyQuery,
+    Config,
+    ConnectionChurn,
+    Deadlocks,
+    DuplicateIndex,
+    FailingQuery,
+    FilteredScan,
+    HeldCleanup,
+    IntegrityCheckOverdue,
+    LargeRows,
+    LogVolume,
+    OperationalErrors,
+    OverIndexed,
+    OverlappingIndex,
+    PasswordAuthEnabled,
+    PlanInsights,
+    PlanWarnings,
+    PlanningTime,
+    PublicEndpoint,
+    Regression,
+    RepeatedRequest,
+    ReplicaLag,
+    ScanHeavy,
+    SequenceCapacity,
+    StaleStatistics,
+    UnencryptedConnections,
+    UnindexedForeignKey,
+    UnusedIndex,
+    WorkerPressure,
+}
+
+impl OptInCheck {
+    /// Every one, for the test engine: it has all the evidence a test gives it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const ALL: &'static [Self] = &[
+        Self::AuditDisabled,
+        Self::BackupRetentionShort,
+        Self::BigResult,
+        Self::ChattyQuery,
+        Self::Config,
+        Self::ConnectionChurn,
+        Self::Deadlocks,
+        Self::DuplicateIndex,
+        Self::FailingQuery,
+        Self::FilteredScan,
+        Self::HeldCleanup,
+        Self::IntegrityCheckOverdue,
+        Self::LargeRows,
+        Self::LogVolume,
+        Self::OperationalErrors,
+        Self::OverIndexed,
+        Self::OverlappingIndex,
+        Self::PasswordAuthEnabled,
+        Self::PlanInsights,
+        Self::PlanWarnings,
+        Self::PlanningTime,
+        Self::PublicEndpoint,
+        Self::Regression,
+        Self::RepeatedRequest,
+        Self::ReplicaLag,
+        Self::ScanHeavy,
+        Self::SequenceCapacity,
+        Self::StaleStatistics,
+        Self::UnencryptedConnections,
+        Self::UnindexedForeignKey,
+        Self::UnusedIndex,
+        Self::WorkerPressure,
+    ];
 }
 
 /// Grading rule for a check-owned pressure signal tile.
@@ -90,21 +170,27 @@ impl CheckDecl {
         facts.index_advice = self.index_advice.or(facts.index_advice);
     }
 
-    pub fn applies(&self, engine: Engine) -> bool {
+    /// Whether the check runs on an engine that opted in to these checks.
+    pub fn applies(&self, engine: Engine, opted_in: &[OptInCheck]) -> bool {
         match self.applicability {
             Applicability::All => true,
             Applicability::Engines(ids) => ids.contains(&engine.id()),
             Applicability::Where(applies) => applies(engine),
+            Applicability::OptIn(check) => opted_in.contains(&check),
         }
     }
 
-    pub fn info(&self, engines: impl IntoIterator<Item = Engine>) -> CheckInfo {
+    pub fn info(&self, engines: impl IntoIterator<Item = Engine>, policies: &AnalysisPolicies) -> CheckInfo {
         let CheckText { title, description } = (self.text)();
         CheckInfo {
             id: self.id.clone(),
             title,
             category: self.category,
-            engines: engines.into_iter().filter(|engine| self.applies(*engine)).map(|engine| engine.id()).collect(),
+            engines: engines
+                .into_iter()
+                .filter(|engine| self.applies(*engine, policies.opt_in_checks(*engine)))
+                .map(|engine| engine.id())
+                .collect(),
             requires: self.capabilities.to_vec(),
             description,
         }
@@ -112,7 +198,7 @@ impl CheckDecl {
 
     /// Positive findings may be decided from partial evidence. This gate is for an assessed negative.
     pub fn can_assess_absence(&self, scan: &Scan<'_>) -> bool {
-        self.applies(scan.engine())
+        scan.runs(self)
             && self.capabilities.iter().all(|capability| scan.server().has(*capability))
             && matches!(
                 requirements::assess_in(
@@ -277,7 +363,7 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
     receipt: impl Fn(&D::Case<'_>) -> Receipt,
 ) -> Result<Vec<(Finding, Receipt)>> {
     let declaration = diagnosis.declaration();
-    if !declaration.applies(scan.engine()) {
+    if !scan.runs(declaration) {
         return Ok(Vec::new());
     }
     diagnosis

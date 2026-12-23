@@ -4,8 +4,8 @@ use culprit_check_kit::evidence::requirements::{Observation, Requirement};
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, OptInCheck,
+    Scan, Verdict, Wording, Words,
     partition_tail::{ExpiringPartition, expiring_partition_words},
     workload_finding::number,
 };
@@ -35,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.sequence_capacity.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn(OptInCheck::SequenceCapacity);
     declaration
 });
 

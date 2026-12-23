@@ -287,9 +287,9 @@ mod evidence {
     use culprit_model::{EngineOwners, Severity, catalog_key};
 
     use culprit_check_kit::{
-        Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-        Verdict, Wording, Words, check,
-        engine_policy::AnalysisPolicies,
+        Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, OptInCheck, Scan,
+        Tense, Verdict, Wording, Words, check,
+        engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
         evidence::RateBasis,
         sections::{SectionDecl, generic},
     };
@@ -315,6 +315,11 @@ mod evidence {
     const SOURCE: Source =
         Source { name: "fixture count", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
     const MEASUREMENT: &str = "rows_read";
+    /// The owner asks for the shared check it has evidence for, without a change to any shared package.
+    static POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        opt_in_checks: &[OptInCheck::RepeatedRequest],
+        ..EngineAnalysisPolicy::default_for(&OWNER)
+    };
 
     /// Owner-local ICU templates for the seventh engine; omitted locales fall back to English.
     fn seventh_say(key: &str, args: &[(&str, Arg)]) -> String {
@@ -618,8 +623,9 @@ mod evidence {
         assert_eq!(section.body.values.len(), 1);
         let contributions = Contributions { sections: vec![section], ..Default::default() };
         let base = snapshot(identity, coverage);
-        let scan = culprit_checks::open_scan(&seventh, &base, &contributions, &AnalysisPolicies::default()).unwrap();
-        assert!(culprit_checks::open_scan(&other, &base, &contributions, &AnalysisPolicies::default()).is_err());
+        let policies = AnalysisPolicies::default().with_entry(&POLICY).unwrap();
+        let scan = culprit_checks::open_scan(&seventh, &base, &contributions, &policies).unwrap();
+        assert!(culprit_checks::open_scan(&other, &base, &contributions, &policies).is_err());
 
         let measured = MeasuredAccessCheck(CheckDecl::new(
             CheckId::parse("fixture-measured-access").unwrap(),
@@ -673,7 +679,7 @@ mod evidence {
         // Explicit LanguageContext never leaks state after exit.
         assert_eq!(LanguageContext::current().code(), "en");
         let absent = Contributions::default();
-        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent, &AnalysisPolicies::default()).unwrap();
+        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent, &policies).unwrap();
         let only_portable = culprit_checks::analyze(&empty_scan, &seventh, &[&measured]).unwrap();
         assert!(only_portable.is_empty());
     }

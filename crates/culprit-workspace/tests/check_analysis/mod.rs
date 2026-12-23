@@ -7,7 +7,6 @@ mod actual_words;
 mod brief;
 mod bursts;
 mod chatty;
-mod check_support;
 mod config_words;
 mod counter_age;
 mod dashboard;
@@ -45,6 +44,10 @@ mod view_words;
 mod waits_words;
 
 use crate::fixture_admission::granted_suggested;
+use culprit_check_kit::{
+    OptInCheck,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+};
 
 /// The sample is a presentation document. Reclassify its recorded graph under its
 /// owner and verify every projected SQL field before using it as typed evidence.
@@ -152,36 +155,21 @@ pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Findi
     run_with_roster(id, s, &roster)
 }
 
-/// Pin a built-in collector's refusal and the wording available to a collector
-/// which explicitly supplies the missing family of evidence.
-fn run_with_additional_support(
-    id: &str,
-    snapshot: &culprit_core::SnapshotDraft,
-    support: fn(&mut culprit_model::CheckSupport) -> &mut bool,
-) -> Vec<culprit_core::Finding> {
-    let owner = crate::fixture_admission::fixture_engine(&snapshot.server.engine);
-    let profile = owner.spec();
-    let mut check_support = profile.check_support();
-    assert!(!*support(&mut check_support), "the built-in profile already declares {id}");
-    assert!(run(id, snapshot).is_empty(), "the built-in profile must decline {id}");
-    *support(&mut check_support) = true;
-    run_with_roster(id, snapshot, &roster_with_support(profile, check_support))
-}
-
-fn roster_with_support(
-    profile: &'static culprit_model::Profile,
-    check_support: culprit_model::CheckSupport,
-) -> culprit_model::Roster {
-    use culprit_model::{CapabilityProfile, EvidenceValues, Profile, RefusalKeys, Roster};
-    let base = profile.capabilities;
-    let capabilities = Box::leak(Box::new(CapabilityProfile {
-        check_support,
-        evidence_presentation: EvidenceValues { ..base.evidence_presentation },
-        refusal_fallback: RefusalKeys { ..base.refusal_fallback },
-        ..*base
+/// What a check says about an engine that would opt in to it. The shipped one doesn't.
+fn run_opted_in(id: &str, s: &culprit_core::SnapshotDraft, check: OptInCheck) -> Vec<culprit_core::Finding> {
+    assert!(run(id, s).is_empty(), "the shipped engine runs {id}");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+    let engine = roster.require(&s.server.engine).unwrap().spec().id;
+    // Policies are declared once per engine for the life of a program, so a test leaks its few bytes.
+    let policy: &'static EngineAnalysisPolicy = Box::leak(Box::new(EngineAnalysisPolicy {
+        opt_in_checks: Box::leak(Box::new([check])),
+        ..EngineAnalysisPolicy::default_for(engine)
     }));
-    let collector: &'static Profile = Box::leak(Box::new(Profile { capabilities, ..*profile }));
-    Roster::new([collector], &[profile.id]).unwrap()
+    let policies = AnalysisPolicies::default().with_entry(policy).unwrap();
+    let source = culprit_core::ResolvedSnapshot::resolve(s, &roster).unwrap().with_policies(&policies);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let checks = culprit_core::analysis::all();
+    checks.iter().find(|check| check.info_in(engines).id == id).expect("a built-in check").run(source).unwrap()
 }
 
 fn run_with_roster(

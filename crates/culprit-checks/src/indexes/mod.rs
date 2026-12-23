@@ -1,7 +1,7 @@
 //! Portable index diagnoses with the native scope and access layout supplied by the admitted host.
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, OptInCheck, Scan, ScoreBasis, Verdict, Wording, Words,
     severity_score,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat};

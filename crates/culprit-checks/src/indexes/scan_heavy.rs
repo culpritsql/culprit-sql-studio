@@ -32,7 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.scan_heavy.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
+    declaration.applicability = Applicability::OptIn(OptInCheck::ScanHeavy);
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::ScanHeavy);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

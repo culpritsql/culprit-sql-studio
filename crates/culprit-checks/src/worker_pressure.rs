@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words,
+    OptInCheck, Scan, Verdict, Wording, Words,
     evidence::requirements::Requirement,
     worker_queue::{WorkerQueue, uptime_words},
 };
@@ -30,7 +30,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.worker_pressure.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn(OptInCheck::WorkerPressure);
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::THREADPOOL_WAITING).expect("a valid signal key") });
     declaration

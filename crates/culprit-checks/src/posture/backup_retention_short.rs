@@ -4,7 +4,7 @@ use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
-    applicability: Applicability::Where(|engine| engine.spec().check_support().backup_posture),
+    applicability: Applicability::OptIn(OptInCheck::BackupRetentionShort),
     ..CheckDecl::new(
         CheckId::parse("backup-retention-short").expect("declared check ID"),
         Category::Posture,

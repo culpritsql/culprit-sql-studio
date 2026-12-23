@@ -1,3 +1,4 @@
+use culprit_check_kit::{Applicability, OptInCheck};
 use culprit_checks::pipeline::detect;
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 use culprit_model::finding::{Category, CheckInfo};
@@ -84,7 +85,7 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
 
 #[test]
 fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_in_order() {
-    use culprit_check_kit::{Applicability, Check, CheckDecl, Contributions, Scan};
+    use culprit_check_kit::{Check, CheckDecl, Contributions, Scan};
     use std::sync::Mutex;
 
     struct Observer<'a> {
@@ -189,7 +190,7 @@ fn verify_native_observation(mut snapshot: crate::SnapshotDraft, declaration: &'
     let access = EngineAccess::admitted(engine);
     let check = crate::analysis::checks::builtins().find(|c| std::ptr::eq(c.declaration(), declaration)).unwrap();
     let [Requirement::Additional(sources)] = declaration.requires else { panic!("missing native evidence gate") };
-    assert!(declaration.applies(engine));
+    assert!(declaration.applies(engine, &[]));
     snapshot.sources.retain(|row| !sources.contains(&row.source.as_str()));
     snapshot.sources.extend(sources.iter().map(|name| SourceOutcome {
         source: SourceId::parse(name).unwrap(),
@@ -296,7 +297,6 @@ fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capabi
         assert_eq!(info.requires, declaration.capabilities);
         for owner in roster.engines() {
             let applicable = owner.id() == POSTGRES || (owner.id() == SQLITE && supports_local_plans);
-            assert_eq!(declaration.applies(owner), applicable, "{id} for {:?}", owner.id());
             assert_eq!(info.engines.contains(&owner.id()), applicable, "{id} for {:?}", owner.id());
         }
     }
@@ -393,6 +393,19 @@ fn every_check_runs_on_the_engines_in_the_table() {
     let unanswered: Vec<_> = runs.iter().filter(|row| !table.contains(&row.as_str())).collect();
     assert_eq!(unanswered, [""; 0], "checks that don't run on the engines in the table");
     assert_eq!(runs, table);
+}
+
+/// A policy that lists a check would otherwise ask for nothing, or for two.
+#[test]
+fn each_opt_in_belongs_to_one_check() {
+    let mut asked: Vec<_> = crate::analysis::checks::builtins()
+        .filter_map(|check| match check.declaration().applicability {
+            Applicability::OptIn(check) => Some(check),
+            _ => None,
+        })
+        .collect();
+    asked.sort();
+    assert_eq!(asked, OptInCheck::ALL);
 }
 
 #[test]

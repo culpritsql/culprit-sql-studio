@@ -9,8 +9,8 @@ use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS};
 use culprit_check_kit::workload_finding::query_refs;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, OptInCheck,
+    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingPlanChange, FindingRole,
@@ -250,7 +250,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.regression.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().regression);
+    declaration.applicability = Applicability::OptIn(OptInCheck::Regression);
     declaration.refine_role = Some(FindingRole::Regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

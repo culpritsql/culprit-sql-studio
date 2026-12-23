@@ -1713,7 +1713,9 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
 - **A check** goes with its evidence owner. Generic rules use the shared Check Kit contracts. Native scan
   composition registers them in order. Engine checks belong in the engine's knowledge crate and contribute
   a [Check Kit declaration](../crates/culprit-check-kit/src/check.rs).
-  Pin its stable finding ID, positive evidence and false-flag controls.
+  Pin its stable finding ID, positive evidence and false-flag controls. A shared check whose evidence some engines
+  lack is an `OptInCheck`: each engine that runs it lists it in its Knowledge crate's `analysis_policy.rs`. Every
+  check has a row in the [table of engines](../crates/culprit-core/src/analysis/registry/tests.rs).
 - **A refine rule** selects evidence and an outcome before it applies state or renders prose. Register
   built-in policies in [Checks](../crates/culprit-checks/src/refine/mod.rs). Bind native behavior in
   [Core](../crates/culprit-core/src/analysis/refine.rs). An external `Refine` returns its decisions from

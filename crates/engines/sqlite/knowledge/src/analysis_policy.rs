@@ -1,5 +1,6 @@
 //! SQLite plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::OptInCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, PlanAnalysisPolicy};
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
 use culprit_check_kit::query_health::StatementPolicy;
@@ -10,6 +11,13 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy =
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    opt_in_checks: &[
+        OptInCheck::Config,
+        OptInCheck::DuplicateIndex,
+        OptInCheck::PlanInsights,
+        OptInCheck::RepeatedRequest,
+        OptInCheck::UnindexedForeignKey,
+    ],
     statements: StatementPolicy::EMPTY,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),

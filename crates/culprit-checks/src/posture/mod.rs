@@ -1,7 +1,8 @@
 //! Evaluate measured control-plane posture without native capture or Core state.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, OptInCheck, Scan, Verdict,
+    Wording, Words,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
 use culprit_model::{
@@ -9,14 +10,6 @@ use culprit_model::{
     format, t,
 };
 use std::sync::LazyLock;
-
-fn server_posture(engine: Engine) -> bool {
-    engine.spec().check_support().server_posture
-}
-
-fn network_posture(engine: Engine) -> bool {
-    engine.spec().check_support().network_posture
-}
 
 fn verdict(severity: Severity, actionability: Actionability) -> Verdict {
     Verdict { severity, actionability, confidence: Confidence::High, category: Category::Posture }

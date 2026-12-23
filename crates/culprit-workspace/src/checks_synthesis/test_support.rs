@@ -19,7 +19,7 @@ impl Check for CaptureFinding {
             id: culprit_model::CheckId::parse(CAPTURE_CHECK).expect("declared check ID"),
             title: "Controlled capture".into(),
             category: Category::Queries,
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![],
             description: "Controlled source-free pipeline assertion".into(),
         }

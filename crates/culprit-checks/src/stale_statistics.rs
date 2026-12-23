@@ -11,7 +11,7 @@ use culprit_check_kit::statement_handle::{TableTarget, first_verb};
 use culprit_check_kit::workload_finding::{amount_severity_of, query_impact};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
+    OptInCheck, Scan, ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
     statistics::StaleStatistics,
 };
 use culprit_model::finding::{
@@ -83,7 +83,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.stale_stats.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
+    declaration.applicability = Applicability::OptIn(OptInCheck::StaleStatistics);
     declaration.capabilities = &[Capability::Statistics];
     declaration.refine_role = Some(FindingRole::StaleStats);
     declaration

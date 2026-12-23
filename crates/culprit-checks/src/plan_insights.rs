@@ -11,8 +11,8 @@ use culprit_model::catalog::TableStat;
 use culprit_model::dialect::GrammarProfile;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, OptInCheck, Scan, ScoreBasis,
+    Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{severity_for_amount, severity_for_share, severity_for_workload_time},
     plan_rule_labels::InsightRole,
@@ -124,7 +124,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_insights.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().plan_insights);
+    declaration.applicability = Applicability::OptIn(OptInCheck::PlanInsights);
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::PlanInsights);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);

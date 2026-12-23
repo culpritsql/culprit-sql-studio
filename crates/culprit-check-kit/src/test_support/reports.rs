@@ -42,7 +42,7 @@ pub struct Run {
 
 pub fn run(fixture: &FixtureScan, check: &dyn Check) -> Run {
     let (scan, declaration) = (fixture.scan(), check.declaration());
-    assert!(declaration.applies(fixture.engine()), "{} is not for this engine", declaration.id);
+    assert!(scan.runs(declaration), "{} is not for this engine", declaration.id);
     match check.run(&scan) {
         Ok(found) => Run { found, looked: declaration.can_assess_absence(&scan), refused: None },
         Err(refused) => Run { found: Vec::new(), looked: false, refused: Some(refused) },

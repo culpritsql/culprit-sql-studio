@@ -46,6 +46,10 @@ pub(crate) fn worker_pressure(snapshot: &Snapshot) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::{CheckContext, run};
+    use culprit_check_kit::{
+        OptInCheck,
+        engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+    };
     use culprit_model::{
         EngineId, Profile, Roster, SignalScope,
         products::ProductDescriptor,
@@ -85,7 +89,12 @@ mod tests {
             ..Signal::new(signal_id::CONNECTIONS, "Connections", 92.0, SignalUnit::Percent, SignalScope::Now)
         }];
 
-        let source = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+        static POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+            opt_in_checks: &[OptInCheck::WorkerPressure],
+            ..EngineAnalysisPolicy::default_for(&SYNTHETIC_ID)
+        };
+        let policies = AnalysisPolicies::default().with_entry(&POLICY).unwrap();
+        let source = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap().with_policies(&policies);
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&contributions).unwrap();

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words,
+    OptInCheck, Scan, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
@@ -29,7 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.operational_errors.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn(OptInCheck::OperationalErrors);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration
 });

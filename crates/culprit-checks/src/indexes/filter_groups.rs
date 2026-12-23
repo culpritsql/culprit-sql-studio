@@ -174,9 +174,10 @@ impl<'a> PreparedScans<'a> {
         if !std::ptr::eq(roster.require(profile.id)?.spec(), profile) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let support = profile.check_support();
+        let filters = scan.runs(&super::filtered_scan::DECLARATION);
+        let full_scans = scan.runs(&super::scan_heavy::DECLARATION);
         let workload = catalog.base().fields().workload.as_ref();
-        if workload.is_none() || !(support.filtered_scan || support.scan_heavy) {
+        if workload.is_none() || !(filters || full_scans) {
             return Ok(Self { catalog, groups: Vec::new(), full_scan_queries: Vec::new() });
         }
         let mut readings = Vec::new();
@@ -187,13 +188,13 @@ impl<'a> PreparedScans<'a> {
                 let policy = roster.require(&plan.engine)?.plan_policy();
                 let input = culprit_plans::insights::PlanInput::for_policy(plan, policy)?;
                 let Some(reading) = PlanReading::application(position, query, input) else { continue };
-                if support.filtered_scan {
+                if filters {
                     readings.push(reading);
                 }
-            } else if !support.scan_heavy || scan.application_query_profile(position, plans).is_none() {
+            } else if !full_scans || scan.application_query_profile(position, plans).is_none() {
                 continue;
             }
-            if support.scan_heavy {
+            if full_scans {
                 full_scan_queries.push(query);
             }
         }

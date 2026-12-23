@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, OptInCheck, Scan, Tense, Verdict,
+    Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{
         complete_workload, lock_advice, query_stopped,
@@ -34,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.failing_query.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
+    declaration.applicability = Applicability::OptIn(OptInCheck::FailingQuery);
     declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
@@ -82,10 +83,9 @@ fn material_failures(query: &QueryStat) -> Option<(&QueryCosts, f64, f64)> {
 
 pub(crate) fn diagnoses_lock_timeout(source: Option<FailureSource>, profile: &Profile, query: &QueryStat) -> bool {
     let Some(FailureSource::NativeCodes { classify, .. }) = source else { return false };
-    profile.check_support().failing_query
-        && material_failures(query).is_some_and(|(costs, _, _)| {
-            classify(profile, costs.top_error.as_deref()) == NativeFailure::Error(StatementError::LockWaitTimeout)
-        })
+    material_failures(query).is_some_and(|(costs, _, _)| {
+        classify(profile, costs.top_error.as_deref()) == NativeFailure::Error(StatementError::LockWaitTimeout)
+    })
 }
 
 impl Diagnosis for FailureDiagnosis<'_> {

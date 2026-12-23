@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    OptInCheck, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -130,7 +130,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_warnings.info.description"),
         },
     );
-    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().plan_warnings);
+    decl.applicability = Applicability::OptIn(OptInCheck::PlanWarnings);
     decl.capabilities = &[Capability::QueryPlans];
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
     decl

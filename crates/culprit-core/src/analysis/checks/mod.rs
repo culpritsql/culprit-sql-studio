@@ -64,7 +64,7 @@ pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
 
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
-        self.declaration().info(engines.roster().engines())
+        self.declaration().info(engines.roster().engines(), crate::engines::builtin_analysis_policies())
     }
 
     fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {

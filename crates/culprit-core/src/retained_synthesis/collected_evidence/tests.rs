@@ -743,7 +743,7 @@ impl crate::Check for CheckScopeProbe {
             id: culprit_model::CheckId::parse("archive-check-scope").expect("declared check ID"),
             title: "Archive check scope".into(),
             category: culprit_model::finding::Category::Queries,
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![culprit_model::Capability::GenericPlans],
             description: "Records the scope of archive check metadata".into(),
         }

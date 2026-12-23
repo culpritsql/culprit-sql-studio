@@ -246,7 +246,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
             assert!(matches!(declaration.requires, [Requirement::Settings, Requirement::ConfigurationApplicability]));
             assert!(std::ptr::eq(declaration.requires, culprit_check_kit::settings::CONFIGURATION.requires));
             for owner in roster.engines() {
-                assert_eq!(declaration.applies(owner), engine.id() == owner.id());
+                assert_eq!(declaration.applies(owner, &[]), engine.id() == owner.id());
             }
         }
         for other in owners.iter().filter(|id| **id != engine.id()) {

@@ -27,10 +27,9 @@ pub(crate) fn invalid_index_check<'a>(
 
     let snapshot = source.wire();
     let profile = source.engine().spec();
-    if !(profile.check_support().index_usage
-        && profile
-            .server_policy(&snapshot.server)
-            .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid))
+    if !profile
+        .server_policy(&snapshot.server)
+        .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid)
     {
         return Ok(None);
     }

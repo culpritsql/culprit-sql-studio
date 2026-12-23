@@ -35,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.over_indexed.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().over_indexed);
+    declaration.applicability = Applicability::OptIn(OptInCheck::OverIndexed);
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(culprit_model::finding::FindingRole::OverIndexed);
     declaration

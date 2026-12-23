@@ -134,7 +134,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.unindexed_fk.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().unindexed_foreign_key);
+    declaration.applicability = Applicability::OptIn(OptInCheck::UnindexedForeignKey);
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::UnindexedForeignKey);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

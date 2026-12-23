@@ -27,7 +27,7 @@ impl Check for LiteralPolicy {
             id: CheckId::parse(POLICY).unwrap(),
             title: "Order policy".into(),
             category: Category::Queries,
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![],
             description: "Controlled literal-dependent extension".into(),
         }

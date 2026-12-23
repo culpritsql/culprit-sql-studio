@@ -473,7 +473,7 @@ impl culprit_core::Check for AnalysisWitness {
             id: culprit_model::CheckId::parse("replay-witness").expect("declared check ID"),
             title: "Replay witness".into(),
             category: culprit_model::finding::Category::Queries,
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![],
             description: "Witness for resolved replay".into(),
         }
