@@ -115,6 +115,7 @@ impl ScanEvidenceSource for Snapshot {
                 lob_bytes: t.lob_bytes,
                 row_bytes: t.in_row_bytes.or(t.data_bytes),
                 seq_rows_read: t.seq_rows_read,
+                has_storage: t.storage.is_some(),
             };
             table_is_measured(facts, measure, || {
                 crate::analysis::indexes::measured_writes(self, &t.schema, &t.name).is_some()

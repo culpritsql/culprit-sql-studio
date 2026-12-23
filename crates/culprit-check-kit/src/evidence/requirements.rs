@@ -107,6 +107,7 @@ pub enum QueryMeasure {
 #[derive(Clone, Copy, Debug)]
 pub enum TableMeasure {
     Heap,
+    /// A table can turn its own cleaning off, which its storage options say.
     DeadRows,
     Xid,
     Bloat,
@@ -290,6 +291,7 @@ pub struct TableMeasureFacts {
     /// Its rows without the large values kept apart, or all of its data.
     pub row_bytes: Option<f64>,
     pub seq_rows_read: Option<f64>,
+    pub has_storage: bool,
 }
 
 impl From<&TableStat> for TableMeasureFacts {
@@ -305,6 +307,7 @@ impl From<&TableStat> for TableMeasureFacts {
             lob_bytes: table.lob_bytes,
             row_bytes: table.in_row_bytes.or(table.data_bytes),
             seq_rows_read: table.seq_rows_read,
+            has_storage: table.storage.is_some(),
         }
     }
 }
@@ -317,7 +320,7 @@ pub fn table_is_measured(
 ) -> bool {
     match measure {
         TableMeasure::Heap => table.is_heap.is_some() && table.rows.is_some(),
-        TableMeasure::DeadRows => table.rows.is_some() && table.dead_rows.is_some(),
+        TableMeasure::DeadRows => table.rows.is_some() && table.dead_rows.is_some() && table.has_storage,
         TableMeasure::Xid => table.xid_age.is_some(),
         TableMeasure::Bloat => table.bloat_bytes.is_some(),
         TableMeasure::HotUpdates => table.updates.is_some() && table.hot_updates.is_some(),
@@ -787,7 +790,7 @@ fn tables<S: ScanEvidenceSource + ?Sized>(measure: TableMeasure, s: &S) -> Check
     if let Some(reason) = source_failed(s, &[sources::TABLES, sources::CATALOG]) {
         return Unavailable(reason);
     }
-    let storage = matches!(measure, TableMeasure::Bloat | TableMeasure::HotUpdates);
+    let storage = matches!(measure, TableMeasure::Bloat | TableMeasure::HotUpdates | TableMeasure::DeadRows);
     if storage && let Some(reason) = source_failed(s, &[sources::TABLE_STORAGE]) {
         return Unavailable(reason);
     }

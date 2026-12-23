@@ -17,6 +17,7 @@ const PROPOSED_SCALE: f64 = 0.01;
 /// Printed by VACUUM_SOONER and ENABLE_VACUUM_SOONER after a backlog.
 const BACKLOG_SCALE: f64 = 0.02;
 pub(crate) const SCALE_FACTOR: &str = "autovacuum_vacuum_scale_factor";
+const THRESHOLD: &str = "autovacuum_vacuum_threshold";
 const DEFAULT_VACUUM_FACTOR: f64 = 0.2;
 const DEFAULT_ANALYZE_FACTOR: f64 = 0.1;
 const DEFAULT_THRESHOLD: f64 = 50.0;
@@ -49,6 +50,8 @@ pub(crate) struct VacuumBacklog {
     pub live: f64,
     pub dead: f64,
     pub trigger: Option<f64>,
+    /// The trigger is PostgreSQL's default, because nobody read the server's. This server may let more pile up.
+    pub assumed: bool,
     pub adjustment: Option<VacuumAdjustment>,
 }
 
@@ -104,6 +107,7 @@ impl<'a> VacuumPolicy<'a> {
                 live,
                 dead,
                 trigger,
+                assumed: trigger.is_some() && !maintenance.sets(&[SCALE_FACTOR, THRESHOLD]),
                 adjustment: maintenance.backlog_adjustment(live),
             }));
         }
@@ -169,6 +173,11 @@ impl<'a> Autovacuum<'a> {
         self.options.number(name).or_else(|| self.policy.server_setting(name)?.value.trim().parse().ok())
     }
 
+    /// Whether the table or its server says what these are.
+    fn sets(&self, names: &[&str]) -> bool {
+        names.iter().all(|name| self.number(name).is_some())
+    }
+
     fn vacuum_scale(&self) -> f64 {
         self.number(SCALE_FACTOR).unwrap_or(DEFAULT_VACUUM_FACTOR)
     }
@@ -204,7 +213,7 @@ impl<'a> Autovacuum<'a> {
     }
 
     fn trigger_for_scale(&self, live: f64, scale: f64) -> f64 {
-        let base = self.number("autovacuum_vacuum_threshold").unwrap_or(DEFAULT_THRESHOLD);
+        let base = self.number(THRESHOLD).unwrap_or(DEFAULT_THRESHOLD);
         let trigger = base + scale * live;
         let maximum = self.number("autovacuum_vacuum_max_threshold").filter(|maximum| *maximum >= 0.0);
         maximum.map_or(trigger, |cap| trigger.min(cap))

@@ -203,7 +203,7 @@ fn backlog<'s>(
     taken_at: &str,
     holders: &[OpenTransaction],
 ) -> Backlog<'s> {
-    let VacuumBacklog { live, dead, trigger, adjustment } = measurement;
+    let VacuumBacklog { live, dead, trigger, assumed, adjustment } = measurement;
     let ratio = dead / (live + dead).max(1.0);
     let last = t
         .last_vacuum
@@ -243,7 +243,7 @@ fn backlog<'s>(
         options,
         severity: if autovacuum::table_disabled(autovacuum::options(t)) {
             Severity::High
-        } else if ratio >= 0.5 && dead >= 1_000_000.0 {
+        } else if ratio >= 0.5 && dead >= 1_000_000.0 && !assumed {
             Severity::Medium
         } else {
             Severity::Low

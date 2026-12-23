@@ -95,21 +95,25 @@ fn transaction_ids_that_vacuum_leaves_to_age_report() {
 
 #[test]
 fn tables_that_vacuum_leaves_dead_rows_in_report() {
-    let dead_rows = |rows, dead, options: &[&str]| {
+    let dead_rows_past = |scale_factor: &str, rows, dead, options: &[&str]| {
         let fixture = healthy()
             .table("orders", |table| {
                 (table.rows, table.dead_rows) = (Some(rows), Some(dead));
                 storage(table).options = options.iter().map(|&option| option.into()).collect();
             })
+            .setting("autovacuum_vacuum_scale_factor", scale_factor)
+            .setting("autovacuum_vacuum_threshold", "50")
             .admit();
         findings(&fixture, &DeadRowsDiagnosis::bind(fixture.contributed(Vec::new())))
     };
+    let dead_rows = |rows, dead, options: &[&str]| dead_rows_past("0.2", rows, dead, options);
     assert_reports("dead-rows:app.orders", Severity::Medium, dead_rows(MILLION, 2.0 * MILLION, &[]));
 
     assert_eq!(severity(dead_rows(MILLION, 400_099.0, &[])), None, "autovacuum starts at 200,050");
     assert_eq!(severity(dead_rows(MILLION, 400_100.0, &[])), Some(Severity::Low));
     assert_eq!(severity(dead_rows(MILLION, MILLION - 1.0, &[])), Some(Severity::Low));
     assert_eq!(severity(dead_rows(MILLION, MILLION, &[])), Some(Severity::Medium));
+    assert_eq!(severity(dead_rows_past("0.5", MILLION, MILLION, &[])), None, "this server starts at 500,050");
     assert_eq!(severity(dead_rows(1_000.0, 9_999.0, &[])), None);
     assert_eq!(severity(dead_rows(1_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::Medium));
     assert_eq!(severity(dead_rows(100_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::High));
