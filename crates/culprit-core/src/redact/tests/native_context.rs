@@ -426,6 +426,6 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     .unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed …");
+    assert_eq!(shared.summary, "…");
     assert!(shared.facts.statement_grant.is_none());
 }

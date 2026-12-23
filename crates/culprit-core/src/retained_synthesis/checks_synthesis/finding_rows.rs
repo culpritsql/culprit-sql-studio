@@ -50,7 +50,12 @@ mod tests {
             assert_eq!(finding["subject"]["name"], json!("…"));
             assert_eq!(finding["facts"]["histogram_columns"], json!(["…"]));
             assert_eq!(finding["facts"]["index_keys"], json!(["…"]));
-            assert_eq!(finding["facts"]["catalog_refs"], json!(row.finding.facts.catalog_refs));
+            // A MySQL schema is a database, and a database's name is private.
+            let mut catalog_refs = json!(row.finding.facts.catalog_refs);
+            for name in catalog_refs.as_array_mut().unwrap() {
+                name["schema"] = json!("[redacted]");
+            }
+            assert_eq!(finding["facts"]["catalog_refs"], catalog_refs);
             assert_eq!(finding["id"], json!(row.finding.id));
             assert!(!output.to_string().contains("derived-display-canary"));
         }

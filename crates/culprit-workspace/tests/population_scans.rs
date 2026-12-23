@@ -153,8 +153,8 @@ impl Check for OwnerCheck {
         finding.check = culprit_model::CheckId::parse("fixture.owner").expect("declared check ID");
         finding.id = culprit_model::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
         finding.subject.kind = culprit_model::finding::SubjectKind::Query;
-        // A plugin supplies its own title, without a recorded message from the template finding.
-        finding.facts.base.messages.title = None;
+        // A plugin supplies its own words, without the recipes of the template finding.
+        finding.facts.base.messages = Default::default();
         finding.title = match snapshot.workload.as_ref().and_then(|workload| workload.population.as_ref()) {
             Some(population) => format!("Group {} evidence", population.id),
             None => "Overview evidence".into(),
@@ -498,8 +498,8 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
             &ExportOptions::default(),
         )
         .unwrap();
-    assert!(exported.contents.contains("Group ? evidence"));
-    assert!(!exported.contents.contains("Group 7 evidence"));
+    assert!(exported.contents.starts_with("## …\n"), "the plugin's title has no recipe: {}", exported.contents);
+    assert!(!exported.contents.contains("evidence"));
     assert!(!exported.contents.contains("Overview evidence"));
     let granted = workspace
         .reports()

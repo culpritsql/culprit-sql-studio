@@ -1265,8 +1265,9 @@ impl CulpritMcp {
                        current: &culprit_workspace::agent::AgentConnectionMetadata| {
             let engine = self.roster().require(&source.read.engine())?;
             let policy = crate::disclosure::for_current_grant(engine, current);
+            let admitted = culprit_workspace::resolve_report(report, self.roster())?;
             let projected =
-                findings.and_then(|rows| view::lint_sql(report, &rows, policy, &IdentityMasker::for_report(report)));
+                findings.and_then(|rows| view::lint_sql(&admitted, &rows, policy, &IdentityMasker::for_report(report)));
             source.authorized(projected)
         };
         if let Some(current) = original

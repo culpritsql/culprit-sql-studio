@@ -775,7 +775,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     assert!(file_token.starts_with("redacted-"));
     assert_eq!(file_token.len(), "redacted-".len() + 64);
 
-    // A real token does not exempt other token-shaped strings in the same finding.
+    // A real token does not exempt the text around it.
     let forged = format!("redacted-{}", "3".repeat(64));
     let mut untrusted = storage_finding.clone();
     untrusted.facts.base.messages.title = None;
@@ -783,11 +783,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_core::ResolvedSnapshot::resolve(&scan.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_finding_in(&untrusted, &admitted).unwrap();
-    assert!(shared.title.contains(&file_token));
-    assert!(!shared.title.contains(&forged));
-    // The token's own digits are random, so they can hold any number.
-    let around_the_token = shared.title.replace(&file_token, "");
-    assert!(!around_the_token.contains("4729"), "{around_the_token}");
+    assert_eq!(shared.title, "…");
 
     // 1. Workspace-owned selection, finding export, and route replay keep keyed stamps when
     //    both `_culprit_owner` and the workspace redaction key are valid.

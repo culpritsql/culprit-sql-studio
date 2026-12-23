@@ -593,7 +593,7 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
     let titles = plan
         .insights
         .as_ref()
-        .map(|insights| insights.items.iter().map(|item| item.title.clone()).collect::<Vec<_>>())
+        .map(|insights| insights.items.iter().map(|item| item.title.to_string()).collect::<Vec<_>>())
         .unwrap_or_default();
     if titles.is_empty() { t!("evidence.cli.cached_plan_unremarkable") } else { format::list(&titles) }
 }

@@ -914,10 +914,15 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                         assert_eq!(id, public_id);
                     }
                 }
-                assert!(full["findings"].as_array().unwrap().iter().any(|finding| finding["title"] != "…"));
+                let titles = |reply: &Value| {
+                    let findings = reply["findings"].as_array().unwrap().iter();
+                    findings.map(|finding| finding["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+                };
+                assert_eq!(titles(&full), titles(&limited), "no title of this scan holds a private value");
             }
             "finding" => {
                 let (full, limited) = (&full["finding"], &limited["finding"]);
+                assert_ne!(limited["title"], "…");
                 assert_eq!(full["id"], finding_id.as_str());
                 assert_eq!(limited["id"], public_id);
                 for key in ["severity", "confidence", "actionability", "category"] {
@@ -2576,7 +2581,7 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
         assert!(projected["fix"]["sql"].is_null());
         for field in ["title", "summary"] {
             if original[field].as_str().is_some_and(|text| !text.is_empty()) {
-                assert_eq!(projected[field], "…");
+                assert_ne!(projected[field], "…", "{field} at {index}");
             }
         }
     }

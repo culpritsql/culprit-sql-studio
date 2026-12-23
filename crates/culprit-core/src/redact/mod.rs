@@ -10,8 +10,8 @@ use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::RedactionStamps;
 use culprit_model::StampLookup;
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::redact::redact_reference;
 pub(crate) use culprit_model::redact::redact_scoped_message;
+use culprit_model::redact::{redact_reference, redact_scope};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -170,33 +170,40 @@ fn finding_prose_labels(
     snapshot: &Snapshot,
     profile: &culprit_model::Profile,
 ) -> culprit_model::sql::FindingProseLabels {
-    let primary_query = finding
+    let query_object = finding
         .queries
         .first()
         .filter(|first| finding.queries.iter().all(|other| other.id == first.id))
-        .and_then(|reference| snapshot.workload.as_ref()?.query(&reference.id))
-        .map(|query| culprit_checks::finding_names::FindingQueryLabelInput {
-            object_name: query.object_name.as_deref(),
-            plan_engine: query.plan.as_ref().map(|plan| &plan.engine),
-            plan_nodes: query.plan.as_ref().map(|plan| plan.nodes()).unwrap_or_default(),
-        });
-    let lookup_table = |schema: &str, relation: &str| {
-        snapshot.table(schema, relation).map(|row| (row.schema.as_str(), row.name.as_str()))
-    };
+        .and_then(|reference| snapshot.workload.as_ref()?.query(&reference.id)?.object_name.as_deref());
     culprit_checks::finding_names::finding_prose_labels(
         &finding.base,
-        &finding.facts.base,
         culprit_checks::finding_names::FindingProseInput {
-            database: &snapshot.server.database,
-            engine: &snapshot.server.engine,
             redaction_stamps: snapshot.redaction_stamps.as_ref(),
             deadlocks: snapshot.deadlocks.as_ref(),
             spaces: snapshot.spaces().collect(),
-            primary_query,
-            lookup_table: &lookup_table,
+            query_object,
         },
         profile,
     )
+}
+
+/// What a shared snapshot shows by name besides its tables, columns, indexes, settings and queries.
+fn other_names<'a>(snapshot: &'a Snapshot, profile: &culprit_model::Profile) -> Vec<&'a str> {
+    let plans = snapshot.queries().iter().flat_map(|query| &query.plans).map(|plan| plan.id.as_str());
+    let keys = snapshot.foreign_keys.iter();
+    (plans.chain([profile.server_name(&snapshot.server)]))
+        .chain(snapshot.workload.iter().filter_map(|workload| workload.log.as_deref()))
+        .chain(keys.flat_map(|key| [Some(key.name.as_str()), key.delete_rule.as_deref()]).flatten())
+        .chain(snapshot.constraints.iter().map(|constraint| constraint.name.as_str()))
+        .chain(snapshot.columns.iter().map(|column| column.data_type.as_str()))
+        .collect()
+}
+
+/// A source, a wait or another word that the engine's owner registered.
+fn is_native_name(name: &str, profile: &culprit_model::Profile) -> bool {
+    public_source_name(profile.id, name)
+        || crate::engines::native_spec_for_id(profile.id).source_vocabulary().recognizes_word(name)
+        || wait_counters::is_wait_name(name, profile)
 }
 
 fn redact_finding_with_grammars(
@@ -209,6 +216,13 @@ fn redact_finding_with_grammars(
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
+    let stamps = snapshot.and_then(|snapshot| snapshot.redaction_stamps.as_ref());
+    let lookup = stamps.map(culprit_model::RedactionStamps::lookup).unwrap_or_default();
+    let source = snapshot.and_then(|snapshot| Some(snapshot.workload.as_ref()?.source.as_str()));
+    let native_name = |name: &str| match Some(name) == source {
+        true => Some(redact_scope(name, &lookup)),
+        false => is_native_name(name, profile).then(|| name.to_owned()),
+    };
     let mut evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
         database: &snapshot.server.database,
         storage: snapshot.pressure.as_ref().zip(snapshot.redaction_stamps.as_ref()).map(|(pressure, stamps)| {
@@ -221,7 +235,13 @@ fn redact_finding_with_grammars(
             }
         }),
         prose_labels: finding_prose_labels(finding, snapshot, profile),
+        native_name: &native_name,
+        other_names: other_names(snapshot, profile),
         query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
+        statements: (snapshot.queries().iter())
+            .filter(|query| finding.queries.iter().any(|link| link.id == query.id))
+            .map(|query| query.text.as_str())
+            .collect(),
         tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
         columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),
         indexes: snapshot.indexes.iter().map(|i| (i.schema.as_str(), i.table.as_str(), i.name.as_str())).collect(),
@@ -237,8 +257,12 @@ fn redact_finding_with_grammars(
         grammars,
         display_grammars,
         evidence.as_ref(),
+        &native_name,
         profile,
     )?;
+    // The links name the same schemas as the shared snapshot, where a schema can be a database.
+    let schemas = f.facts.base.catalog_refs.iter_mut().filter_map(|reference| reference.schema_mut());
+    culprit_model::redact::redact_catalog_schema_names(profile.grammar(), &lookup, schemas);
     Ok(f)
 }
 

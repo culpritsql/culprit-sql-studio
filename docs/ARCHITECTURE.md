@@ -1348,6 +1348,13 @@ identities. Redaction version 2 uses the admitted engine's grammar to scan state
 column name can survive in an identifier position. The engine's qualification rules decide how much of a name is safe
 to keep. A database occupying a schema slot is still private. Unsupported or incomplete input must fail closed.
 
+A shared finding keeps its title, summary, fix and steps. A check's words run once more under the
+[recorder](../crates/culprit-model/src/i18n/recording.rs), so each text has a recipe: a catalog message and its typed
+arguments. The [masker](../crates/culprit-checks/src/finding_names/text.rs) reads the recipe, never the finished
+sentence. Fixed words and measurements stay. A name stays when the scan, the engine, the shared fix or the shared
+statement holds it. Any other argument becomes "…". A text without a recipe, or with one that says something else, is
+withheld whole. So write a finding's text with catalog messages, and pass a measurement as a number.
+
 [Workspace redaction](../crates/culprit-workspace/src/redaction_ingress.rs) loads a key at an explicit
 intake boundary. Opening an existing workspace cannot create or replace its key. A scan, a saved digest
 or an admitted agent SQL command that needs the key must stop if it is unavailable.

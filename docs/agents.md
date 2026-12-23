@@ -266,6 +266,7 @@ Unless you select `--no-redact`, Culprit replaces literals in statements and pre
 and masks parameter values. It follows the engine's quoting rules, keeps parameter markers such as
 `@P1` and `$1`, and can retain schema, table and column names. A SQL Server column reference such as
 `[demo].[shop].[orders].[customer_id]` becomes `….[shop].[orders].[customer_id]`.
+A shared finding keeps its title, summary, fix and measurements, and a value that isn't a known name becomes `…`.
 Treat retained identifiers as private to the intended reader. Shared analysis exports omit connection
 names, hosts and credentials. HTML exports include the CSS and SVG they need and use no scripts,
 external fonts or network requests. Editor CSV and JSON exports keep the loaded query values.

@@ -25,6 +25,7 @@ const MASKED: &[(&str, &str)] = &[
     ("refinement[].finding", "a finding's ID"),
     ("refinement[].outcome.by[]", "a finding's ID"),
     ("refinement[].outcome.into", "a finding's ID"),
+    ("summary.index_notes[].finding", "a finding's ID"),
     ("findings[].fix.sql.parts[]*", "a fix can name the database"),
     ("snapshot.server.version", "a build string can name its packager, so only the numbers are shared"),
     ("snapshot.workload.counter_set.members.*", "a node's identity"),
@@ -68,24 +69,32 @@ const DATABASE_NAMES: &[&str] = &[
     "snapshot.workload.queries[].plan.root.object",
     // This claim needs the table's whole name.
     "snapshot.workload.queries[].plan.root.facts.automatic_index.on_catalog_table",
+    "findings[].facts.catalog_refs[].schema",
+    "findings[].facts.table",
+    "findings[].subject.name",
+    "summary.foreign_key_indexes[].schema",
+    "summary.index_notes[].schema",
+    "summary.index_usage[].schema",
+    "summary.table_ddls[].schema",
+    "summary.table_ddls[].items[].sql*",
 ];
 
-/// Fixed sentences and names that a shared report hides although they are not private.
-const HIDDEN_TODAY: &[&str] = &[
+/// Arguments of a finding's sentences that hold a private value.
+const PRIVATE_ARGUMENTS: &[(&str, &str)] = &[
+    ("expression", "a condition of the plan, which can hold a literal"),
+    ("predicate", "a condition of the plan, which can hold a literal"),
+    ("node", "a node's identity"),
+    ("request", "one run, which a server log ties to its login"),
+    ("database", "the database"),
+];
+
+/// Arguments that name an object, which begins with the name of its database on some engines.
+const OBJECT_ARGUMENTS: &[&str] = &["object", "table"];
+
+/// Fixed sentences that a shared report hides because the saved scan holds only their text. A scan taken now holds the
+/// recipe beside it, and then they stay.
+const HIDDEN_WITHOUT_A_RECIPE: &[&str] = &[
     "assessments[].reason",
-    "findings[].caveats[]",
-    "findings[].facts.*",
-    "findings[].fix.cost",
-    "findings[].fix.summary",
-    "findings[].impact.label",
-    "findings[].metrics[].label",
-    "findings[].metrics[].text",
-    "findings[].queries[].note",
-    "findings[].subject.name",
-    "findings[].summary",
-    "findings[].title",
-    "findings[].verify[]",
-    "refinement[].tables[]",
     "snapshot.notes[].collector",
     "snapshot.notes[].message*",
     "snapshot.observations[].body.data.fact.data.nodes[].process_memory.name*",
@@ -98,7 +107,6 @@ const HIDDEN_TODAY: &[&str] = &[
     "snapshot.sources[].reason*",
     "snapshot.workload.queries[].plan_history.note*",
     "snapshot.workload.queries[].plan_history.source*",
-    "summary.*",
 ];
 
 /// Compares reports, and remembers which listed paths a difference needed.
@@ -107,6 +115,20 @@ pub struct Comparison {
     database_names: &'static [&'static str],
     found: Vec<String>,
     needed: BTreeSet<&'static str>,
+}
+
+/// The texts of a finding. Each has a recipe under `facts.messages`, where its arguments are compared one by one.
+const SENTENCES: &[&str] = &["title", "summary", "fix.summary", "fix.cost", "verify[]", "caveats[]", "impact.label"];
+
+/// Whether `shared` says what `original` says, with something hidden inside. A text that is hidden whole doesn't.
+fn hides_a_part(original: &Value, shared: &Value) -> bool {
+    let (Some(original), Some(shared)) = (original.as_str(), shared.as_str()) else { return false };
+    let shared = shared.replace(culprit_model::REDACTED_PLACEHOLDER, "…");
+    let mut parts = shared.split('…');
+    let (first, last) = (parts.next().unwrap_or_default(), parts.next_back().unwrap_or_default());
+    let Some(mut rest) = original.strip_prefix(first).and_then(|rest| rest.strip_suffix(last)) else { return false };
+    let in_order = parts.all(|part| rest.split_once(part).map(|(_, after)| rest = after).is_some());
+    in_order && shared.trim() != "…"
 }
 
 fn planted(value: &Value) -> bool {
@@ -134,12 +156,13 @@ impl Comparison {
 
     /// Listed paths that no difference needed, so the lists only hold what sharing really hides.
     pub fn unused(&self) -> Vec<&'static str> {
-        let all = Self::listed().chain(DATABASE_NAMES.iter().copied());
+        let arguments = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name).chain(OBJECT_ARGUMENTS.iter().copied());
+        let all = Self::listed().chain(DATABASE_NAMES.iter().copied()).chain(arguments);
         all.filter(|path| !self.needed.contains(path)).collect()
     }
 
     fn listed() -> impl Iterator<Item = &'static str> {
-        WITHHELD.iter().chain(MASKED).map(|(path, _)| *path).chain(HIDDEN_TODAY.iter().copied())
+        WITHHELD.iter().chain(MASKED).map(|(path, _)| *path).chain(HIDDEN_WITHOUT_A_RECIPE.iter().copied())
     }
 
     fn entry(&self, path: &str) -> Option<&'static str> {
@@ -151,9 +174,18 @@ impl Comparison {
 
     /// Whether a difference at `path` is on a list.
     fn allowed(&mut self, path: &str) -> bool {
-        let entry = self.entry(path);
+        let entry = self.entry(path).or_else(|| self.argument(path));
         self.needed.extend(entry);
         entry.is_some()
+    }
+
+    /// The listed argument of a finding's sentence that `path` leads to.
+    fn argument(&self, path: &str) -> Option<&'static str> {
+        let (sentence, argument) = path.rsplit_once(".arguments.")?;
+        let argument = argument.strip_suffix(".value")?;
+        let objects = OBJECT_ARGUMENTS.iter().copied().filter(|_| !self.database_names.is_empty());
+        let mut listed = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name).chain(objects);
+        listed.find(|listed| *listed == argument && sentence.starts_with("findings[].facts.messages."))
     }
 
     fn compare(&mut self, path: &str, original: &Value, shared: &Value) {
@@ -173,6 +205,8 @@ impl Comparison {
                 self.found.push(format!("{path}: {original} became {shared}"));
             }
             _ if planted(original) || self.allowed(path) => {}
+            _ if path.strip_prefix("findings[].").is_some_and(|text| SENTENCES.contains(&text))
+                && hides_a_part(original, shared) => {}
             _ => self.found.push(format!("{path}: {original} became {shared}")),
         }
     }

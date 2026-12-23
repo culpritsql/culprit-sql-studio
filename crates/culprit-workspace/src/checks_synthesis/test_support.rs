@@ -41,17 +41,14 @@ impl Check for CaptureFinding {
                     actionability: Actionability::Information,
                     confidence: Confidence::High,
                     title: "Selected capture analyzed".into(),
-                    summary: if self.many {
-                        "bounded output ".repeat(10_000)
-                    } else {
-                        "Selected original evaluated".into()
-                    },
+                    summary: "Selected original evaluated".into(),
                     subject: Subject { kind: SubjectKind::Database, name: "Selected database".into() },
                     impact: Impact::default(),
                     metrics: vec![],
                     queries: vec![],
                     fix: None,
-                    verify: vec!["Compare originals".into()],
+                    // The saved copy withholds an unknown check's words, so only their number can fill the output.
+                    verify: vec!["Compare originals".into(); if self.many { 25_000 } else { 1 }],
                     verification_basis: VerificationBasis::Rescan,
                     caveats: vec![],
                     last_seen: None,

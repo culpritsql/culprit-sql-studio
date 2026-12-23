@@ -431,6 +431,8 @@ fn text_metrics_keep_their_label_and_full_escaped_evidence() {
         culprit_model::Metric::new("Rows", 486_000.0, culprit_model::Unit::Rows),
         culprit_model::Metric::text("Evidence <label>", &evidence),
     ];
+    // The recipes name the old metrics by their place.
+    finding.facts.messages.metric_texts.clear();
     let finding = finding.clone();
     let options = ExportOptions { redact: false, ..Default::default() };
     for html in [
@@ -663,17 +665,17 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
         let redacted = ExportOptions { redact: true, ..Default::default() };
         let summary = report_markdown_in(&admitted, &redacted).unwrap();
-        let summary_row = summary.lines().find(|line| line.starts_with('|') && line.contains(&finding.title)).unwrap();
-        assert!(summary_row.ends_with("| … |"), "{summary_row}");
-        assert!(!summary_row.contains("impact-sample"), "{summary_row}");
+        let summary_row = summary.lines().rfind(|line| line.starts_with('|')).unwrap();
+        assert!(summary_row.ends_with("| … | … |"), "{summary_row}");
+        assert!(!summary.contains("impact-sample"), "{summary}");
 
         let detail = finding_markdown_in(&admitted, &finding, &redacted).unwrap();
-        assert!(detail.contains(&finding.title) && detail.contains("- …: **"));
+        assert!(!detail.contains(&finding.title) && detail.contains("- …: **"));
         assert!(!detail.contains("impact-sample") && !detail.contains("metric-sample"));
         let html = report_html_in(&admitted, &redacted).unwrap();
-        let html_summary = html.split_once(&format!(">{}</div>", finding.title)).unwrap().0;
-        assert!(html_summary.rsplit("<li>").next().unwrap().contains(r#"<span class="tag">…</span>"#));
-        assert_eq!(html.matches(&finding.title).count(), 1, "the finding is outside the HTML detail limit");
+        let html_summary = html.rsplit_once(r#"<li><span class="tag">"#).unwrap().1;
+        assert!(html_summary.starts_with("…</span>") && html_summary.contains(">…</div>"), "{html_summary}");
+        assert!(!html.contains(&finding.title));
         assert!(!html.contains("impact-sample") && !html.contains("metric-sample"));
         let raw = ExportOptions { redact: false, ..Default::default() };
         assert!(report_markdown_in(&admitted, &raw).unwrap().contains("impact-sample"));

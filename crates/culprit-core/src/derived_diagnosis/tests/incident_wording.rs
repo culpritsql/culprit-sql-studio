@@ -147,19 +147,33 @@ fn language_refresh_never_shifts_original_evidence_or_reasons() {
 #[test]
 fn matching_display_text_cannot_authorize_untyped_or_hidden_arguments() {
     let mut row = recorded();
+    // Saved bytes can hold an argument the product never writes.
+    let saved = |mut message: serde_json::Value, name: &str, argument: serde_json::Value| -> Message {
+        message["arguments"][name] = argument;
+        serde_json::from_value(message).unwrap()
+    };
+    let condition = || serde_json::to_value(message!("view.incident_history.condition", kind = "blocked")).unwrap();
+    let revision = || {
+        serde_json::to_value(message!(
+            "view.incident_history.revision",
+            condition = "observation",
+            revision = MessageValue::Digits("2".into())
+        ))
+        .unwrap()
+    };
     let originals = [
         Message::from(row.victim_summary.clone()),
-        message!("view.incident_history.condition", kind = "blocked"),
-        message!("view.incident_history.condition", kind = MessageValue::keyword("not-a-condition")),
+        saved(condition(), "kind", serde_json::json!({"kind": "text", "value": "blocked"})),
+        saved(condition(), "kind", serde_json::json!({"kind": "keyword", "value": "not-a-condition"})),
         message!(
             "view.incident_history.revision",
             condition = "observation",
             revision = MessageValue::Digits("not-a-number".into())
         ),
-        message!(
-            "view.incident_history.revision",
-            condition = Message::from("raw nested text"),
-            revision = MessageValue::Digits("2".into())
+        saved(
+            revision(),
+            "condition",
+            serde_json::json!({"kind": "message", "value": {"kind": "text", "text": "raw nested text"}}),
         ),
     ];
     for original in originals {

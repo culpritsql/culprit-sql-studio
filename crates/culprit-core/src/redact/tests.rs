@@ -3,6 +3,8 @@ use super::{
     redact_snapshot_in, redact_snapshot_with, stamp_snapshot_for_test, visit,
 };
 use crate::SnapshotDraft;
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::message;
 use culprit_model::plan::is_measurement;
 use culprit_model::redact::{redact_identity, redact_identity_with, redact_measurement_with};
 use culprit_model::reports::digest::PlanBaseline;
@@ -12,6 +14,7 @@ use culprit_model::sql::{
 use culprit_plans::redact::redact_native_in;
 
 mod adversarial;
+mod demos;
 mod jobs;
 mod namespaces;
 mod native_context;
@@ -252,7 +255,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
 
 #[test]
 fn scoped_finding_redaction_matches_saved_for_each_engine() {
-    let mut expected = std::iter::repeat_n("7e0d5b0479b04b94d3af513c1329fd9b60b5b4feffa1e04e2de244f7af69aaaf", 6);
+    let mut expected = std::iter::repeat_n("3421eb022f9c9cfc7af0b2fb1445213eb6276617e05d9d113891bcc5a6eda4ec", 6);
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
@@ -279,9 +282,7 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         // The referenced query exists, but the original finding's subject belongs to another scan.
         assert_eq!(scoped.queries, finding.queries);
         assert_eq!(scoped.subject.name, "…");
-        assert_eq!(scoped.summary, "Observed …");
-        assert!(scoped.title.contains("takes ? min of database time over the last ? hours (?%)"));
-        assert!(scoped.fix.as_ref().unwrap().summary.starts_with("It ran ? times in ? hours"));
+        assert_eq!(scoped.summary, "…");
         assert_eq!(
             culprit_model::plan::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
             expected.next().unwrap()
@@ -341,7 +342,7 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(redacted.summary, "Observed …");
+    assert_eq!(redacted.summary, "…");
     assert_eq!(redacted.fix.as_ref().unwrap().sql, None);
 
     let bytes = serde_json::to_string(&redacted).unwrap();
@@ -468,7 +469,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
                         impact: 0.5,
                         fixed_weight: false,
                         nodes: vec![1],
-                        title: "seen N'PLANTED-insight'".into(),
+                        title: culprit_model::i18n::ReportText::display_only("seen N'PLANTED-insight'"),
                         detail: culprit_model::i18n::ReportText::display_only("seen N'PLANTED-detail'"),
                         fix: culprit_model::i18n::ReportText::display_only("seen N'PLANTED-fix'"),
                         fix_sql: Some(culprit_model::AdviceSql::from_parts(vec![
@@ -1559,88 +1560,51 @@ fn a_malformed_fix_or_follow_up_refuses_the_whole_finding_before_publication() {
     }
 }
 
+/// `finding` with this title, as the check that worded it recorded it.
+fn titled(finding: &Finding, title: Message) -> Finding {
+    let mut finding = finding.clone();
+    finding.title = title.render();
+    finding.facts.messages.title = Some(title);
+    finding
+}
+
 #[test]
-fn finding_prose_keeps_only_the_linked_projected_object_as_a_complete_name() {
-    let (mut snapshot, mut finding) = finding_with_current_plan();
+fn a_setting_value_stays_only_when_the_product_chose_it() {
+    let (snapshot, mut finding) = finding_with_current_plan();
+    let turn_on = culprit_mssql_portable::advice_fragments::OPTIMIZE_AD_HOC;
+    let sql = Some(culprit_model::SuggestedSql::from_fragment(turn_on));
+    finding.fix = Some(culprit_model::Fix { summary: String::new(), sql, cost: None });
+    finding.facts.messages.fix_summary = None;
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let setting = snapshot.settings[0].name.as_str();
+    // The scan's plan has the ID `current`, which a setting's value can equal.
+    for (value, shown) in [("ON", "ON"), ("current", "…"), ("orders", "…")] {
+        let change = titled(&finding, message!("check.config.setting_to", setting = setting, value = value));
+        let shared = redact_finding_in(&change, &admitted).unwrap();
+        assert_eq!(shared.title, format!("{setting} to {shown}"));
+    }
+}
+
+#[test]
+fn a_finding_names_only_the_procedure_its_own_query_runs_in() {
+    let (mut snapshot, finding) = finding_with_current_plan();
     let id = finding.queries[0].id.clone();
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == id).unwrap();
     query.object_name = Some("private42.private99.shop73.orders82".into());
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    finding.facts.messages.title = None;
-    finding.facts.messages.summary = None;
-    finding.title = "A statement in ….shop73.orders82 has 948 rows and ticket123456".into();
-    finding.summary = "….shop73.orders82=7654 and '….shop73.orders82'".into();
-    let shared = redact_finding_in(&finding, &admitted).unwrap();
-    assert_eq!(shared.title, "A statement in ….shop73.orders82 has ? rows and ticket?");
-    assert!(shared.summary.starts_with("….shop73.orders82=?"));
-    assert_eq!(shared.summary.matches("orders82").count(), 1);
-    assert!(!shared.summary.contains("7654"));
+    let within =
+        |object: &str| titled(&finding, message!("support.handle.in_object", position = "initial", object = object));
+    let shared = |finding: &Finding| redact_finding_in(finding, &admitted).unwrap().title.clone();
+    assert_eq!(shared(&within("….shop73.orders82")), "A statement in ….shop73.orders82");
     for unproven in ["….shop73.orders821", "extra….shop73.orders82", "….shop73.orders82.other", "shop73.orders82"]
     {
-        finding.title = unproven.into();
-        assert!(!redact_finding_in(&finding, &admitted).unwrap().title.contains("orders82"), "{unproven}");
+        assert_eq!(shared(&within(unproven)), "A statement in …", "{unproven}");
     }
-    finding.title = "A statement in ….shop73.orders82".into();
-    finding.queries.clear();
-    assert!(!redact_finding_in(&finding, &admitted).unwrap().title.contains("orders82"));
-}
-
-#[test]
-fn finding_prose_requires_the_exact_local_typed_plan_relation_and_unique_catalog_row() {
-    use culprit_model::{
-        PlanRelationName, SqlIdent,
-        finding::{Subject, SubjectKind},
-    };
-    const OBJECT: &str = "shop73.orders82";
-    let (mut snapshot, mut finding) = finding_with_current_plan();
-    let roster = culprit_portable_roster::builtin_roster();
-    let id = finding.queries[0].id.clone();
-    finding.facts = Default::default();
-    finding.subject = Subject { kind: SubjectKind::Query, name: id.clone() };
-    finding.title = format!("Read {OBJECT} after 948 rows");
-    snapshot.tables[0].schema = "shop73".into();
-    snapshot.tables[0].name = "orders82".into();
-    let local = PlanRelationName {
-        catalog: Some(SqlIdent::new(&snapshot.server.database).unwrap()),
-        schema: Some(SqlIdent::new("shop73").unwrap()),
-        relation: SqlIdent::new("orders82").unwrap(),
-    };
-    let check = |snapshot: &mut SnapshotDraft, relation: Option<PlanRelationName>, display: Option<&str>, allowed| {
-        let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == id).unwrap();
-        query.object_name = None;
-        let plan = query.plan.as_mut().unwrap();
-        let mut linked = finding.clone();
-        linked.queries[0].plan_node = Some(plan.root.id);
-        plan.edit_portable(|plan| {
-            plan.root.object = display.map(str::to_owned);
-            plan.root.names.relation = relation;
-            Ok(())
-        })
-        .unwrap();
-        let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
-        let shared = redact_finding_in(&linked, &admitted).unwrap();
-        assert_eq!(shared.title.contains(OBJECT), allowed, "{}", shared.title);
-        assert!(!shared.title.contains("948"));
-        if allowed {
-            let mut other_step = linked.queries[0].clone();
-            other_step.plan_node = Some(u32::MAX);
-            linked.queries.push(other_step);
-            assert!(!redact_finding_in(&linked, &admitted).unwrap().title.contains(OBJECT));
-        }
-    };
-    check(&mut snapshot, Some(local.clone()), None, true);
-    check(&mut snapshot, Some(PlanRelationName { catalog: None, ..local.clone() }), Some(OBJECT), true);
-    check(&mut snapshot, None, Some(OBJECT), false);
-    for catalog in ["outside", "…"] {
-        let foreign = PlanRelationName { catalog: Some(SqlIdent::new(catalog).unwrap()), ..local.clone() };
-        check(&mut snapshot, Some(foreign), Some(OBJECT), false);
-    }
-    check(&mut snapshot, Some(PlanRelationName { schema: None, ..local.clone() }), Some(OBJECT), false);
-    let mut duplicate = snapshot.tables[0].clone();
-    duplicate.schema = "SHOP73".into();
-    snapshot.tables.push(duplicate);
-    check(&mut snapshot, Some(local), Some(OBJECT), false);
+    let mut unlinked = within("….shop73.orders82");
+    unlinked.queries.clear();
+    assert_eq!(shared(&unlinked), "A statement in …");
 }
 
 #[test]
@@ -1667,24 +1631,20 @@ fn report_display_and_prose_use_the_admitted_relations_qualifier_policy() {
         finding.subject =
             culprit_model::finding::Subject { kind: culprit_model::finding::SubjectKind::Table, name: table.clone() };
         finding.facts.table = Some(table.clone());
-        finding.title = format!("Scan {table} for 535 rows");
-        finding.summary = format!("Check {table}.");
-        finding.verify = vec![format!("Verify {table}.")];
-        finding.fix = Some(culprit_model::Fix {
-            summary: format!("Inspect {table}"),
-            sql: None,
-            cost: Some(format!("Read {table}")),
-        });
+        let read = message!("support.handle.read", position = "initial", table = &table);
+        finding = titled(&finding, read.clone());
+        finding.summary = read.render();
+        finding.verify = vec![read.render()];
+        finding.fix = Some(culprit_model::Fix { summary: read.render(), sql: None, cost: Some(read.render()) });
+        finding.facts.messages.other = vec![read];
         let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let shared = redact_finding_in(&finding, &admitted).unwrap();
         assert_eq!(shared.subject.name, visible);
         assert_eq!(shared.facts.table.as_deref(), Some(visible.as_str()));
-        assert_eq!(shared.title, format!("Scan {visible} for ? rows"));
-        assert_eq!(shared.summary, format!("Check {visible}."));
-        assert_eq!(shared.verify, [format!("Verify {visible}.")]);
+        let read = format!("A read from {visible}");
         let fix = shared.fix.as_ref().unwrap();
-        assert_eq!(fix.summary, format!("Inspect {visible}"));
-        assert_eq!(fix.cost, Some(format!("Read {visible}")));
+        assert_eq!([&shared.title, &shared.summary, &shared.verify[0], &fix.summary], [&read; 4]);
+        assert_eq!(fix.cost, Some(read));
         assert_eq!(finding.subject.name, table);
         let replay = redact_finding_in(&shared, &admitted).unwrap();
         assert_eq!(replay.subject, shared.subject);
@@ -1710,12 +1670,13 @@ fn a_qualified_index_subject_keeps_the_table_and_index_without_the_database() {
         name: "tenant43.orders82.idx17".into(),
     };
     finding.facts.table = Some("tenant43.orders82".into());
-    finding.title = "Index tenant43.orders82.idx17 on tenant43.orders82".into();
+    let (index, table) = ("tenant43.orders82.idx17", "tenant43.orders82");
+    let finding = titled(&finding, message!("check.unused_index.title.one", index = index, table = table));
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &admitted).unwrap();
     assert_eq!(shared.subject.name, "….orders82.idx17");
-    assert_eq!(shared.title, "Index ….orders82.idx17 on ….orders82");
+    assert_eq!(shared.title, "….orders82.idx17 on ….orders82 is never read");
     let replay = redact_finding_in(&shared, &admitted).unwrap();
     assert_eq!(replay.subject, shared.subject);
     assert_eq!(replay.title, shared.title);
@@ -1732,12 +1693,15 @@ fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values()
     finding.queries.clear();
     finding.facts.base.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::Deadlocks);
     finding.facts.messages = Default::default();
-    finding.title = "5 conflicts on shop73.items42 and shop73.orders82".into();
-    finding.verify = vec!["Check shop73.items42 and shop73.orders82.".into()];
+    let tables = MessageValue::list(&["shop73.items42".to_owned(), "shop73.orders82".to_owned()]);
+    let title = message!("check.deadlocks.verify.no_new_key_lookup", tables = tables);
+    finding.verify = vec![title.render()];
+    finding.facts.messages.verify = vec![title.clone()];
+    finding = titled(&finding, title);
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &admitted).unwrap();
-    assert_eq!(shared.title, "? conflicts on shop73.items42 and shop73.orders82");
+    assert_eq!(shared.title, finding.title);
     assert_eq!(shared.verify, finding.verify);
 
     assert!(shared.facts.deadlock_group.is_none());
@@ -1749,18 +1713,19 @@ fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values()
     let sanitized = redact_finding_in(&private, &admitted).unwrap();
     assert!(sanitized.facts.deadlock_group.is_none());
     assert!(!serde_json::to_string(&sanitized).unwrap().contains("PRIVATE_DEADLOCK_GROUP_4079"));
-    assert!(!sanitized.title.contains("shop73"));
+    assert_eq!(sanitized.title, finding.title, "the shared snapshot shows both tables");
 
-    finding.facts.deadlock_group = None;
+    let elsewhere = MessageValue::list(&["shop73.items42".to_owned(), "PRIVATE_TABLE_5120".to_owned()]);
+    let title = message!("check.deadlocks.verify.no_new_key_lookup", tables = elsewhere);
+    let unseen = redact_finding_in(&titled(&finding, title), &admitted).unwrap();
+    assert!(!unseen.title.contains("PRIVATE_TABLE_5120"), "only a table of the snapshot's deadlocks shows");
+
+    let mut unscoped = snapshot.clone();
+    unscoped.deadlocks.as_mut().unwrap().scope = None;
+    let admitted = crate::ResolvedSnapshot::resolve(&unscoped, &roster).unwrap();
     let forged = redact_finding_in(&finding, &admitted).unwrap();
-    assert!(!forged.title.contains("shop73"), "the finding ID alone cannot authorize an object");
-
-    finding.facts.deadlock_group = Some(snapshot.deadlocks.as_ref().unwrap().deadlocks[0].group());
-    finding.facts.deadlock_group.as_mut().unwrap().objects.pop();
-    finding.id = culprit_model::FindingId::parse("deadlocks:key-lookup:shop73.items42").unwrap();
-    let unverified = redact_finding_in(&finding, &admitted).unwrap();
-    assert!(!unverified.title.contains("shop73"));
-    assert!(!unverified.verify[0].contains("items42"));
+    assert!(!forged.title.contains("shop73"), "a finding can't vouch for its own tables");
+    assert!(!forged.verify[0].contains("items42"));
 }
 
 #[test]
@@ -1790,7 +1755,7 @@ fn f67_explicit_plan_references_resolve_independently() {
         (redacted.summary.clone(), serde_json::to_string(&redacted.fix).unwrap())
     });
     for (summary, fix) in observed {
-        assert_eq!(summary, "Observed …");
+        assert_eq!(summary, "…");
         assert!(!summary.contains("foreign-finding-marker"));
         assert!(!fix.contains("foreign-finding-marker"), "{fix}");
     }
@@ -1798,7 +1763,7 @@ fn f67_explicit_plan_references_resolve_independently() {
     original.facts.recommended_plan =
         Some(culprit_model::finding::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     let redacted = redact_finding_in(&original, &checked).unwrap();
-    assert_eq!(redacted.summary, "Observed …");
+    assert_eq!(redacted.summary, "…");
     assert!(!redacted.summary.contains("foreign-finding-marker"));
     assert_eq!(
         crate::test_support::granted_fix(&snapshot, redacted.fix.as_ref().unwrap()).as_deref(),
@@ -1820,9 +1785,9 @@ fn f67_conflicting_masks_withhold_executable_sql() {
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(redacted.summary, "Observed …");
+    assert_eq!(redacted.summary, "…");
     let fix = redacted.fix.as_ref().unwrap();
-    assert_eq!(fix.summary, "Compare …");
+    assert_eq!(fix.summary, "…");
     assert_eq!(fix.sql, None);
 }
 
@@ -1918,7 +1883,7 @@ fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
         ("reused node", node_without_plan_identity),
     ] {
         let shared = redact_finding_in(&case, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed …", "{name}");
+        assert_eq!(shared.summary, "…", "{name}");
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
     }
 }
@@ -1962,7 +1927,7 @@ fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_gramma
         ("matched timings", matched_timings),
     ] {
         let shared = redact_finding_in(&finding, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed …", "{name}");
+        assert_eq!(shared.summary, "…", "{name}");
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
     }
 }
@@ -1988,7 +1953,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     finding.facts.statement_grant = None;
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let bound = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(bound.summary, "Observed …");
+    assert_eq!(bound.summary, "…");
     assert!(!bound.summary.contains("foreign-finding-marker"));
     assert_eq!(crate::test_support::granted_fix(&snapshot, bound.fix.as_ref().unwrap()).as_deref(), Some("SELECT …"));
 
@@ -2007,7 +1972,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     let masked = |finding: &Finding, snapshot: &SnapshotDraft| {
         let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let shared = redact_finding_in(finding, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed …");
+        assert_eq!(shared.summary, "…");
         assert!(!shared.summary.contains("foreign-finding-marker"));
         assert_eq!(shared.fix.as_ref().unwrap().sql, None);
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"));
@@ -2063,7 +2028,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     .unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed …");
+    assert_eq!(shared.summary, "…");
 
     let postgres: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
@@ -2089,7 +2054,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     );
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed …");
+    assert_eq!(shared.summary, "…");
     assert_eq!(
         crate::test_support::granted_fix(&snapshot, shared.fix.as_ref().unwrap()).as_deref(),
         Some(mysql_literal)
@@ -2282,11 +2247,16 @@ fn f83_column_and_index_names_must_match_their_catalog_binding() {
                 culprit_portable_roster::builtin_roster(),
             ] {
                 let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-                let shared = redact_finding_in(&finding, &checked).unwrap();
+                let mut shared = redact_finding_in(&finding, &checked).unwrap();
                 assert_eq!(shared.subject.name, expected, "{recorded_on:?}");
                 assert_eq!(shared.facts.histogram_columns, [expected], "{recorded_on:?}");
                 assert_eq!(shared.facts.index_keys, [expected], "{recorded_on:?}");
-                assert_eq!(shared.facts.catalog_refs, finding.facts.catalog_refs);
+                // MySQL's schema is the database, so its name stays private in the links too.
+                let schema = redact_snapshot_in(&checked).unwrap().tables[0].schema.clone();
+                assert_ne!(schema, "shop");
+                assert!(
+                    shared.facts.catalog_refs.iter_mut().all(|link| link.schema_mut() == Some(&mut schema.clone()))
+                );
                 assert_eq!(shared.id, finding.id);
                 if expected == "…" {
                     assert!(!serde_json::to_string(&shared).unwrap().contains("display-canary"));
@@ -2318,7 +2288,6 @@ fn f70_plain_double_quoted_labels_are_withheld_without_requiring_code_spans() {
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.metrics[0].label, "…");
     assert_eq!(shared.impact.label, "…");
-    assert_eq!(shared.metrics[1], finding.metrics[1]);
     assert!(!serde_json::to_string(&shared).unwrap().contains("label-canary"));
 }
 

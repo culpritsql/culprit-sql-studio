@@ -201,7 +201,6 @@ pub fn finding_markdown_at_publication(
     policy: culprit_model::disclosure::SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Result<String> {
-    use crate::presentation::findings::{self, FixSql};
     use culprit_plans::export::markdown::{code, fence, footer, text};
     use std::fmt::Write as _;
 
@@ -211,8 +210,7 @@ pub fn finding_markdown_at_publication(
         return finding_markdown_in(report, original, &options);
     }
 
-    let mut finding = original.clone();
-    findings::project_with(&mut finding, policy, FixSql::Unproven, masker)?;
+    let finding = crate::presentation::findings::shown(report, original, policy, masker)?;
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", text(&finding.title));
     let severity = match finding.severity {

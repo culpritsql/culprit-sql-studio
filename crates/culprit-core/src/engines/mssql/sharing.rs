@@ -69,6 +69,10 @@ impl NativeSnapshotRedaction for Mssql {
 }
 
 impl crate::engines::NativeSourceVocabulary for Mssql {
+    fn recognizes_word(&self, word: &str) -> bool {
+        culprit_mssql::pressure_checks::log_reuse::is_reuse_reason(word)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE
             || culprit_mssql::replication::samples::is_topology_source(source)

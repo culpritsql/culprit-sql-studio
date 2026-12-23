@@ -9,6 +9,11 @@ pub trait NativeSourceVocabulary: Send + Sync {
         None
     }
 
+    /// A word of the engine that a finding can quote: an error's code, what its log waits for, a table's option.
+    fn recognizes_word(&self, _word: &str) -> bool {
+        false
+    }
+
     /// Native read identifiers outside the portable coverage catalog.
     fn declares_native_source(&self, _source: &str) -> bool {
         false

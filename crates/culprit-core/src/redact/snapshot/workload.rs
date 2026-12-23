@@ -2,7 +2,7 @@ use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
 use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{
-    public, redact_baseline_with, redact_native_identity, redact_scope, redact_scoped_message,
+    is_valid_timestamp, public, redact_baseline_with, redact_native_identity, redact_scope, redact_scoped_message,
 };
 use culprit_model::{
     SensitiveKind,
@@ -101,7 +101,8 @@ impl SnapshotShare<'_, '_> {
             logical_reads,
             page_server_reads,
         } = variant;
-        public((id, executions, total_time_ms, mean_time_ms, first_seen, last_seen, is_forced));
+        public((id, executions, total_time_ms, mean_time_ms, is_forced));
+        only_real_times([first_seen, last_seen]);
         public((min_time_ms, max_time_ms, stddev_time_ms, cpu_time_ms, logical_reads));
         *native_identity = None;
         *compiled = None;
@@ -156,7 +157,8 @@ impl SnapshotShare<'_, '_> {
         let _: &Vec<PlanVariant> = plans;
         public((requests, id, query_hash, recompile_on_execution, executions, total_time_ms, mean_time_ms));
         public((max_time_ms, stddev_time_ms, cpu_time_ms, rows, logical_reads, physical_reads, temporary_work));
-        public((first_seen, last_seen, variant_family, waits_coverage, trend, spread, rows_affected, plan_id));
+        only_real_times([first_seen, last_seen]);
+        public((variant_family, waits_coverage, trend, spread, rows_affected, plan_id));
         for wait in waits {
             self.waits.redact_stat(wait);
         }
@@ -211,6 +213,13 @@ impl SnapshotShare<'_, '_> {
         {
             *error = self.labels.statement_error(self.profile, error);
         }
+    }
+}
+
+/// These times are the source's own text, so anything else it holds stays out.
+fn only_real_times(times: [&mut Option<String>; 2]) {
+    for time in times {
+        time.take_if(|text| !is_valid_timestamp(text));
     }
 }
 

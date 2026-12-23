@@ -16,10 +16,8 @@ use crate::reports::mssql::{
 };
 use culprit_core::page_server_read_report::{PageServerReadEntry, PageServerReadEntryIdentity, PageServerReadReport};
 use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionSet, SharedDetail};
-use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::engine_owners::OwnerVisitor;
-use culprit_model::finding::{ForeignKeyIndex, IndexNote, NewPlan, PlanIndexUse, StorageReading, Summary};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::redact::{public, withheld};
@@ -37,9 +35,9 @@ use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport};
 
-use crate::presentation::findings::{self, FixSql};
+use crate::presentation::findings;
 use crate::presentation::mask::{
-    IdentityMasker, is_exact_measurement, is_timestamp, mask_activity_key, mask_finding_id_str, mask_localized_text,
+    IdentityMasker, is_exact_measurement, mask_activity_key, mask_finding_id_str, mask_localized_text,
     mask_native_identity, project_generic_section, project_jobs_section, project_report_text, project_section_header,
 };
 
@@ -391,89 +389,6 @@ fn project_page_server_read_explanation(explanation: &mut PageServerReadExplanat
     mask_string(verify, policy);
 }
 
-fn project_summary(
-    summary: &mut Summary,
-    finding_ids: &BTreeMap<String, String>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Result<()> {
-    let Summary {
-        opportunities,
-        by_category,
-        by_severity,
-        top_share,
-        headline,
-        no_workload,
-        workload_assessment, // `report` says each cost again from the published numbers.
-        index_notes,
-        index_counting,
-        foreign_key_indexes,
-        storage,
-        new_plans,
-        table_ddls,
-        index_usage,
-        no_workload_capability,
-        takeaway,
-        headline_message,
-        takeaway_message,
-        no_workload_message,
-    } = summary;
-    public((opportunities, by_category, by_severity, top_share, workload_assessment, no_workload_capability));
-
-    mask_string(headline, policy);
-    *headline_message = None;
-    mask_opt_string(takeaway, policy);
-    *takeaway_message = None;
-    mask_opt_string(no_workload, policy);
-    *no_workload_message = None;
-    mask_string(index_counting, policy);
-    for IndexNote { schema, table, index, tone, text, finding } in index_notes {
-        public(tone);
-        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
-        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        *index = masker.mask_if(policy, SensitiveKind::NativeIdentity, index);
-        mask_string(text, policy);
-        if let Some(finding_id) = finding {
-            let mapped = mask_finding_id_str(finding_id.as_str(), policy, masker, Some(finding_ids));
-            *finding = (mapped != culprit_model::REDACTED_PLACEHOLDER)
-                .then(|| culprit_model::FindingId::parse(&mapped).ok())
-                .flatten();
-        }
-    }
-    for ForeignKeyIndex { schema, table, name, indexed } in foreign_key_indexes {
-        public(indexed);
-        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
-        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        *name = masker.mask_if(policy, SensitiveKind::NativeIdentity, name);
-    }
-    if let Some(StorageReading { status, text }) = storage {
-        public(status);
-        mask_string(text, policy);
-    }
-    // A plan's time is the source's own text: only a real one goes out.
-    new_plans.retain(|NewPlan { query, plan, at, share }| {
-        public((query, plan, share));
-        is_timestamp(at)
-    });
-    for TableDdl { schema, table, original, items } in table_ddls {
-        public(original);
-        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
-        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        for TableDdlItem { sql, note } in items {
-            *sql = sql.as_ref().map(|raw| policy.redact_suggested(raw)).transpose()?;
-            *note = None;
-        }
-    }
-    for PlanIndexUse { schema, table, index, query_id, ops } in index_usage {
-        public(query_id);
-        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
-        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
-        *index = masker.mask_if(policy, SensitiveKind::NativeIdentity, index);
-        mask_strings(ops, policy);
-    }
-    Ok(())
-}
-
 fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     sections.retain_mut(|section| {
         match section {
@@ -566,7 +481,8 @@ fn project_refinement(
         public((rule, queries));
         *finding = mask_finding_id_str(finding, policy, masker, Some(finding_ids));
         for table in tables {
-            *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
+            // Where a schema is a database, its name is private.
+            *table = policy.object_name(table).unwrap_or_else(|| "…".into());
         }
         match outcome {
             RefinementOutcome::Historical { basis, last_seen, quiet_seconds } => {
@@ -586,11 +502,9 @@ fn project_refinement(
                 *into = mask_finding_id_str(into, policy, masker, Some(finding_ids));
             }
             RefinementOutcome::ColumnsCovered { by, columns } => {
+                public(columns);
                 for id in by {
                     *id = mask_finding_id_str(id, policy, masker, Some(finding_ids));
-                }
-                for col in columns {
-                    *col = masker.mask_if(policy, SensitiveKind::NativeIdentity, col);
                 }
             }
             RefinementOutcome::Covered { by } => {
@@ -643,9 +557,9 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
     let mut finding_ids = BTreeMap::new();
     for finding in findings.iter_mut() {
-        let original = finding.id.to_string();
-        findings::project_with(finding, policy, FixSql::ReportGrammar, &masker)?;
-        finding_ids.insert(original, finding.id.to_string());
+        let shown = findings::shown(source, finding, policy, &masker)?;
+        finding_ids.insert(finding.id.to_string(), shown.id.to_string());
+        *finding = shown;
     }
     snapshot.redaction_stamps = Some(culprit_model::RedactionStamps::published_report(
         findings
@@ -659,12 +573,25 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         public((check, missing));
     }
 
-    project_summary(summary, &finding_ids, policy, &masker)?;
-    // A cost's sentences hold only counts, durations and dates. Saying them again from the published workload keeps
-    // them readable without copying text out of a saved report.
+    // The shared copy holds what the summary is made of, so nothing else can reach its words. The costs keep the
+    // evidence they were assessed from and say it again from the published workload.
+    let shared = culprit_core::analysis::summarize_in(
+        snapshot,
+        findings,
+        culprit_model::EngineAccess::admitted(source.snapshot().engine()),
+    );
+    let original = std::mem::replace(summary, shared);
+    summary.workload_assessment = original.workload_assessment;
     if let (Some(workload), Some(assessment)) = (&snapshot.workload, &mut summary.workload_assessment) {
         for (statement, query) in assessment.statements.iter_mut().zip(&workload.queries) {
             statement.cost = workload.cost_of(query);
+        }
+    }
+    // A note finds its finding by the names in the ID, which the shared ID hides.
+    for (note, linked) in summary.index_notes.iter_mut().zip(&original.index_notes) {
+        if (&note.table, &note.index) == (&linked.table, &linked.index) {
+            let shown = linked.finding.as_ref().and_then(|id| finding_ids.get(id.as_str()));
+            note.finding = shown.and_then(|id| culprit_model::FindingId::parse(id).ok());
         }
     }
 
@@ -1346,10 +1273,7 @@ mod tests {
     use crate::reports::mssql::QueryStoreStatementExplanation;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 
-    use culprit_model::finding::IndexNote;
-
     use super::*;
-    use crate::redaction_ingress::RedactionIngress;
 
     #[test]
     fn replayed_section_reasons_cannot_publish_numeric_session_identities() {
@@ -1915,7 +1839,7 @@ mod tests {
     }
 
     #[test]
-    fn published_index_usage_keeps_the_query_and_withholds_identity_and_operator_text() {
+    fn a_shared_summary_is_made_from_the_shared_copy() {
         let mut report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/mssql-demo.report.json"
@@ -1923,7 +1847,7 @@ mod tests {
         .unwrap();
         report.snapshot.redaction_stamps = None;
         let usage = &mut report.summary.index_usage[0];
-        let query_id = usage.query_id.clone();
+        let original = usage.clone();
         usage.schema = "private.schema".into();
         usage.table = "private.table".into();
         usage.index = "private.index".into();
@@ -1932,12 +1856,8 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = crate::resolve_report(&report, &roster).unwrap();
         let published = super::report(&admitted).unwrap();
-        let masked = &published.summary.index_usage[0];
-        assert_eq!(masked.schema, culprit_model::REDACTED_PLACEHOLDER);
-        assert_eq!(masked.table, culprit_model::REDACTED_PLACEHOLDER);
-        assert_eq!(masked.index, culprit_model::REDACTED_PLACEHOLDER);
-        assert_eq!(masked.ops, ["…", "…"]);
-        assert_eq!(masked.query_id, query_id);
+        assert_eq!(published.summary.index_usage[0], original);
+        assert!(!serde_json::to_string(&published).unwrap().contains("private."));
         assert_eq!(report.summary.index_usage[0].ops[0], "private.operation");
     }
 
@@ -1948,64 +1868,53 @@ mod tests {
             "/../../fixtures/mssql-demo.report.json"
         )))
         .unwrap();
-        report.summary.storage.as_mut().unwrap().text = "private_file has the highest recorded average.".into();
+        for (at, file) in report.snapshot.pressure.as_mut().unwrap().files.iter_mut().enumerate() {
+            file.name = format!("private_file_{at}");
+        }
 
         let roster = culprit_portable_roster::builtin_roster();
         let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
-        assert_eq!(published.summary.storage.unwrap().text, "…");
+        let said = published.summary.storage.unwrap().text;
+        assert!(said.contains("has the highest recorded average") && !said.contains("private_file"), "{said}");
     }
 
     #[test]
-    fn a_plan_change_is_published_only_with_a_real_time() {
+    fn a_statement_or_plan_is_published_only_with_a_real_time() {
         let mut report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/mssql-demo.report.json"
         )))
         .unwrap();
-        let new = |at: &str| NewPlan { query: "1".into(), plan: "7".into(), at: at.into(), share: 0.5 };
-        let started = new("2026-10-11T12:13:46.235+02:00");
-        report.summary.new_plans = vec![new("private.text"), started.clone()];
+        let started = Some("2026-10-11T12:13:46.235+02:00".to_owned());
+        let queries = &mut report.snapshot.workload.as_mut().unwrap().queries;
+        let at = queries.iter().position(|query| !query.plans.is_empty()).unwrap();
+        let private = Some("private.text".to_owned());
+        (queries[at].first_seen, queries[at].last_seen) = (started.clone(), private.clone());
+        (queries[at].plans[0].first_seen, queries[at].plans[0].last_seen) = (private, started.clone());
 
         let roster = culprit_portable_roster::builtin_roster();
         let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
-        assert_eq!(published.summary.new_plans, [started]);
+        let shared = &published.snapshot.queries()[at];
+        assert_eq!((&shared.plans[0].first_seen, &shared.plans[0].last_seen), (&None, &started));
+        assert_eq!((&shared.first_seen, &shared.last_seen), (&started, &None));
     }
 
     #[test]
-    fn index_note_with_unparseable_masked_finding_id_becomes_none() {
-        let mut report: Report = serde_json::from_str(include_str!(concat!(
+    fn a_published_index_note_still_links_to_its_finding() {
+        let report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/mssql-demo.report.json"
         )))
         .unwrap();
-        let long_check = "a".repeat(480);
-        let raw_id = format!("{long_check}:secret_idx_target");
-        let long_id = culprit_model::FindingId::parse(&raw_id).unwrap();
-        report.summary.index_notes.push(IndexNote {
-            schema: "shop".into(),
-            table: "orders".into(),
-            index: "ix_orders_secret".into(),
-            tone: culprit_model::Severity::Low,
-            text: "Unused index".into(),
-            finding: Some(long_id),
-        });
-        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
-        let mut entries = BTreeMap::new();
-        entries.insert(
-            (SensitiveKind::NativeIdentity, "secret_idx_target".into()),
-            ingress.stamp_kind(SensitiveKind::NativeIdentity, "secret_idx_target"),
-        );
-        report.snapshot.redaction_stamps = Some(culprit_model::redaction_token::RedactionStamps::from_entries(entries));
-
         let roster = culprit_portable_roster::builtin_roster();
-        let admitted = crate::resolve_report(&report, &roster).unwrap();
-        let published = super::report(&admitted).unwrap();
-        let note = published.summary.index_notes.last().unwrap();
-        assert!(
-            note.finding.is_none(),
-            "unparseable masked IndexNote.finding must become None, not raw id: {:?}",
-            note.finding
-        );
+        let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
+        let links = |report: &Report| {
+            let at =
+                |id: &culprit_model::FindingId| report.findings.iter().position(|finding| finding.id == *id).unwrap();
+            report.summary.index_notes.iter().map(|note| note.finding.as_ref().map(at)).collect::<Vec<_>>()
+        };
+        assert_eq!(links(&published), links(&report));
+        assert!(links(&report).iter().flatten().count() > 1);
     }
 
     #[test]

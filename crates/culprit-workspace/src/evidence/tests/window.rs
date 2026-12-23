@@ -303,7 +303,7 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
         assert!(reference.is_valid(), "the forged row pointer is structurally valid, but not authenticated");
     }
     if matches!(case, PublishedCase::ConflictingBody) {
-        diagnosis.findings[0].finding.summary.push_str(" Conflicting imported interpretation.");
+        diagnosis.findings[0].finding.caveats.push("Conflicting imported interpretation.".into());
     }
     diagnosis.validate().unwrap();
     let source = CollectionDescription {

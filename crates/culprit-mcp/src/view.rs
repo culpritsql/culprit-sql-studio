@@ -19,13 +19,13 @@ use culprit_portable_roster::PlanView;
 use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
     catalog::NativeCatalog,
+    findings,
     mask::IdentityMasker,
     records::{self, FindingDetail, QueryDetail},
     text::compact_label as clip,
 };
 use serde_json::{Value, json};
 
-use crate::disclosure::unproven_fix_sql;
 use culprit_checks::query_ranking::QueryOrder;
 #[cfg(test)]
 mod columnstore_tests;
@@ -52,8 +52,7 @@ pub fn findings(
     policy: SqlDisclosure,
 ) -> Result<Value> {
     let published = records::published(report, policy)?;
-    let matching: Vec<&Finding> =
-        culprit_workspace::presentation::findings::select(&published, category, min).collect();
+    let matching: Vec<&Finding> = findings::select(&published, category, min).collect();
     let shown = matching.iter().take(limit).map(|finding| records::finding(&published, finding, FindingDetail::Listed));
     let engine = report.snapshot().engine();
     let locked = published.locked.iter().map(|locked| {
@@ -73,33 +72,32 @@ pub fn findings(
 }
 
 pub fn lint_sql(
-    report: &Report,
+    admitted: &ResolvedReport<'_>,
     findings: &[Finding],
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
+    let report = admitted.wire();
     let shown: Vec<Value> = findings
         .iter()
         .enumerate()
-        .map(|(index, f)| {
+        .map(|(index, finding)| {
+            let f = findings::shown(admitted, finding, policy, masker)?;
             // Never sign caller-supplied SQL identifiers with the workspace masking key.
             let id =
                 if policy.allows_original() { f.id.to_string() } else { format!("lint:{}:{}", f.check, index + 1) };
-            let fix_sql = unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_ref()), policy)?;
+            let fix_sql = f.fix.as_ref().and_then(|fix| fix.sql.as_ref());
+            let fix_sql = fix_sql.map(|sql| policy.present_suggested(sql)).transpose()?;
             Ok(json!({
                 "id": id,
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
-                "title": policy.opaque(&f.title),
-                "summary": policy.opaque(&f.summary),
-                "impact": { "label": policy.opaque(&f.impact.label) },
-                "fix": f.fix.as_ref().map(|x| json!({
-                    "summary": policy.opaque(&x.summary),
-                    "sql": fix_sql,
-                    "cost": x.cost.as_deref().map(|cost| policy.opaque(cost)),
-                })),
-                "verify": f.verify.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
+                "title": f.title,
+                "summary": f.summary,
+                "impact": { "label": f.impact.label },
+                "fix": f.fix.as_ref().map(|x| json!({ "summary": x.summary, "sql": fix_sql, "cost": x.cost })),
+                "verify": f.verify,
             }))
         })
         .collect::<Result<_>>()?;

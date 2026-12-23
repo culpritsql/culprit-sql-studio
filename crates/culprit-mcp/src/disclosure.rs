@@ -18,14 +18,6 @@ pub(super) fn for_current_grant(engine: Engine, current: &AgentConnectionMetadat
     SqlDisclosure::at_publication(engine, &CurrentGrant(current))
 }
 
-/// Withhold fixes that carry no evidence of the SQL grammar that produced them.
-pub(super) fn unproven_fix_sql(
-    sql: Option<&culprit_model::SuggestedSql>,
-    policy: SqlDisclosure,
-) -> Result<Option<String>> {
-    sql.filter(|_| policy.allows_original()).map(|value| policy.present_suggested(value)).transpose()
-}
-
 pub(super) fn drift(
     drift: &mut Drift,
     a: SqlDisclosure,

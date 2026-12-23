@@ -2,264 +2,11 @@
 //! The original finding and its reference keys stay untouched; only shareable copies are masked.
 
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::finding::{CatalogObjectRef, Finding, FindingFacts, Subject, SubjectKind};
-use culprit_model::sql::{
-    ProseSource, redact_finding_label_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
-    redact_strings_for_grammar,
-};
+use culprit_model::finding::{CatalogObjectRef, Finding, FindingFacts, QueryRef, Subject, SubjectKind};
+use culprit_model::sql::{ProseSource, redact_prose_for_grammar, redact_sql_for_grammar, redact_strings_for_grammar};
 use culprit_model::{AdviceDisclosure, AdviceSql, Profile, SuggestedSql};
 
-/// Closed positive allowlist of built-in checks whose `impact.label` is constructed solely from product words and
-/// measured numbers (rulings.md:59, R43b-H1). Explicitly excludes `log-reuse-blocked` (embeds SQL Server's raw
-/// `log_reuse_wait_desc`), unknown checks, future checks, and external plugins — all of which default to `User`.
-const PRODUCT_IMPACT_LABEL_CHECKS: &[&str] = &[
-    "audit-disabled",
-    "backup-retention-short",
-    "big-result",
-    "chatty-query",
-    "checkpoint-pressure",
-    "cluster-health",
-    "compilation-policy",
-    "compile-pressure",
-    "compile-queue",
-    "config",
-    "connection-churn",
-    "dead-rows",
-    "deadlocks",
-    "duplicate-index",
-    "failing-query",
-    "filtered-scan",
-    "heap-table",
-    "heavy-query",
-    "held-cleanup",
-    "hot-rows",
-    "hot-updates",
-    "integrity-check-overdue",
-    "internal-retries",
-    "jit-overhead",
-    "large-rows",
-    "last-actual-plans",
-    "last-page-insert",
-    "lock-escalations",
-    "lock-time",
-    "log-volume",
-    "logged-errors",
-    "memory-grant",
-    "memory-queue",
-    "missing-histogram",
-    "missing-index",
-    "multixact-age",
-    "network-wait",
-    "operational-errors",
-    "over-indexed",
-    "overlapping-index",
-    "parallel-worker-shortfall",
-    "parameter-sensitive",
-    "password-auth-enabled",
-    "plan-insights",
-    "plan-regression",
-    "plan-warnings",
-    "planning-time",
-    "public-endpoint",
-    "query-family",
-    "regression",
-    "repeated-request",
-    "replica-lag",
-    "row-lock-waits",
-    "scan-heavy",
-    "sequence-capacity",
-    "slow-storage",
-    "sql-lint",
-    "stale-stats",
-    "storage-capacity",
-    "sync-stats-refresh",
-    "table-bloat",
-    "temp-spill",
-    "tier-limit",
-    "tuning-advice",
-    "unencrypted-connections",
-    "unindexed-fk",
-    "unstable-query",
-    "untrusted-constraint",
-    "unused-index",
-    "worker-pressure",
-    "xid-age",
-];
-
-/// Closed positive allowlist of built-in checks whose keyed metrics (when `m.key` is also a registered catalog key and
-/// not `check.slow_storage.metric.native_file`) carry product metric labels.
-const PRODUCT_KEYED_METRIC_LABEL_CHECKS: &[&str] = &[
-    "audit-disabled",
-    "backup-retention-short",
-    "big-result",
-    "chatty-query",
-    "checkpoint-pressure",
-    "cluster-health",
-    "compilation-policy",
-    "compile-pressure",
-    "compile-queue",
-    "config",
-    "connection-churn",
-    "dead-rows",
-    "deadlocks",
-    "duplicate-index",
-    "failing-query",
-    "filtered-scan",
-    "heap-table",
-    "heavy-query",
-    "held-cleanup",
-    "hot-rows",
-    "hot-updates",
-    "integrity-check-overdue",
-    "internal-retries",
-    "jit-overhead",
-    "large-rows",
-    "last-actual-plans",
-    "last-page-insert",
-    "lock-escalations",
-    "lock-time",
-    "log-reuse-blocked",
-    "log-volume",
-    "logged-errors",
-    "memory-grant",
-    "memory-queue",
-    "missing-histogram",
-    "missing-index",
-    "multixact-age",
-    "network-wait",
-    "operational-errors",
-    "over-indexed",
-    "overlapping-index",
-    "parallel-worker-shortfall",
-    "parameter-sensitive",
-    "password-auth-enabled",
-    "plan-insights",
-    "plan-regression",
-    "plan-warnings",
-    "planning-time",
-    "public-endpoint",
-    "query-family",
-    "regression",
-    "repeated-request",
-    "replica-lag",
-    "row-lock-waits",
-    "scan-heavy",
-    "sequence-capacity",
-    "slow-storage",
-    "sql-lint",
-    "stale-stats",
-    "storage-capacity",
-    "sync-stats-refresh",
-    "table-bloat",
-    "temp-spill",
-    "tier-limit",
-    "tuning-advice",
-    "unencrypted-connections",
-    "unindexed-fk",
-    "unstable-query",
-    "untrusted-constraint",
-    "unused-index",
-    "worker-pressure",
-    "xid-age",
-];
-
-/// Closed positive allowlist of built-in checks whose unkeyed metrics (`m.key.is_empty()`) carry product labels only.
-/// Explicitly excludes `memory-queue`, `slow-storage`, `storage-capacity`, and all unknown/plugin/future checks.
-const PRODUCT_UNKEYED_METRIC_LABEL_CHECKS: &[&str] = &[
-    "audit-disabled",
-    "backup-retention-short",
-    "big-result",
-    "chatty-query",
-    "checkpoint-pressure",
-    "cluster-health",
-    "compilation-policy",
-    "compile-pressure",
-    "compile-queue",
-    "config",
-    "connection-churn",
-    "dead-rows",
-    "deadlocks",
-    "duplicate-index",
-    "failing-query",
-    "filtered-scan",
-    "heap-table",
-    "heavy-query",
-    "held-cleanup",
-    "hot-rows",
-    "hot-updates",
-    "integrity-check-overdue",
-    "internal-retries",
-    "jit-overhead",
-    "large-rows",
-    "last-actual-plans",
-    "last-page-insert",
-    "lock-escalations",
-    "lock-time",
-    "log-reuse-blocked",
-    "log-volume",
-    "logged-errors",
-    "memory-grant",
-    "missing-histogram",
-    "missing-index",
-    "multixact-age",
-    "network-wait",
-    "operational-errors",
-    "over-indexed",
-    "overlapping-index",
-    "parallel-worker-shortfall",
-    "parameter-sensitive",
-    "password-auth-enabled",
-    "plan-insights",
-    "plan-regression",
-    "plan-warnings",
-    "planning-time",
-    "public-endpoint",
-    "query-family",
-    "regression",
-    "repeated-request",
-    "replica-lag",
-    "row-lock-waits",
-    "scan-heavy",
-    "sequence-capacity",
-    "sql-lint",
-    "stale-stats",
-    "sync-stats-refresh",
-    "table-bloat",
-    "temp-spill",
-    "tier-limit",
-    "tuning-advice",
-    "unencrypted-connections",
-    "unindexed-fk",
-    "unstable-query",
-    "untrusted-constraint",
-    "unused-index",
-    "worker-pressure",
-    "xid-age",
-];
-
-fn impact_label_source(check_id: &str) -> ProseSource {
-    if PRODUCT_IMPACT_LABEL_CHECKS.binary_search(&check_id).is_ok() { ProseSource::Product } else { ProseSource::User }
-}
-
-fn metric_label_source(check_id: &str, metric_key: &str) -> ProseSource {
-    if metric_key == "check.slow_storage.metric.native_file" {
-        return ProseSource::Engine;
-    }
-    if metric_key.is_empty() {
-        return if PRODUCT_UNKEYED_METRIC_LABEL_CHECKS.binary_search(&check_id).is_ok() {
-            ProseSource::Product
-        } else {
-            ProseSource::User
-        };
-    }
-    if PRODUCT_KEYED_METRIC_LABEL_CHECKS.binary_search(&check_id).is_ok()
-        && culprit_model::i18n::english().message(metric_key).is_some()
-    {
-        ProseSource::Product
-    } else {
-        ProseSource::User
-    }
-}
+mod text;
 
 /// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
 pub struct CatalogNameEvidence<'a> {
@@ -267,7 +14,13 @@ pub struct CatalogNameEvidence<'a> {
     pub storage: Option<crate::slow_storage::StorageEvidence<'a>>,
     /// Only labels corroborated by the source of this finding.
     pub prose_labels: culprit_model::sql::FindingProseLabels,
+    /// A source, a wait or another word of the engine, as a shared scan shows it.
+    pub native_name: &'a dyn Fn(&str) -> Option<String>,
+    /// Every other name a shared scan shows: plans, constraints, types, rules, the log it read and the server's product.
+    pub other_names: Vec<&'a str>,
     pub query_ids: Vec<&'a str>,
+    /// The statements this finding is about. A shared scan shows them without their values.
+    pub statements: Vec<&'a str>,
     pub tables: Vec<(&'a str, &'a str)>,
     pub columns: Vec<(&'a str, &'a str, &'a str)>,
     pub indexes: Vec<(&'a str, &'a str, &'a str)>,
@@ -275,7 +28,87 @@ pub struct CatalogNameEvidence<'a> {
     pub sequences: Vec<&'a str>,
 }
 
-impl CatalogNameEvidence<'_> {
+impl<'a> CatalogNameEvidence<'a> {
+    /// The objects and queries a finding links to. A stored finding has no scan beside it.
+    fn linked(links: &'a [CatalogObjectRef], queries: &'a [QueryRef]) -> Self {
+        let mut names = Self {
+            database: "",
+            storage: None,
+            prose_labels: Default::default(),
+            native_name: &|_| None,
+            other_names: Vec::new(),
+            query_ids: queries.iter().map(|query| query.id.as_str()).collect(),
+            statements: Vec::new(),
+            tables: Vec::new(),
+            columns: Vec::new(),
+            indexes: Vec::new(),
+            settings: Vec::new(),
+            sequences: Vec::new(),
+        };
+        for reference in links {
+            match reference {
+                CatalogObjectRef::Table { .. } => {}
+                CatalogObjectRef::Index { schema, table, index } => names.indexes.push((schema, table, index)),
+                CatalogObjectRef::Column { schema, table, column } => names.columns.push((schema, table, column)),
+                CatalogObjectRef::Sequence { name } => names.sequences.push(name),
+                CatalogObjectRef::ForeignKey { name, .. }
+                | CatalogObjectRef::Constraint { name, .. }
+                | CatalogObjectRef::Statistics { name, .. } => names.other_names.push(name),
+            }
+            names.tables.extend(reference.table());
+        }
+        names
+    }
+
+    /// `name` as a shared copy shows it, when the scan holds it. A list needs every one of its names.
+    fn shown(&self, name: &str, grammar: &GrammarProfile) -> Option<String> {
+        if let Some(projected) = self.prose_labels.projected_display_name(name) {
+            return Some(projected.to_owned());
+        }
+        if let Some(object) = self.object(name, grammar) {
+            return Some(object);
+        }
+        let others = [&self.settings, &self.sequences, &self.query_ids, &self.other_names];
+        if others.into_iter().any(|names| names.contains(&name)) {
+            return Some(name.to_owned());
+        }
+        if let Some(native) = (self.native_name)(name) {
+            return Some(native);
+        }
+        let list = name.contains(", ").then(|| name.split(", ").map(|name| self.shown(name, grammar)));
+        Some(list?.collect::<Option<Vec<_>>>()?.join(", "))
+    }
+
+    /// A table, column or index as one of its qualified names. Where the schema is a database, the name keeps `….`.
+    fn object(&self, name: &str, grammar: &GrammarProfile) -> Option<String> {
+        let private = |schema: &str| {
+            grammar.two_part_relation_leads_with_database
+                && !grammar.redact_two_part_builtin_qualifiers.iter().any(|public| public.eq_ignore_ascii_case(schema))
+        };
+        let mut objects = (self.tables.iter().map(|&(schema, table)| (schema, table, None)))
+            .chain(self.indexes.iter().map(|&(schema, table, index)| (schema, table, Some(index))))
+            .chain(self.columns.iter().map(|&(schema, table, column)| (schema, table, Some(column))));
+        objects.find_map(|(schema, table, member)| {
+            let member_only =
+                member == Some(name) || member.is_none() && (name == table || name == schema && !private(schema));
+            let (qualifier, rest) = name
+                .strip_prefix(schema)
+                .or_else(|| name.strip_prefix("…"))
+                .and_then(|rest| rest.strip_prefix('.'))
+                .map_or((None, name), |rest| (Some(schema), rest));
+            let rest_of = rest.strip_prefix(table);
+            let whole = match member {
+                None => qualifier.is_some() && rest_of == Some(""),
+                Some(member) => rest_of.and_then(|rest| rest.strip_prefix('.')) == Some(member),
+            };
+            match qualifier {
+                _ if member_only => Some(name.to_owned()),
+                Some(schema) if whole && (private(schema) || name.starts_with("….")) => Some(format!("….{rest}")),
+                _ => whole.then(|| name.to_owned()),
+            }
+        })
+    }
+
     /// A finding can name its affected table directly or through an index. Match the complete
     /// stored spelling against the catalog before granting any visible portion of a name.
     pub fn bind_display_names(&mut self, subject: &Subject, facts: &FindingFacts, grammar: &GrammarProfile) {
@@ -315,10 +148,11 @@ impl CatalogNameEvidence<'_> {
 /// Redact every portable text field, display name, and storage-file label on a finding.
 pub fn redact_finding_fields<F>(
     finding: &mut Finding<F>,
-    base_facts: impl FnOnce(&mut F) -> &mut FindingFacts,
+    base_facts: impl Fn(&mut F) -> &mut FindingFacts,
     grammars: &[&GrammarProfile],
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
+    native_name: &dyn Fn(&str) -> Option<String>,
     owner: &Profile,
 ) -> culprit_model::Result<()> {
     // Refuse the entire projection before changing any public field if a typed step is invalid.
@@ -327,7 +161,7 @@ pub fn redact_finding_fields<F>(
     {
         fix.sql = project_fix_sql(sql, owner, grammars)?;
     }
-    redact_finding_text(finding, base_facts, grammars, display_grammars, evidence, owner.grammar());
+    redact_finding_text(finding, base_facts, display_grammars, evidence, native_name, owner);
     Ok(())
 }
 
@@ -353,104 +187,25 @@ fn project_fix_sql(
 
 fn redact_finding_text<F>(
     finding: &mut Finding<F>,
-    base_facts: impl FnOnce(&mut F) -> &mut FindingFacts,
-    grammars: &[&GrammarProfile],
+    base_facts: impl Fn(&mut F) -> &mut FindingFacts,
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
-    owner: &GrammarProfile,
+    native_name: &dyn Fn(&str) -> Option<String>,
+    owner: &Profile,
 ) {
-    let user_prose = |text: &str| {
-        mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
-            .unwrap_or_else(|| "…".into())
-    };
-    let finding_prose = |text: &str| match evidence {
-        Some(catalog) => catalog.prose_labels.redact_prose(text),
-        None => user_prose(text),
-    };
-    // A native event can establish a table without a table inventory. A whole qualified
-    // argument still follows the owner's relation rules. Never interpret a sentence as SQL.
-    let recorded_prose = |text: &str| {
-        let mut projected = finding_prose(text);
-        if finding.subject.kind == SubjectKind::Table
-            && owner.two_part_relation_leads_with_database
-            && text.split_once('.').is_some_and(|(schema, table)| {
-                owner.is_regular_identifier(schema) && owner.is_regular_identifier(table)
-            })
-        {
-            project_database_qualifier(&mut projected, owner);
-        }
-        projected
-    };
-    let redact_label = |text: &mut String, source: ProseSource| {
-        if text.contains(['/', '\\'])
-            && let Some(projected) = evidence.and_then(|catalog| catalog.prose_labels.projected_display_name(text))
-        {
-            *text = projected.to_owned();
-            return;
-        }
-        if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
-            *text = "…".into();
-        }
-    };
-    let check_id = finding.check.as_str();
     let facts = base_facts(&mut finding.facts);
+    let (recorded, links) = (std::mem::take(&mut facts.messages), facts.catalog_refs.clone());
+    let queries = finding.queries.clone();
+    let linked = CatalogNameEvidence { native_name, ..CatalogNameEvidence::linked(&links, &queries) };
+    // A shared copy shows the finding's links too, and a retained scan can lack the catalog they come from.
+    let names: Vec<_> = evidence.into_iter().chain([&linked]).collect();
+    let messages = text::withhold_private_text(finding, recorded, &names, owner);
+    let facts = base_facts(&mut finding.facts);
+    facts.messages = messages;
     // Original editor locations authorize edits only in the original private document.
     facts.statement = None;
     facts.storage_point = None;
     facts.deadlock_group = None;
-    if let Some(title) = &mut facts.messages.title {
-        culprit_model::redact::redact_recorded_message(title, &recorded_prose);
-        finding.title = title.render();
-    } else {
-        finding.title = finding_prose(&finding.title);
-    }
-    if let Some(summary) = &mut facts.messages.summary {
-        culprit_model::redact::redact_recorded_message(summary, &recorded_prose);
-        finding.summary = summary.render();
-    } else {
-        finding.summary = finding_prose(&finding.summary);
-    }
-    finding.caveats = finding.caveats.iter().map(|c| finding_prose(c)).collect();
-    facts.messages.verify.truncate(finding.verify.len());
-    for (idx, v) in finding.verify.iter_mut().enumerate() {
-        if let Some(recorded) = facts.messages.verify.get_mut(idx) {
-            culprit_model::redact::redact_recorded_message(recorded, &recorded_prose);
-            *v = recorded.render();
-        } else {
-            *v = finding_prose(v);
-        }
-    }
-    let impact_source = impact_label_source(check_id);
-    redact_label(&mut finding.impact.label, impact_source);
-    facts.messages.metric_texts.retain(|&idx, _| {
-        usize::try_from(idx).ok().and_then(|i| finding.metrics.get(i)).is_some_and(|m| m.text.is_some())
-    });
-    for (idx, m) in finding.metrics.iter_mut().enumerate() {
-        let metric_source = metric_label_source(check_id, &m.key);
-        redact_label(&mut m.label, metric_source);
-        if m.text.is_some()
-            && let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i))
-        {
-            culprit_model::redact::redact_recorded_value(recorded, &user_prose);
-            m.text = Some(recorded.render_text());
-        } else {
-            m.text = m.text.as_deref().map(user_prose);
-        }
-    }
-    for q in &mut finding.queries {
-        q.note = q.note.as_deref().map(user_prose);
-    }
-    if let Some(fix) = &mut finding.fix {
-        if let Some(recorded) = &mut facts.messages.fix_summary {
-            culprit_model::redact::redact_recorded_message(recorded, &recorded_prose);
-            fix.summary = recorded.render();
-        } else {
-            fix.summary = finding_prose(&fix.summary);
-        }
-        fix.cost = fix.cost.as_deref().map(finding_prose);
-    } else {
-        facts.messages.fix_summary = None;
-    }
     redact_display_names(&mut finding.subject, facts, evidence, display_grammars);
     if !facts.storage_files.is_empty() {
         // A filename or native epoch can be ordinary prose. Rebuild the wording
@@ -458,19 +213,19 @@ fn redact_finding_text<F>(
         let published = evidence
             .and_then(|catalog| catalog.storage.as_ref())
             .and_then(|storage| storage.published(&facts.storage_files));
-        facts.messages.title = None;
-        facts.messages.summary = None;
+        (facts.messages.title, facts.messages.summary) = (None, None);
         facts.messages.metric_texts.clear();
-        let names = if let Some((labels, files)) = published {
-            finding.title = labels.title;
-            finding.summary = labels.summary;
-            finding.subject.name = labels.subject_name.unwrap_or_default();
-            facts.storage_files = files;
+        let names = if let Some(published) = published {
+            finding.title = published.title.render();
+            finding.summary = published.summary.render();
+            finding.subject.name = published.subject_name;
+            (facts.messages.title, facts.messages.summary) = (Some(published.title), Some(published.summary));
+            facts.storage_files = published.files;
             facts.storage_files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
         } else {
-            finding.title = "…".into();
-            finding.summary = "…".into();
-            finding.subject.name = "…".into();
+            for text in [&mut finding.title, &mut finding.summary, &mut finding.subject.name] {
+                *text = "…".into();
+            }
             facts.storage_files.clear();
             "…".to_owned()
         };
@@ -481,10 +236,10 @@ fn redact_finding_text<F>(
         }
     }
     if finding.subject.kind == SubjectKind::Table {
-        project_database_qualifier(&mut finding.subject.name, owner);
+        project_database_qualifier(&mut finding.subject.name, owner.grammar());
     }
     if let Some(table) = &mut facts.table {
-        project_database_qualifier(table, owner);
+        project_database_qualifier(table, owner.grammar());
     }
 }
 
@@ -765,81 +520,31 @@ pub fn collect_finding_evidence_grammars<'a, F: culprit_model::EngineOwners<culp
     Ok(())
 }
 
-/// Primary query and decoded plan-node relations for display-label corroboration.
-pub struct FindingQueryLabelInput<'a> {
-    pub object_name: Option<&'a str>,
-    pub plan_engine: Option<&'a culprit_model::EngineId>,
-    pub plan_nodes: Vec<&'a culprit_model::plan::PlanNode>,
-}
-
-pub type TableLookup<'a> = dyn Fn(&str, &str) -> Option<(&'a str, &'a str)> + 'a;
-
 /// Borrowed snapshot inputs used to corroborate object and file labels in a finding's prose.
 pub struct FindingProseInput<'a> {
-    pub database: &'a str,
-    pub engine: &'a culprit_model::EngineId,
     pub redaction_stamps: Option<&'a culprit_model::RedactionStamps>,
     pub deadlocks: Option<&'a culprit_model::deadlock::DeadlockReport>,
     pub spaces: Vec<&'a culprit_model::resources::SpaceUsage>,
-    pub primary_query: Option<FindingQueryLabelInput<'a>>,
-    pub lookup_table: &'a TableLookup<'a>,
+    /// The procedure or view that holds the finding's one query.
+    pub query_object: Option<&'a str>,
 }
 
 pub fn finding_prose_labels<F>(
     finding: &Finding<F>,
-    base_facts: &FindingFacts,
     input: FindingProseInput<'_>,
     profile: &Profile,
 ) -> culprit_model::sql::FindingProseLabels {
     let mut labels = culprit_model::sql::FindingProseLabels::default();
-    bind_query_labels(finding, &input, profile, &mut labels);
-    if let Some(group) = base_facts.deadlock_group()
-        && input.deadlocks.is_some_and(|report| {
-            report.has_database_scope() && report.deadlocks.iter().any(|graph| group.contains(graph))
-        })
-    {
-        for name in &group.objects {
-            labels.include_deadlock_object(name, profile);
-        }
+    if let Some(name) = input.query_object {
+        labels.include_query_object(name, profile.grammar());
+    }
+    // The shared snapshot shows these tables under the same names.
+    let deadlocks = input.deadlocks.filter(|report| report.has_database_scope());
+    for name in deadlocks.iter().flat_map(|report| &report.deadlocks).flat_map(|deadlock| &deadlock.objects) {
+        labels.include_deadlock_object(name, profile);
     }
     bind_file_labels(finding, &input, &mut labels);
     labels
-}
-
-fn bind_query_labels<F>(
-    finding: &Finding<F>,
-    input: &FindingProseInput<'_>,
-    profile: &Profile,
-    labels: &mut culprit_model::sql::FindingProseLabels,
-) {
-    let Some(reference) = finding.queries.first() else { return };
-    if finding.queries.iter().any(|other| other.id != reference.id) {
-        return;
-    }
-    let Some(query) = &input.primary_query else { return };
-    if let Some(name) = query.object_name {
-        labels.include_query_object(name, profile.grammar());
-    }
-    if query.plan_engine != Some(input.engine) {
-        return;
-    }
-    let Some(step) = reference.plan_node else { return };
-    if finding.queries.iter().any(|other| other.plan_node != Some(step)) {
-        return;
-    }
-    let Some(relation) =
-        query.plan_nodes.iter().find(|node| node.id == step).and_then(|node| node.names.relation.as_ref())
-    else {
-        return;
-    };
-    let Some(schema) = relation.schema.as_ref() else { return };
-    let Some((row_schema, row_name)) = (input.lookup_table)(schema.as_str(), relation.relation.as_str()) else {
-        return;
-    };
-    let target = culprit_check_kit::statement_handle::TableTarget::new(input.database, row_schema, row_name, false);
-    if target.matches_relation(relation) {
-        labels.include_catalog_object(row_schema, row_name, None, profile.grammar());
-    }
 }
 
 fn bind_file_labels<F>(

@@ -25,8 +25,7 @@ pub struct IdentityMasker<'a> {
 
 enum IdentityMaskerInner<'a> {
     Unstamped,
-    /// The saved stamps, and the name of the scanned database.
-    Stamps(StampLookup<'a>, &'a str),
+    Stamps(StampLookup<'a>),
     Keyed(RedactionIngress),
 }
 
@@ -105,7 +104,7 @@ impl<'a> IdentityMasker<'a> {
 
     pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
         match snapshot.redaction_stamps.as_ref() {
-            Some(stamps) => Self::new(IdentityMaskerInner::Stamps(stamps.lookup(), &snapshot.server.database)),
+            Some(stamps) => Self::new(IdentityMaskerInner::Stamps(stamps.lookup())),
             None => Self::new(IdentityMaskerInner::Unstamped),
         }
     }
@@ -127,17 +126,9 @@ impl<'a> IdentityMasker<'a> {
         }
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
-            IdentityMaskerInner::Stamps(lookup, _) => lookup.mask(kind, raw),
+            IdentityMaskerInner::Stamps(lookup) => lookup.mask(kind, raw),
             IdentityMaskerInner::Unstamped => REDACTED_PLACEHOLDER.to_owned(),
         }
-    }
-
-    pub(crate) fn mask_file_reference(&self, file: &mut culprit_model::resources::FileReference) {
-        let selected = match &self.inner {
-            IdentityMaskerInner::Stamps(_, database) => Some(*database),
-            IdentityMaskerInner::Keyed(_) | IdentityMaskerInner::Unstamped => None,
-        };
-        file.redact_labels(selected, |kind, raw| self.mask(kind, raw));
     }
 
     pub(crate) fn mask_scan_id(&self, id: &mut String) {
@@ -932,20 +923,11 @@ mod tests {
         let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let mysql_policy = SqlDisclosure::redacted(owner);
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-        let mut failing = report
-            .findings
-            .iter()
-            .find(|f| f.check == "failing-query")
-            .expect("historical failing-query finding")
-            .clone();
+        let failing =
+            report.findings.iter().find(|f| f.check == "failing-query").expect("historical failing-query finding");
         assert!(failing.title.contains("failed"), "fixture must produce past-tense title: {}", failing.title);
-        crate::presentation::findings::project_with(
-            &mut failing,
-            mysql_policy,
-            crate::presentation::findings::FixSql::ReportGrammar,
-            &masker,
-        )
-        .unwrap();
+        let admitted = crate::resolve_report(&report, &roster).unwrap();
+        let failing = crate::presentation::findings::shown(&admitted, failing, mysql_policy, &masker).unwrap();
         assert!(!failing.title.contains("alice@secret.invalid"), "leaked error: {}", failing.title);
         assert!(
             failing.title.contains("failed"),

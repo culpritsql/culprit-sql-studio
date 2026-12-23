@@ -129,6 +129,14 @@ fn assert_base_response(response: &Value, expected: &str) {
     assert_eq!(culprit_model::plan::digest(response.to_string().as_bytes()), expected, "{response}");
 }
 
+/// What the shared copy of the latest report says. The tools show the same by default.
+fn shared_report(f: &Fixture, connection: &str) -> culprit_core::Report {
+    let report = f.ws.reports().latest(connection, Default::default()).unwrap().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
+    culprit_workspace::presentation::disclosure::report(&admitted).unwrap()
+}
+
 fn assert_no_literals(response: &Value) {
     for value in ["private-order", "84621", "private-tree", "private-compiled"] {
         assert!(!response.to_string().contains(value), "Stats disclosed {value}");
@@ -245,11 +253,15 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     let export_args = json!({"connection": FIX_CONNECTION, "finding_id": id, "redact": false});
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
-    let original_list = success(&server, "findings", list_args.clone()).await;
-    let entries = original_list["findings"].as_array().unwrap();
+    let mut original_list = success(&server, "findings", list_args.clone()).await;
+    let shared = shared_report(&f, FIX_CONNECTION);
+    let entries = original_list["findings"].as_array_mut().unwrap();
     assert!(entries.iter().any(|entry| entry["id"] == id));
-    for entry in entries {
+    assert_eq!(entries.len(), shared.findings.len());
+    for (entry, shared) in entries.iter_mut().zip(&shared.findings) {
         assert!(entry.get("fix").is_none() && entry.get("fix_sql").is_none());
+        entry["title"] = json!(shared.title);
+        entry["impact"]["label"] = json!(shared.impact.label);
     }
     let original_detail = success(&server, "finding", detail_args.clone()).await;
     assert_eq!(original_detail["finding"]["id"], id);
@@ -263,7 +275,6 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
     let stats_list = success(&server, "findings", list_args).await;
-    assert!(!stats_list.to_string().contains("orders"), "redacted findings list leaked table name: {stats_list}");
     let tokenized_id =
         expected_plugin_finding_id(&f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker().unwrap(), id);
     let stats_entry = stats_list["findings"]
@@ -274,16 +285,17 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
         .expect("redacted findings list must carry the route-specific plug-in token");
     assert_ne!(tokenized_id, id);
     let orig_entry = original_list["findings"].as_array().unwrap().iter().find(|entry| entry["id"] == id).unwrap();
-    for field in ["severity", "confidence", "category", "inactive"] {
+    for field in ["severity", "confidence", "category", "inactive", "title", "impact"] {
         assert_eq!(stats_entry[field], orig_entry[field], "field {field} must match across levels");
     }
-    assert_eq!(stats_entry["impact"]["db_time_share"], orig_entry["impact"]["db_time_share"]);
 
     let stats_detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &tokenized_id})).await;
     assert!(!stats_detail.to_string().contains("orders"), "redacted finding detail leaked table name: {stats_detail}");
     assert_eq!(stats_detail["finding"]["id"], tokenized_id);
     assert!(!stats_detail.to_string().contains("fixture_literal"), "{stats_detail}");
-    assert!(stats_detail["brief"].as_str().unwrap().contains("## What to do in the codebase"), "{stats_detail}");
+    // The plug-in wrote its own words, and they have no recipe.
+    assert_eq!(stats_detail["finding"]["title"], "…");
+    assert!(stats_detail["brief"].as_str().unwrap().contains("## What's happening\n\n…"), "{stats_detail}");
 
     let (failed, denied) = call(&server, "export_finding", export_args).await;
     assert!(failed, "{denied}");
@@ -401,24 +413,13 @@ async fn lint_withholds_the_fix_sql_on_stats() {
     let finding = &mut full["findings"][0];
     assert_eq!(finding["id"], "sql-lint:blocking-index:public.orders");
     assert_eq!(finding["fix"]["sql"], expected);
-    for field in ["title", "summary"] {
-        if finding[field] != "" {
-            finding[field] = json!("…");
-        }
-    }
-    finding["impact"]["label"] = json!("…");
-    finding["fix"]["summary"] = json!("…");
-    finding["fix"]["cost"] = json!("…");
     finding["fix"]["sql"] = Value::Null;
-    for step in finding["verify"].as_array_mut().unwrap() {
-        if *step != "" {
-            *step = json!("…");
-        }
-    }
+    let quoted = finding["summary"].as_str().unwrap().replace("CREATE INDEX idx_review ON public.orders (id)", "…");
+    finding["summary"] = json!(quoted);
 
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
-    assert!(!stats["findings"].to_string().contains("public.orders"), "redacted lint_sql leaked object name: {stats}");
+    assert!(!stats.to_string().contains("fixture_literal") && !stats.to_string().contains("idx_review"), "{stats}");
     let masker = f.ws.agent_read(name).unwrap().identity_masker().unwrap();
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
     assert!(
@@ -461,7 +462,7 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
 
     f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
     let top_stats = success(&s, "top_queries", json!({"connection": "replay-demo"})).await;
-    assert_eq!(top_stats["no_workload"], "…");
+    assert_eq!(top_stats["no_workload"], culprit_model::t!("core.redact.capability_omitted"));
     assert!(!top_stats.to_string().contains(CANARY));
     let conns_stats = success(&s, "list_connections", json!({})).await;
     let demo_stats =
@@ -511,8 +512,10 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     for variant in row["plans"].as_array_mut().unwrap() {
         variant["compiled"] = Value::Null;
     }
+    let shared = shared_report(&f, CONNECTION);
+    let mut shown = shared.findings.iter().filter(|finding| finding.queries.iter().any(|query| query.id == QUERY_ID));
     for finding in original["findings"].as_array_mut().unwrap() {
-        finding["title"] = json!("…");
+        finding["title"] = json!(shown.next().unwrap().title);
     }
     assert_eq!(original["scan"]["server"]["database"], "culprit_demo");
     let masked_db =
@@ -522,9 +525,6 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
             .unwrap()
             .mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
     original["scan"]["server"]["database"] = json!(masked_db);
-    if original["scan"]["headline"] != "" {
-        original["scan"]["headline"] = json!("…");
-    }
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&s, "query", args).await;
     assert_no_literals(&stats);

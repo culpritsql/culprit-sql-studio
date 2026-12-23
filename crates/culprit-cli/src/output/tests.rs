@@ -1414,20 +1414,25 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     let raw_json = serde_json::to_string(&published).unwrap();
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
     let cli_md = markdown_report(&published);
+    // The name of a schema, a table, an index or a column is public where a typed field holds it.
+    for name in [
+        "canary_schema",
+        "canary_orders",
+        "ix_canary_secret",
+        "canary_hist_col",
+        "canary_idx_key",
+        "canary_covered_col",
+    ] {
+        assert!(raw_json.contains(name), "{name}");
+    }
     for (surface, body) in [("report_json", &raw_json), ("cli_json", &cli_json), ("cli_md", &cli_md)] {
         for canary in [
-            "canary_schema",
-            "canary_orders",
             "canary_col",
-            "ix_canary_secret",
-            "canary_hist_col",
-            "canary_idx_key",
             "/canary/private/storage/orders.mdf",
             "canary_storage_db",
             "canary_cleanup_slot",
             "canary_retention_key",
             "ix_old",
-            "canary_covered_col",
             "canary-non-timestamp-scan-id",
             "CANARY_UNCATALOGED_SECTION_TITLE",
             "CANARY_SECTION_REASON_TEXT",
