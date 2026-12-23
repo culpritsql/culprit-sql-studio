@@ -8,6 +8,7 @@ use culprit_model::error::{Error, Result};
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
+use culprit_native_collector::collector::service::CLOCK_MOVED_BACK;
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
 use culprit_workspace::Workspace;
@@ -132,6 +133,8 @@ fn description(event: &FleetCollectionEvent) -> String {
                 culprit_model::t!("fleet.cli.skipped", connection = &event.connection, schedule = &event.schedule)
             }
         }
+    } else if event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator()) == Some(CLOCK_MOVED_BACK) {
+        culprit_model::t!("fleet.cli.clock_moved_back", connection = &event.connection, schedule = &event.schedule)
     } else {
         culprit_model::t!("fleet.cli.incomplete", connection = &event.connection, schedule = &event.schedule)
     }
@@ -200,6 +203,33 @@ mod tests {
         assert_eq!(
             json.replace(",\"diagnostic\":{\"locator\":\"fleet.capture.manifest_matches_request\"}", ""),
             prior_json
+        );
+    }
+
+    #[test]
+    fn a_schedule_that_waits_for_the_clock_says_so() {
+        let error =
+            culprit_model::locate_error!(CollectionStop::SourceNotReady.error(), "fleet.window.clock_moved_back");
+        let event = FleetCollectionEvent {
+            target: "database".into(),
+            connection: "shop".into(),
+            schedule: "resources".into(),
+            work: FleetWork::Capture,
+            status: CollectionStatus::Incomplete(CollectionStop::SourceNotReady),
+            native_coverage: None,
+            untracked_sessions: None,
+            capture: None,
+            error_code: Some(error.code),
+            diagnostic: error.diagnostic().cloned(),
+            next_allowed_seconds: None,
+            gap: None,
+            refused_followup: None,
+            followup_delay_ms: None,
+        };
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            "The clock of this machine was set back, so shop (resources) waits. It goes on when the clock has passed the \
+             end of its last read again.\nRule: fleet.window.clock_moved_back"
         );
     }
 

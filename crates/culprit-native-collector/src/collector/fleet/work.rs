@@ -100,7 +100,16 @@ pub(super) async fn execute(
         )
         .await;
     }
-    let (request, gap) = windows::request(&job.schedule, &job.subject, &checkpoint, now)?;
+    let (request, gap) = match windows::request(&job.schedule, &job.subject, &checkpoint, now) {
+        Ok(window) => window,
+        // This machine's clock was set back. Nothing was read, so only this schedule waits.
+        Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceNotReady => {
+            let mut result = failure(job, FleetWork::Capture, error, None)?;
+            result.outcome = Outcome::Skipped { more: false };
+            return Ok(result);
+        }
+        Err(error) => return Err(error),
+    };
     // A restart before progress commits must dispatch exactly this request, including the original gap.
     checkpoint.pending = Some(request.clone());
     checkpoint.pending_gap = gap.clone();

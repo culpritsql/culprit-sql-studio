@@ -400,6 +400,36 @@ async fn a_database_recreated_during_a_history_scan_cannot_inherit_the_old_curso
 }
 
 #[tokio::test]
+async fn a_clock_that_was_set_back_makes_one_schedule_wait_and_ends_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = inventory(ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 });
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    let job = job(&inventory);
+    let read = Some((now() - chrono::TimeDelta::minutes(10)).to_rfc3339());
+    journal.save(&job.key, &Checkpoint { last_until: read.clone(), ..Default::default() }).await.unwrap();
+    for (hours, waits) in [(-1, true), (0, false)] {
+        let now = now() + chrono::TimeDelta::hours(hours);
+        let backend = admitted(&backend);
+        let mut storage = CaptureStorage::local(&mut outbox);
+        let running = CancellationToken::new();
+        let result = work::execute(&backend, &journal, &mut storage, &job, &running, now).await.unwrap();
+        if waits {
+            assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::SourceNotReady));
+            let locator = result.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator());
+            assert_eq!(locator, Some(culprit_collector::service::CLOCK_MOVED_BACK), "the log can say why");
+            assert!(matches!(result.outcome, scheduler::Outcome::Skipped { more: false }), "its pool owes no rest");
+            let checkpoint = journal.load(&job.key).await.unwrap();
+            assert_eq!((checkpoint.last_until, checkpoint.pending), (read.clone(), None));
+        } else {
+            assert_eq!(result.event.status, CollectionStatus::Complete);
+        }
+    }
+    assert_eq!(backend.requests.lock().unwrap().len(), 1, "it reads nothing while it waits");
+}
+
+#[tokio::test]
 async fn a_database_renamed_during_a_history_scan_is_still_the_same_one() {
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });

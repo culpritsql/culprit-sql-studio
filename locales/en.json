@@ -5090,6 +5090,7 @@
   "evidence.unmeasured": "This scan did not record the measurements this check needs.",
   "fleet.assignment_changed": "The saved background assignment differs from this inventory; drain and replace its state before changing ownership.",
   "fleet.cli.about": "Collect a static database fleet into a durable outbox.",
+  "fleet.cli.clock_moved_back": "The clock of this machine was set back, so {connection} ({schedule}) waits. It goes on when the clock has passed the end of its last read again.",
   "fleet.cli.complete": "Background collection completed for {connection} ({schedule}).",
   "fleet.cli.definitions": "Read a batch of query and plan definitions for {connection} ({schedule}).",
   "fleet.cli.discovered": "Closed intervals discovered for {connection} ({schedule}).",
