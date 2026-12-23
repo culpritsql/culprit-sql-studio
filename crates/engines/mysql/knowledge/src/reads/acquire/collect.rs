@@ -78,7 +78,7 @@ async fn acquire_with_event_validation(
     };
     let workload = collect_workload(&mut reader, host, &probe, options, &digest_status).await;
     let tables_result = tables(&mut reader, &db).await;
-    let columns_result = columns(&mut reader, &db).await;
+    let columns_result = columns(&mut reader, &db, &probe).await;
     let indexes_result = indexes(&mut reader, &db, &probe).await;
     let fks_result = foreign_keys(&mut reader, &db).await;
     let mut settings_result = settings(&mut reader, probe.flavor).await;
