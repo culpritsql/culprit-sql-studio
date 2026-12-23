@@ -381,36 +381,13 @@ fn plan_keeps_few(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support;
 
     const FILTER: &str = "status = 'open'";
     const TABLE_ROWS: f64 = 100_000.0;
 
     fn step(kind: NodeKind, est_rows: f64) -> PlanNode {
-        PlanNode {
-            id: 1,
-            names: Default::default(),
-            op: "Read".into(),
-            kind,
-            detail: None,
-            object: None,
-            index: None,
-            seek_predicate: None,
-            predicate: Some(FILTER.into()),
-            est_rows,
-            est_executions: 1.0,
-            act_rows: None,
-            act_executions: None,
-            rows_read: None,
-            table_rows: None,
-            subtree_cost: 1.0,
-            self_cost: 1.0,
-            act_time_ms: None,
-            runtime: None,
-            warnings: Vec::new(),
-            props: Default::default(),
-            facts: Default::default(),
-            children: Vec::new(),
-        }
+        PlanNode { predicate: Some(FILTER.into()), ..test_support::step(kind, est_rows) }
     }
 
     fn keeps_few(node: &PlanNode, counts_examined_rows: bool) -> Option<bool> {

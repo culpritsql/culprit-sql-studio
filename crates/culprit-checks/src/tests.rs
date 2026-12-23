@@ -16,14 +16,12 @@ use crate::{
 };
 
 mod indexes;
+mod plans;
 mod posture;
 pub(crate) mod queries;
 mod regression;
 mod server;
 mod workload;
-
-/// Checks that only the demo scans make report. Write a scan and drop the line; never add one.
-const ONLY_IN_THE_DEMO: &[&str] = &["filtered-scan", "plan-insights", "plan-warnings"];
 
 /// The fixture's catalog, read in full, with ordered indexes whose reads were counted for `watched_days`.
 fn admitted_catalog(fixture: &FixtureScan, watched_days: f64) -> AdmittedCatalog<'_> {
@@ -88,8 +86,7 @@ fn one_step_plan(table: &str, kind: NodeKind, change: impl FnOnce(&mut PlanNode)
 
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
-    let missing = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"));
-    assert_eq!(missing, ONLY_IN_THE_DEMO, "a check without `assert_reports`, or a line to drop from the list");
+    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
 }
 
 /// A small improvement can wait. What is graded higher needs attention, whatever its check said.
