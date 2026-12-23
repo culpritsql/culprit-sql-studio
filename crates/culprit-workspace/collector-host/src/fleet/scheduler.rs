@@ -499,6 +499,14 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
     }
+    /// How long until the next activity or deadlock poll is due.
+    pub fn until_next_poll(&self, now: Duration) -> Duration {
+        let polls = self
+            .jobs
+            .iter()
+            .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident);
+        polls.map(|poll| self.periodic_ready_at(poll)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
+    }
     fn focus_admission_at(
         &self,
         pending: &FocusedAdmission,

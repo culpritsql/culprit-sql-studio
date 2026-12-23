@@ -1403,7 +1403,21 @@ Admission reserves the full execution and shutdown time and protects long-runnin
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
 The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
-the same pool always start at least 60 seconds apart, which leaves room for the other reads.
+the same pool start at least 60 seconds apart, except for the first question about a wait that a poll has just seen.
+
+A wait can be over in seconds. So after each activity poll the collector plans the follow-ups of that database at once,
+the newest incident first. A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the
+last follow-up of the same kind in its database. With an activity and a deadlock poll every 60 seconds in each of three
+databases, it can start up to 17 seconds after the poll, because other polls that are due at the same moment go first.
+No other read may run past its start, except one that has waited 8 minutes for its turn, as described above. A first
+follow-up that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a
+complete poll shows that the request has ended, its open question is closed as gone and nothing is read for it.
+
+All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
+needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a
+poll and 2 of rest after it, there is room for about 7 polls a minute or 55 in five minutes. A database with an
+activity and a deadlock poll counts twice, so one collector can follow incidents in about 3 databases at 60 seconds
+and in about 27 at five minutes. Beyond that, poll less often, or give whole pools to another shard.
 
 After startup, a short job still waiting for its first attempt gets priority once it is half a period
 overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.

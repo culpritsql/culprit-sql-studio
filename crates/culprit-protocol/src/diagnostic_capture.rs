@@ -385,8 +385,13 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        capture_digest(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
+        diagnostic_checkpoint_key(&self.target, self.controller_version)
     }
+}
+
+/// Every checkpoint of a target replaces the one before.
+pub fn diagnostic_checkpoint_key(target: &CollectionTarget, controller_version: u32) -> Result<String> {
+    capture_digest(&("diagnostic-checkpoint-v1", target.telemetry_id()?, controller_version))
 }
 
 /// Bounded recovery-only checkpoint rows; assembly must establish the complete working set before state restoration.

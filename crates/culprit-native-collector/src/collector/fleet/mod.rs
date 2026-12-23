@@ -366,6 +366,12 @@ impl<'a> FleetRunner<'a> {
             if maintain_investigations {
                 self.reconcile(cancellation).await?;
             }
+            if result.event.status == CollectionStatus::Complete
+                && let Work::Scheduled(job) = &job
+                && matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
+            {
+                self.follow_poll(&job.target, cancellation).await?;
+            }
             summary.attempts =
                 summary.attempts.checked_add(1).ok_or_else(|| locate_error!(admission_state::state_failed()))?;
             if result.event.status == CollectionStatus::Complete {
@@ -492,6 +498,16 @@ impl<'a> FleetRunner<'a> {
         )
         .await;
         self.unless_full(analyzed.map(drop))
+    }
+    async fn follow_poll(&mut self, target: &str, cancellation: &CancellationToken) -> Result<()> {
+        let owners = investigations::QueueOwners {
+            backend: self.backend,
+            journal: self.journal,
+            storage: &mut self.storage,
+            scheduler: &mut self.scheduler,
+        };
+        let planned = self.investigations.follow_poll(owners, self.started, target, cancellation).await;
+        self.unless_full(planned).map(drop)
     }
     /// A full queue skips the rest of this round. Parents it already pinned are released by a later one.
     async fn reconcile(&mut self, cancellation: &CancellationToken) -> Result<()> {

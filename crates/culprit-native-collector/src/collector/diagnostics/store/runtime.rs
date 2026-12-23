@@ -11,7 +11,7 @@ use crate::collector::{
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{Result, locate_error};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl Outbox {
     pub async fn restore_diagnostic_input(
@@ -127,6 +127,19 @@ impl Outbox {
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
     ) -> Result<()> {
         self.files.run(|| move |files| files.restore_diagnostic_checkpoint(recovered)).await
+    }
+
+    pub(crate) async fn diagnostic_checkpoint(
+        &self,
+        target: &CollectionTarget,
+        controller_version: u32,
+    ) -> Result<Option<DiagnosticCheckpoint>> {
+        self.files
+            .run(|| {
+                let target = target.clone();
+                move |files| files.diagnostic_checkpoint(&target, controller_version)
+            })
+            .await
     }
 
     pub async fn diagnostic_checkpoints(

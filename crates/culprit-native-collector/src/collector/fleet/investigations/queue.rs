@@ -8,7 +8,7 @@ use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
 use crate::collector::fleet::admission_state::state_failed;
 use crate::collector::fleet::schedule::Scheduler;
-use crate::collector::fleet::scheduler::FocusEnrollment;
+use crate::collector::fleet::scheduler::{FocusEnrollment, FocusedRuntimeState};
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::outbox::DiagnosticInputState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
@@ -28,11 +28,11 @@ pub(super) struct Maintenance {
     next_receipt_scan: Duration,
 }
 
-struct QueueOwners<'a, 'storage> {
-    backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
-    journal: &'a FleetJournal,
-    storage: &'a mut CaptureStorage<'storage, NativeRange>,
-    scheduler: &'a mut Scheduler,
+pub struct QueueOwners<'a, 'storage> {
+    pub backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
+    pub journal: &'a FleetJournal,
+    pub storage: &'a mut CaptureStorage<'storage, NativeRange>,
+    pub scheduler: &'a mut Scheduler,
 }
 
 impl Investigations {
@@ -56,6 +56,74 @@ impl Investigations {
             cancellation,
         )
         .await?;
+        self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await
+    }
+
+    /// A wait that a poll saw can be over in seconds, and a busy fleet may have no idle round for a long time. So the
+    /// poll's own database is planned at once, until the next poll is due.
+    pub async fn follow_poll(
+        &mut self,
+        mut owners: QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        target: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let limit = planning::PLANNING_TIME.min(owners.scheduler.until_next_poll(started.elapsed()));
+        if limit.is_zero() || cancellation.is_cancelled() {
+            return Ok(());
+        }
+        self.bindings.refusals.forget_old(started.elapsed());
+        let stopped = CancellationToken::new();
+        let work = Box::pin(self.plan_polled(&mut owners, started, target, &stopped));
+        let prepared = planning::within(limit, cancellation, &stopped, work).await?;
+        let QueueOwners { journal, storage, scheduler, .. } = owners;
+        self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await.map(drop)
+    }
+
+    async fn plan_polled(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        target: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<planning::PreparedInvestigation>> {
+        let (Some(target), Some(binding)) =
+            (self.targets.iter().find(|configured| configured.id == target), self.bindings.get(target))
+        else {
+            return Ok(Vec::new());
+        };
+        let outbox = &mut *owners.storage.outbox;
+        let checkpoint = outbox.diagnostic_checkpoint(&binding.source.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        let Some(checkpoint) = checkpoint else { return Ok(Vec::new()) };
+        let mut queued = BTreeSet::new();
+        for intent in owners.journal.focused_intents().await? {
+            let state = owners.scheduler.focused_state(&intent.key()?).ok_or_else(|| locate_error!(state_failed()))?;
+            // Only what still owes something stays in the checkpoint. The poll saw the others end.
+            let ended = state.job.target == target.id
+                && intent.focus.activity_participant().is_some()
+                && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id);
+            if ended && is_idle(&state) && !cancellation.is_cancelled() {
+                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+            } else {
+                queued.insert(intent.episode_id);
+            }
+        }
+        let targets = std::slice::from_ref(target);
+        let recovery = owners.storage.recovery;
+        let round =
+            planning::Round::new(owners.backend, owners.journal, recovery, targets, &self.bindings, cancellation);
+        planning::after_poll(round, owners.storage.outbox, &checkpoint, &queued).await
+    }
+
+    async fn enqueue(
+        &self,
+        prepared: Vec<planning::PreparedInvestigation>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        scheduler: &mut Scheduler,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<bool> {
         let mut enqueued = false;
         for candidate in prepared {
             if cancellation.is_cancelled() {
@@ -161,10 +229,7 @@ impl Investigations {
                 && self.reconcile_source_read(owners, started, cancellation, &intent).await?
             {
                 continue;
-            } else if state.status == FocusStatus::Pending
-                && matches!(state.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-                && self.bindings.get(&state.job.target).is_some()
-            {
+            } else if is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
                 self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
             }
         }
@@ -441,6 +506,12 @@ impl Investigations {
             recovered => Ok(recovered?.unwrap_or(false)),
         }
     }
+}
+
+/// Nothing of it runs at the source, so it can be dropped.
+fn is_idle(state: &FocusedRuntimeState) -> bool {
+    state.status == FocusStatus::Pending
+        && matches!(state.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
 }
 
 #[cfg(test)]

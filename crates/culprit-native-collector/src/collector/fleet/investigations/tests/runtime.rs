@@ -1,4 +1,4 @@
-use super::super::Investigations;
+use super::super::{Investigations, QueueOwners};
 use super::support::Harness;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::analyze_pending;
@@ -28,6 +28,7 @@ use std::{path::Path, sync::atomic::Ordering};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+mod first_follow_up;
 mod provenance;
 
 pub(super) struct Runtime {
@@ -216,6 +217,18 @@ impl Runtime {
             )
             .await
             .unwrap();
+    }
+
+    /// What the fleet does right after the poll of its only database.
+    pub(super) async fn follow_poll(&mut self) {
+        let owners = QueueOwners {
+            backend: &self.fixture.backend,
+            journal: &self.fixture.journal,
+            storage: &mut CaptureStorage::local(&mut self.fixture.outbox),
+            scheduler: &mut self.scheduler,
+        };
+        let target = &self.fixture.inventory.targets[0].id;
+        self.investigations.follow_poll(owners, self.started, target, &CancellationToken::new()).await.unwrap();
     }
 
     pub(super) async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
@@ -416,8 +429,10 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     assert!(matches!(ended.episode.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
     assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    runtime.reconcile().await;
+    runtime.follow_poll().await;
     assert!(runtime.scheduler.focused_keys().is_empty(), "the queued question left with the wait");
+    let receipt = runtime.fixture.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
+    assert_eq!(receipt.settlement, FocusedSettlement::Cancelled { reason: DiagnosticAnalysisIssue::NativeContextGone });
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [2; 5], "two polls and no follow-up");

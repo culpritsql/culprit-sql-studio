@@ -21,7 +21,7 @@ use culprit_model::locate_error;
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{ActivityCondition, collector_fleet::MAX_FLEET_TARGETS};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::MAX_FLEET_TARGETS};
 use std::{
     collections::{BTreeMap, BTreeSet},
     pin::Pin,
@@ -102,6 +102,29 @@ pub(super) async fn prepare(
     }
 }
 
+/// The newest incidents of the database that was just polled.
+pub(super) async fn after_poll(
+    mut round: Round<'_>,
+    outbox: &mut Outbox,
+    checkpoint: &DiagnosticCheckpoint,
+    queued: &BTreeSet<String>,
+) -> Result<Vec<PreparedInvestigation>> {
+    let live = |episode: &&DiagnosticEpisode| {
+        episode.signal.activity_key().is_some()
+            && episode.lifecycle == DiagnosticLifecycle::Active
+            && episode.report.is_none()
+            && !queued.contains(&episode.id)
+    };
+    let mut episodes = checkpoint.episodes.iter().filter(live).collect::<Vec<_>>();
+    episodes.sort_by_key(|episode| std::cmp::Reverse(episode.first_seen_at.datetime()));
+    for episode in episodes {
+        if round.is_over() || !round.ask(outbox, episode, None).await? {
+            break;
+        }
+    }
+    Ok(round.prepared)
+}
+
 /// Stops the work through its own token when the time is up. A cache commit that has begun is awaited, never dropped
 /// to satisfy a timer; there is no detached cancellation task or native source future here.
 /// The work is boxed, because every future around it would otherwise hold a copy of the whole round on the stack.
@@ -163,7 +186,7 @@ async fn bounded(mut round: Round<'_>, outbox: &mut Outbox) -> Result<Vec<Prepar
 }
 
 /// The questions of one round, within its limit.
-struct Round<'a> {
+pub(super) struct Round<'a> {
     evidence: EvidencePlanner<'a>,
     targets: &'a [FleetTarget],
     bindings: &'a RouteBindings,
@@ -175,7 +198,7 @@ struct Round<'a> {
 }
 
 impl<'a> Round<'a> {
-    fn new(
+    pub(super) fn new(
         backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
         journal: &'a FleetJournal,
         recovery: Option<&'a dyn RecoveryStore<NativeRange>>,

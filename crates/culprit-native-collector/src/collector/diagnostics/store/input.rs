@@ -702,6 +702,16 @@ impl CaptureStore {
 }
 
 impl CaptureStore {
+    /// The current checkpoint of one database or shared resource.
+    pub(super) fn diagnostic_checkpoint(
+        &self,
+        target: &CollectionTarget,
+        version: u32,
+    ) -> Result<Option<DiagnosticCheckpoint>> {
+        let key = culprit_protocol::diagnostic_checkpoint_key(target, version)?;
+        let head = self.journal.with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, &key))?;
+        Ok(head.map(|(_, checkpoint)| checkpoint))
+    }
     pub(super) fn diagnostic_checkpoints(
         &self,
         version: u32,
