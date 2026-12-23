@@ -1,5 +1,4 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-mod blocking;
 pub mod budgets;
 pub(crate) mod frozen;
 mod held;
@@ -14,22 +13,10 @@ mod cached_definitions;
 mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
-mod current_execution_profile;
+mod hyperscale_log_components;
+mod replication;
 #[cfg(test)]
 mod scripted_profile;
-pub use current_execution_profile::ExecutionProfileCapture;
-pub(crate) use current_execution_profile::open as open_execution_profile;
-mod current_request_work;
-pub use current_request_work::CurrentWorkCapture;
-pub(crate) use current_request_work::open as open_current_work;
-mod hyperscale_log_components;
-mod readable_secondary_recovery;
-pub use activity::ActivityCensusCapture;
-pub use blocking::BlockingCapture;
-pub(crate) use blocking::open as open_blocking;
-pub use readable_secondary_recovery::RecoveryCapture;
-pub(crate) use readable_secondary_recovery::open as open_recovery;
-mod replication;
 #[cfg(feature = "native-test-support")]
 pub use replication::{ReplicationQualificationHost, run_replication_qualification};
 mod streamed;
@@ -46,7 +33,6 @@ pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
 pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
-pub(crate) mod activity;
 #[cfg(test)]
 #[path = "database_acquisition/tests.rs"]
 mod database_acquisition_tests;

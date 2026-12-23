@@ -112,9 +112,8 @@ fn observed_reader(
         ReadOptions { budget: budget.clone(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
-    )
-    .with_census_scope(CensusScope::from_subject(subject).unwrap());
-    (CensusReader::new(reader, Census(None)), calls)
+    );
+    (CensusReader::new(reader, Census { scope: CensusScope::from_subject(subject).unwrap(), profile: None }), calls)
 }
 
 #[tokio::test]
@@ -246,7 +245,6 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unco
 
 #[tokio::test]
 async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_source_work() {
-    let budget = bounded_budget(&CollectionBudget::default());
     for case in ["foreign-engine", "node", "pool"] {
         let mut resource = instance().await;
         match case {
@@ -256,8 +254,7 @@ async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_sourc
             _ => unreachable!(),
         }
         let subject = CollectionSubject::Shared { resource };
-        let pool = std::sync::Arc::new(crate::conn::Pool::new(tiberius::Config::new(), None));
-        assert!(open(pool, &subject, &budget, "fixture.invalid".into(), 9, None).is_err(), "{case}");
+        assert!(CensusScope::from_subject(&subject).is_err(), "{case}");
     }
 }
 

@@ -70,7 +70,7 @@ fn context(writable: bool) -> NativeReadContext {
     context.completed(&context).unwrap()
 }
 fn budget() -> CollectionBudget {
-    crate::telemetry::activity::bounded_budget(&CollectionBudget::default())
+    crate::capture_budgets::bounded("mssql.activity", &CollectionBudget::default())
 }
 fn profiled(
     expected: NativeReadContext,

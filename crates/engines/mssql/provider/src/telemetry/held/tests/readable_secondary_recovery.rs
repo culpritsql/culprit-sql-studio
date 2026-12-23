@@ -1,21 +1,27 @@
-use super::*;
+use super::{Reader as HeldReader, *};
 use crate::{
-    activity::{current_request_work::tests as fixture, readable_secondary_recovery::tests::replies},
+    activity::{
+        current_request_work::tests as fixture,
+        readable_secondary_recovery::tests::{ag, redo_row, replies},
+    },
     instance::test_support::{epoch, metadata},
     local_source::Context,
     read::ReadSession,
     resources::test_support::FakeRead,
+    value::Val,
 };
-use culprit_model::{
-    ActivityKey, NativeActivityIdentity,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-};
-use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_mssql_knowledge::activity::reads::held::telemetry::recovery::RecoveryRequest;
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, LocalResourceReadScope, NativeReadContext,
-    request_work::{NativeRequestOrigin, RequestOrigin},
+    CollectionStop, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, request_work::NativeRequestOrigin,
 };
 use std::sync::atomic::Ordering;
+
+type Reader<R> = HeldReader<R, RecoveryRequest>;
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    bounded("mssql.readable-secondary-recovery", requested)
+}
 
 async fn origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
     let mut reader = fixture::io(vec![
@@ -24,32 +30,13 @@ async fn origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
         Ok(vec![fixture::authority("2020-01-01T06:00:00Z", Some("READ_ONLY"))]),
     ]);
     let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
-    let partition = owner.source_partition().unwrap();
-    let target: CollectionTarget = owner.activity.database.into();
-    let context = NativeReadContext {
-        target: target.clone(),
-        partition: partition.clone(),
-        database_writable: Some(false),
-        observed_from: "2020-01-01T05:59:59Z".into(),
-        observed_until: "2020-01-01T05:59:59Z".into(),
-    };
-    let actor = ActivityKey {
-        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T04:00:00.0030000".into() },
-        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
-        transaction: None,
-    };
-    let statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7).unwrap();
-    let origin = RequestOrigin {
-        target: &target,
-        partition: &partition,
-        database_writable: Some(false),
-        observed_at: "2020-01-01T05:59:59Z",
-        actor: &actor,
-        statement_identity: &statement_identity,
-    }
-    .into_owned();
-    let scope = LocalResourceReadScope::from_context(&context).unwrap();
-    (origin, scope)
+    selection_on(&owner)
+}
+
+/// The request that reads on the secondary, and the database that it reads.
+fn selection_on(owner: &Context) -> (NativeRequestOrigin, LocalResourceReadScope) {
+    let scope = LocalResourceReadScope::from_context(&owner.completed(owner).unwrap()).unwrap();
+    (fixture::origin_on(owner, None), scope)
 }
 
 fn with_io<R: NativeRead + 'static>(
@@ -117,9 +104,27 @@ async fn bounded_budget_clamps_recovery_read_limits_and_setup_only_refuses_open(
     let selection = origin_and_scope().await;
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
     let budget = CollectionBudget { max_queries: 1, ..Default::default() };
-    let Err(error) = open(pool.clone(), selection, &budget, "fixture.invalid".into(), 1433, None) else {
+    let request = RecoveryRequest { selection, profile: None };
+    let read = row("mssql.readable-secondary-recovery");
+    let Err(error) = open_declared(pool.clone(), read, request, &budget, "fixture.invalid".into(), 1433, None) else {
         panic!("setup-only budget must refuse without native open");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
+}
+
+pub(super) async fn script(read: &CaptureRead) -> Captured {
+    const AT: &str = "2020-01-01T06:00:00Z";
+    // The row admits an endpoint, and the read itself only a secondary.
+    let server = Server::ReadableSecondary(16);
+    let selection = selection_on(&owner(server).await);
+    let session = server.answering(vec![
+        (&["hadr_enabled"], vec![crate::replication::tests::layout(Val::Int(1), 1)]),
+        (&["recovery_observed_at"], vec![ag(AT)]),
+        (&["redo_session_id"], vec![redo_row(AT)]),
+        (&["@targets xml"], vec![server.reports(&fixture::point(AT))]),
+    ]);
+    // The frame names no source. The capture that is made of it does.
+    let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE;
+    capture(read, RecoveryRequest { selection, profile: None }, session, |_| vec![source.into()]).await
 }

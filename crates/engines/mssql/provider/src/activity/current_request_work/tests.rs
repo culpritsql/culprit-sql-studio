@@ -88,7 +88,10 @@ pub(crate) async fn native_origin_for_statement(
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
     let mut reader =
         io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
-    let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    origin_on(&Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap(), statement)
+}
+/// The request that these fixtures select, as this server's database ran it.
+pub(crate) fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeRequestOrigin {
     let target: CollectionTarget = owner.activity.database.clone().into();
     let partition = owner.source_partition().unwrap();
     let actor = ActivityKey {

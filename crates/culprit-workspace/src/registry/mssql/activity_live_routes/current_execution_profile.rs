@@ -1,6 +1,7 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
 
 use culprit_model::Counter;
+use culprit_mssql::request_work::execution_profile::NativeExecutionFocus;
 use culprit_mssql::request_work::{
     MssqlCurrentPlanUnavailable,
     execution_profile::{
@@ -1019,7 +1020,7 @@ async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
-    let budget = capture_budgets::current_execution_profile(&CollectionBudget::upper_limits());
+    let budget = capture_budgets::bounded("mssql.current-execution-profile", &CollectionBudget::upper_limits());
     assert_eq!(
         (budget.max_queries, budget.max_snapshot_rows, budget.statement_timeout_ms, budget.total_timeout_ms),
         (16, 1024, 1000, 5000)
@@ -1053,7 +1054,7 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
 #[tokio::test]
 async fn profile_disagrees_with_a_different_execution_role_or_native_epoch_before_opening_a_reader() {
     let selected = execution_profile_request(true, 0).await;
-    culprit_core::facts::mssql::execution_profile_request(&selected).unwrap();
+    <NativeExecutionFocus as culprit_core::facts::mssql::CaptureBinding>::prepare(&selected).unwrap();
     for change_role in [true, false] {
         let mut request = selected.clone();
         let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };

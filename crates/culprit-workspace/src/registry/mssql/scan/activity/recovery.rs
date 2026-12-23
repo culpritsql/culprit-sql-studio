@@ -2,6 +2,7 @@
 
 use super::super::super::MssqlBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::{
     ObservationBody,
     facts::{EngineFact, MssqlFact},
@@ -11,7 +12,9 @@ use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql::activity::reads::held::telemetry::recovery::RecoveryRequest;
 use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_provider::capture_recipes::DECLARED;
 use culprit_mssql_provider::{
     capture_budgets,
     native_test_support::scripted::{
@@ -274,7 +277,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(request_focus), execution: Box::new(execution) },
-        budget: capture_budgets::readable_secondary_recovery(&CollectionBudget::default()),
+        budget: capture_budgets::bounded("mssql.readable-secondary-recovery", &CollectionBudget::default()),
     }
 }
 
@@ -369,15 +372,14 @@ async fn bound_recovery_point_exposes_native_blocking_readers_and_rejects_defect
 
 #[tokio::test]
 async fn a_recovery_reader_cannot_relabel_the_selected_statement_with_another_valid_receipt() {
-    use culprit_core::facts::mssql::{prepare_recovery_capture, recovery_request as native_request};
     let selected = recovery_request("AABB").await;
     let other = recovery_request("CCDD").await;
-    let (origin, scope) = native_request(&selected).unwrap();
-    native_request(&other).unwrap();
+    let (question, _) = RecoveryRequest::prepare(&selected).unwrap();
+    let (_, binding) = RecoveryRequest::prepare(&other).unwrap();
+    let read = DECLARED.iter().find(|read| read.id == "mssql.readable-secondary-recovery").unwrap();
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), recovery_replies(None)).unwrap();
-    let reader = driver.open_recovery(origin, scope, &selected.budget, None).unwrap();
-    let mut source =
-        culprit_read::FrozenSource::from_binding(reader, prepare_recovery_capture(&other).unwrap()).unwrap();
+    let reader = driver.open_declared(read, question, &selected.budget, None).unwrap();
+    let mut source = culprit_read::FrozenSource::from_binding(reader, binding).unwrap();
     let described = source.describe().await;
     assert_eq!(source.query_count(), 14);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -388,21 +390,20 @@ async fn a_recovery_reader_cannot_relabel_the_selected_statement_with_another_va
 #[tokio::test]
 async fn a_readable_secondary_cannot_run_a_reader_on_a_different_local_epoch() {
     let mut request = recovery_request("AABB").await;
-    culprit_core::facts::mssql::recovery_request(&request).unwrap();
+    RecoveryRequest::prepare(&request).unwrap();
     let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
     let culprit_protocol::SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition else { panic!() };
     *epoch = Some(digest(b"unrelated secondary incarnation"));
     assert!(scope.is_valid());
-    assert!(culprit_core::facts::mssql::recovery_request(&request).is_err());
+    assert!(RecoveryRequest::prepare(&request).is_err());
 }
 
 #[tokio::test]
 async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity_and_read_only_scope() {
-    use culprit_core::facts::mssql::recovery_request as native_request;
     use culprit_model::error_detail::CollectionStop;
     let original = recovery_request("AABB").await;
-    native_request(&original).unwrap();
+    RecoveryRequest::prepare(&original).unwrap();
     for defect in ["participant", "engine", "source", "statement", "question", "role", "target"] {
         let mut selected = original.clone();
         let CollectionSelection::SourceRead { focus, execution } = &mut selected.selection else { panic!() };
@@ -434,7 +435,7 @@ async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity
             "target" => scope.target.database = "unrelated".into(),
             _ => unreachable!(),
         }
-        let Err(refusal) = native_request(&selected) else { panic!("accepted {defect}") };
+        let Err(refusal) = RecoveryRequest::prepare(&selected) else { panic!("accepted {defect}") };
         assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::InvalidPage, "{defect}");
     }
 }

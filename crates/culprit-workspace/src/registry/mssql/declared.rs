@@ -5,15 +5,17 @@ use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
 use culprit_mssql_provider::{
-    ActivityApproval, AgentJobsRequest, BackupHistoryRequest, CacheEntryMemoryFocus, CleanupRequest, CounterRead,
-    FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, LocalPoint, MissingIndexesRequest,
-    MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget, NativeFailuresRequest,
-    OperationalRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReplicationRequest, SettingsRequest,
-    TableMemoryRequest, TaskSpaceRequest, WriterRequest,
+    ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, Census,
+    CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
+    LocalPoint, MissingIndexesRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
+    NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead,
+    QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, TableMemoryRequest, TaskSpaceRequest,
+    WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
 use culprit_protocol::CollectionStop;
+use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_read::{FrozenSource, bind_profiled_source};
 
 impl MssqlBinding {
@@ -27,12 +29,16 @@ impl MssqlBinding {
         match read.reader {
             Reader::AgentJobs => self.frozen_source::<AgentJobsRequest>(read, request, approval),
             Reader::BackupHistory => self.frozen_source::<BackupHistoryRequest>(read, request, approval),
+            Reader::Blocking => self.held_source::<BlockingRequest>(read, request, approval),
             Reader::CacheEntryMemory => self.frozen_source::<CacheEntryMemoryFocus>(read, request, approval),
+            Reader::Census => self.held_source::<Census>(read, request, approval),
             Reader::ChangeCapture => self.frozen_source::<MssqlChangeCaptureFamily>(read, request, approval),
             Reader::Cleanup => self.frozen_source::<CleanupRequest>(read, request, approval),
             Reader::ColumnstoreRowgroups => self.frozen_source::<MssqlColumnstoreTarget>(read, request, approval),
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, approval),
             Reader::Counters => self.frozen_source::<CounterRead>(read, request, approval),
+            Reader::CurrentExecutionProfile => self.held_source::<NativeExecutionFocus>(read, request, approval),
+            Reader::CurrentRequestWork => self.held_source::<NativeRequestOrigin>(read, request, approval),
             Reader::FullTextPopulations => self.frozen_source::<MssqlFullTextPopulationTarget>(read, request, approval),
             Reader::LocalPoint => self.frozen_source::<LocalPoint>(read, request, approval),
             Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),
@@ -44,6 +50,7 @@ impl MssqlBinding {
             Reader::PoolSettings => self.frozen_source::<PoolSettingsRequest>(read, request, approval),
             Reader::Processors => self.frozen_source::<ProcessorRead>(read, request, approval),
             Reader::QueryPlan => self.frozen_source::<QueryPlanPoint>(read, request, approval),
+            Reader::ReadableSecondaryRecovery => self.held_source::<RecoveryRequest>(read, request, approval),
             Reader::Replication => self.frozen_source::<ReplicationRequest>(read, request, approval),
             Reader::RequestMemory => self.held_source::<GrantRequest>(read, request, approval),
             Reader::Settings => self.frozen_source::<SettingsRequest>(read, request, approval),
@@ -62,8 +69,11 @@ impl MssqlBinding {
     where
         D: CaptureBinding + HeldRequest<Frame = <D as CaptureBinding>::Frame> + 'static,
     {
+        let (mut question, binding) = D::prepare(request)?;
+        if let Some(approval) = &approval {
+            question = question.approved(&approval.binding());
+        }
         let guard = approval.map(|approval| approval.guard().clone());
-        let (question, binding) = D::prepare(request)?;
         let reader = self.0.open_declared(read, question, &request.budget, guard.clone())?;
         let source = FrozenSource::from_binding(reader, binding)?;
         Ok(bind_profiled_source(source, guard))

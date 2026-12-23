@@ -56,7 +56,6 @@ mod jobs;
 #[path = "../../../../../tests/support/tds.rs"]
 mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
-pub use telemetry::{CurrentWorkCapture, ExecutionProfileCapture, RecoveryCapture};
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -127,6 +126,8 @@ pub use culprit_mssql_knowledge::{
     activity::reads::held::telemetry::{
         HeldRequest,
         pages::{HolderRequest, WriterRequest},
+        participants::{BlockingRequest, Census},
+        recovery::RecoveryRequest,
         resources::{GrantRequest, TaskSpaceRequest},
     },
     agent_jobs::reads::inventory::AgentJobsRequest,
@@ -150,7 +151,7 @@ pub use culprit_mssql_knowledge::{
     plan_cache::memory::CacheEntryMemoryFocus,
     plan_capture::cache::{CacheFocus, CacheRead},
     replication::reads::capture::ReplicationRequest,
-    request_work,
+    request_work::{self, execution_profile::NativeExecutionFocus},
     resources::{
         counter_capture::CounterRead, processor_capture::ProcessorRead,
         reads::history::pool::settings::capture::PoolSettingsRequest,
@@ -158,9 +159,8 @@ pub use culprit_mssql_knowledge::{
     session::{FrozenDeclaration, FrozenRequest, Opening},
 };
 pub use telemetry::{
-    ActivityCensusCapture, BlockingCapture, CacheCapture, CatalogCapture, DeclaredCapture, FrozenCapture,
-    HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
-    ResourceHistorySelection, require_retained_cache_budget,
+    CacheCapture, CatalogCapture, DeclaredCapture, FrozenCapture, HistorySelection, ManagedInstanceCapture,
+    ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection, require_retained_cache_budget,
 };
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
@@ -313,87 +313,6 @@ impl MssqlProvider {
             profile,
             self.endpoint_host.clone(),
             self.endpoint_port,
-        )
-    }
-
-    pub fn open_activity_census(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<ActivityCensusCapture> {
-        telemetry::activity::open(
-            self.pool.clone(),
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_blocking(
-        &self,
-        lookup: culprit_mssql_knowledge::activity::blocking::BlockingLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<BlockingCapture> {
-        telemetry::open_blocking(
-            self.pool.clone(),
-            lookup,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_recovery(
-        &self,
-        origin: culprit_protocol::request_work::NativeRequestOrigin,
-        scope: culprit_protocol::LocalResourceReadScope,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<RecoveryCapture> {
-        telemetry::open_recovery(
-            self.pool.clone(),
-            (origin, scope),
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_execution_profile(
-        &self,
-        focus: culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<ExecutionProfileCapture> {
-        telemetry::open_execution_profile(
-            self.pool.clone(),
-            focus,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_current_work(
-        &self,
-        origin: culprit_protocol::request_work::NativeRequestOrigin,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CurrentWorkCapture> {
-        telemetry::open_current_work(
-            self.pool.clone(),
-            origin,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
         )
     }
 

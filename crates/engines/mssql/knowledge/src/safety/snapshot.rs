@@ -11,6 +11,7 @@ use crate::operations::reads::{
 };
 use crate::plan_cache::reads::{actual, cache_entry_memory, relational_inputs, retained_definitions};
 use crate::query_store::reads::{catalog_sql, costs};
+use crate::replication::AvailabilityColumns;
 use crate::resources::{
     hyperscale_log_components as hyperscale,
     performance::{CounterRead, PROFILE, counter_query},
@@ -190,29 +191,31 @@ pub(crate) fn shared_operational() -> Vec<String> {
     statements
 }
 
+/// What the newest server says about its availability groups.
+pub(crate) const ALL_AVAILABILITY_COLUMNS: AvailabilityColumns = AvailabilityColumns {
+    lag: true,
+    primary_role: true,
+    distributed: true,
+    basic: true,
+    dtc: true,
+    database_failover: true,
+    cluster: true,
+    required_secondaries: true,
+    sequence: true,
+    seeding: true,
+    read_write_routing: true,
+};
+
 pub(crate) fn replication() -> Vec<String> {
     use crate::replication::{
-        AvailabilityColumns, GEO, LAYOUT, availability_sql, hyperscale_sql,
+        GEO, LAYOUT, availability_sql, hyperscale_sql,
         reads::{authority, azure_state, hyperscale, native::guarded_sql},
-    };
-    let all_columns = AvailabilityColumns {
-        lag: true,
-        primary_role: true,
-        distributed: true,
-        basic: true,
-        dtc: true,
-        database_failover: true,
-        cluster: true,
-        required_secondaries: true,
-        sequence: true,
-        seeding: true,
-        read_write_routing: true,
     };
     under_load(vec![
         guarded_sql(LAYOUT),
         guarded_sql(GEO),
         guarded_sql(&availability_sql(AvailabilityColumns::default())),
-        guarded_sql(&availability_sql(all_columns)),
+        guarded_sql(&availability_sql(ALL_AVAILABILITY_COLUMNS)),
         guarded_sql(&authority::layout_sql()),
         guarded_sql(&azure_state::sql(1)),
         guarded_sql(&hyperscale_sql(hyperscale::MAX_TOPOLOGY_ROWS + 1, 1)),

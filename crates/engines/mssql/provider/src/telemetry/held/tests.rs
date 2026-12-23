@@ -21,8 +21,13 @@ use futures_util::FutureExt;
 use server::{Answer, HOST, PORT, ScriptedSession, Server};
 use std::panic::AssertUnwindSafe;
 
+mod blocking;
+mod census;
 mod compiler_admission;
+mod current_execution_profile;
+mod current_request_work;
 mod page_waits;
+mod readable_secondary_recovery;
 mod request_memory;
 pub(super) mod server;
 mod task_space;
@@ -120,6 +125,8 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::TableMemory => frozen::objects::table_memory(read).await,
+        Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
+        Reader::Census => held(read, async |server| vec![census::script(read, server, shared).await]).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::CompilerAdmission => {
             held(read, async |server| {
@@ -135,6 +142,12 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             .await
         }
         Reader::Counters => frozen::counters(read).await,
+        Reader::CurrentExecutionProfile => {
+            held(read, async |server| vec![current_execution_profile::script(read, server).await]).await
+        }
+        Reader::CurrentRequestWork => {
+            held(read, async |server| vec![current_request_work::script(read, server).await]).await
+        }
         Reader::LocalPoint => frozen::local_point(read).await,
         Reader::MissingIndexes => frozen::missing_indexes(read).await,
         Reader::Operational => frozen::operational::operational(read).await,
@@ -148,6 +161,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::PoolSettings => frozen::pool_settings(read).await,
         Reader::Processors => frozen::processors(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,
+        Reader::ReadableSecondaryRecovery => vec![readable_secondary_recovery::script(read).await],
         Reader::RequestMemory => held(read, async |server| request_memory::script(read, server).await).await,
         Reader::Settings => frozen::settings(read).await,
         Reader::TaskSpace => held(read, async |server| vec![task_space::script(read, server).await]).await,

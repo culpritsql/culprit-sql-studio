@@ -25,6 +25,10 @@ pub(in crate::telemetry) const PORT: u16 = 1433;
 pub(in crate::telemetry) enum Server {
     /// With its major version.
     Boxed(i64),
+    /// A replica of an availability group that only reads, with its major version.
+    ReadableSecondary(i64),
+    /// With its major version.
+    ManagedInstance(i64),
     /// With what it says about reads from page servers.
     AzureDatabase(Availability),
 }
@@ -49,22 +53,35 @@ impl Server {
     /// A row as this server reports it.
     pub(in crate::telemetry) fn reports(self, row: &Rec) -> Rec {
         let page_servers = match self {
-            Self::Boxed(_) | Self::AzureDatabase(Availability::NotApplicable) => 0,
+            Self::Boxed(_)
+            | Self::ReadableSecondary(_)
+            | Self::ManagedInstance(_)
+            | Self::AzureDatabase(Availability::NotApplicable) => 0,
             Self::AzureDatabase(Availability::Available) => 1,
             Self::AzureDatabase(Availability::Unknown) => 2,
             Self::AzureDatabase(Availability::Unavailable) => 3,
         };
+        const PAGE_SERVERS: &str = "request_page_server_read_capability";
         let mut row = replace(row, &[("edition", Val::Int(self.edition()))]);
-        if let Self::Boxed(major) = self {
-            row = replace(&row, &[("major", Val::Int(major))]);
+        match self {
+            Self::Boxed(major) | Self::ManagedInstance(major) => {
+                row = replace(&row, &[("major", Val::Int(major)), ("replica_id", Val::Null)])
+            }
+            Self::ReadableSecondary(major) => {
+                let role = Val::Text("READ_ONLY".into());
+                row = replace(&row, &[("major", Val::Int(major)), ("updateability", role)]);
+            }
+            Self::AzureDatabase(_) => {}
         }
-        let columns = row.columns().map(|(name, value)| (name, value.clone()));
-        Rec::new(columns.chain([("request_page_server_read_capability", Val::Int(page_servers))]))
+        let columns = row.columns().filter(|(name, _)| *name != PAGE_SERVERS);
+        let columns = columns.map(|(name, value)| (name, value.clone()));
+        Rec::new(columns.chain([(PAGE_SERVERS, Val::Int(page_servers))]))
     }
 
     pub(in crate::telemetry) fn edition(self) -> i64 {
         match self {
-            Self::Boxed(_) => 3,
+            Self::Boxed(_) | Self::ReadableSecondary(_) => 3,
+            Self::ManagedInstance(_) => 8,
             Self::AzureDatabase(_) => 5,
         }
     }
@@ -74,7 +91,9 @@ impl Server {
         let [identity, start] = AUTHORITY_CHECKS;
         if sql == identity {
             return Some(match self {
-                Self::Boxed(major) => replace(&metadata(), &[("major", Val::Text(major.to_string()))]),
+                Self::Boxed(major) | Self::ReadableSecondary(major) => {
+                    replace(&metadata(), &[("major", Val::Text(major.to_string()))])
+                }
                 Self::AzureDatabase(_) => platform(),
                 Self::ManagedInstance(major) => {
                     let edition = ("edition", Val::Int(self.edition()));

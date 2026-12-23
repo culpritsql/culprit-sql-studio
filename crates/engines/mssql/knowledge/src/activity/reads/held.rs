@@ -171,9 +171,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             census_scope: census_scope::CensusScope::Database,
         }
     }
-    pub fn with_census_scope(mut self, scope: census_scope::CensusScope) -> Self {
+    pub fn select_census_scope(&mut self, scope: census_scope::CensusScope) {
         self.census_scope = scope;
-        self
     }
     pub fn session(&self) -> &R {
         &self.io

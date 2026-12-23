@@ -1,11 +1,19 @@
-use super::*;
+use super::{Reader as HeldReader, *};
 use crate::{
     activity::{current_execution_profile::tests as native, current_request_work::tests as current},
     read::ReadError,
-    resources::test_support::FakeRead,
+    resources::test_support::{FakeRead, replace},
+    value::Val,
 };
+use culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus;
 use culprit_protocol::CollectionStop;
 use std::sync::atomic::Ordering;
+
+type Reader<R> = HeldReader<R, NativeExecutionFocus>;
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    bounded("mssql.current-execution-profile", requested)
+}
 
 fn with_io<R: NativeRead + 'static>(io: R, focus: NativeExecutionFocus, budget: &CollectionBudget) -> Reader<R> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
@@ -87,4 +95,29 @@ async fn retry_failure_retires_the_completed_point_before_another_native_read() 
     assert!(!reader.verify().await.unwrap());
     assert_eq!(reader.query_count(), 15);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
+    const AT: &str = "2020-01-01T06:00:00Z";
+    let focus = native::focus_on(current::origin_on(&owner(server).await, None));
+    let now = |row| {
+        let times = [("observed_at", Val::Text(AT.into())), ("profiles_observed_from", Val::Text(AT.into()))];
+        server.reports(&replace(&row, &times))
+    };
+    let plan = native::cache(AT, 4);
+    let module = crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(&plan).unwrap());
+    let session = server.answering(vec![
+        (&["AS metadata_visibility"], vec![now(native::layout(true, true))]),
+        (
+            &["FROM sys.dm_exec_query_profiles p"],
+            vec![now(native::profile(1, 1)), now(native::profile(2, 9)), now(native::guard())],
+        ),
+        (&["worker.worker_address=task.worker_address"], vec![now(native::task(AT, 1)), now(native::task(AT, 2))]),
+        (&["sys.dm_exec_query_stats"], vec![plan]),
+        (&["@plans xml"], vec![module]),
+        (&["work_elapsed_ms"], vec![now(current::point(AT))]),
+    ]);
+    // The frame names no source. The capture that is made of it does.
+    let source = culprit_mssql_knowledge::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
+    capture(read, focus, session, |_| vec![source.into()]).await
 }

@@ -68,15 +68,6 @@ const SUSPECT_EDITIONS: &[i64] = &{
     editions
 };
 
-pub const READABLE_SECONDARY_RECOVERY: NativeRecipe =
-    NativeRecipe::declared(read_sources::replication::READABLE_SECONDARY_RECOVERY_RECIPE)
-        .on_editions(&[platform::ENGINE_EDITION_ENTERPRISE])
-        .bounded(limits::READABLE_SECONDARY_RECOVERY)
-        .guarded(GuardedRead::ReadableSecondaryRecovery);
-pub const CURRENT_EXECUTION_PROFILE: NativeRecipe = NativeRecipe::new("mssql.current-execution-profile", 3)
-    .on_editions(platform::CATALOG_EDITIONS)
-    .bounded(limits::CURRENT_EXECUTION_PROFILE)
-    .guarded(GuardedRead::CurrentExecutionProfile);
 pub const HYPERSCALE_LOG_COMPONENTS: NativeRecipe = NativeRecipe::new("mssql.hyperscale-log-components", 4)
     .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(limits::HYPERSCALE_LOG_COMPONENTS)
@@ -104,19 +95,6 @@ pub const SYSTEM_HEALTH_DEADLOCKS: NativeRecipe = NativeRecipe::new("mssql.syste
     .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
     .bounded(limits::SHARED_DEADLOCKS)
     .guarded(GuardedRead::SystemHealthDeadlocks);
-pub const ACTIVITY: NativeRecipe = NativeRecipe::declared(read_sources::activity::ACTIVITY_RECIPE)
-    .bounded(limits::ACTIVITY)
-    .guarded(GuardedRead::Activity);
-pub const INSTANCE_ACTIVITY: NativeRecipe = NativeRecipe::declared(read_sources::activity::INSTANCE_ACTIVITY_RECIPE)
-    .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(limits::ACTIVITY);
-pub const BLOCKING: NativeRecipe = NativeRecipe::declared(read_sources::activity::BLOCKING_RECIPE)
-    .on_editions(&[platform::ENGINE_EDITION_ENTERPRISE, platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::BLOCKING)
-    .guarded(GuardedRead::Blocking);
-pub const CURRENT_REQUEST_WORK: NativeRecipe = NativeRecipe::new("mssql.current-request-work", 2)
-    .bounded(limits::CURRENT_REQUEST_WORK)
-    .guarded(GuardedRead::CurrentRequestWork);
 pub const STATEMENT_GRANTS: NativeRecipe = NativeRecipe::declared(read_sources::activity::STATEMENT_GRANTS_RECIPE);
 pub const INDEX_OPERATIONS: NativeRecipe = NativeRecipe::new("mssql.index-operations", 3)
     .on_editions(platform::CATALOG_EDITIONS)
@@ -170,7 +148,13 @@ mod tests {
         let pool_settings = declared("mssql.resource-pool-settings");
         for code in [1, 2, 3, 4, 5, 6, 8, 11, 99] {
             let edition = EngineEdition::from_native(code).unwrap();
-            for recipe in [TABLES, INDEX_OPERATIONS, workers, declared("mssql.cleanup"), CURRENT_EXECUTION_PROFILE] {
+            for recipe in [
+                TABLES,
+                INDEX_OPERATIONS,
+                workers,
+                declared("mssql.cleanup"),
+                declared("mssql.current-execution-profile"),
+            ] {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
             assert_eq!(declared("mssql.database-performance-counters").advertised_on(code), edition.is_boxed());
@@ -178,12 +162,12 @@ mod tests {
                 declared("mssql.suspect-pages").advertised_on(code),
                 SUSPECT_RECIPE.editions.contains(&(code as u32))
             );
-            assert_eq!(INSTANCE_ACTIVITY.advertised_on(code), edition.supports_instance());
+            assert_eq!(declared("mssql.instance-activity").advertised_on(code), edition.supports_instance());
             assert_eq!(declared("mssql.memory-failures").advertised_on(code), edition.is_managed());
             assert_eq!(pool_settings.advertised_on(code), edition.is_azure_database());
             assert_eq!(MANAGED_INSTANCE_RESOURCE_HISTORY.advertised_on(code), edition.is_managed_instance());
             assert_eq!(
-                BLOCKING.advertised_on(code),
+                declared("mssql.blocking").advertised_on(code),
                 matches!(code, platform::ENGINE_EDITION_ENTERPRISE | platform::ENGINE_EDITION_AZURE_SQL_DATABASE)
             );
         }

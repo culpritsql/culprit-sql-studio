@@ -48,7 +48,7 @@ use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
 use culprit_read::{FrozenSource, HistorySource, ReaderObservation, ReaderObserver, bind_profiled_source};
-use recipes::{Constructor, MssqlFrozenKind};
+use recipes::Constructor;
 use std::sync::Arc;
 
 fn builtin_guard(
@@ -78,17 +78,6 @@ impl MssqlBinding {
         let driver = MssqlProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))
-    }
-
-    fn census_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_census_capture(request)?;
-        let profile = activity_approval(request, admission)?;
-        let reader = self.0.open_activity_census(&request.subject, &request.budget, profile)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
     }
 
     fn query_history_source(
@@ -127,60 +116,6 @@ impl MssqlBinding {
             culprit_core::facts::mssql::deadlock_record_size,
         )?;
         Ok(Box::new(HistorySource::new(native, culprit_core::facts::mssql::DeadlockHistoryBinding::new(request))))
-    }
-
-    fn readable_secondary_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{prepare_recovery_capture, recovery_request};
-        let (origin, scope) = recovery_request(request)?;
-        let guard = builtin_guard(request, admission)?;
-        let binding = prepare_recovery_capture(request)?;
-        let reader = self.0.open_recovery(origin, scope, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn execution_profile_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{execution_profile_request, prepare_execution_capture};
-        let guard = builtin_guard(request, admission)?;
-        let focus = execution_profile_request(request)?;
-        let binding = prepare_execution_capture(request)?;
-        let reader = self.0.open_execution_profile(focus, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn current_work_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{current_work_request, prepare_current_work_capture};
-        let guard = builtin_guard(request, admission)?;
-        let origin = current_work_request(request)?;
-        let binding = prepare_current_work_capture(request)?;
-        let reader = self.0.open_current_work(origin, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn blocking_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let lookup = culprit_core::facts::mssql::blocking_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_blocking_capture(request)?;
-        let profile = activity_approval(request, admission)?;
-        let reader = self.0.open_blocking(lookup, &request.budget, profile)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
     }
 }
 
@@ -339,15 +274,6 @@ impl MssqlBinding {
             Constructor::QueryHistory => self.query_history_source(request, admission),
             Constructor::ResourceHistory => self.resource_history_source(request, admission),
             Constructor::Deadlocks => self.deadlock_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Census) => self.census_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Blocking) => self.blocking_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery) => {
-                self.readable_secondary_source(request, admission)
-            }
-            Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile) => {
-                self.execution_profile_source(request, admission)
-            }
-            Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork) => self.current_work_source(request, admission),
             // The readers below can't check a guard, so a profile never reaches them.
             _ if admission.is_some() => Err(culprit_protocol::CollectionStop::SourceChanged.error()),
             Constructor::ManagedInstance => {

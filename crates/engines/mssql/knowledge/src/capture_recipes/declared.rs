@@ -4,6 +4,8 @@
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::limits;
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
+use crate::activity::blocking;
+use crate::activity::reads::held::telemetry::{participants, recovery, statements};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
@@ -20,9 +22,10 @@ use crate::plan_cache::reads::summary::summary_sql;
 use crate::platform;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
-use crate::read_sources::activity::{PAGE_WAIT_TARGETS, WORKER_QUEUE};
+use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
+use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
 use crate::resources::counter_capture;
 use crate::resources::numa_nodes::{MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE};
@@ -37,6 +40,7 @@ use crate::suspect_pages;
 use culprit_model::SharedResourceKind;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::scan_sources::same_id;
 
@@ -68,6 +72,12 @@ pub enum Selects {
     Dataset(DatasetFields<MssqlDataset>),
     /// One source of a dataset, when another recipe fills the rest of it.
     Source(DatasetFields<MssqlDataset>, &'static str),
+    /// Every session.
+    Activity,
+    /// What blocks one request.
+    Blocking,
+    /// What one request has done so far.
+    CurrentRequestWork,
     Focused(MssqlFocusedRecipeKind),
     Question(MssqlQuestion),
 }
@@ -77,12 +87,16 @@ pub enum Selects {
 pub enum Reader {
     AgentJobs,
     BackupHistory,
+    Blocking,
     CacheEntryMemory,
+    Census,
     ChangeCapture,
     Cleanup,
     ColumnstoreRowgroups,
     CompilerAdmission,
     Counters,
+    CurrentExecutionProfile,
+    CurrentRequestWork,
     FullTextPopulations,
     LocalPoint,
     MissingIndexes,
@@ -94,6 +108,7 @@ pub enum Reader {
     PoolSettings,
     Processors,
     QueryPlan,
+    ReadableSecondaryRecovery,
     Replication,
     RequestMemory,
     Settings,
@@ -883,10 +898,113 @@ pub const DECLARED: &[CaptureRead] = &[
         },
         reader: Reader::Replication,
     },
+    CaptureRead {
+        id: "mssql.activity",
+        version: 8,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Activity,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[ACTIVITY_SESSIONS_SOURCE],
+        limit: CaptureLimit::Source(participants::census_budget),
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |admission, _| Ok(activity::census(admission)),
+        },
+        reader: Reader::Census,
+    },
+    CaptureRead {
+        id: "mssql.instance-activity",
+        version: 1,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Activity,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: platform::INSTANCE_RESOURCE_EDITIONS,
+        sources: &[ACTIVITY_SESSIONS_SOURCE],
+        limit: CaptureLimit::Source(participants::census_budget),
+        builtin_safety: false,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::Endpoint(Detail::Activity),
+            statements: |_, _| Ok(activity::instance_census()),
+        },
+        reader: Reader::Census,
+    },
+    CaptureRead {
+        id: "mssql.blocking",
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Blocking,
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_ENTERPRISE, platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[blocking::SOURCE],
+        limit: CaptureLimit::Source(participants::blocking_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |admission, _| Ok(activity::blocking(admission)),
+        },
+        reader: Reader::Blocking,
+    },
+    CaptureRead {
+        id: "mssql.current-request-work",
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::CurrentRequestWork,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[MSSQL_CURRENT_REQUEST_WORK.id],
+        limit: CaptureLimit::Source(statements::request_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(activity::current_work()),
+        },
+        reader: Reader::CurrentRequestWork,
+    },
+    CaptureRead {
+        id: "mssql.current-execution-profile",
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Question(MssqlQuestion::CurrentExecutionProfile),
+        subjects: &[RecipeSubject::Database],
+        editions: platform::CATALOG_EDITIONS,
+        sources: &[CURRENT_EXECUTION_PROFILE_SOURCE],
+        limit: CaptureLimit::Source(statements::execution_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |_, budget| Ok(activity::execution_profile(budget)),
+        },
+        reader: Reader::CurrentExecutionProfile,
+    },
+    CaptureRead {
+        id: "mssql.readable-secondary-recovery",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(DatasetFields::ReadableSecondaryRecovery),
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_ENTERPRISE],
+        sources: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
+        limit: CaptureLimit::Source(recovery::bounded_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::Endpoint(Detail::Authority),
+            statements: |_, _| Ok(activity::recovery()),
+        },
+        reader: Reader::ReadableSecondaryRecovery,
+    },
 ];
 
 /// The archive's inventory doesn't list these sources, so only the capture itself says whether they were read.
-const OUTSIDE_ARCHIVE: &[&str] = &[MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE];
+const OUTSIDE_ARCHIVE: &[&str] =
+    &[MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE, blocking::SOURCE];
 
 const fn outside_archive(source: &str) -> bool {
     let mut index = 0;

@@ -25,16 +25,6 @@ pub(super) enum Constructor {
     Logical(LogicalRead),
     Cache(CacheRead),
     Catalog(CatalogRead),
-    Frozen(MssqlFrozenKind),
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum MssqlFrozenKind {
-    CurrentRequestWork,
-    CurrentExecutionProfile,
-    ReadableSecondaryRecovery,
-    Census,
-    Blocking,
 }
 
 struct Registration {
@@ -56,6 +46,9 @@ impl Registration {
                 Selects::Source(dataset, source) => {
                     RecipeSelector::source(TelemetryCollection::Snapshot(installed(dataset)), source)
                 }
+                Selects::Activity => RecipeSelector::Collection(TelemetryCollection::Activity),
+                Selects::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
+                Selects::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
                 Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
                 Selects::Question(question) => SourceReadQuestion::Mssql(question).selector(),
             },
@@ -147,18 +140,6 @@ fn installed(dataset: DatasetFields<MssqlDataset>) -> SnapshotDataset {
 }
 
 const REGISTRATIONS: &[Registration] = &[
-    Registration::new(
-        native::READABLE_SECONDARY_RECOVERY,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
-        Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery),
-    ),
-    Registration::new(
-        native::CURRENT_EXECUTION_PROFILE,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::CurrentExecutionProfile,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile),
-    ),
     Registration::logical(native::HYPERSCALE_LOG_COMPONENTS, LogicalRead::HyperscaleLogComponents),
     Registration::new(
         native::QUERY_HISTORY,
@@ -198,29 +179,6 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .baseline(),
-    Registration::new(
-        native::ACTIVITY,
-        RecipeSelector::Collection(TelemetryCollection::Activity),
-        Constructor::Frozen(MssqlFrozenKind::Census),
-    )
-    .baseline(),
-    Registration::new(
-        native::INSTANCE_ACTIVITY,
-        RecipeSelector::Collection(TelemetryCollection::Activity),
-        Constructor::Frozen(MssqlFrozenKind::Census),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .baseline(),
-    Registration::new(
-        native::BLOCKING,
-        RecipeSelector::Focused(FocusedRecipeKind::Blocking),
-        Constructor::Frozen(MssqlFrozenKind::Blocking),
-    ),
-    Registration::new(
-        native::CURRENT_REQUEST_WORK,
-        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-        Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork),
-    ),
     Registration::cache(native::STATEMENT_GRANTS, CacheRead::StatementGrants),
     Registration::catalog(native::INDEX_OPERATIONS).baseline(),
     Registration::catalog(native::TABLES).baseline(),

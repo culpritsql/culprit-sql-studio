@@ -1,13 +1,8 @@
 //! SQL Server native acquisition allowances used by the installed recipe catalog.
-pub use super::activity::bounded_budget as activity;
-pub use super::blocking::bounded_budget as blocking;
 pub use super::cleanup::bounded_budget as cleanup;
-pub use super::current_execution_profile::bounded_budget as current_execution_profile;
-pub use super::current_request_work::bounded_budget as current_request_work;
 pub use super::events::database_budget as database_deadlocks;
 pub use super::events::shared_budget as shared_deadlocks;
 pub use super::hyperscale_log_components::bounded_budget as hyperscale_log_components;
-pub use super::readable_secondary_recovery::bounded_budget as readable_secondary_recovery;
 pub use super::replication::bounded_budget as replication;
 pub use super::state::operational_budget as operational;
 pub use super::streamed::catalog::read_budget as catalog;

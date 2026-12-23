@@ -193,7 +193,7 @@ pub async fn discover_instance(
     directory: &Path,
     cancellation: &CancellationToken,
 ) -> Result<CensusInstance> {
-    let mut budget = crate::telemetry::activity::bounded_budget(&CollectionBudget::default());
+    let mut budget = crate::capture_budgets::bounded("mssql.activity", &CollectionBudget::default());
     budget.max_queries = INSTANCE_DISCOVERY_QUERIES;
     let mut reader = ReadSession::collection(fixture.pool.clone(), budget)?;
     let outcome =

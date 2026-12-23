@@ -1,8 +1,26 @@
-use super::*;
+use super::{Reader as HeldReader, *};
 use crate::activity::blocking::tests::{bound, owner, reader, replies, unconfirmed_reader, waiter};
 use crate::read::ReadSession;
-use culprit_protocol::{CollectionStop, activity::ActivityWaitOwner, request_work::RequestOrigin};
+use crate::{
+    activity::{blocking::metadata_locks::tests as schema_lock, page_targets::tests::participant},
+    resources::test_support::replace,
+    value::{Rec, Val},
+};
+use culprit_mssql_knowledge::{
+    activity::{
+        blocking::{BlockingLookup, BlockingRead},
+        reads::held::telemetry::participants::BlockingRequest,
+    },
+    session::SqlServerSession,
+};
+use culprit_protocol::{CollectionStop, NativeReadContext, activity::ActivityWaitOwner, request_work::RequestOrigin};
 mod azure;
+
+type BlockingReader<R> = HeldReader<R, BlockingRequest>;
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    bounded("mssql.blocking", requested)
+}
 
 async fn lookup_and_context() -> (BlockingLookup, NativeReadContext) {
     let mut values = bound();
@@ -11,10 +29,12 @@ async fn lookup_and_context() -> (BlockingLookup, NativeReadContext) {
     from_census(values).await
 }
 
-async fn from_census(
-    values: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>,
-) -> (BlockingLookup, NativeReadContext) {
-    let mut original = reader(values, CollectionBudget::default());
+async fn from_census(values: Vec<crate::read::ReadResult<Vec<Rec>>>) -> (BlockingLookup, NativeReadContext) {
+    seen_by(reader(values, CollectionBudget::default())).await
+}
+
+/// The request that waits in a census of this server, and what it waits for.
+async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (BlockingLookup, NativeReadContext) {
     let frame = crate::activity::census::capture(&mut original, None).await.unwrap();
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
     let current = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
@@ -41,7 +61,7 @@ async fn from_census(
 fn the_selected_schema_lock_envelope_pays_twelve_total_and_preserves_every_tighter_caller_limit() {
     let budget = bounded_budget(&CollectionBudget::default());
     assert_eq!(budget.max_queries, 12);
-    assert_eq!(super::super::activity::bounded_budget(&CollectionBudget::default()).max_queries, 8);
+    assert_eq!(bounded("mssql.activity", &CollectionBudget::default()).max_queries, 8);
     assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 11);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);
@@ -153,4 +173,25 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
     );
     assert!(capture.verify().await.is_err());
     assert_eq!(capture.close().await, SourceShutdown::Unconfirmed);
+}
+
+/// A request waits for a schema lock whose owner waits too, which is when the locks themselves are read.
+pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
+    let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
+    let sessions = schema_lock::actors();
+    let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
+    let texts = [details(42, "SELECT id FROM dbo.orders"), details(55, "ALTER TABLE dbo.orders ADD pending int NULL")];
+    let session = || {
+        server.answering(vec![
+            (&["sys.dm_db_resource_stats"], vec![crate::telemetry::history_tests::pressure()]),
+            (&["@locks table"], schema_lock::endpoint(schema_lock::entries())),
+            (&["sys.dm_exec_sql_text("], texts.to_vec()),
+            (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(0, &sessions[0])]),
+            (&["sys.dm_exec_sessions"], sessions.clone()),
+        ])
+    };
+    let options = ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
+    let (lookup, _) = seen_by(ActivityReader::new(session(), options, HOST.into(), PORT)).await;
+    let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
+    capture(read, BlockingRequest { lookup, profile: None }, session(), sources).await
 }

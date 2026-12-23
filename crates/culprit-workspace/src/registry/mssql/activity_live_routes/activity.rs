@@ -154,7 +154,7 @@ fn plain_activity_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
-        budget: culprit_mssql_provider::capture_budgets::activity(&CollectionBudget::default()),
+        budget: culprit_mssql_provider::capture_budgets::bounded("mssql.activity", &CollectionBudget::default()),
     }
 }
 

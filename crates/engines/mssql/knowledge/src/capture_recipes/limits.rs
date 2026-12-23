@@ -3,10 +3,6 @@ use super::CaptureLimit;
 use crate::{local_point::LocalPoint, resources::processor_capture::ProcessorRead};
 use culprit_protocol::CollectionBudget;
 
-pub const ACTIVITY: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::participants::census_budget);
-pub const BLOCKING: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::participants::blocking_budget);
 pub const CATALOG: CaptureLimit = CaptureLimit::Source(catalog);
 impl crate::catalog::capture::CatalogRead {
     pub const fn capture_limit(self) -> CaptureLimit {
@@ -17,16 +13,10 @@ impl crate::catalog::capture::CatalogRead {
     }
 }
 pub const COMPILATION: CaptureLimit = CaptureLimit::Inclusive(crate::query_store::reads::compilation::bounded_budget);
-pub const CURRENT_EXECUTION_PROFILE: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::execution_budget);
-pub const CURRENT_REQUEST_WORK: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::request_budget);
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
 pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
     CaptureLimit::Source(crate::resources::hyperscale_log_components::bounded_budget);
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
-pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::recovery::bounded_budget);
 pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history);
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 pub const RETAINED_DEFINITIONS: CaptureLimit =

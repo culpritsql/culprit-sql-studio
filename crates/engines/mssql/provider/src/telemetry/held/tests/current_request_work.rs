@@ -1,4 +1,4 @@
-use super::*;
+use super::{Reader as HeldReader, *};
 use crate::{
     activity::current_request_work::tests::{self as native, Io},
     read::ReadError,
@@ -6,8 +6,14 @@ use crate::{
     value::Val,
 };
 use culprit_model::{Error, ErrorCode};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, request_work::NativeRequestOrigin};
 use std::sync::atomic::Ordering;
+
+type Reader<R> = HeldReader<R, NativeRequestOrigin>;
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    bounded("mssql.current-request-work", requested)
+}
 
 fn with_io(io: Io, origin: NativeRequestOrigin, budget: &CollectionBudget) -> Reader<Io> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
@@ -116,4 +122,14 @@ async fn cache_native_error_stops_before_a_retired_owner_can_require_replacement
             assert_eq!(trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         }
     }
+}
+
+pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
+    const AT: &str = "2020-01-01T06:00:00Z";
+    let origin = native::origin_on(&owner(server).await, None);
+    let session = server.answering(vec![
+        (&["work_elapsed_ms"], vec![native::point(AT)]),
+        (&["sys.dm_exec_query_stats"], vec![native::cache(AT, 4)]),
+    ]);
+    capture(read, origin, session, |frame| vec![frame.coverage.source.clone()]).await
 }

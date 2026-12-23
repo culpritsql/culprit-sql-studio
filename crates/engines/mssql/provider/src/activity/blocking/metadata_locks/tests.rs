@@ -18,7 +18,7 @@ use culprit_mssql_knowledge::activity::{
 use culprit_protocol::SourceShutdown;
 use data::{NativeEntry, NativeTask};
 
-fn actors() -> Vec<Rec> {
+pub(crate) fn actors() -> Vec<Rec> {
     vec![
         replace(&baseline::waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into()))]),
         replace(
@@ -62,7 +62,7 @@ fn native_lock(session: i32, mode: &str, status: &str, address: u64) -> NativeLo
         }),
     }
 }
-fn entries() -> Vec<NativeEntry> {
+pub(crate) fn entries() -> Vec<NativeEntry> {
     let mut entries = vec![
         NativeEntry::Lock(Box::new(native_lock(42, "Sch-S", "WAIT", 42))),
         NativeEntry::Lock(Box::new(native_lock(55, "IX", "GRANT", 155))),
@@ -90,7 +90,7 @@ fn fields(row: &Rec, changes: &[(&str, Val)]) -> Rec {
     columns.extend_from_slice(changes);
     Rec::of(&columns)
 }
-fn endpoint(entries: Vec<NativeEntry>) -> Vec<Rec> {
+pub(crate) fn endpoint(entries: Vec<NativeEntry>) -> Vec<Rec> {
     let mut rows = vec![Rec::of(&[
         ("ordinal", Val::Int(-1)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),

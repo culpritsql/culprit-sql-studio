@@ -138,18 +138,13 @@ impl GuardedRead {
         let mut statements = self.admission();
         let body = match self {
             Declared(sql) => (sql.statements)(sql.admission, budget)?,
-            Activity => activity::census(),
             Catalog(read) => catalog::templates(read, budget),
             QueryHistory => query_history::templates(),
             ResourceHistory => snapshot::resource_history(),
             PoolResourceHistory => snapshot::pool_resource_history(),
             DeadlockHistory => snapshot::deadlock_history(),
             SystemHealthDeadlocks => snapshot::system_health(),
-            Blocking => activity::blocking(),
-            CurrentExecutionProfile => activity::execution_profile(budget),
-            ReadableSecondaryRecovery => activity::recovery(),
             HyperscaleLogComponents => snapshot::log_components(),
-            CurrentRequestWork => activity::current_work(),
             RetainedPlans => snapshot::retained_plans(budget)?,
             QueryCompilation => snapshot::query_compilation(),
         };
@@ -161,7 +156,6 @@ impl GuardedRead {
         use GuardedRead::*;
         let detail = match self {
             Declared(sql) => return sql.admission.statements(),
-            Activity | Blocking | CurrentRequestWork | CurrentExecutionProfile => Detail::Activity,
             _ => Detail::Authority,
         };
         let mut statements = vec![
@@ -171,7 +165,7 @@ impl GuardedRead {
             pressure::instance_pressure_sql(),
             local_source::query(IdentityDetail::Endpoint, detail),
         ];
-        if !matches!(self, SystemHealthDeadlocks | ReadableSecondaryRecovery) {
+        if !matches!(self, SystemHealthDeadlocks) {
             statements.push(local_source::query(IdentityDetail::AzureDatabase, detail));
             statements.extend([
                 catalog_sql::edition(GovernanceProjection::Identity),

@@ -4,6 +4,7 @@ use super::Admission;
 use crate::activity::QueryPolicy;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, sql};
 use crate::catalog::reads::index_operations;
+use crate::replication::reads::native::guarded_sql;
 use crate::request_work::progress::reads::sql as progress;
 use culprit_protocol::CollectionBudget;
 use held::{blocking, memory, page_targets as pages, participants, worker_starvation::sql as workers};
@@ -21,36 +22,35 @@ fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<St
     .collect()
 }
 
-fn details(policy: QueryPolicy) -> [String; 2] {
-    [sql::details(false, policy), sql::details(true, policy)]
+pub(crate) fn census(admission: Admission) -> Vec<String> {
+    page_requests(admission, |identity, availability| sql::census_query(identity, availability, true))
 }
 
-pub(super) fn census() -> Vec<String> {
-    let mut statements = projections(sql::metadata);
-    statements.extend(projections(|identity, fields| sql::census_query(identity, fields, true)));
-    statements.push(sql::census_query(IdentityDetail::Endpoint, Availability::NotApplicable, false));
-    statements.extend(details(QueryPolicy::Activity));
-    statements.push(participants::participants_sql());
+pub(crate) fn instance_census() -> Vec<String> {
+    vec![sql::census_query(IdentityDetail::Endpoint, Availability::NotApplicable, false)]
+}
+
+/// Only an instance shows the output of its other sessions and its schema locks.
+pub(crate) fn blocking(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, sql::metadata);
+    statements.extend([
+        blocking::output_context::statement(IdentityDetail::Endpoint, Availability::NotApplicable),
+        blocking::metadata_locks::sql::query(),
+        crate::resources::reads::sql::DATABASE.latest(),
+        participants::participants_sql(),
+        sql::details(false, QueryPolicy::Activity),
+    ]);
     statements
 }
 
-pub(super) fn blocking() -> Vec<String> {
-    let mut statements = projections(blocking::output_context::statement);
-    statements.extend(projections(sql::metadata));
-    statements.push(blocking::metadata_locks::sql::query());
-    statements.push(participants::participants_sql());
-    statements.push(sql::details(false, QueryPolicy::Activity));
-    statements
-}
-
-pub(super) fn current_work() -> Vec<String> {
+pub(crate) fn current_work() -> Vec<String> {
     vec![
         held::current_request_work::point_sql(),
         participants::payloads::query(participants::payloads::Kind::CurrentRequest),
     ]
 }
 
-pub(super) fn execution_profile(budget: &CollectionBudget) -> Vec<String> {
+pub(crate) fn execution_profile(budget: &CollectionBudget) -> Vec<String> {
     let mut statements =
         projections(|identity, fields| workers::observation_for(identity, fields, workers::WorkerSelection::Request));
     let limit = held::current_execution_profile::profile_limit(budget);
@@ -59,12 +59,19 @@ pub(super) fn execution_profile(budget: &CollectionBudget) -> Vec<String> {
         crate::plan_capture::layout::Detail::ThreadProfiles.query(),
         participants::payloads::query(participants::payloads::Kind::CurrentExecutionInputs),
         progress::profiles_for(progress::ProfileProjection::Threads { limit }),
+        crate::plan_cache::reads::relational_inputs::sql::VERIFY.to_owned(),
     ]);
     statements
 }
 
-pub(super) fn recovery() -> Vec<String> {
-    vec![participants::selected_sql(), held::readable_secondary_recovery::redo::SQL.to_owned()]
+/// The replica that is behind, looked at twice with what its redo waits for.
+pub(crate) fn recovery() -> Vec<String> {
+    vec![
+        participants::selected_sql(),
+        guarded_sql(crate::replication::LAYOUT),
+        guarded_sql(&crate::replication::availability_sql_for_scope(super::snapshot::ALL_AVAILABILITY_COLUMNS, true)),
+        held::readable_secondary_recovery::redo::SQL.to_owned(),
+    ]
 }
 
 /// What a server that owns the read can say about reads from page servers. Only Azure SQL Database has them.

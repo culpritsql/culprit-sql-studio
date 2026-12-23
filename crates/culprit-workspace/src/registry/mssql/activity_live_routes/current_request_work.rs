@@ -415,7 +415,7 @@ async fn strict_total_caller_cannot_spend_the_reserved_setup_slot_on_final_ident
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
-    let budget = capture_budgets::current_request_work(&CollectionBudget::upper_limits());
+    let budget = capture_budgets::bounded("mssql.current-request-work", &CollectionBudget::upper_limits());
     assert_eq!(
         (budget.max_queries, budget.max_snapshot_rows, budget.statement_timeout_ms, budget.total_timeout_ms),
         (11, 1, 1000, 5000)

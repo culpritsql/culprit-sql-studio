@@ -51,7 +51,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
     (origin, scope)
 }
 
-fn ag(at: &str) -> Rec {
+pub(crate) fn ag(at: &str) -> Rec {
     let original = crate::replication::tests::availability();
     let original = replace(&original, &[("database_id", Val::Int(7)), ("is_local", Val::Int(1))]);
     let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();

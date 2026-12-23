@@ -51,7 +51,9 @@ async fn native_focus_for_role(writable: bool) -> NativeExecutionFocus {
     native_focus_for_statement(writable, None).await
 }
 async fn native_focus_for_statement(writable: bool, statement: Option<&NativeIdentity>) -> NativeExecutionFocus {
-    let origin = current::native_origin_for_statement(writable, statement).await;
+    focus_on(current::native_origin_for_statement(writable, statement).await)
+}
+pub(crate) fn focus_on(origin: NativeRequestOrigin) -> NativeExecutionFocus {
     let parent = native_parent(&origin);
     NativeExecutionFocus { origin, parent }
 }
@@ -171,7 +173,7 @@ pub(crate) fn reader(io: current::Io) -> ActivityReader<current::Io> {
     ActivityReader::new(
         io,
         ReadOptions {
-            budget: crate::capture_budgets::current_execution_profile(&CollectionBudget::default()),
+            budget: crate::capture_budgets::bounded("mssql.current-execution-profile", &CollectionBudget::default()),
             identity: IdentityDetail::Endpoint,
         },
         "fixture.invalid".into(),
