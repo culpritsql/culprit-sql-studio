@@ -493,6 +493,26 @@ mod tests {
     }
 
     #[test]
+    fn a_report_without_its_original_read_says_so() {
+        let missing = LocalizedText::from(message!("collected.memory_clerks.limit.original"));
+        assert!(point(&[sample(0)]).unwrap().header.limitations.contains(&missing));
+        let coverage = StateSourceCoverage::collected(crate::read_sources::resources::MEMORY_CLERKS.id.into(), 1);
+        let original = explain_captured_samples(&context(), &coverage, &[&sample(0)], true).unwrap();
+        assert!(!original.header.limitations.contains(&missing));
+    }
+
+    #[test]
+    fn rows_that_contradict_what_their_read_said_are_refused() {
+        let explained = |outcome: SourceOutcome| {
+            explain_snapshot_samples(&[&sample(0)], Some(&outcome), context().section_origin().unwrap())
+        };
+        assert!(explained(source(SourceState::Partial)).is_ok());
+        assert!(explained(source(SourceState::Unavailable)).is_err(), "rows of a source that could not be read");
+        let other = SourceId::parse(crate::read_sources::resources::SCHEDULERS.id).unwrap();
+        assert!(explained(SourceOutcome { source: other, ..source(SourceState::Collected) }).is_err());
+    }
+
+    #[test]
     fn native_visibility_and_warehouse_body_gaps_remain_independent() {
         let context = context();
         let source_name = crate::read_sources::resources::MEMORY_CLERKS.id;

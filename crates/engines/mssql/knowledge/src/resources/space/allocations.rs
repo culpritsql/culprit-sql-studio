@@ -109,3 +109,6 @@ pub fn tempdb_log_explanation(space: &OperationalSpace) -> String {
     };
     [t!("view.storage.population.temp_log"), t!("view.storage.temp_log.limit"), investigation].join(" ")
 }
+
+#[cfg(test)]
+mod tests;
