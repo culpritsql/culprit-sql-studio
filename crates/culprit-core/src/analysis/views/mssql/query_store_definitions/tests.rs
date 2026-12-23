@@ -1,4 +1,5 @@
 use crate::telemetry::{CollectionDescription, RuntimeMeasurement, SourceObservation, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
@@ -74,7 +75,7 @@ impl Fixture {
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             last_compile_at: "2020-01-01T06:00:00Z".into(),
-            compilations: "2".into(),
+            compilations: Counter::new(2),
             average_duration_us: 1000.0,
             timings: Default::default(),
             memory: None,

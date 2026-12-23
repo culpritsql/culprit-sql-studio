@@ -66,7 +66,7 @@ fn baseline(row: &crate::Observation) -> CompilationBaseline {
     )
     .unwrap()
 }
-fn current(count: &str) -> crate::Observation {
+fn current(count: u64) -> crate::Observation {
     let mut row = observation(count);
     native(&mut row).last_compile_at = "2020-01-01T12:00:30Z".into();
     row
@@ -79,8 +79,8 @@ fn compared(row: &crate::Observation, previous: &CompilationBaseline) -> Compila
 fn absent_capture_context_does_not_authorize_another_engines_compilation_report_or_comparison() {
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
-    let previous = baseline(&observation("2"));
-    let row = current("3");
+    let previous = baseline(&observation(2));
+    let row = current(3);
     let source = source(SourceState::Collected);
     let input = CompilationEvidence {
         engine: crate::analysis::test_access(&MSSQL),
@@ -103,8 +103,8 @@ fn absent_capture_context_does_not_authorize_another_engines_compilation_report_
 
 #[test]
 fn one_admitted_compilation_read_produces_the_same_entries_and_exact_comparison_together() {
-    let previous = baseline(&observation("9007199254740993"));
-    let row = current("9007199254740994");
+    let previous = baseline(&observation(9_007_199_254_740_993));
+    let row = current(9_007_199_254_740_994);
     let source = source(SourceState::Collected);
     let input = CompilationEvidence {
         engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
@@ -115,7 +115,7 @@ fn one_admitted_compilation_read_produces_the_same_entries_and_exact_comparison_
     };
     let admitted = crate::analysis::compilation::qualify(input).unwrap();
     let mut invalid = previous.clone();
-    invalid.points[0].compilations = "invalid".into();
+    invalid.points[0].average_duration_us = f64::NAN;
     assert!(admitted.compare(&invalid).is_err());
     let combined = admitted.explain(Some(&previous)).unwrap();
     let mut separate = crate::analysis::compilation::explain(input).unwrap();
@@ -126,8 +126,8 @@ fn one_admitted_compilation_read_produces_the_same_entries_and_exact_comparison_
 
 #[test]
 fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory_totals() {
-    let previous = baseline(&observation("9007199254740993"));
-    let row = current("9007199254740994");
+    let previous = baseline(&observation(9_007_199_254_740_993));
+    let row = current(9_007_199_254_740_994);
     let report = compared(&row, &previous);
     assert!(report.issues.is_empty());
     assert_eq!(report.entries[0].compilations, "1");
@@ -139,12 +139,12 @@ fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory
     for forbidden in ["total_memory", "duration_delta", "db_time_share", "snapshot", "workload"] {
         assert!(!json.contains(forbidden), "{forbidden}");
     }
-    assert_eq!(compared(&observation("9007199254740993"), &previous).entries[0].compilations, "0");
+    assert_eq!(compared(&observation(9_007_199_254_740_993), &previous).entries[0].compilations, "0");
 }
 
 #[test]
 fn a_native_statement_directive_is_independent_of_the_lifetime_average_cost() {
-    let mut row = current("12");
+    let mut row = current(12);
     native(&mut row).statement = {
         let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
@@ -156,24 +156,24 @@ fn a_native_statement_directive_is_independent_of_the_lifetime_average_cost() {
     };
     native(&mut row).origin = StatementOrigin::Application;
     native(&mut row).average_duration_us = 1.0;
-    let report = compared(&row, &baseline(&observation("2")));
+    let report = compared(&row, &baseline(&observation(2)));
     assert!(report.entries[0].explanation.contains(&t!("view.compilation.comparison.entry.policy")));
     assert!(!report.entries[0].explanation.contains("expensive"));
     native(&mut row).statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    let report = compared(&row, &baseline(&observation("2")));
+    let report = compared(&row, &baseline(&observation(2)));
     assert!(!report.entries[0].explanation.contains(&t!("view.compilation.comparison.entry.policy")));
 }
 
 #[test]
 fn same_display_id_or_hash_never_substitutes_for_another_native_entry() {
-    let previous = baseline(&observation("2"));
+    let previous = baseline(&observation(2));
     for (key, value) in [
         ("context_settings_id", "6"),
         ("object_id", "2000"),
         ("query_hash", "FEDCBA9876543210"),
         ("initial_compile_at", "2020-01-01T06:00:01Z"),
     ] {
-        let mut row = current("20");
+        let mut row = current(20);
         native(&mut row).identity.qualifiers.insert(key.into(), value.into());
         row.key = native(&mut row).key().unwrap();
         let report = compared(&row, &previous);
@@ -185,8 +185,8 @@ fn same_display_id_or_hash_never_substitutes_for_another_native_entry() {
 
 #[test]
 fn missing_native_namespace_or_changed_database_cannot_be_repaired_by_endpoints_or_role() {
-    let previous = baseline(&observation("2"));
-    let row = current("3");
+    let previous = baseline(&observation(2));
+    let row = current(3);
     for context in [
         None,
         Some({
@@ -226,8 +226,8 @@ fn missing_native_namespace_or_changed_database_cannot_be_repaired_by_endpoints_
 
 #[test]
 fn partial_reads_keep_present_deltas_and_never_turn_missing_rows_into_zero() {
-    let previous = baseline(&observation("2"));
-    let row = current("3");
+    let previous = baseline(&observation(2));
+    let row = current(3);
     let report = compare(Some(&after()), &[&row], Some(&source(SourceState::Partial)), &previous).unwrap();
     assert_eq!(report.entries[0].compilations, "1");
     assert!(report.issues.contains(&Issue::PartialRead));
@@ -241,10 +241,10 @@ fn partial_reads_keep_present_deltas_and_never_turn_missing_rows_into_zero() {
 
 #[test]
 fn reordered_clocks_counter_decreases_and_changed_reset_markers_withhold_comparisons() {
-    let previous = baseline(&observation("20"));
-    let row = current("3");
+    let previous = baseline(&observation(20));
+    let row = current(3);
     assert!(compared(&row, &previous).issues.contains(&Issue::CounterChanged));
-    let row = current("21");
+    let row = current(21);
     for context in [before(), context("2020-01-01T11:59:00Z", "2020-01-01T12:00:00Z")] {
         let report = compare(Some(&context), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
         assert_eq!(report.issues, [Issue::InvalidObservationOrder]);
@@ -262,20 +262,20 @@ fn reordered_clocks_counter_decreases_and_changed_reset_markers_withhold_compari
 
 #[test]
 fn a_native_compile_clock_outside_its_original_read_or_without_a_counter_change_is_not_an_interval() {
-    let mut previous = baseline(&observation("2"));
+    let mut previous = baseline(&observation(2));
     previous.points[0].last_compile_at = "2020-01-01T12:00:02Z".into();
-    assert!(compared(&current("3"), &previous).issues.contains(&Issue::NativeClockConflict));
+    assert!(compared(&current(3), &previous).issues.contains(&Issue::NativeClockConflict));
     previous.points[0].last_compile_at = "2020-01-01T05:59:59Z".into();
-    assert!(compared(&current("3"), &previous).issues.contains(&Issue::NativeClockConflict));
-    let previous = baseline(&observation("2"));
-    let report = compared(&current("2"), &previous);
+    assert!(compared(&current(3), &previous).issues.contains(&Issue::NativeClockConflict));
+    let previous = baseline(&observation(2));
+    let report = compared(&current(2), &previous);
     assert!(report.entries.is_empty());
     assert_eq!(report.issues, [Issue::NativeClockConflict]);
 }
 
 #[test]
 fn a_retained_baseline_reference_cannot_name_a_different_native_database() {
-    let mut previous = baseline(&observation("2"));
+    let mut previous = baseline(&observation(2));
     let mut database = previous.context.as_ref().unwrap().target.database().unwrap().clone();
     database.incarnation = Some("a-foreign-native-database".into());
     previous.reference = Some(culprit_model::identity::ScanReference {
@@ -284,29 +284,29 @@ fn a_retained_baseline_reference_cannot_name_a_different_native_database() {
         database: Some(database),
     });
     assert!(!previous.is_valid());
-    assert!(compare(Some(&after()), &[&current("3")], Some(&source(SourceState::Collected)), &previous).is_err());
+    assert!(compare(Some(&after()), &[&current(3)], Some(&source(SourceState::Collected)), &previous).is_err());
 }
 
 #[test]
-fn duplicate_receipts_corrupt_counts_and_foreign_sources_are_rejected() {
-    let mut previous = baseline(&observation("2"));
-    let row = current("3");
+fn duplicate_receipts_corrupt_means_and_foreign_sources_are_rejected() {
+    let mut previous = baseline(&observation(2));
+    let row = current(3);
     assert!(compare(Some(&after()), &[&row, &row], Some(&source(SourceState::Collected)), &previous).is_err());
     previous.points.push(previous.points[0].clone());
     assert!(compare(Some(&after()), &[&row], Some(&source(SourceState::Collected)), &previous).is_err());
     previous.points.pop();
-    previous.points[0].compilations = "not-an-integer".into();
+    previous.points[0].average_duration_us = f64::NAN;
     assert!(compare(Some(&after()), &[&row], Some(&source(SourceState::Collected)), &previous).is_err());
-    previous = baseline(&observation("2"));
+    previous = baseline(&observation(2));
     previous.source = "another-native-source".into();
     assert_eq!(compared(&row, &previous).issues, [Issue::DifferentSource]);
 }
 
 #[test]
 fn native_nanosecond_order_is_preserved_without_float_epoch_rounding() {
-    let previous = baseline(&observation("2"));
+    let previous = baseline(&observation(2));
     let context = context("2020-01-01T12:00:01.000000001Z", "2020-01-01T12:00:01.000000002Z");
-    let mut row = current("3");
+    let mut row = current(3);
     native(&mut row).last_compile_at = "2020-01-01T12:00:01.000000001Z".into();
     let report = compare(Some(&context), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
     assert_eq!(report.entries[0].compilations, "1");
@@ -315,7 +315,7 @@ fn native_nanosecond_order_is_preserved_without_float_epoch_rounding() {
 
 #[test]
 fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_sql_or_memory_copies() {
-    let row = observation("2");
+    let row = observation(2);
     let rows = vec![&row; MAX_QUERY_COMPILATION_OBSERVATIONS + 1];
     assert!(
         crate::telemetry::compilation_baseline_from_observations(
@@ -329,7 +329,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
     );
     let rows: Vec<_> = (0..1100)
         .map(|index| {
-            let mut row = observation("2");
+            let mut row = observation(2);
             native(&mut row).identity.query_id = (index + 1).to_string();
             for property in 0..16 {
                 native(&mut row).identity.qualifiers.insert(format!("native-context-{property}"), "r".repeat(512));
@@ -364,7 +364,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     let database = context.target.database().unwrap().clone();
     snapshot.server.database.clone_from(&database.database);
     snapshot.identity = Some(database);
-    let row = current("3");
+    let row = current(3);
     crate::facts::mssql::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
@@ -376,7 +376,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         }),
     )
     .unwrap();
-    let mut previous = baseline(&observation("2"));
+    let mut previous = baseline(&observation(2));
     previous.reference = Some(culprit_model::identity::ScanReference {
         id: Some("private-prior-report".into()),
         taken_at: "2020-01-01T12:00:01Z".into(),

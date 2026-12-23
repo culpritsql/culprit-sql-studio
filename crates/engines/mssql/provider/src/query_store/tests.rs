@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_model::{
     plan::DefinitionPayload,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementReferences},
@@ -284,7 +285,7 @@ pub(crate) use crate::test_support::archive_rows::compilation_row;
 fn compilation_lifetime_is_exact_and_never_borrows_the_runtime_window() {
     let native = costs::Compilation::decode(&compilation_row()).unwrap();
     let exported = native.observation();
-    assert_eq!(exported.compilations, "9007199254740993");
+    assert_eq!(exported.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(exported.average_duration_us, 1500.5);
     assert_eq!(exported.memory, native.memory);
     assert_eq!(native.history(1).memory, exported.memory);

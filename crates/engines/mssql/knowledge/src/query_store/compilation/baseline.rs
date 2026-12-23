@@ -1,7 +1,7 @@
 //! A compact prior read retains exact compilation counters, never SQL, plans or memory allocations.
-use super::{MssqlQueryCompilation, valid_counter};
+use super::MssqlQueryCompilation;
 use culprit_model::{
-    Comparison, DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, ScanReference, SourceState,
+    Comparison, Counter, DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, ScanReference, SourceState,
     ids::valid_evidence_key as valid_key,
     serialization::{JsonSizeError, json_size},
     time::{canonical_time, valid_reset},
@@ -29,7 +29,7 @@ pub struct CompilationBaseline {
 pub struct CompilationCounterPoint {
     pub observation_key: String,
     pub identity: NativeQueryIdentity,
-    pub compilations: String,
+    pub compilations: Counter,
     /// Native lifetime mean elapsed microseconds; never CPU, execution time or compilation memory.
     pub average_duration_us: f64,
     pub last_compile_at: String,
@@ -41,7 +41,7 @@ impl CompilationCounterPoint {
         Self {
             observation_key: key.to_owned(),
             identity: native.identity.clone(),
-            compilations: native.compilations.clone(),
+            compilations: native.compilations,
             average_duration_us: native.average_duration_us,
             last_compile_at: native.last_compile_at.clone(),
             reset: native.reset.clone(),
@@ -50,7 +50,6 @@ impl CompilationCounterPoint {
 
     pub fn is_valid(&self) -> bool {
         MssqlQueryCompilation::identity_key(&self.identity).is_ok_and(|key| key == self.observation_key)
-            && valid_counter(&self.compilations)
             && self.average_duration_us.is_finite()
             && self.average_duration_us >= 0.0
             && canonical_time(&self.last_compile_at).is_ok()

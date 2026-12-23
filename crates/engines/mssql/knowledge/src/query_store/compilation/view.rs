@@ -73,7 +73,7 @@ pub struct RepeatedRecompile<'a> {
 }
 
 pub fn repeated_recompile<'a>(native: &'a MssqlQueryCompilation) -> Option<RepeatedRecompile<'a>> {
-    repeated_recompile_with_statement(native, native.compilations.parse().ok()?, &native.statement, native.origin)
+    repeated_recompile_with_statement(native, native.compilations.get(), &native.statement, native.origin)
 }
 
 pub(crate) fn repeated_recompile_with_statement<'a>(
@@ -111,16 +111,11 @@ pub(crate) fn coverage<'a>(
     CompilationCoverage { source: source.map(|source| source.state), clock_regression, statement_unavailable }
 }
 
-pub(crate) fn compilation_summary(
-    count: u64,
-    digits: &str,
-    recompile_ms: Option<f64>,
-    memory_unknown: bool,
-) -> Message {
+pub(crate) fn compilation_summary(count: u64, recompile_ms: Option<f64>, memory_unknown: bool) -> Message {
     let mut clauses = vec![match count {
         0 => message!("view.compilation.entry.zero"),
         1 => message!("view.compilation.entry.single"),
-        _ => message!("view.compilation.entry.multiple", count = MessageValue::Digits(digits.to_owned())),
+        _ => message!("view.compilation.entry.multiple", count = MessageValue::Digits(count.to_string())),
     }];
     if let Some(total) = recompile_ms {
         clauses.push(message!("view.compilation.entry.recompile", total = MessageValue::Duration(total)));
@@ -180,31 +175,34 @@ pub(crate) fn metrics(
     use CompilationValue::*;
     let native = &row.timings;
     let mut metrics = vec![
-        (key!("view.compilation.metric.count"), Count(row.compilations.clone())),
+        (key!("view.compilation.metric.count"), Count(row.compilations.into())),
         (key!("view.compilation.metric.first"), Clock(first_compile_at.to_owned())),
         (key!("view.compilation.metric.last"), Clock(row.last_compile_at.clone())),
         (key!("view.compilation.metric.average_duration"), Micros(Some(row.average_duration_us.to_string()))),
-        (key!("view.compilation.metric.last_duration"), Micros(native.last_duration_us.clone())),
+        (key!("view.compilation.metric.last_duration"), Micros(native.last_duration_us.map(String::from))),
         (
             key!("view.compilation.metric.average_bind_duration"),
             Micros(native.binding.average_duration_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_bind_duration"), Micros(native.binding.last_duration_us.clone())),
+        (key!("view.compilation.metric.last_bind_duration"), Micros(native.binding.last_duration_us.map(String::from))),
         (
             key!("view.compilation.metric.average_bind_cpu"),
             Micros(native.binding.average_cpu_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_bind_cpu"), Micros(native.binding.last_cpu_us.clone())),
+        (key!("view.compilation.metric.last_bind_cpu"), Micros(native.binding.last_cpu_us.map(String::from))),
         (
             key!("view.compilation.metric.average_optimize_duration"),
             Micros(native.optimization.average_duration_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_optimize_duration"), Micros(native.optimization.last_duration_us.clone())),
+        (
+            key!("view.compilation.metric.last_optimize_duration"),
+            Micros(native.optimization.last_duration_us.map(String::from)),
+        ),
         (
             key!("view.compilation.metric.average_optimize_cpu"),
             Micros(native.optimization.average_cpu_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_optimize_cpu"), Micros(native.optimization.last_cpu_us.clone())),
+        (key!("view.compilation.metric.last_optimize_cpu"), Micros(native.optimization.last_cpu_us.map(String::from))),
     ];
     if let Some(recompile) = recompile {
         metrics.push((key!("view.compilation.metric.lifetime_duration"), Millis(recompile.total_milliseconds)));

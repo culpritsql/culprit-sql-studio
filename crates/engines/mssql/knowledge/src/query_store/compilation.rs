@@ -2,9 +2,9 @@
 use crate::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-use crate::row::{NativeRow, optional_counter, optional_nonnegative_number, valid_counter};
+use crate::row::{NativeRow, optional_count, optional_nonnegative_number};
 use culprit_model::{
-    Result,
+    Counter, Result,
     identity::NativeQueryIdentity,
     plan::DefinitionPayload,
     time::{canonical_time, valid_reset},
@@ -38,7 +38,7 @@ pub struct MssqlQueryCompilation {
     pub statement: DefinitionPayload,
     pub origin: StatementOrigin,
     pub last_compile_at: String,
-    pub compilations: String,
+    pub compilations: Counter,
     pub average_duration_us: f64,
     /// Independent native last/stage statistics, with no synthetic total CPU or simultaneous owner.
     pub timings: MssqlCompilationTimings,
@@ -73,7 +73,6 @@ impl MssqlQueryCompilation {
     pub fn is_valid(&self) -> bool {
         valid_identity(&self.identity)
             && self.statement.is_valid()
-            && valid_counter(&self.compilations)
             && self.last_compile_at.len() <= 64
             && canonical_time(&self.last_compile_at).is_ok()
             && self.average_duration_us.is_finite()
@@ -109,18 +108,18 @@ pub fn columns() -> String {
 
 pub fn decode(row: &NativeRow) -> Result<MssqlCompilationTimings> {
     Ok(MssqlCompilationTimings {
-        last_duration_us: optional_counter(row, "last_compile_duration")?,
+        last_duration_us: optional_count(row, "last_compile_duration")?,
         binding: MssqlCompilationStage {
             average_duration_us: optional_nonnegative_number(row, "avg_bind_duration")?,
-            last_duration_us: optional_counter(row, "last_bind_duration")?,
+            last_duration_us: optional_count(row, "last_bind_duration")?,
             average_cpu_us: optional_nonnegative_number(row, "avg_bind_cpu_time")?,
-            last_cpu_us: optional_counter(row, "last_bind_cpu_time")?,
+            last_cpu_us: optional_count(row, "last_bind_cpu_time")?,
         },
         optimization: MssqlCompilationStage {
             average_duration_us: optional_nonnegative_number(row, "avg_optimize_duration")?,
-            last_duration_us: optional_counter(row, "last_optimize_duration")?,
+            last_duration_us: optional_count(row, "last_optimize_duration")?,
             average_cpu_us: optional_nonnegative_number(row, "avg_optimize_cpu_time")?,
-            last_cpu_us: optional_counter(row, "last_optimize_cpu_time")?,
+            last_cpu_us: optional_count(row, "last_optimize_cpu_time")?,
         },
     })
 }

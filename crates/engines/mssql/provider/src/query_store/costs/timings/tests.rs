@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::replace,
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::query_store::compilation::{
     MssqlCompilationStage, SYNAPSE_STAGE_TIMING_SENTINELS, columns,
 };
@@ -52,8 +53,8 @@ fn decoder_keeps_last_bigints_exact_and_never_derives_total_cpu_from_phases() {
     );
     let native = Compilation::decode(&row).unwrap();
     let observation = native.observation();
-    assert_eq!(observation.timings.last_duration_us.as_deref(), Some("9007199254740993"));
-    assert_eq!(observation.timings.binding.last_cpu_us, Some(i64::MAX.to_string()));
+    assert_eq!(observation.timings.last_duration_us, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(observation.timings.binding.last_cpu_us, Some(Counter::new(i64::MAX as u64)));
     assert_eq!(observation.timings.optimization.average_cpu_us, Some(0.0));
     assert_eq!(observation.timings.binding.average_duration_us, Some(250.5));
     assert!(observation.is_valid());
@@ -84,13 +85,13 @@ fn unavailable_stages_do_not_replace_real_zero_or_discard_independent_supported_
     assert_eq!(native.timings.optimization.average_cpu_us, None);
     assert_eq!(native.timings.optimization.last_cpu_us, None);
     assert_eq!(native.timings.optimization.average_duration_us, Some(1000.25));
-    assert_eq!(native.timings.last_duration_us.as_deref(), Some("4300"));
+    assert_eq!(native.timings.last_duration_us, Some(Counter::new(4300)));
     for (field, value) in [("avg_bind_duration", Val::Float(0.0)), ("last_bind_cpu_time", Val::Int(0))] {
         let observed = Compilation::decode(&replace(&row, &[(field, value)])).unwrap().observation();
         assert!(observed.is_valid());
         assert!(
             observed.timings.binding.average_duration_us == Some(0.0)
-                || observed.timings.binding.last_cpu_us.as_deref() == Some("0")
+                || observed.timings.binding.last_cpu_us == Some(Counter::new(0))
         );
     }
 }

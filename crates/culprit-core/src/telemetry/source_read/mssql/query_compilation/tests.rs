@@ -6,6 +6,7 @@ use crate::telemetry::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
     SourceReadStageState, StateSnapshotDescription, observe_diagnostic_original,
 };
+use culprit_model::Counter;
 use culprit_model::error::Result;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
@@ -110,7 +111,7 @@ fn point() -> MssqlQueryCompilation {
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Application,
         last_compile_at: "2020-01-01T11:00:00.000000000Z".into(),
-        compilations: "9007199254740993".into(),
+        compilations: Counter::new(9_007_199_254_740_993),
         average_duration_us: 123.5,
         timings: MssqlCompilationTimings::default(),
         memory: None,
@@ -241,7 +242,7 @@ fn exact_query_incarnation_keeps_original_plan_population_and_independent_lifeti
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     let QueryCompilationSelection::Observed { observation, counters } = &answer.selection else { panic!() };
     assert_eq!(observation.as_ref(), &values.rows[0].0);
-    assert_eq!(counters.compilations, "9007199254740993");
+    assert_eq!(counters.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(counters.average_duration_us, 123.5);
     assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(answer.references().count(), 2);

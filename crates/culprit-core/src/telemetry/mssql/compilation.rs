@@ -39,6 +39,7 @@ mod tests {
         CompilationSnapshot, CounterUnit, DefinitionPayload, NativeCounterSample, NativeCounterSet, NativeIdentity,
         NativeQueryIdentity, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
     };
+    use culprit_model::Counter;
     use culprit_mssql::query_store::compilation::{
         MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
     };
@@ -57,7 +58,7 @@ mod tests {
                 .into(),
             },
             last_compile_at: "2020-01-01T06:01:00Z".into(),
-            compilations: "9007199254740993".into(),
+            compilations: Counter::new(9_007_199_254_740_993),
             average_duration_us: 1500.5,
             timings: MssqlCompilationTimings::default(),
             memory: Some(culprit_model::resources::CompilationMemory {
@@ -75,7 +76,7 @@ mod tests {
         let value = observation();
         assert!(value.is_valid());
         let mut changed = value.clone();
-        changed.compilations = "9007199254740994".into();
+        changed.compilations = Counter::new(9_007_199_254_740_994);
         assert_eq!(value.key().unwrap(), changed.key().unwrap());
         changed.memory.as_mut().unwrap().maximum_kb = Some(32768.0);
         assert_eq!(value.key().unwrap(), changed.key().unwrap());
@@ -343,7 +344,7 @@ mod tests {
         else {
             panic!()
         };
-        native.compilations = "9007199254740994".into();
+        native.compilations = Counter::new(9_007_199_254_740_994);
         assert!(later.is_valid());
         changed.observations.push(later);
         assert!(!changed.is_valid(), "changing measurements does not create another native query incarnation");

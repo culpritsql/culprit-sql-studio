@@ -1,6 +1,7 @@
 //! Offline captures exercised by Workspace unit tests, integration tests and sample exporters.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::query_store::compilation::{MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
@@ -313,21 +314,21 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
             .into(),
         },
         last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
-        compilations: "9007199254740993".into(),
+        compilations: Counter::new(9_007_199_254_740_993),
         average_duration_us: 1500.5,
         timings: MssqlCompilationTimings {
-            last_duration_us: Some("9007199254740993".into()),
+            last_duration_us: Some(Counter::new(9_007_199_254_740_993)),
             binding: MssqlCompilationStage {
                 average_duration_us: Some(25.5),
-                last_duration_us: Some("0".into()),
+                last_duration_us: Some(Counter::new(0)),
                 average_cpu_us: None,
-                last_cpu_us: Some("9007199254740994".into()),
+                last_cpu_us: Some(Counter::new(9_007_199_254_740_994)),
             },
             optimization: MssqlCompilationStage {
                 average_duration_us: Some(1000.25),
-                last_duration_us: Some("2800".into()),
+                last_duration_us: Some(Counter::new(2800)),
                 average_cpu_us: Some(0.0),
-                last_cpu_us: Some("900".into()),
+                last_cpu_us: Some(Counter::new(900)),
             },
         },
         memory: Some(culprit_model::resources::CompilationMemory {
@@ -370,7 +371,7 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     native.origin = StatementOrigin::Application;
-    native.compilations = "12".into();
+    native.compilations = Counter::new(12);
     native.average_duration_us = 500_000.0;
     (source, records)
 }

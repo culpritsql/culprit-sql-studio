@@ -1,4 +1,5 @@
 use super::{CompilationCounterPoint, compilation_baseline_from_observations};
+use culprit_model::Counter;
 
 fn point() -> CompilationCounterPoint {
     let native = super::super::tests::observation();
@@ -16,7 +17,7 @@ fn point() -> CompilationCounterPoint {
 fn compact_baselines_preserve_native_average_and_wide_count_without_sql_or_memory() {
     let point = point();
     assert!(point.is_valid());
-    assert_eq!(point.compilations, "9007199254740993");
+    assert_eq!(point.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(point.average_duration_us, 1500.5);
     let json = serde_json::to_value(&point).unwrap();
     assert_eq!(json["average_duration_us"], 1500.5);

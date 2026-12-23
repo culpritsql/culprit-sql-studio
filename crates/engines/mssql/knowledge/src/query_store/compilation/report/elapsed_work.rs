@@ -25,8 +25,8 @@ pub(super) fn from_endpoints(
     current: &MssqlQueryCompilation,
     delta: u64,
 ) -> Option<CompileWork> {
-    let before_count = baseline.compilations.parse::<u64>().ok()?;
-    let after_count = current.compilations.parse::<u64>().ok()?;
+    let before_count = baseline.compilations.get();
+    let after_count = current.compilations.get();
     if delta == 0
         || baseline.reset != current.reset
         || after_count.checked_sub(before_count) != Some(delta)

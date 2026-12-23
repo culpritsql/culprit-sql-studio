@@ -5,7 +5,7 @@ use crate::{
     row::{NativeRow, integer, invalid_data, signed_integer},
 };
 use culprit_model::{
-    NativeQueryIdentity, ResetMarker, Result,
+    Counter, NativeQueryIdentity, ResetMarker, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     resources::CompilationMemory,
     time::canonical_time,
@@ -70,7 +70,7 @@ impl Compilation {
             statement: self.statement.clone(),
             origin: self.origin,
             last_compile_at: self.last_at.clone(),
-            compilations: self.count.to_string(),
+            compilations: Counter::new(self.count),
             average_duration_us: self.avg_duration_us,
             timings: self.timings.clone(),
             memory: self.memory,

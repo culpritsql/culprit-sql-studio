@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 
 fn from_definition(definition: &Definition) -> Option<CompilationStatement> {
     CompilationStatement::from_definition_in(definition, culprit_mssql_portable::PROFILE.grammar())
@@ -39,7 +40,7 @@ fn qualified_complete_definition_is_redacted_bounded_and_bound_by_full_native_in
         changed.identity.qualifiers.insert(qualifier.into(), "another-incarnation".into());
         assert!(!bind_statement(&mut native, [Some(&changed)]));
         assert!(!native.observation().statement.is_available());
-        assert_eq!(native.observation().compilations, "9007199254740993");
+        assert_eq!(native.observation().compilations, Counter::new(9_007_199_254_740_993));
     }
 }
 

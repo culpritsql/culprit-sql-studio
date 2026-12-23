@@ -1,4 +1,5 @@
 use super::{CompilationEvidence, CompilationReport, Result, SourceOutcome};
+use culprit_model::Counter;
 use culprit_model::t;
 use culprit_model::{coverage::SourceState, resources::CompilationMemory, time::ResetMarker};
 use culprit_model::{
@@ -21,7 +22,7 @@ pub(crate) fn explain_native(
     })
 }
 
-pub(crate) fn observation(count: &str) -> crate::Observation {
+pub(crate) fn observation(count: u64) -> crate::Observation {
     let native = MssqlQueryCompilation {
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
@@ -35,7 +36,7 @@ pub(crate) fn observation(count: &str) -> crate::Observation {
             ]
             .into(),
         },
-        compilations: count.into(),
+        compilations: Counter::new(count),
         last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
         average_duration_us: 1500.5,
         timings: Default::default(),
@@ -64,7 +65,7 @@ pub(crate) fn native(row: &mut crate::Observation) -> &mut MssqlQueryCompilation
 
 #[test]
 fn exact_compilation_counts_and_individual_memory_measurements_remain_query_scoped_history() {
-    let row = observation("18446744073709551615");
+    let row = observation(18_446_744_073_709_551_615);
     let report = explain_native(&[&row], None).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.observation_key, row.key);
@@ -96,9 +97,9 @@ fn exact_compilation_counts_and_individual_memory_measurements_remain_query_scop
 #[test]
 fn zero_single_and_multiple_retained_compiles_do_not_imply_a_recompile_reason() {
     for (count, expected, investigation) in [
-        ("0", t!("view.compilation.entry.zero"), t!("view.compilation.investigate.retained")),
-        ("1", t!("view.compilation.entry.single"), t!("view.compilation.investigate.retained")),
-        ("2", t!("view.compilation.entry.multiple", count = "2"), t!("view.compilation.investigate.multiple")),
+        (0, t!("view.compilation.entry.zero"), t!("view.compilation.investigate.retained")),
+        (1, t!("view.compilation.entry.single"), t!("view.compilation.investigate.retained")),
+        (2, t!("view.compilation.entry.multiple", count = "2"), t!("view.compilation.investigate.multiple")),
     ] {
         let row = observation(count);
         let report = explain_native(&[&row], None).unwrap();
@@ -110,7 +111,7 @@ fn zero_single_and_multiple_retained_compiles_do_not_imply_a_recompile_reason() 
 
 #[test]
 fn unknown_memory_zero_memory_and_clock_skew_preserve_different_native_facts() {
-    let mut row = observation("2");
+    let mut row = observation(2);
     native(&mut row).memory = None;
     let unknown = explain_native(&[&row], None).unwrap();
     assert!(!unknown.entries[0].metrics.iter().any(|metric| metric.key.starts_with("common.metric.compile_memory_")));
@@ -141,7 +142,7 @@ fn unknown_memory_zero_memory_and_clock_skew_preserve_different_native_facts() {
 
 #[test]
 fn native_incarnations_stay_distinct_and_duplicate_keys_or_mismatched_sources_are_rejected() {
-    let row = observation("2");
+    let row = observation(2);
     let mut changed = row.clone();
     native(&mut changed).identity.qualifiers.insert("context_settings_id".into(), "6".into());
     changed.key = native(&mut changed).key().unwrap();
@@ -159,7 +160,7 @@ fn native_incarnations_stay_distinct_and_duplicate_keys_or_mismatched_sources_ar
 
 #[test]
 fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilation_history() {
-    let row = observation("2");
+    let row = observation(2);
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         let source = SourceOutcome {
             source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),

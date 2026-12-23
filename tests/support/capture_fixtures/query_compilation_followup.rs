@@ -1,5 +1,4 @@
 //! Controlled Query Store originals exercise the real question/answer contracts, not native cost qualification.
-#[cfg(test)]
 use super::PagedSnapshotDescription;
 #[cfg(test)]
 use super::SourceCompletion;
@@ -18,6 +17,8 @@ use crate::capture_fixtures::{
     query_compilation_evidence,
 };
 use culprit_core::telemetry::NativeDataset;
+#[cfg(test)]
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -328,7 +329,7 @@ pub fn assert_query_compilation_followup_capture(
         | QueryCompilationFollowupCase::Partial
         | QueryCompilationFollowupCase::LargeUnrelated => {
             let QueryCompilationSelection::Observed { observation, counters } = &answer.selection else { panic!() };
-            assert_eq!(counters.compilations, "9007199254740993");
+            assert_eq!(counters.compilations, Counter::new(9_007_199_254_740_993));
             assert_eq!(observation.capture_ref(), answer.result);
             assert!(revision.inputs.contains(observation));
         }

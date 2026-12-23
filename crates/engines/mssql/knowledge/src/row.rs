@@ -136,6 +136,11 @@ pub(crate) fn optional_text_count(row: &NativeRow, name: &str) -> Result<Option<
 pub(crate) fn valid_counter(value: &str) -> bool {
     culprit_model::Counter::from_native_decimal(value).is_some()
 }
+
+/// Whether a saved count is one that a `bigint` column can hold.
+pub(crate) fn fits_bigint(value: Option<culprit_model::Counter>) -> bool {
+    value.is_none_or(|value| i64::try_from(value.get()).is_ok())
+}
 pub fn optional_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
     Ok(optional_count(row, name)?.map(String::from))
 }

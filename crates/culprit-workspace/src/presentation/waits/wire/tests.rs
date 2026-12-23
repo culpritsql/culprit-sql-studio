@@ -490,7 +490,7 @@ fn compilation_report_data(entries: usize) -> Report {
                     ]
                     .into(),
                 },
-                compilations: "9007199254740993".into(),
+                compilations: Counter::new(9_007_199_254_740_993),
                 last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
                 average_duration_us: 1500.5,
                 timings: Default::default(),
@@ -525,8 +525,11 @@ fn compilation_report_data(entries: usize) -> Report {
                 observation_key: row.key.clone(),
                 identity: native.identity.clone(),
                 title: t!("view.compilation.entry.title", query = &native.identity.query_id),
-                explanation: culprit_model::message!("view.compilation.entry.multiple", count = &native.compilations)
-                    .into(),
+                explanation: culprit_model::message!(
+                    "view.compilation.entry.multiple",
+                    count = String::from(native.compilations)
+                )
+                .into(),
                 metrics: vec![
                     Metric::said_text(key!("view.compilation.metric.count"), native.compilations.clone()),
                     Metric::said_text(key!("common.metric.compile_memory_last"), "0 KiB"),

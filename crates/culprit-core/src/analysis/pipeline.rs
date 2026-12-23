@@ -498,6 +498,7 @@ mod tests {
     use super::{Arc, Pipeline, Prepare, PrepareContext, Snapshot, preparation, t};
     use crate::WaitStat;
     use culprit_model::Capability;
+    use culprit_model::Counter;
 
     fn compilation_snapshot() -> Snapshot {
         use crate::telemetry::*;
@@ -526,7 +527,7 @@ mod tests {
                 ]
                 .into(),
             },
-            compilations: "9007199254740993".into(),
+            compilations: Counter::new(9_007_199_254_740_993),
             last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
             average_duration_us: 1500.5,
             timings: Default::default(),
@@ -760,7 +761,7 @@ mod tests {
                     else {
                         panic!()
                     };
-                    compilation.compilations = "9007199254740994".into();
+                    compilation.compilations = Counter::new(9_007_199_254_740_994);
                     assert!(repeated.is_valid());
                     native.observations.push(repeated);
                 }

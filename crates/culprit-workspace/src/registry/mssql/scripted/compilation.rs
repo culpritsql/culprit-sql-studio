@@ -1,6 +1,7 @@
 //! Exercise the native Query Store reader and the host's source-read binding against the original request.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
@@ -296,7 +297,7 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
         compilation.identity,
         culprit_mssql::query_store::identity::query_identity(&compilation::row()).unwrap()
     );
-    assert_eq!(compilation.compilations, "9007199254740993");
+    assert_eq!(compilation.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(compilation.memory.unwrap().maximum_kb, Some(16384.0));
     let exported = ExportedRecord::new_in(
         &initial,
@@ -374,9 +375,9 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
             panic!("compilation observation")
         };
         assert_eq!(observation.key, compilation.key().unwrap());
-        assert_eq!(compilation.compilations, "9007199254740993");
-        assert_eq!(compilation.timings.last_duration_us.as_deref(), Some("9007199254740993"));
-        assert_eq!(compilation.timings.binding.last_cpu_us.as_deref(), Some(i64::MAX.to_string().as_str()));
+        assert_eq!(compilation.compilations, Counter::new(9_007_199_254_740_993));
+        assert_eq!(compilation.timings.last_duration_us, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(compilation.timings.binding.last_cpu_us, Some(Counter::new(i64::MAX as u64)));
         if index > 0 {
             assert_ne!(observation.key, keys[0], "{} must distinguish query incarnations", variants[index - 1].0);
         }

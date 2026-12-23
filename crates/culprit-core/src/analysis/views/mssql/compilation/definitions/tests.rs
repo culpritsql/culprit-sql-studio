@@ -138,7 +138,7 @@ impl Fixture {
 }
 
 fn expensive() -> crate::Observation {
-    let mut row = observation("12");
+    let mut row = observation(12);
     native(&mut row).average_duration_us = 1_000_000.0;
     row
 }

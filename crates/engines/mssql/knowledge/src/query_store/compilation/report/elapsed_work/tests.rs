@@ -6,6 +6,7 @@ use crate::query_store::compilation::{
     MssqlQueryCompilation,
     baseline::{CompilationBaseline, CompilationCounterPoint},
 };
+use culprit_model::Counter;
 use culprit_model::{
     DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, SourceId, SourceOutcome, SourceState, format,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -44,7 +45,7 @@ fn source(state: SourceState) -> SourceOutcome {
     }
 }
 
-fn observation(count: &str) -> Row {
+fn observation(count: u64) -> Row {
     let native = MssqlQueryCompilation {
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
@@ -58,7 +59,7 @@ fn observation(count: &str) -> Row {
             ]
             .into(),
         },
-        compilations: count.into(),
+        compilations: Counter::new(count),
         last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
         average_duration_us: 1500.5,
         timings: Default::default(),
@@ -69,7 +70,7 @@ fn observation(count: &str) -> Row {
     Row { key: native.key().unwrap(), native }
 }
 
-fn current(count: &str) -> Row {
+fn current(count: u64) -> Row {
     let mut row = observation(count);
     row.native.last_compile_at = "2020-01-01T12:00:30Z".into();
     row
@@ -96,7 +97,7 @@ fn compare(
         .map(|row| BoundCompilationCase {
             observation_key: &row.key,
             native: &row.native,
-            count: row.native.compilations.parse().unwrap(),
+            count: row.native.compilations.get(),
             first_compile_at: row.native.first_compile_at().unwrap(),
             binding: None,
         })
@@ -106,10 +107,10 @@ fn compare(
 }
 
 fn endpoints() -> (CompilationBaseline, Row, NativeReadContext) {
-    let mut old = observation("10");
+    let mut old = observation(10);
     old.native.average_duration_us = 1_000_000.0;
     let previous = baseline(&old);
-    let mut row = current("30");
+    let mut row = current(30);
     row.native.average_duration_us = 2_000_000.0;
     row.native.last_compile_at = "2020-01-01T13:00:01Z".into();
     row.native.seconds_since_first_compile = 25201;
@@ -118,8 +119,8 @@ fn endpoints() -> (CompilationBaseline, Row, NativeReadContext) {
 
 fn work(previous: &CompilationBaseline, row: &Row, after: &NativeReadContext) -> Option<CompileWork> {
     let before = &previous.points[0];
-    let count = row.native.compilations.parse::<u64>().unwrap();
-    let delta = count.checked_sub(before.compilations.parse::<u64>().unwrap())?;
+    let count = row.native.compilations.get();
+    let delta = count.checked_sub(before.compilations.get())?;
     from_endpoints(previous.context.as_ref().unwrap(), after, before, &row.native, delta)
 }
 
@@ -161,15 +162,15 @@ fn rates_require_a_full_native_hour_even_when_float_epoch_rounding_would_erase_o
 #[test]
 fn wide_counts_products_and_cancellation_uncertainty_keep_exact_changes_without_zero_work() {
     for (before, after, mean) in [
-        ("9007199254740993", "9007199254740994", 1.0),
-        ("1", "2", 9_007_199_254_740_992.0),
-        ("4503599627370496", "4503599627370497", 1.0),
-        ("0", "1", 1_000_000.0),
+        (9_007_199_254_740_993, 9_007_199_254_740_994, 1.0),
+        (1, 2, 9_007_199_254_740_992.0),
+        (4_503_599_627_370_496, 4_503_599_627_370_497, 1.0),
+        (0, 1, 1_000_000.0),
     ] {
         let (mut previous, mut row, after_context) = endpoints();
-        previous.points[0].compilations = before.into();
+        previous.points[0].compilations = Counter::new(before);
         previous.points[0].average_duration_us = mean;
-        row.native.compilations = after.into();
+        row.native.compilations = Counter::new(after);
         row.native.average_duration_us = mean;
         assert!(work(&previous, &row, &after_context).is_none(), "{before} {after}");
         let report = compare(Some(&after_context), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
@@ -226,7 +227,7 @@ fn cheap_or_unchanged_compilation_history_never_acquires_material_cadence_advice
     assert!(!actual.is_material());
     let report = compare(Some(&after), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
     assert_eq!(report.entries[0].investigation, t!("view.compilation.comparison.investigate"));
-    row.native.compilations = "10".into();
+    row.native.compilations = Counter::new(10);
     row.native.last_compile_at = previous.points[0].last_compile_at.clone();
     let report = compare(Some(&after), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
     assert_eq!(report.entries[0].compilations, "0");

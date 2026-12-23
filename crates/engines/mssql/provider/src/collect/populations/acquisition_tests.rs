@@ -12,6 +12,7 @@ use crate::{
     value::{Rec, Val},
 };
 use crate::{read::SqlServerSession, sources};
+use culprit_model::Counter;
 use culprit_model::{Coverage, DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
 use culprit_mssql_knowledge::ID as MSSQL;
 use culprit_mssql_knowledge::scan::fixtures::failed_part;
@@ -140,7 +141,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
             );
             assert_ne!(native_context.observed_from, raw.observed_from, "client acquisition clocks remain independent");
             let (_, fact) = raw.observations.into_iter().next().unwrap().into_parts();
-            assert_eq!(fact.compilations, "12");
+            assert_eq!(fact.compilations, Counter::new(12));
             assert!(fact.statement.is_available());
             assert!(workloads.populations.iter().all(|(_, part)| {
                 part.workload.as_ref().unwrap().queries[0].costs.as_ref().unwrap().compile_history.is_some()

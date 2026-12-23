@@ -1,25 +1,26 @@
 use super::super::tests::{explain_native as explain, native, observation};
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::t;
 use culprit_mssql::query_store::compilation::{MssqlCompilationStage, MssqlCompilationTimings};
 
 #[test]
 fn phase_metrics_preserve_exact_last_native_values_and_do_not_change_advice() {
-    let mut point = observation("9007199254740993");
+    let mut point = observation(9_007_199_254_740_993);
     let before = explain(&[&point], None).unwrap();
     native(&mut point).timings = MssqlCompilationTimings {
-        last_duration_us: Some("9007199254740993".into()),
+        last_duration_us: Some(Counter::new(9_007_199_254_740_993)),
         binding: MssqlCompilationStage {
             average_duration_us: Some(12.5),
-            last_duration_us: Some("0".into()),
+            last_duration_us: Some(Counter::new(0)),
             average_cpu_us: None,
-            last_cpu_us: Some("9007199254740994".into()),
+            last_cpu_us: Some(Counter::new(9_007_199_254_740_994)),
         },
         optimization: MssqlCompilationStage {
             average_duration_us: None,
-            last_duration_us: Some("90".into()),
+            last_duration_us: Some(Counter::new(90)),
             average_cpu_us: Some(0.0),
-            last_cpu_us: Some("13".into()),
+            last_cpu_us: Some(Counter::new(13)),
         },
     };
     let after = explain(&[&point], None).unwrap();
@@ -55,7 +56,7 @@ fn phase_metrics_preserve_exact_last_native_values_and_do_not_change_advice() {
 
 #[test]
 fn partial_population_and_unknown_stages_remain_explicit_without_invalid_zero_repair() {
-    let mut point = observation("1");
+    let mut point = observation(1);
     let source = SourceOutcome {
         source: culprit_model::SourceId::parse(point.source.as_ref()).unwrap(),
         state: SourceState::Partial,
@@ -71,6 +72,6 @@ fn partial_population_and_unknown_stages_remain_explicit_without_invalid_zero_re
             .count(),
         9
     );
-    native(&mut point).timings.optimization.last_cpu_us = Some("-1".into());
+    native(&mut point).timings.optimization.last_cpu_us = Some(Counter::new(i64::MAX as u64 + 1));
     assert!(explain(&[&point], Some(&source)).is_err());
 }

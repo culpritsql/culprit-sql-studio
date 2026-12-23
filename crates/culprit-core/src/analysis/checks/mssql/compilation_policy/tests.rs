@@ -3,6 +3,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
 use crate::source_id;
 use crate::{QueryCosts, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::finding::{VerificationBasis, WorkloadDependency};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -74,8 +75,8 @@ fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory(
     let mut snapshot = recorded();
     let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
     let timings = &mut native(&mut raw.observations[0]).timings;
-    timings.last_duration_us = Some("9007199254740993".into());
-    timings.binding.last_cpu_us = Some("0".into());
+    timings.last_duration_us = Some(Counter::new(9_007_199_254_740_993));
+    timings.binding.last_cpu_us = Some(Counter::new(0));
     timings.optimization.average_duration_us = Some(12.5);
 
     let read = crate::facts::mssql::query_compilation(&snapshot).unwrap();

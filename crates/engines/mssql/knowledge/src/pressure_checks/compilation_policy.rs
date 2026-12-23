@@ -144,12 +144,7 @@ fn decision<'a>(case: RecordedRecompilation<'a>, database: &str) -> Decision<Rec
 fn words(case: &RecordedRecompilation<'_>) -> Words {
     let caveats = case.coverage.limitations(true).iter().map(ToString::to_string).collect();
     let row = case.native;
-    let explanation = compilation_summary(
-        case.count,
-        &row.compilations,
-        Some(case.recompile.total_milliseconds),
-        row.memory.is_none(),
-    );
+    let explanation = compilation_summary(case.count, Some(case.recompile.total_milliseconds), row.memory.is_none());
     let (metric_labels, metric_texts) = metrics(row, &case.first_compile_at, Some(case.recompile))
         .into_iter()
         .map(|(key, value)| (culprit_model::i18n::t(key, &[]), value.word()))

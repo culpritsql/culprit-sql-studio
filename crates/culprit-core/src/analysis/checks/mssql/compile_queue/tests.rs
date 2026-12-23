@@ -26,7 +26,7 @@ fn observed_queue() -> Snapshot {
     let mut database = snapshot.database_identity();
     database.incarnation = Some("native-compilation-database".into());
     snapshot.identity = Some(database.clone());
-    let mut row = observation("5");
+    let mut row = observation(5);
     row.source = crate::source_id::QUERY_COMPILATION.into();
     let native = retained_native(&mut row);
     native.last_compile_at = "2026-11-13T09:59:00Z".into();

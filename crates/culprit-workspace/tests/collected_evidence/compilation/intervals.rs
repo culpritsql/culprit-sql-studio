@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::SourceState,
     error_detail::DeliveryProblem,
@@ -53,10 +54,10 @@ async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowin
     let mssql_payload_owner = mssql_payload_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     for (case, available) in [(101031, true), (101041, false)] {
         let [(before_source, mut before_rows), (mut after_source, mut after_rows)] = compilation_interval_evidence();
-        native(&mut before_rows[0]).compilations = "10".into();
+        native(&mut before_rows[0]).compilations = Counter::new(10);
         native(&mut before_rows[0]).average_duration_us = 1_000_000.0;
         let current = native(&mut after_rows[0]);
-        current.compilations = "30".into();
+        current.compilations = Counter::new(30);
         current.average_duration_us = 2_000_000.0;
         current.last_compile_at = "2020-01-01T13:00:01Z".into();
         current.seconds_since_first_compile = 25201;

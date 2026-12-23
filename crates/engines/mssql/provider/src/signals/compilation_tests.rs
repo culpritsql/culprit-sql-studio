@@ -12,6 +12,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::query_store::compilation::CompileHistory;
 use culprit_mssql_knowledge::scan_workload::QueryCosts;
@@ -105,7 +106,7 @@ async fn original_agreeing_population_definitions_supply_policy_only_after_quiet
         }
         let snapshot = read.snapshot.unwrap();
         let (_, native) = snapshot.observations.into_iter().next().unwrap().into_parts();
-        assert_eq!(native.compilations, "9007199254740993");
+        assert_eq!(native.compilations, Counter::new(9_007_199_254_740_993));
         assert_eq!(native.statement.is_available(), outcome == "agree");
         if outcome == "missing" {
             assert_eq!(native.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
@@ -154,7 +155,7 @@ async fn matching_native_identity_retains_compile_history_without_borrowing_runt
     let (key, native) = captured.observations.into_iter().next().unwrap().into_parts();
     assert_eq!(native.key().unwrap(), key);
     assert_eq!(native.identity, compilation_identities()["3"]);
-    assert_eq!(native.compilations, "5");
+    assert_eq!(native.compilations, Counter::new(5));
     assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);
 }
 

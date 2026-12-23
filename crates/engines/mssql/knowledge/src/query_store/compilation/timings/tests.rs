@@ -4,7 +4,7 @@ use crate::query_store::{
     identity::query_store_database_namespace,
 };
 use culprit_model::{
-    DatabaseIdentity, DatabaseLocation, NativeQueryIdentity, ResetMarker,
+    Counter, DatabaseIdentity, DatabaseLocation, NativeQueryIdentity, ResetMarker,
     plan::{DefinitionPayload, PayloadUnavailable},
     resources::CompilationMemory,
     workload::StatementOrigin,
@@ -26,7 +26,7 @@ fn observation() -> MssqlQueryCompilation {
             .into(),
         },
         last_compile_at: "2020-01-01T06:01:00Z".into(),
-        compilations: "9007199254740993".into(),
+        compilations: Counter::new(9_007_199_254_740_993),
         average_duration_us: 1500.5,
         timings: MssqlCompilationTimings::default(),
         memory: Some(CompilationMemory { average_kb: Some(4096.5), last_kb: Some(8192.0), maximum_kb: Some(16384.0) }),
@@ -38,12 +38,12 @@ fn observation() -> MssqlQueryCompilation {
 #[test]
 fn native_last_values_are_exact_and_averages_remain_independent_approximate_measurements() {
     let timings = MssqlCompilationTimings {
-        last_duration_us: Some("9007199254740993".into()),
+        last_duration_us: Some(Counter::new(9_007_199_254_740_993)),
         binding: MssqlCompilationStage {
             average_duration_us: Some(125.5),
-            last_duration_us: Some("0".into()),
+            last_duration_us: Some(Counter::new(0)),
             average_cpu_us: None,
-            last_cpu_us: Some(i64::MAX.to_string()),
+            last_cpu_us: Some(Counter::new(i64::MAX as u64)),
         },
         optimization: MssqlCompilationStage {
             average_duration_us: None,
@@ -66,13 +66,13 @@ fn native_last_values_are_exact_and_averages_remain_independent_approximate_meas
 }
 
 #[test]
-fn invalid_bigints_or_nonfinite_negative_averages_do_not_become_valid_zero_measurements() {
-    for value in ["", "-1", "00", "1.0", "1e3", "9223372036854775808", "18446744073709551615"] {
-        let mut timings = MssqlCompilationTimings { last_duration_us: Some(value.into()), ..Default::default() };
-        assert!(!timings.is_valid(), "{value}");
+fn counts_beyond_bigint_or_nonfinite_negative_averages_do_not_become_valid_zero_measurements() {
+    for value in [i64::MAX as u64 + 1, u64::MAX].map(|value| Some(Counter::new(value))) {
+        let mut timings = MssqlCompilationTimings { last_duration_us: value, ..Default::default() };
+        assert!(!timings.is_valid(), "{value:?}");
         timings.last_duration_us = None;
-        timings.binding.last_cpu_us = Some(value.into());
-        assert!(!timings.is_valid(), "{value}");
+        timings.binding.last_cpu_us = value;
+        assert!(!timings.is_valid(), "{value:?}");
     }
     for value in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut timings = MssqlCompilationTimings::default();
@@ -92,7 +92,7 @@ fn invalid_bigints_or_nonfinite_negative_averages_do_not_become_valid_zero_measu
 fn timing_values_never_change_the_query_incarnation_or_repair_a_foreign_namespace() {
     let mut row = observation();
     let key = row.key().unwrap();
-    row.timings.last_duration_us = Some("9007199254740993".into());
+    row.timings.last_duration_us = Some(Counter::new(9_007_199_254_740_993));
     row.timings.binding.average_cpu_us = Some(1.25);
     assert_eq!(row.key().unwrap(), key);
     let body = serde_json::to_vec(&row).unwrap();
@@ -109,7 +109,7 @@ fn timing_values_never_change_the_query_incarnation_or_repair_a_foreign_namespac
     other = row.clone();
     other.identity.qualifiers.insert("initial_compile_at".into(), "2020-01-01T06:00:01Z".into());
     assert_ne!(other.key().unwrap(), key);
-    row.timings.optimization.last_duration_us = Some("-1".into());
+    row.timings.optimization.last_duration_us = Some(Counter::new(u64::MAX));
     assert!(!row.is_valid() && row.key().is_err());
 }
 

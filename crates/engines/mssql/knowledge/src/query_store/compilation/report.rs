@@ -67,7 +67,7 @@ pub(crate) fn bind_cases<'a, Row: super::capture::CompilationSample + 'a>(
         Ok(BoundCompilationCase {
             observation_key,
             native,
-            count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
+            count: native.compilations.get(),
             first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
             binding,
         })
@@ -180,7 +180,6 @@ fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     let row = case.native;
     let explanation = compilation_summary(
         case.count,
-        &row.compilations,
         case.recompile.as_ref().map(|reason| reason.total_milliseconds),
         row.memory.is_none(),
     );
@@ -263,7 +262,7 @@ fn compare_cases(
             report.missing_before += 1;
             continue;
         };
-        let before_count = before_point.compilations.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
+        let before_count = before_point.compilations.get();
         let Some(delta) = case.count.checked_sub(before_count).filter(|_| before_point.reset == case.native.reset)
         else {
             add_issue(&mut report, CompilationComparisonIssue::CounterChanged);
@@ -480,10 +479,11 @@ fn render_change(
 mod tests {
     use super::*;
     use crate::query_store::compilation::MssqlCompilationTimings;
+    use culprit_model::Counter;
     use culprit_model::identity::NativeQueryIdentity;
     use culprit_model::{ResetMarker, SourceId};
 
-    fn sample(count: &str) -> MssqlQueryCompilation {
+    fn sample(count: u64) -> MssqlQueryCompilation {
         MssqlQueryCompilation {
             identity: NativeQueryIdentity {
                 query_id: "42".into(),
@@ -497,7 +497,7 @@ mod tests {
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             last_compile_at: "2020-01-01T12:00:00Z".into(),
-            compilations: count.into(),
+            compilations: Counter::new(count),
             average_duration_us: 15_000.0,
             timings: MssqlCompilationTimings::default(),
             memory: None,
@@ -516,7 +516,7 @@ mod tests {
         let empty = explain_cases(vec![], Some(&source), None, None);
         assert_eq!(empty.summary, t!("view.compilation.summary.empty"));
 
-        let native = sample("5");
+        let native = sample(5);
         let case = BoundCompilationCase {
             observation_key: "k1",
             native: &native,

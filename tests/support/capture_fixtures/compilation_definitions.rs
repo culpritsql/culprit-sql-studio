@@ -1,5 +1,6 @@
 //! Independent native compiler and original Query Store definition selections retain their own capture proofs.
 use super::{CollectionDescription, SourceObservation, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::TelemetryInterval,
@@ -54,8 +55,8 @@ pub fn compilation_definition_evidence_cases() -> Vec<CompilationDefinitionCase>
 fn case(name: &'static str) -> CompilationDefinitionCase {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let [mut baseline, mut current] = crate::capture_fixtures::compilation_intervals::compilation_interval_evidence();
-    native(&mut baseline.1[0]).compilations = "10".into();
-    native(&mut current.1[0]).compilations = "12".into();
+    native(&mut baseline.1[0]).compilations = Counter::new(10);
+    native(&mut current.1[0]).compilations = Counter::new(12);
     native(&mut current.1[0]).average_duration_us = 1_000_000.0;
     let mut definitions = definitions(&current);
     let mut binding = Some(QueryStoreStatementBinding::Matched);
@@ -81,12 +82,12 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             expensive_directive = false;
         }
         "native_zero" => {
-            native(&mut current.1[0]).compilations = "0".into();
+            native(&mut current.1[0]).compilations = Counter::new(0);
             native(&mut current.1[0]).average_duration_us = 0.0;
             expensive_directive = false;
         }
         "native_large_count" => {
-            native(&mut current.1[0]).compilations = "9007199254740993".into();
+            native(&mut current.1[0]).compilations = Counter::new(9_007_199_254_740_993);
             native(&mut current.1[0]).average_duration_us = 1_000.0;
             expensive_directive = false;
         }

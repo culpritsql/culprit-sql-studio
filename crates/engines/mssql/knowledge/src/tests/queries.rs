@@ -4,6 +4,7 @@ use culprit_check_kit::{
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
     test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
 };
+use culprit_model::Counter;
 use culprit_model::{
     DatabaseIdentity, Fix, MeasurementScope, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity, SnapshotBase,
     WorkloadKind,
@@ -81,7 +82,7 @@ fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
         statement: DefinitionPayload::sql_with_grammar("SELECT total FROM app.orders OPTION (RECOMPILE)", grammar),
         origin: StatementOrigin::Application,
         last_compile_at: ScanFixture::TAKEN_AT.into(),
-        compilations: compilations.to_string(),
+        compilations: Counter::new(compilations),
         average_duration_us: average_ms * 1_000.0,
         timings: Default::default(),
         memory: None,
