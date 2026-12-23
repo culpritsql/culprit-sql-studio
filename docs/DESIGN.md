@@ -91,6 +91,10 @@ the warehouse, original-evidence location and independent credentials. Select a 
 then a UTC time to inspect retained incident evidence and history. Acquisition bounds and native clocks stay
 distinct. Coverage and query details start folded; affected queries, culprits and candidates remain separate.
 
+A pinned window is compared with another one. A finding counts as new or gone only when every published analysis of the
+other window was read. The comparison can't see yet whether a window holds collected data that nobody has analyzed, so a
+finding shown as gone may still be in that data.
+
 Archive navigation preserves the last native workspace without displaying its scan controls, report results or
 unqualified command-palette actions. Leaving the view or changing the archive, time or language cancels its owned
 read; late results cannot replace a newer selection. Archive errors offer no live-database fallback.
