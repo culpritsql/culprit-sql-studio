@@ -104,7 +104,7 @@ impl Fixture {
                 },
                 cohort: None,
             },
-            executions: "9007199254740993".into(),
+            executions: Counter::new(9_007_199_254_740_993),
             metrics: vec![],
             page_server_reads: Some(Box::new(PageServerReadStatistics {
                 availability: PageServerReadAvailability::Available,

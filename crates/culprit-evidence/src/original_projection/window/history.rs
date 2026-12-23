@@ -13,7 +13,6 @@ use culprit_model::{
     },
     identity::NativePlanIdentity,
     locate_error,
-    native_counters::exact_count,
     plan::{DefinitionPayload, NativePlanFacts, PlanWire},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::WaitStat,
@@ -31,7 +30,7 @@ mod query;
 
 /// A present but empty counter does not establish a measured variant.
 pub(super) fn executed<Pages>(row: &RuntimeMeasurement<Pages>) -> bool {
-    exact_count(&row.executions).is_some_and(|count| count > 0)
+    row.executions.exact_count().is_some_and(|count| count > 0)
 }
 
 /// Record the provenance of the selected variant, even if its plan text is unavailable.

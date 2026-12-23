@@ -68,7 +68,7 @@ async fn runtime_and_companion_cases_preserve_separate_original_rows_scopes_and_
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
             if !is_definition {
                 let TelemetryRecord::QueryRuntime(native) = &capture.records()[0].row().record else { panic!() };
-                assert_eq!(native.executions, "17");
+                assert_eq!(native.executions, culprit_model::Counter::new(17));
                 assert_eq!(native.page_server_reads.as_ref().unwrap().last_pages.as_deref(), Some("9007199254740993"));
                 let original = records
                     .iter()

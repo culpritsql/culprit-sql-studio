@@ -197,7 +197,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             .unwrap() else {
                 unreachable!()
             };
-            let n = raw.executions.parse::<u64>().unwrap();
+            let n = raw.executions.get();
             runtime_count += n;
             duration_us += raw.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap() * n as f64;
             cpu_us += raw.metric(&RuntimeMetricKey::CpuTime).unwrap().average.unwrap() * n as f64;

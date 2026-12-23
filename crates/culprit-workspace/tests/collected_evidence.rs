@@ -165,7 +165,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
                     plan: None,
                 },
             },
-            executions: format!("{:.0}", query.executions),
+            executions: culprit_model::Counter::new(query.executions.round() as u64),
             metrics,
             page_server_reads: None,
             first_execution_at: query.first_seen.as_deref().map(canonical_time).transpose().unwrap(),
@@ -319,7 +319,7 @@ async fn application_totals_exclude_proven_monitoring_but_keep_unknown_and_missi
             native: definition.identity.native(),
             definition_id: Some(definition.id.clone()),
         });
-        runtime.executions = executions.to_string();
+        runtime.executions = culprit_model::Counter::new(executions);
         runtime.metrics = vec![
             RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, duration_ms),
             RuntimeMetric::average(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Milliseconds, cpu_ms),
@@ -440,7 +440,7 @@ async fn a_plan_from_another_query_generation_cannot_be_attached_through_matchin
     next.id = next.identity.definition_id(&source).unwrap();
     for record in &mut records {
         if let TelemetryRecord::QueryRuntime(row) = record {
-            row.executions = "10".into();
+            row.executions = culprit_model::Counter::new(10);
         }
     }
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[2] else { panic!() };
@@ -461,7 +461,7 @@ async fn interval_shape_and_a_recorded_plan_version_do_not_invent_source_or_curr
     let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     for record in &mut records {
         if let TelemetryRecord::QueryRuntime(row) = record {
-            row.executions = "10".into();
+            row.executions = culprit_model::Counter::new(10);
         }
     }
     let fixture = Fixture::new(source, records).await;
@@ -492,11 +492,11 @@ async fn fragments_are_execution_weighted_and_different_outcomes_stay_separate()
     let (_, source, mut records) = recorded();
     records.truncate(2);
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[1] else { panic!() };
-    runtime.executions = "1".into();
+    runtime.executions = culprit_model::Counter::new(1);
     runtime.metrics = vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Seconds, 0.1)];
     let mut second = runtime.clone();
     second.key.native.id = "another-native-fragment".into();
-    second.executions = "9".into();
+    second.executions = culprit_model::Counter::new(9);
     second.metrics[0].average = Some(1.0);
     let mut aborted = second.clone();
     aborted.key.native.id = "another-native-outcome".into();
@@ -525,7 +525,7 @@ async fn native_large_counts_and_unknown_units_are_retained_without_rounded_anal
     let (_, source, mut records) = recorded();
     records.truncate(2);
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[1] else { panic!() };
-    runtime.executions = "9007199254740993".into();
+    runtime.executions = culprit_model::Counter::new(9_007_199_254_740_993);
     runtime.metrics.push(RuntimeMetric::average(
         RuntimeMetricKey::LogicalReads,
         RuntimeMetricUnit::Pages { bytes_per_page: 16384 },
@@ -547,7 +547,7 @@ async fn native_large_counts_and_unknown_units_are_retained_without_rounded_anal
             _ => None,
         })
         .unwrap();
-    assert_eq!(native.executions, "9007199254740993");
+    assert_eq!(native.executions, culprit_model::Counter::new(9_007_199_254_740_993));
     assert_eq!(
         native.metric(&RuntimeMetricKey::LogicalReads).unwrap().unit,
         RuntimeMetricUnit::Pages { bytes_per_page: 16384 }

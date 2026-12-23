@@ -63,7 +63,7 @@ fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
             references: StatementReferences::default(),
             cohort: None,
         },
-        executions: "1".into(),
+        executions: culprit_model::Counter::new(1),
         metrics: vec![],
         page_server_reads: Some(Box::new(statistics())),
         first_execution_at: None,

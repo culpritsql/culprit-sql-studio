@@ -69,7 +69,7 @@ fn entry<Ref: Clone>(reference: &Ref, runtime: &RuntimeMeasurement) -> Result<Qu
     Ok(QueryRuntimeFragmentEntry {
         reference: reference.clone(),
         native: runtime.key.clone(),
-        executions: runtime.executions.clone(),
+        executions: runtime.executions.into(),
         first_execution_at: runtime.first_execution_at.clone(),
         last_execution_at: runtime.last_execution_at.clone(),
         metrics: runtime.metrics.iter().map(metric).collect(),

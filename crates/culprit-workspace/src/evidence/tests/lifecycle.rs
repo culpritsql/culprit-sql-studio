@@ -69,7 +69,7 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
     let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     for record in &mut records {
         if let TelemetryRecord::QueryRuntime(runtime) = record {
-            runtime.executions = "2".into();
+            runtime.executions = culprit_model::Counter::new(2);
         }
     }
     let expected_records = records.len();

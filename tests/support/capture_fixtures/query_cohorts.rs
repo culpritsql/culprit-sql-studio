@@ -84,9 +84,9 @@ pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, V
         TelemetryRecord::QueryDefinition(query.clone()),
         TelemetryRecord::PlanDefinition(slow.clone()),
         TelemetryRecord::PlanDefinition(fast.clone()),
-        runtime(&query, &slow, "fragment-1", "1", if converged { 10.0 } else { 100.0 }),
-        runtime(&query, &slow, "fragment-2", "9", if converged { 10.0 } else { 1000.0 }),
-        runtime(&query, &fast, "fragment-3", "40", 10.0),
+        runtime(&query, &slow, "fragment-1", 1, if converged { 10.0 } else { 100.0 }),
+        runtime(&query, &slow, "fragment-2", 9, if converged { 10.0 } else { 1000.0 }),
+        runtime(&query, &fast, "fragment-3", 40, 10.0),
         wait(&query, &slow, "wait-1", 25),
         wait(&query, &fast, "wait-2", 5),
     ];
@@ -181,10 +181,10 @@ fn references(query: &QueryDefinition, plan: &PlanDefinition) -> StatementRefere
     }
 }
 
-fn runtime(query: &QueryDefinition, plan: &PlanDefinition, id: &str, count: &str, mean_ms: f64) -> TelemetryRecord {
+fn runtime(query: &QueryDefinition, plan: &PlanDefinition, id: &str, count: u64, mean_ms: f64) -> TelemetryRecord {
     TelemetryRecord::QueryRuntime(RuntimeMeasurement {
         key: key(query, plan, id),
-        executions: count.into(),
+        executions: culprit_model::Counter::new(count),
         metrics: vec![
             RuntimeMetric {
                 minimum: Some(MeasurementValue::Real(mean_ms)),

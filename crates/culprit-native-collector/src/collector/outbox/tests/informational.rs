@@ -219,7 +219,7 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
             );
         }
         if let TelemetryRecord::QueryRuntime(row) = &actual.row().record {
-            assert_eq!(row.executions, "9007199254740993");
+            assert_eq!(row.executions, culprit_model::Counter::new(9_007_199_254_740_993));
         }
     }
     let runtime = original.batches.iter().find(|batch| batch.stream == TelemetryStream::QueryRuntime).unwrap();

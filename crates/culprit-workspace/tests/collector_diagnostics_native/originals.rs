@@ -216,7 +216,7 @@ fn same_query_store_native_interval_plan_outcome_reconciles_all_original_fragmen
     assert_eq!(second.revisions[0].inputs.len(), 2);
     let TelemetryRecord::QueryRuntime(row) = &mut corrected[0] else { unreachable!() };
     row.key.native.id = "9998".into();
-    row.executions = "2".into();
+    row.executions = culprit_model::Counter::new(2);
     source_at(&mut source, 4);
     let third = observe(&source, &corrected, Some(&second.checkpoint), "history-correction");
     assert_eq!(third.checkpoint.episodes.len(), 1);
@@ -440,7 +440,7 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
     assert!(!evidence.matches_episode(&omitted), "the complete same-input population owns group admission");
     let mut changed = exports;
     let TelemetryRecord::QueryRuntime(row) = &mut changed[0].record else { unreachable!() };
-    row.executions = "8".into();
+    row.executions = culprit_model::Counter::new(8);
     let originals = changed
         .iter()
         .zip(&update.revisions[0].inputs)

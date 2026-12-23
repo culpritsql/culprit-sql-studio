@@ -4,10 +4,10 @@ use super::{
     CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
 };
 use crate::{
-    Counter, Result, TelemetryInterval,
+    Result, TelemetryInterval,
     error_detail::DeliveryProblem,
     locate_error,
-    native_counters::{MAX_EXACT_COUNT, exact_count},
+    native_counters::MAX_EXACT_COUNT,
     period::PeriodStats,
     runtime_measurement::{
         MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
@@ -49,7 +49,7 @@ impl CapturedTotals {
             if origin(&row.key.references)?.is_some_and(StatementOrigin::excludes_application_work) {
                 continue;
             }
-            let Some(n) = Counter::from_native_decimal(&row.executions).map(Counter::get) else { return Ok(None) };
+            let n = row.executions.get();
             let Some(count) = totals.executions.checked_add(u128::from(n)) else {
                 return Ok(None);
             };
@@ -221,7 +221,7 @@ impl RuntimeSummary {
         let multiple = fragments.len() > 1;
         let mut stddev = None;
         for (record_id, row) in fragments {
-            let Some(n) = exact_count(&row.executions) else {
+            let Some(n) = row.executions.exact_count() else {
                 return omitted(record_id, CollectedAnalysisLimit::CounterPrecision, limitations);
             };
             if n == 0 {
@@ -396,7 +396,7 @@ pub fn runtime_temporary_space<'a, P: RuntimePageStatistics + 'a>(
         if !row.is_valid() {
             return None;
         }
-        let n = exact_count(&row.executions)?;
+        let n = row.executions.exact_count()?;
         executions = executions.checked_add(n).filter(|count| *count <= MAX_EXACT_COUNT)?;
         if n == 0 {
             continue;

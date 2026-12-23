@@ -65,7 +65,7 @@ pub fn page_server_read_evidence_cases() -> Vec<PageServerReadCase> {
             records.push(runtime(&source, "17", "4", "1", "0", statistics.clone()));
             if name == "single_fragment_with_definitions" {
                 let TelemetryRecord::QueryRuntime(runtime) = &mut records[0] else { unreachable!() };
-                runtime.executions = "1".into();
+                runtime.executions = culprit_model::Counter::new(1);
                 runtime.page_server_reads = Some(Box::new(PageServerReadStatistics {
                     availability,
                     average_pages: Some(17.0),
@@ -228,7 +228,7 @@ fn runtime(
         .qualified("execution_type", outcome);
     TelemetryRecord::QueryRuntime(RuntimeMeasurement {
         key: NativeMeasurementKey { native, references, cohort: Some(cohort) },
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Microseconds, 125.0)],
         page_server_reads: Some(Box::new(statistics)),
         first_execution_at: Some("2020-01-01T06:01:00Z".into()),

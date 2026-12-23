@@ -130,7 +130,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
                 }),
             },
         },
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![
             RuntimeMetric {
                 minimum: Some(MeasurementValue::Real(2.5)),
@@ -189,7 +189,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
     assert_eq!(wire["QueryDefinitionId"], references.query.unwrap().definition_id.unwrap());
     assert_eq!(wire["PlanDefinitionId"], references.plan.unwrap().definition_id.unwrap());
     assert_eq!(wire.get("NativeCohort"), Some(&json!(cohort)));
-    assert_eq!(wire["Executions"], executions);
+    assert_eq!(wire["Executions"], json!(executions));
     assert_eq!(wire.get("PageServerReads"), Some(&json!(page_server_reads)));
     for (column, instant) in [("FirstExecutionAt", first_execution_at), ("LastExecutionAt", last_execution_at)] {
         let expected = chrono::DateTime::parse_from_rfc3339(&instant.unwrap()).unwrap();

@@ -94,7 +94,7 @@ impl Evidence {
                     references: references.clone(),
                     cohort: None,
                 },
-                executions: "9007199254740993".into(),
+                executions: culprit_model::Counter::new(9_007_199_254_740_993),
                 metrics: vec![],
                 page_server_reads: Some(Box::new(statistics())),
                 first_execution_at: Some("2020-01-01T06:01:00Z".into()),

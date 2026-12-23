@@ -82,7 +82,7 @@ fn missing_mean_retains_exact_endpoints_count_and_all_five_independent_page_serv
         ],
     );
     let original = decoded(&row);
-    assert_eq!(original.executions, "1");
+    assert_eq!(original.executions, culprit_model::Counter::new(1));
     let duration = original.metric(&Key::Duration).unwrap();
     assert_eq!(duration.average, None);
     assert_eq!(duration.last, Some(MeasurementValue::count(9_007_199_254_740_993)));

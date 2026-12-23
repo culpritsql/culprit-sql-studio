@@ -68,7 +68,7 @@ pub fn retained_summary<Row>(
     if let [(_, row)] = rows {
         let summary = PageServerReadSummary::NativeFragment {
             native: Some(row.key.native.clone()),
-            executions: row.executions.clone(),
+            executions: row.executions.into(),
             statistics: row.page_server_reads.clone()?,
         };
         if summary.is_valid() {

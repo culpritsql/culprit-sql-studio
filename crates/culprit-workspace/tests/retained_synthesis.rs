@@ -96,12 +96,12 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
                     let cpu = runtime.metric(&RuntimeMetricKey::CpuTime).unwrap();
                     assert_eq!(duration.unit, RuntimeMetricUnit::Milliseconds);
                     assert_eq!(cpu.unit, RuntimeMetricUnit::Milliseconds);
-                    Some((runtime.executions.as_str(), duration.average.unwrap(), cpu.average.unwrap()))
+                    Some((runtime.executions.get(), duration.average.unwrap(), cpu.average.unwrap()))
                 }
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(fragments, [("1", 100.0, 50.0), ("9", 1000.0, 500.0), ("40", 10.0, 5.0)]);
+        assert_eq!(fragments, [(1, 100.0, 50.0), (9, 1000.0, 500.0), (40, 10.0, 5.0)]);
     }
     // Independent native fragments, weighted by their exact original execution counts, in each of two intervals.
     let expected_time = 2.0 * (1.0 * 100.0 + 9.0 * 1000.0 + 40.0 * 10.0);
@@ -278,7 +278,7 @@ async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_e
             _ => None,
         })
         .unwrap();
-    runtime.executions = "11".into();
+    runtime.executions = culprit_model::Counter::new(11);
     let new = capture(source, rows, 2).await;
     let result = analyze_window(&[&old, &new], &window(6, 7)).unwrap();
     let [section] = result.sections.as_slice() else { panic!() };
@@ -663,7 +663,7 @@ async fn exact_execution_sum_can_exceed_a_native_u64_without_inventing_a_float_d
         let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
         for row in &mut rows {
             if let TelemetryRecord::QueryRuntime(runtime) = row {
-                runtime.executions = u64::MAX.to_string();
+                runtime.executions = culprit_model::Counter::new(u64::MAX);
             }
         }
         captures.push(capture(source, rows, sequence).await);

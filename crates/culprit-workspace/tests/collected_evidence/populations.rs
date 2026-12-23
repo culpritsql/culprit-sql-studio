@@ -197,7 +197,7 @@ async fn unresolved_native_queries_in_another_population_do_not_withhold_selecte
         query: Some(NativeDefinitionReference { native: identity.native(), definition_id: None }),
         plan: None,
     };
-    missing.executions = "100".into();
+    missing.executions = culprit_model::Counter::new(100);
     records.push(TelemetryRecord::QueryRuntime(missing));
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
@@ -213,7 +213,7 @@ async fn unresolved_native_queries_in_another_population_do_not_withhold_selecte
     let selected = crate::collected_evidence::analyze_capture(&capture, Some(&populations[0])).unwrap();
     assert_eq!(selected.analyses[0].workload.as_ref().unwrap().total_time_ms, 20.0);
     assert!(analysis.context.records.iter().any(|record| matches!(&record.row.record,
-        TelemetryRecord::QueryRuntime(row) if row.key.native.id == "later-missing-query-runtime" && row.executions == "100")));
+        TelemetryRecord::QueryRuntime(row) if row.key.native.id == "later-missing-query-runtime" && row.executions == culprit_model::Counter::new(100))));
 }
 
 #[tokio::test]
@@ -266,7 +266,7 @@ async fn source_cohort_outcomes_stay_separate_inside_a_selected_population() {
     failed.key.native.id = "native-failed-fragment".into();
     failed.key.native.qualifiers.insert("execution_type".into(), "4".into());
     failed.key.cohort.as_mut().unwrap().qualifiers.insert("native-outcome".into(), "failed".into());
-    failed.executions = "3".into();
+    failed.executions = culprit_model::Counter::new(3);
     failed.metrics[0].average = Some(50.0);
     failed.metrics[0].maximum = Some(MeasurementValue::Real(50.0));
     records.push(TelemetryRecord::QueryRuntime(failed));
@@ -294,7 +294,7 @@ async fn precision_failure_in_another_group_cannot_erase_valid_selected_counts()
     else {
         panic!()
     };
-    runtime.executions = "9007199254740993".into();
+    runtime.executions = culprit_model::Counter::new(9_007_199_254_740_993);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
@@ -393,7 +393,7 @@ async fn the_maximum_declared_population_set_assigns_every_measurement_to_one_in
             }
             key.native.qualifiers.extend(qualifiers.clone());
         }
-        runtime.executions = (index + 1).to_string();
+        runtime.executions = culprit_model::Counter::new(index + 1);
         runtime.metrics[0].average = Some(1.0);
         runtime.metrics[0].minimum = Some(MeasurementValue::Real(0.5));
         runtime.metrics[0].maximum = Some(MeasurementValue::Real(2.0));

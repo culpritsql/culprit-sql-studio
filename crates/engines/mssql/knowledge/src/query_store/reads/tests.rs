@@ -38,8 +38,7 @@ async fn raw_fragments_and_database_aggregates_preserve_native_units_and_exact_c
         .iter()
         .map(|record| match record {
             QueryStoreFragment::QueryRuntime(row) => {
-                row.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap()
-                    * row.executions.parse::<f64>().unwrap()
+                row.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap() * row.executions.get() as f64
             }
             _ => panic!("runtime"),
         })
@@ -60,7 +59,7 @@ async fn raw_fragments_and_database_aggregates_preserve_native_units_and_exact_c
     .unwrap() else {
         panic!("runtime")
     };
-    assert_eq!(row.executions, "9007199254740993");
+    assert_eq!(row.executions, Counter::new(9_007_199_254_740_993));
     assert_eq!(row.key.native.qualifiers["execution_type"], "3");
     assert_eq!(row.key.native.qualifiers["replica_group_id"], "7");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

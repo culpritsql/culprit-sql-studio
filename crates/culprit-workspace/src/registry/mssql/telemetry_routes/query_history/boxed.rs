@@ -153,7 +153,7 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
             assert_eq!(replay.payload_sha256().unwrap(), original.payload_sha256().unwrap());
         }
         let TelemetryRecord::QueryRuntime(runtime) = &exported[0].record else { panic!() };
-        assert_eq!(runtime.executions, "9007199254740993");
+        assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993));
         assert_eq!(trace.close_count(), 1);
         assert_eq!(trace_sql(&trace).iter().filter(|sql| sql.contains("sys.query_store_replicas")).count(), 2);
     }

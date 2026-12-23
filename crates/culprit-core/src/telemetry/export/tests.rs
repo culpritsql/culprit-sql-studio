@@ -382,7 +382,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
                 native: NativeIdentity::new("q1"),
                 references: StatementReferences { query: None, plan: None },
             },
-            executions: "1".into(),
+            executions: Counter::new(1),
             metrics: vec![],
             first_execution_at: None,
             last_execution_at: None,

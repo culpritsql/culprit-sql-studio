@@ -91,7 +91,7 @@ pub(crate) fn interval_queries(destination: &str, schema: &str) -> Recovery {
             native: NativeIdentity::new("runtime-1"),
             references: references.clone(),
         },
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![
             RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.25),
             RuntimeMetric::average(

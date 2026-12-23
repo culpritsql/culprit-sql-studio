@@ -34,7 +34,7 @@ fn malformed_cohort_invalidates_both_runtime_and_wait_measurements() {
     assert!(!native.is_valid());
     let runtime = crate::runtime_measurement::RuntimeMeasurement::<std::convert::Infallible> {
         key: native.clone(),
-        executions: "1".into(),
+        executions: crate::Counter::new(1),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.0)],
         page_server_reads: None,
         first_execution_at: None,

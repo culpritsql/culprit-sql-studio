@@ -253,7 +253,7 @@ impl RuntimePageStatistics for std::convert::Infallible {
 #[engine_owners(api = crate)]
 pub struct RuntimeMeasurement<PageStatistics> {
     pub key: NativeMeasurementKey,
-    pub executions: String,
+    pub executions: crate::Counter,
     pub metrics: Vec<RuntimeMetric>,
     /// Source-qualified remote 8-KiB page reads for this exact native runtime fragment. Native integer
     /// statistics remain exact and independent from physical/local-cache reads and execution time.
@@ -281,7 +281,6 @@ impl<PageStatistics> RuntimeMeasurement<PageStatistics> {
     {
         let mut keys = std::collections::BTreeSet::new();
         self.key.is_valid()
-            && crate::Counter::from_native_decimal(&self.executions).is_some()
             && self.metrics.len() <= MAX_STATEMENT_METRICS
             && self.metrics.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))
             && self.page_server_reads.as_ref().is_none_or(|statistics| statistics.is_valid())

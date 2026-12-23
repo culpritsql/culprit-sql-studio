@@ -240,7 +240,7 @@ fn runtime_entries(
                 reference: Box::new(row.reference.clone()),
                 native: Box::new(runtime.key.clone()),
             },
-            executions: runtime.executions.clone(),
+            executions: runtime.executions.into(),
             explanation,
             statement,
         })

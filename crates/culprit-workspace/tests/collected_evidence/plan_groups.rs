@@ -200,7 +200,7 @@ async fn mismatched_wait_cohort_keeps_only_the_original_plan_positive() {
 async fn zero_execution_rows_do_not_authorize_a_plans_independent_waits() {
     let (source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     for id in ["fragment-1", "fragment-2"] {
-        runtime(&mut records, id).executions = "0".into();
+        runtime(&mut records, id).executions = culprit_model::Counter::new(0);
     }
     let fixture = Fixture::new(source, records).await;
     let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();

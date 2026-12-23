@@ -80,7 +80,7 @@ pub(crate) fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementC
                             definition_id: Some(plan.definition_id(&original.source).unwrap()),
                         }),
                     };
-                    runtime.executions = "17".into();
+                    runtime.executions = culprit_model::Counter::new(17);
                     runtime.page_server_reads = Some(Box::new(PageServerReadStatistics {
                         availability: PageServerReadAvailability::Available,
                         average_pages: Some(12.5),

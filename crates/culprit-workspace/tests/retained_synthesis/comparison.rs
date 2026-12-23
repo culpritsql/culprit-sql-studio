@@ -78,7 +78,7 @@ async fn higher_execution_volume_is_not_a_per_execution_regression_or_a_running_
     let (source, mut rows) = case(7, Some("controlled-native-database-epoch"));
     for row in &mut rows {
         if let TelemetryRecord::QueryRuntime(runtime) = row {
-            runtime.executions = (runtime.executions.parse::<u64>().unwrap() * 2).to_string();
+            runtime.executions = culprit_model::Counter::new(runtime.executions.get() * 2);
         }
     }
     let after = capture(source, rows, 2).await;

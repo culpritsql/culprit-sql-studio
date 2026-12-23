@@ -181,7 +181,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         &capture,
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey { native, references, cohort: Some(cohort) },
-            executions: "2".into(),
+            executions: Counter::new(2),
             metrics: vec![],
             page_server_reads: None,
             first_execution_at: None,
@@ -499,9 +499,9 @@ fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_posit
     let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(original).unwrap()).unwrap();
     assert_eq!(condition(&retained), Some(live));
     let TelemetryRecord::QueryRuntime(row) = retained else { panic!() };
-    for (count, change_identity) in [("0", false), ("2", true)] {
+    for (count, change_identity) in [(0, false), (2, true)] {
         let mut row = row.clone();
-        row.executions = count.into();
+        row.executions = culprit_model::Counter::new(count);
         if change_identity {
             row.key.native.qualifiers.insert("plan_id".into(), "8".into());
         }

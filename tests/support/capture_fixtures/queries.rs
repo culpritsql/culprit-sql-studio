@@ -123,7 +123,7 @@ fn query_evidence_for(engine: culprit_model::EngineId) -> (CollectionDescription
                     .qualified("native-stats-generation", "7"),
                 references: references.clone(),
             },
-            executions: "9007199254740993".into(),
+            executions: culprit_model::Counter::new(9_007_199_254_740_993),
             metrics: vec![
                 duration,
                 RuntimeMetric::average(
@@ -301,7 +301,7 @@ pub fn query_runtime_fragments_for(
         let mut row = first.clone();
         row.key.native.id = format!("original-runtime-{index}");
         row.key.native.qualifiers.insert("execution_type".into(), outcome.into());
-        row.executions = if index == 0 { "2".into() } else { "3".into() };
+        row.executions = culprit_model::Counter::new(if index == 0 { 2 } else { 3 });
         row.metrics = vec![
             RuntimeMetric {
                 key: RuntimeMetricKey::Duration,

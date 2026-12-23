@@ -307,11 +307,11 @@ fn history(
     }
     runtime.key.native.qualifiers.insert("execution_type".into(), execution_type.into());
     runtime.key.cohort.as_mut().unwrap().qualifiers.insert("execution_type".into(), execution_type.into());
-    runtime.executions = if case == HistoryZero { "0" } else { "7" }.into();
+    runtime.executions = Counter::new(if case == HistoryZero { 0 } else { 7 });
     let mut rows = vec![TelemetryRecord::QueryRuntime(runtime.clone())];
     if case == HistoryMultipleFragments {
         runtime.key.native.id = "9999".into();
-        runtime.executions = "11".into();
+        runtime.executions = Counter::new(11);
         rows.push(TelemetryRecord::QueryRuntime(runtime));
     }
     if case == HistoryUnresolved {

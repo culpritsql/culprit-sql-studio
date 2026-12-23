@@ -1,7 +1,7 @@
 //! One Query Store runtime or wait fragment preserves its observed dimensions and native row identity.
 use super::RuntimeMeasurement;
 use crate::row::{
-    NativeRow, integer, invalid_data as malformed, optional_nonnegative_number as optional_number,
+    NativeRow, count, integer, invalid_data as malformed, optional_nonnegative_number as optional_number,
     required_nonnegative_number as number, text,
 };
 use culprit_model::{
@@ -44,7 +44,7 @@ pub fn decode(row: &NativeRow, stream: TelemetryStream, references: StatementRef
     Ok(match stream {
         TelemetryStream::QueryRuntime => QueryStoreFragment::QueryRuntime(RuntimeMeasurement {
             key,
-            executions: integer(row, "count_executions")?.to_string(),
+            executions: count(row, "count_executions")?,
             metrics: super::runtime_fields::decode(row)?,
             page_server_reads: Some(Box::new(super::page_server_reads::decode(row)?)),
             first_execution_at: Some(text(row, "first_execution_at")?),

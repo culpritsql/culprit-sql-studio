@@ -312,7 +312,7 @@ mod tests {
             &CaptureIdentity { observation_id: "runtime-capture".into(), revision: None },
             TelemetryRecord::QueryRuntime(crate::telemetry::RuntimeMeasurement {
                 key,
-                executions: "2".into(),
+                executions: culprit_model::Counter::new(2),
                 metrics: vec![culprit_model::runtime_measurement::RuntimeMetric::average(
                     culprit_model::runtime_measurement::RuntimeMetricKey::Duration,
                     culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,

@@ -284,7 +284,7 @@ fn measurement(id: usize) -> TelemetryRecord {
                 }),
             },
         },
-        executions: "9007199254740993".into(),
+        executions: Counter::new(9_007_199_254_740_993),
         metrics: vec![
             RuntimeMetric {
                 minimum: Some(MeasurementValue::Real(1.0)),

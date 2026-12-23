@@ -104,12 +104,12 @@ async fn unresolved_zero_execution_or_plan_references_never_qualify_trusted_deno
             .find(|case| case.name == "single_fragment_with_definitions")
             .unwrap();
         let TelemetryRecord::QueryRuntime(original) = &mut case.records[0] else { panic!() };
-        original.executions = "1".into();
+        original.executions = culprit_model::Counter::new(1);
         let mut unresolved = original.clone();
         unresolved.key.native.id = "unresolved-second-fragment".into();
         if missing_query {
             unresolved.key.references = StatementReferences::default();
-            unresolved.executions = "0".into();
+            unresolved.executions = culprit_model::Counter::new(0);
         } else {
             let plan = unresolved.key.references.plan.as_mut().unwrap();
             plan.native.id = "5".into();

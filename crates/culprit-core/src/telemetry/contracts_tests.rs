@@ -38,7 +38,7 @@ fn runtime() -> RuntimeMeasurement {
             native: NativeIdentity::new("native-row"),
             references: StatementReferences { query: Some(reference("query")), plan: None },
         },
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.25)],
         page_server_reads: None,
         first_execution_at: None,
@@ -162,7 +162,7 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
     .unwrap();
     assert!(first.record_id.is_some());
     let mut correction = row.clone();
-    correction.executions = "19".into();
+    correction.executions = culprit_model::Counter::new(19);
     correction.key.references.query.as_mut().unwrap().definition_id = Some(digest(b"another-definition"));
     let second = ExportedRecord::new_in(
         &source,
@@ -268,7 +268,6 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     };
     let mut row = runtime();
     row.first_execution_at = Some("invalid instant".into());
-    row.executions = "-1".into();
     let invalid_time = row.canonicalize_instants().unwrap_err();
     let error = TelemetryRecord::QueryRuntime(row)
         .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())

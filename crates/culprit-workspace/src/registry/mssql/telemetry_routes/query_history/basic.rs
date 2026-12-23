@@ -47,7 +47,7 @@ async fn readable_secondary_exports_exact_native_history_without_claiming_local_
         let TelemetryRecord::QueryRuntime(runtime) = &records[0] else { panic!("native runtime") };
         assert_eq!(runtime.key.native.qualifiers["replica_group_id"], "7");
         assert_eq!(runtime.key.native.qualifiers["execution_type"], "3");
-        assert_eq!(runtime.executions, "1");
+        assert_eq!(runtime.executions, culprit_model::Counter::new(1));
         assert_eq!(runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some(3000.0));
         assert_eq!(source.query_count(), 9, "same bounded description plus one pressure/page read");
         assert!(source.finish().await.is_err(), "unread waits/definitions cannot produce complete history");

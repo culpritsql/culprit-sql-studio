@@ -136,7 +136,7 @@ async fn an_unresolved_native_plan_retains_original_counters_without_qualifying_
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(native.iter().map(|row| row.executions.as_str()).collect::<Vec<_>>(), ["1", "9", "40"]);
+    assert_eq!(native.iter().map(|row| row.executions.get()).collect::<Vec<_>>(), [1, 9, 40]);
     let unresolved = native.iter().find(|row| row.key.native.qualifiers["plan_id"] == "8").unwrap();
     assert!(unresolved.key.references.plan.as_ref().unwrap().definition_id.is_none());
 

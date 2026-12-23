@@ -1227,7 +1227,7 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
 
     let mut changed = row.row().clone();
     let TelemetryRecord::QueryRuntime(measurement) = &mut changed.record else { panic!("runtime") };
-    measurement.executions = "4567".into();
+    measurement.executions = culprit_model::Counter::new(4567);
     let mut substituted = valid();
     substituted.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(&changed, row.row_ordinal(), row.native_payload_sha256().into());

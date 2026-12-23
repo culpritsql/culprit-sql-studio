@@ -15,7 +15,7 @@ pub(super) struct QueryCosts(BTreeMap<String, [f64; COSTS.len()]>);
 
 impl QueryCosts {
     pub fn record(&mut self, query: &str, measurement: &RuntimeMeasurement) -> Result<()> {
-        let executions = measurement.executions.parse::<u64>().map_err(|_| invalid_data())?;
+        let executions = measurement.executions.get();
         for metric in &measurement.metrics {
             if let Some(average) = metric.average {
                 self.observe(query, &metric.key, executions, average)?;

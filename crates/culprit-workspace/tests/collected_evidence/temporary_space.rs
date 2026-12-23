@@ -36,7 +36,7 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     first.key.references.query = Some(reference);
     first.key.native.id = "native-space-fragment-0".into();
     first.key.native.qualifiers.insert("native-stats-epoch".into(), "epoch-a".into());
-    first.executions = "2".into();
+    first.executions = culprit_model::Counter::new(2);
     first.first_execution_at = Some(interval.from);
     first.last_execution_at = Some(interval.until);
     first.metrics = vec![
@@ -50,7 +50,7 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     ];
     let mut second = first.clone();
     second.key.native.id = "native-space-fragment-1".into();
-    second.executions = "10".into();
+    second.executions = culprit_model::Counter::new(10);
     second.metrics[0].average = Some(4000.0);
     second.metrics[2].average = Some(0.5);
     records.push(TelemetryRecord::QueryRuntime(second));
@@ -209,13 +209,13 @@ async fn missing_rows_unpublished_captures_and_out_of_bounds_runtime_cannot_esta
 #[tokio::test]
 async fn execution_precision_limits_preserve_the_native_row_without_a_rounded_space_projection() {
     let (source, mut records) = history();
-    runtime(&mut records, 1).executions = "9007199254740993".into();
+    runtime(&mut records, 1).executions = culprit_model::Counter::new(9_007_199_254_740_993);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(has_limit(&analysis, CollectedAnalysisLimit::CounterPrecision));
     assert!(analysis.context.records.iter().any(|record| {
-        matches!(&record.row.record, TelemetryRecord::QueryRuntime(row) if row.executions == "9007199254740993")
+        matches!(&record.row.record, TelemetryRecord::QueryRuntime(row) if row.executions == culprit_model::Counter::new(9_007_199_254_740_993))
     }));
 }

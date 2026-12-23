@@ -120,7 +120,7 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
         let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryRuntime(runtime), .. } = &records[0] else {
             panic!()
         };
-        assert_eq!(runtime.executions, "9007199254740993");
+        assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993));
         let completed = reader.recheck().await.unwrap().complete_membership().unwrap().unwrap();
         assert_eq!(
             reader.query_count(),

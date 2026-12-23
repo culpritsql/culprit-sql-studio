@@ -92,7 +92,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
                 },
                 cohort: Some(NativeIdentity::new("query-store-execution-population").qualified("execution_type", "4")),
             },
-            executions: "1".into(),
+            executions: culprit_model::Counter::new(1),
             metrics: vec![],
             page_server_reads: None,
             first_execution_at: None,

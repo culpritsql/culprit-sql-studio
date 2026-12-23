@@ -83,7 +83,7 @@ fn original() -> CapturedQueryHistoryRead {
                     references: StatementReferences::default(),
                     cohort: None,
                 },
-                executions: (i + 2).to_string(),
+                executions: culprit_model::Counter::new(i as u64 + 2),
                 metrics: vec![
                     metric,
                     RuntimeMetric::average(RuntimeMetricKey::PhysicalReadOperations, RuntimeMetricUnit::Count, 1.25),
