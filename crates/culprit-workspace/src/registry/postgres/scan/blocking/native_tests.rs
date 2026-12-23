@@ -72,8 +72,7 @@ struct Fixture {
 impl Fixture {
     async fn open() -> Self {
         let roster = inspection::roster();
-        let nonce = std::env::var("CULPRIT_PG_ACTIVITY_FIXTURE_NONCE").expect("owned native fixture nonce");
-        assert!(nonce.len() == 24 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let nonce = culprit_postgres_provider::native_test_support::owner();
         assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").unwrap(), "postgres");
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
@@ -291,9 +290,9 @@ impl Fixture {
         enrich(observer, &mut blocked, &keys, 4096, false, inspection::owner().grammar()).await.unwrap();
         let waiter = blocked.records[0].facts.as_ref().unwrap();
         assert_eq!(waiter.key, request_key);
-        assert!(
-            matches!(&waiter.statement, DefinitionPayload::Available { text, .. } if text.contains("ALTER ROLE") && text.contains(&self.role))
-        );
+        // What follows the verb can hold a password, so the masked statement ends there.
+        let DefinitionPayload::Available { text, .. } = &waiter.statement else { panic!("{:?}", waiter.statement) };
+        assert!(text.contains("ALTER ROLE …") && !text.contains(&self.role), "{text}");
         let sessions = blocked.records.iter().map(project).collect::<Vec<_>>();
         let blocking = culprit_core::blocking::analyze_in(
             roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
