@@ -13,6 +13,8 @@ use crate::{
     reads::{self, Availability, DeclaredRead, FileDataset, FileFeatures, FileScope},
 };
 
+mod reports;
+
 const AT: &str = "2026-03-01T10:00:00Z";
 
 #[test]

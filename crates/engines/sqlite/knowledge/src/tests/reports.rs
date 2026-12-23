@@ -1,0 +1,61 @@
+//! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
+
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
+use culprit_model::{Severity, measurement::CounterReading, workload::LoggedFailure};
+
+use crate::{checks::diagnoses, file::SqliteFileHealth};
+
+fn healthy() -> ScanFixture {
+    ScanFixture::of(&culprit_sqlite_portable::PROFILE)
+}
+
+#[test]
+fn every_check_has_a_scan_that_makes_it_report() {
+    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
+}
+
+#[test]
+fn a_write_ahead_log_that_isnt_checkpointed_reports() {
+    const MB: f64 = 1024.0 * 1024.0;
+    let wal = |bytes, before: Option<f64>| {
+        let fixture = healthy().admit();
+        let before =
+            before.map(|count| CounterReading { at: ScanFixture::WINDOW_START.into(), count, reference: None });
+        let health = SqliteFileHealth { wal_bytes: Some(bytes), before };
+        findings(&fixture, &diagnoses::bind_wal(fixture.origin(), Some(&health)))
+    };
+    assert_reports("sqlite-wal:orders", Severity::Low, wal(1_024.0 * MB, None));
+
+    assert_eq!(severity(wal(64.0 * MB - 1.0, None)), None);
+    assert_eq!(severity(wal(64.0 * MB, None)), Some(Severity::Low));
+    assert_eq!(severity(wal(20.0 * MB, Some(4.0 * MB))), Some(Severity::Low), "it grew by 16 MB");
+    assert_eq!(severity(wal(20.0 * MB, Some(4.0 * MB + 1.0))), None);
+}
+
+#[test]
+fn errors_the_application_logged_report() {
+    let logged = |code: &str, count, last_at: Option<&str>| {
+        let fixture = healthy().admit();
+        let row = LoggedFailure {
+            query_id: "q1".into(),
+            statement: "INSERT INTO orders VALUES (?)".into(),
+            code: code.into(),
+            count,
+            first_at: None,
+            last_at: last_at.map(Into::into),
+        };
+        findings(&fixture, &diagnoses::bind_logged_errors(fixture.origin(), vec![&row]))
+    };
+    let now = Some(ScanFixture::TAKEN_AT);
+    assert_reports("logged-errors:q1:SQLITE_FULL", Severity::Medium, logged("SQLITE_FULL", 1.0, now));
+
+    assert_eq!(severity(logged("SQLITE_FULL", 0.0, now)), None);
+    assert_eq!(severity(logged("SQLITE_FULL", 1.0, Some("2026-10-10T12:00:00Z"))), Some(Severity::Medium));
+    assert_eq!(
+        severity(logged("SQLITE_FULL", 1.0, Some("2026-10-10T11:59:59Z"))),
+        Some(Severity::Low),
+        "over a day ago"
+    );
+    assert_eq!(severity(logged("SQLITE_FULL", 1.0, None)), Some(Severity::Low), "at an unknown time");
+    assert_eq!(severity(logged("SQLITE_BUSY", 1_000.0, now)), Some(Severity::Low));
+}

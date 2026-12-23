@@ -98,6 +98,9 @@ pub fn sources() -> impl Iterator<Item = Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod reports;
+
     #[test]
     fn source_inventory_matches_the_exact_docdb_sources() {
         let names: Vec<_> = sources().map(|source| source.name).collect();
