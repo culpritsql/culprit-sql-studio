@@ -159,16 +159,14 @@ pub fn is_archived(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
 /// An operator may drop a read whose record was never started or is already archived. In between, the archive
 /// still needs its files.
 pub fn is_discardable(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
-    let recording = conn
-        .db()
+    conn.db()
         .query_row(
-            "SELECT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
+            "SELECT NOT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
              FROM captures AS c WHERE observation_id=?1",
             [id],
-            |row| row.get::<_, bool>(0),
+            |row| row.get(0),
         )
-        .map_err(failed_here!())?;
-    Ok(!recording && !pins::is_pinned_by_another(conn, &pin_owner(id), id)?)
+        .map_err(failed_here!())
 }
 pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     pins::unpin_pair(tx, &pin_owner(id), id)

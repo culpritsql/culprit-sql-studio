@@ -1,4 +1,6 @@
-use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quarantine_counts_lines, rule_text};
+use crate::outbox_cmd::{
+    capture_quarantine_line, discarded_line, omitted_quarantine_line, quarantine_counts_lines, rule_text,
+};
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_model::error::{Error, Result};
@@ -6,8 +8,9 @@ use culprit_native_collector::collector::service::{DeliveryJournalRole, ServiceR
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary,
-    MonitoringGap, MonitoringGapReason, QuarantineCounts, RecoveredQuarantine,
+    DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiscardedQuarantine, FleetCollectionEvent, FleetSummary,
+    HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, QuarantineCounts,
+    RecoveredQuarantine,
 };
 use culprit_workspace::CollectorRuntime;
 use std::{
@@ -169,6 +172,16 @@ fn unconfirmed_text(captures: u32) -> String {
     culprit_model::t!("outbox.unconfirmed", count = culprit_model::format::count(f64::from(captures)))
 }
 impl ServiceReporter for Reporter<'_> {
+    fn discarded_quarantines(&self, discarded: &[DiscardedQuarantine]) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({"kind":"outbox-discarded","entries":discarded}));
+        }
+        for capture in discarded {
+            self.out.warning(&discarded_line(capture));
+        }
+        Ok(())
+    }
+
     fn saved_outbox_quarantines(
         &self,
         entries: &[RecoveredQuarantine],
@@ -261,16 +274,20 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
-    fn outbox_full(&self, error: &culprit_model::error::Error, unconfirmed: u32) -> Result<()> {
+    fn outbox_full(&self, error: &culprit_model::error::Error, held: HeldCaptures) -> Result<()> {
         if self.out.format() == Format::Json {
             self.out.event(error_fields(
-                serde_json::json!({"kind":"outbox-full","code":error.code,"detail":error.detail,"unconfirmed":unconfirmed}),
+                serde_json::json!({"kind":"outbox-full","code":error.code,"detail":error.detail,"unconfirmed":held.unconfirmed,"quarantined":held.quarantined}),
                 error,
             ))
         } else {
             self.out.warning(&error.message);
-            if unconfirmed > 0 {
-                self.out.warning(&unconfirmed_text(unconfirmed));
+            if held.unconfirmed > 0 {
+                self.out.warning(&unconfirmed_text(held.unconfirmed));
+            }
+            if held.quarantined > 0 {
+                let count = culprit_model::format::count(f64::from(held.quarantined));
+                self.out.warning(&culprit_model::t!("outbox.quarantined", count = count));
             }
             Ok(())
         }
@@ -563,11 +580,12 @@ mod tests {
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
         let reporter = Reporter::new(&out);
         let full = culprit_model::error_detail::OutboxProblem::CapturesFull.error();
-        reporter.outbox_full(&full, 2).unwrap();
+        reporter.outbox_full(&full, HeldCaptures { unconfirmed: 2, quarantined: 3 }).unwrap();
         reporter.outbox_unconfirmed(2).unwrap();
         let records = read_events(output);
         assert_eq!(records.len(), 2);
-        assert_eq!((&records[0]["kind"], &records[0]["unconfirmed"]), (&"outbox-full".into(), &2.into()));
+        assert_eq!(records[0]["kind"], "outbox-full");
+        assert_eq!((&records[0]["unconfirmed"], &records[0]["quarantined"]), (&2.into(), &3.into()));
         assert_eq!(records[0]["detail"], serde_json::json!(full.detail));
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
         let text = unconfirmed_text(2);

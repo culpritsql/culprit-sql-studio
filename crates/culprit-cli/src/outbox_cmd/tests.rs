@@ -106,6 +106,7 @@ fn discard_requires_the_local_outbox_and_capture_id() {
     let crate::Command::Collect(crate::collect_cmd::CollectCommand::Outbox(OutboxCommand::Discard {
         directory,
         observation,
+        quarantined: false,
     })) = command
     else {
         panic!("discard command")

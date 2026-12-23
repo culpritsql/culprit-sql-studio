@@ -60,20 +60,21 @@ pub(super) fn status(inventory: repository::Inventory<NativeCaptures>) -> Outbox
         unfinished: inventory.unfinished,
         connection_controls_pending: inventory.connection_controls_pending,
         charged_bytes: inventory.charged_bytes,
-        entries: inventory
-            .entries
-            .into_iter()
-            .map(|capture| OutboxEntry {
-                capture: capture.identity,
-                connection: capture.connection,
-                request: capture.request,
-                state: capture.state,
-                source_work: capture.source_work,
-                charged_bytes: capture.charged_bytes,
-                problem: capture.problem,
-                quarantine_rule: capture.quarantine_rule,
-            })
-            .collect(),
+        entries: inventory.entries.into_iter().map(entry).collect(),
         next_cursor: inventory.next_cursor,
+    }
+}
+
+pub(super) fn entry(capture: repository::Capture) -> OutboxEntry {
+    OutboxEntry {
+        capture: capture.identity,
+        connection: capture.connection,
+        request: capture.request,
+        state: capture.state,
+        source_work: capture.source_work,
+        charged_bytes: capture.charged_bytes,
+        problem: capture.problem,
+        quarantine_rule: capture.quarantine_rule,
+        quarantined_at: capture.quarantined_at,
     }
 }

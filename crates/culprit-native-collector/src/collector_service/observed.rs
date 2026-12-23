@@ -5,7 +5,9 @@ use crate::collector::{
     delivery::journal::DeliveryHealthReader, health::CollectorHealth, outbox::OutboxDelivery, service::ServiceReporter,
 };
 use culprit_model::Result;
-use culprit_protocol::{DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, MonitoringEnrollmentSummary};
+use culprit_protocol::{
+    DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary,
+};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -31,8 +33,8 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.health.source_refused(error)?;
         self.delegate.source_paused(error)
     }
-    fn outbox_full(&self, error: &culprit_model::error::Error, unconfirmed: u32) -> Result<()> {
-        self.delegate.outbox_full(error, unconfirmed)
+    fn outbox_full(&self, error: &culprit_model::error::Error, held: HeldCaptures) -> Result<()> {
+        self.delegate.outbox_full(error, held)
     }
     fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
         self.delegate.outbox_unconfirmed(captures)
@@ -68,10 +70,10 @@ impl HealthSources {
             }
             unconfirmed = status.unconfirmed_sources;
             if let Some(error) = self.outbox.refusal() {
-                let state = (error.detail.clone(), unconfirmed);
+                let state = (error.detail.clone(), status.held());
                 // A queue near its limit is refused and freed many times a minute, which is still one message.
                 if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= FULL_REMINDER) {
-                    observed.outbox_full(&error, unconfirmed)?;
+                    observed.outbox_full(&error, state.1)?;
                     reported = Some((state, tokio::time::Instant::now()));
                 }
             }

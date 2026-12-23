@@ -1,5 +1,5 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
-use super::records::{connection_control, file_feeds};
+use super::records::{connection_control, diagnostics, file_feeds, outputs, queue};
 use super::{
     CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, room::Space, storage,
     valid_id, validate_limits,
@@ -17,8 +17,8 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_protocol::{
-    CapturedRange, DiagnosticCaptureRef, OutboxCaptureState, OutboxLimits, RecoveredQuarantine, SourceWorkState,
-    TelemetryCollection,
+    CapturedRange, DiagnosticCaptureRef, DiscardedQuarantine, OutboxCaptureState, OutboxLimits, RecoveredQuarantine,
+    SourceWorkState, TelemetryCollection,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::marker::PhantomData;
@@ -75,7 +75,7 @@ CREATE TABLE captures(observation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,seq
   saved_id TEXT CHECK(length(saved_id) BETWEEN 1 AND 64),
   saved_generation TEXT CHECK(length(saved_generation)=49),
   collection TEXT NOT NULL,request_json TEXT NOT NULL CHECK(length(CAST(request_json AS BLOB))<=131072),state TEXT NOT NULL,
-  source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,quarantine_rule TEXT,
+  source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,quarantine_rule TEXT,quarantined_at TEXT,
   manifest_sha TEXT,range_json TEXT,archive_range TEXT,archive_digest TEXT,
   connection_pending_json TEXT CHECK(length(CAST(connection_pending_json AS BLOB))<=69632),
   connection_output TEXT,
@@ -91,7 +91,8 @@ CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DE
 CREATE TABLE capture_discard(
   slot INTEGER PRIMARY KEY CHECK(slot=1),
   observation_id TEXT NOT NULL REFERENCES captures(observation_id)
-);";
+);
+CREATE TABLE discarded_quarantines(observation_id TEXT PRIMARY KEY,rule TEXT,quarantined_at TEXT);";
 
 pub struct PreparedCommit<'a>(Transaction<'a>);
 
@@ -148,6 +149,7 @@ pub struct CaptureRecord<D: CaptureDomain> {
     pub charged_bytes: u64,
     pub problem: Option<OutboxProblem>,
     pub quarantine_rule: Option<NamedRule>,
+    pub quarantined_at: Option<String>,
     request_bytes: u64,
 }
 impl<D: CaptureDomain> CaptureRecord<D> {
@@ -394,6 +396,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 charged_bytes: charge,
                 problem: None,
                 quarantine_rule: None,
+                quarantined_at: None,
                 request_bytes,
             },
             epoch,
@@ -437,7 +440,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if !valid_id(id) {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
-        let mut stmt=self.conn.prepare("SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem,quarantine_rule,saved_id,saved_generation FROM captures WHERE observation_id=?1").map_err(failed_here!())?;
+        let mut stmt=self.conn.prepare("SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem,quarantine_rule,saved_id,saved_generation,quarantined_at FROM captures WHERE observation_id=?1").map_err(failed_here!())?;
         let mut rows = stmt.query([id]).map_err(failed_here!())?;
         let row = rows
             .next()
@@ -469,6 +472,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             request: decode(&request_json)?,
             state,
             quarantine_rule,
+            quarantined_at: row.get(11).map_err(failed_here!())?,
             source_work: decode(&row.get::<_, String>(5).map_err(failed_here!())?)?,
             charged_bytes: bytes_from_sql(row.get(6).map_err(failed_here!())?)?,
             problem: row.get::<_, Option<String>>(7).map_err(failed_here!())?.map(|text| decode(&text)).transpose()?,
@@ -619,14 +623,15 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         tx.execute("DELETE FROM range_heads WHERE observation_id=?1", [&capture.identity.observation_id])
             .map_err(failed_here!())?;
         tx.execute(
-            "UPDATE captures SET state=?1,problem=?2,charged_bytes=?3,manifest_sha=coalesce(?5,manifest_sha),quarantine_rule=?6 WHERE observation_id=?4",
+            "UPDATE captures SET state=?1,problem=?2,charged_bytes=?3,manifest_sha=coalesce(?5,manifest_sha),quarantine_rule=?6,quarantined_at=?7 WHERE observation_id=?4",
             params![
                 encode(&state)?,
                 reason.map(|reason| encode(&reason)).transpose()?,
                 bytes_to_sql(bytes)?,
                 capture.identity.observation_id,
                 terminal_manifest_sha,
-                rule.map(NamedRule::as_str)
+                rule.map(NamedRule::as_str),
+                (state == OutboxCaptureState::Quarantined).then(|| chrono::Utc::now().to_rfc3339())
             ],
         )
         .map_err(failed_here!())?;
@@ -1137,9 +1142,11 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 |row| row.get(0),
             )
             .map_err(failed_here!())?;
-        if !matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
-            || D::collection(&capture.request).is_local_output()
-            || referenced
+        // A damaged capture may have been complete before, with all that a complete one leaves in the journal.
+        let unpublished = matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
+            && !D::collection(&capture.request).is_local_output()
+            && !referenced;
+        if !(unpublished || capture.state == OutboxCaptureState::Quarantined)
             || !connection_control::is_discardable(&JournalRead(&self.conn), id)?
         {
             return Err(locate_error!(
@@ -1150,14 +1157,29 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok(())
     }
 
-    pub fn record_discard(&mut self, id: &str) -> Result<()> {
+    /// The files go before the rows. So this first proves, in a transaction that it drops, that the rows can go.
+    /// `forget` releases what the installed domain keeps for a capture that was complete once.
+    pub fn record_discard(
+        &mut self,
+        id: &str,
+        forget: impl FnOnce(&CaptureTx<'_>, &CaptureRecord<D>) -> Result<()>,
+    ) -> Result<()> {
+        let capture = self.capture(id)?;
+        let trial = self.conn.transaction().map_err(failed_here!())?;
+        Self::discard_rows(&trial, &capture, forget)?;
+        trial.rollback().map_err(failed_here!())?;
         self.conn
             .execute("INSERT INTO capture_discard(slot,observation_id) VALUES(1,?1)", [id])
             .map_err(failed_here!())?;
         Ok(())
     }
 
-    pub fn complete_discard(&mut self, id: &str) -> Result<()> {
+    pub fn complete_discard(
+        &mut self,
+        id: &str,
+        forget: impl FnOnce(&CaptureTx<'_>, &CaptureRecord<D>) -> Result<()>,
+    ) -> Result<()> {
+        let capture = self.capture(id)?;
         let tx = self.conn.transaction().map_err(failed_here!())?;
         let recorded = tx
             .execute("DELETE FROM capture_discard WHERE slot=1 AND observation_id=?1", [id])
@@ -1165,12 +1187,62 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if recorded != 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        connection_control::discard(&CaptureTx::new(&tx), id)?;
+        Self::discard_rows(&tx, &capture, forget)?;
+        tx.commit().map_err(failed_here!())
+    }
+
+    fn discard_rows(
+        tx: &Transaction<'_>,
+        capture: &CaptureRecord<D>,
+        forget: impl FnOnce(&CaptureTx<'_>, &CaptureRecord<D>) -> Result<()>,
+    ) -> Result<()> {
+        let id = &capture.identity.observation_id;
+        let capture_tx = CaptureTx::new(tx);
+        connection_control::discard(&capture_tx, id)?;
+        if capture.state == OutboxCaptureState::Quarantined {
+            diagnostics::discard(&capture_tx, id)?;
+            queue::discard(&capture_tx, id)?;
+            outputs::retire_output(&capture_tx, id)?;
+            unpin_owner(&capture_tx, &format!("derived:{id}"))?;
+            forget(&capture_tx, capture)?;
+            tx.execute(
+                "INSERT INTO discarded_quarantines VALUES(?1,?2,?3)",
+                params![id, capture.quarantine_rule.as_ref().map(NamedRule::as_str), capture.quarantined_at],
+            )
+            .map_err(failed_here!())?;
+            tx.execute("DELETE FROM range_heads WHERE observation_id=?1", [id]).map_err(failed_here!())?;
+            tx.execute("DELETE FROM batches WHERE observation_id=?1", [id]).map_err(failed_here!())?;
+        }
+        if is_pinned(&capture_tx, id)? {
+            return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.discard.still_referenced"));
+        }
         let removed = tx.execute("DELETE FROM captures WHERE observation_id=?1", [id]).map_err(failed_here!())?;
         if removed != 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        tx.commit().map_err(failed_here!())
+        Ok(())
+    }
+
+    /// Quarantined captures that an operator gave up and that no collector has logged yet.
+    pub fn discarded_quarantines(&self) -> Result<Vec<DiscardedQuarantine>> {
+        let mut query = self
+            .conn
+            .prepare("SELECT observation_id,rule,quarantined_at FROM discarded_quarantines ORDER BY rowid")
+            .map_err(failed_here!())?;
+        let mut rows = query.query([]).map_err(failed_here!())?;
+        let mut discarded = vec![];
+        while let Some(row) = rows.next().map_err(failed_here!())? {
+            discarded.push(DiscardedQuarantine {
+                observation_id: row.get(0).map_err(failed_here!())?,
+                quarantine_rule: quarantine::read_rule(row.get_ref(1).map_err(failed_here!())?),
+                quarantined_at: row.get(2).map_err(failed_here!())?,
+            });
+        }
+        Ok(discarded)
+    }
+    pub fn forget_discarded_quarantines(&mut self) -> Result<()> {
+        self.conn.execute("DELETE FROM discarded_quarantines", []).map_err(failed_here!())?;
+        Ok(())
     }
 
     /// A local output that was never Ready starts again in its own allocation, at the charge of a new reservation.

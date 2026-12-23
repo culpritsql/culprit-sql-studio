@@ -18,6 +18,11 @@ pub(crate) trait OutboxExtensions: Send {
     fn on_capture_archived(&self, tx: &CaptureTx<'_>, capture: &Capture) -> Result<()>;
     fn on_capture_evicting(&self, tx: &CaptureTx<'_>, observation_id: &str) -> Result<()>;
     fn on_before_remove(&self, tx: &CaptureTx<'_>, observation_id: &str) -> Result<()>;
+    /// Whatever a complete capture leaves behind goes with a quarantined one, as if both turns had come.
+    fn on_capture_discarded(&self, tx: &CaptureTx<'_>, capture: &Capture) -> Result<()> {
+        self.on_capture_archived(tx, capture)?;
+        self.on_before_remove(tx, &capture.identity.observation_id)
+    }
     fn on_after_remove(&self, tx: &CaptureTx<'_>) -> Result<()>;
     fn qualification_leases_mut(&mut self) -> Option<&mut QualificationLeases>;
     fn synthesis_registered(&self) -> bool;

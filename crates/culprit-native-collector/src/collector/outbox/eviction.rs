@@ -9,16 +9,20 @@ use culprit_model::locate_error;
 use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 
 impl Files {
-    pub(super) fn discard_incomplete(&mut self, id: &str) -> Result<()> {
+    pub(super) fn discard(&mut self, id: &str, quarantined: bool) -> Result<()> {
         self.check_inventory()?;
         if self.journal.pending_discard()?.as_deref() == Some(id) {
             return self.resume_discard();
+        }
+        if (self.journal.capture(id)?.state == OutboxCaptureState::Quarantined) != quarantined {
+            return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.discard.expected_state"));
         }
         self.journal.check_discard(id)?;
         // Check the whole directory before persisting an intent, even if none of its files has been sealed.
         measure(&self.directory(id)?)?;
         self.resume_discard()?;
-        self.journal.record_discard(id)?;
+        let extensions = self.extensions.as_ref();
+        self.store.journal.record_discard(id, |tx, capture| extensions.on_capture_discarded(tx, capture))?;
         self.resume_discard()
     }
 
@@ -26,7 +30,8 @@ impl Files {
         let Some(id) = self.journal.pending_discard()? else { return Ok(()) };
         self.journal.check_discard(&id)?;
         self.remove_capture_files(&id)?;
-        self.journal.complete_discard(&id)
+        let extensions = self.extensions.as_ref();
+        self.store.journal.complete_discard(&id, |tx, capture| extensions.on_capture_discarded(tx, capture))
     }
 
     pub(crate) fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {

@@ -2397,6 +2397,13 @@ coordination state. A clean Outbox inspection uses a sidecar-free read while it 
 An inspection alongside an active owner uses SQLite's coordinated WAL reader. During the owner's WAL setup
 SQLite can create empty sidecars to establish the read snapshot.
 
+A quarantined capture keeps its slot, because the archive never takes it. To give one up, stop the collector and run
+`culprit collect outbox discard DIRECTORY OBSERVATION`. The command shows the rule and since when the capture is
+quarantined, and deletes nothing. Add `--quarantined` to delete its files and the analysis it still owed. If it was the
+record of a failed read, what that read had fetched goes too. A capture that a running investigation or a current
+diagnosis needs is refused. The next start of the collector logs what was discarded as `outbox-discarded`, with the ID,
+the rule and the time. The `outbox-full` event and `culprit collect outbox status` count the quarantined captures.
+
 After reopening, `culprit outbox status` shows the rule beside each quarantined capture on its page and counts across
 the whole Outbox. `culprit outbox recover` shows the counts and rules of captures it quarantined during recovery. Service
 startup reports the current Outbox, archive and delivery quarantines, including each capture quarantined during

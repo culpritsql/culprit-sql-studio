@@ -3,8 +3,8 @@ use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::{Error, Result};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, MonitoringEnrollmentSummary,
-    QuarantineCounts, RangeDomain, RecoveredQuarantine,
+    DeliveryBacklog, DeliveryEntry, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
+    MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
 use std::future::Future;
 use tokio_util::sync::CancellationToken;
@@ -30,13 +30,17 @@ pub trait ServiceReporter: Sync {
     fn synthesis(&self, _turn: &crate::synthesis_health::SynthesisTurn) -> Result<()> {
         Ok(())
     }
-    /// New work waits until delivery frees room. The error names the limit that was reached. The `_unconfirmed`
-    /// captures don't leave with it.
-    fn outbox_full(&self, _error: &Error, _unconfirmed: u32) -> Result<()> {
+    /// New work waits until delivery frees room. The error names the limit that was reached. The `_held` captures
+    /// don't leave with it.
+    fn outbox_full(&self, _error: &Error, _held: HeldCaptures) -> Result<()> {
         Ok(())
     }
     /// So many captures stay until an operator confirms that their database work has stopped.
     fn outbox_unconfirmed(&self, _captures: u32) -> Result<()> {
+        Ok(())
+    }
+    /// An operator gave these up while no collector was running. Each is reported once.
+    fn discarded_quarantines(&self, _discarded: &[DiscardedQuarantine]) -> Result<()> {
         Ok(())
     }
     fn saved_outbox_quarantines(

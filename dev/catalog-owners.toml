@@ -1812,6 +1812,7 @@ keys = [
   "outbox.journal.unsupported_format",
   "outbox.locked",
   "outbox.missing_capture",
+  "outbox.quarantined",
   "outbox.recovery_required",
   "outbox.source_unconfirmed",
   "outbox.storage",

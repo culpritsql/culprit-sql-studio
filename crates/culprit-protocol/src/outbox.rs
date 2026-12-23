@@ -99,6 +99,9 @@ pub struct OutboxEntry<Req> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quarantine_rule: Option<culprit_model::error::NamedRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quarantined_at: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -119,6 +122,31 @@ pub struct OutboxStatus<Req> {
     pub charged_bytes: u64,
     pub entries: Vec<OutboxEntry<Req>>,
     pub next_cursor: Option<String>,
+}
+
+impl<Req> OutboxStatus<Req> {
+    pub fn held(&self) -> HeldCaptures {
+        let crate::QuarantineCounts { by_rule, unknown, overflow } = &self.quarantine_rules;
+        let quarantined = by_rule.values().sum::<u32>() + unknown + overflow;
+        HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined }
+    }
+}
+
+/// A quarantined capture that an operator gave up.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct DiscardedQuarantine {
+    pub observation_id: String,
+    pub quarantine_rule: Option<culprit_model::error::NamedRule>,
+    pub quarantined_at: Option<String>,
+}
+
+/// Captures that keep their slot until an operator decides about them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeldCaptures {
+    /// Nobody knows whether their database work has stopped.
+    pub unconfirmed: u32,
+    /// Their files failed an integrity check.
+    pub quarantined: u32,
 }
 
 impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {

@@ -2609,9 +2609,9 @@ COLLECTOR_BINDING_CYCLE_MODULES = (
     "record_verification", "service", "store_wiring", "synthesis", "verified_original",
 )
 COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
-COLLECTOR_CAPTURE_TABLES = frozenset({
-    "metadata", "captures", "batches", "range_heads", "diagnostic_pins", "capture_discard", "file_feed_heads",
-})
+COLLECTOR_CAPTURE_TABLES = frozenset(
+    "metadata captures batches range_heads diagnostic_pins capture_discard discarded_quarantines file_feed_heads".split()
+)
 # What each outbox owner's SQL may name. The repository declares the connection columns in the capture's row.
 COLLECTOR_CAPTURE_OWNERS = {"repository": r"(?!file_feed_|connection_)\w+", "file_feeds": r"captures|file_feed_heads",
                             "connection_control": r"captures|connection_\w+"}

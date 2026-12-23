@@ -17,6 +17,11 @@ pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter)
     if !saved.entries.is_empty() {
         reporter.saved_outbox_quarantines(&saved.entries, &saved.quarantine_rules, saved.omitted)?;
     }
+    let discarded = outbox.discarded_quarantines().await?;
+    if !discarded.is_empty() {
+        reporter.discarded_quarantines(&discarded)?;
+        outbox.forget_discarded_quarantines().await?;
+    }
     Ok(recovery)
 }
 

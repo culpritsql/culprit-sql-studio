@@ -12,8 +12,8 @@ use culprit_native_collector::collector::capture::{self, SourceFactory};
 use culprit_native_collector::collector::{delivery::recovery::RecoveryStore as _, outbox::CaptureLease};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    ArchiveOutbox as _, CollectionStatus, OutboxCaptureState, connection_control::CollectorCaptureOutcome,
-    source_observation::SourceObservation,
+    ArchiveOutbox as _, CollectionStatus, HeldCaptures, OutboxCaptureState,
+    connection_control::CollectorCaptureOutcome, source_observation::SourceObservation,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -61,8 +61,8 @@ impl ServiceReporter for Progress {
         self.collected.fetch_add(usize::from(event.status == CollectionStatus::Complete), Ordering::SeqCst);
         Ok(())
     }
-    fn outbox_full(&self, error: &culprit_model::Error, unconfirmed: u32) -> Result<()> {
-        assert_eq!(unconfirmed, 0, "the archive can free this whole queue");
+    fn outbox_full(&self, error: &culprit_model::Error, held: HeldCaptures) -> Result<()> {
+        assert_eq!(held.unconfirmed, 0, "the archive can free this whole queue");
         let Some(culprit_model::ErrorDetail::Outbox(problem)) = error.detail else {
             panic!("not a full queue: {error:?}")
         };

@@ -61,7 +61,14 @@ impl Files {
         id: &str,
         rule: Option<&culprit_model::error::NamedRule>,
     ) -> Result<()> {
-        let capture = self.journal.capture(id)?;
+        let capture = match self.journal.capture(id) {
+            Ok(capture) => capture,
+            // An operator discarded it, and its delivery only noticed the missing files afterwards.
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         if capture.source_work != SourceWorkState::Quiescent {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }

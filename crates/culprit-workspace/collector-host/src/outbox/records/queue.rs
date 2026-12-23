@@ -323,6 +323,12 @@ pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
         .map_err(failed_here!())
 }
 
+/// The analysis of a discarded capture is never made.
+pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    tx.db().execute("DELETE FROM synthesis_jobs WHERE primary_id=?1", [id]).map_err(failed_here!())?;
+    Ok(())
+}
+
 pub fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     if pending(tx, id)? {
         return Err(locate_error!(integrity()));

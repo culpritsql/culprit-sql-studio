@@ -111,6 +111,19 @@ pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> R
         )
         .map_err(failed_here!())
 }
+/// The diagnosis that a discarded capture owed is never made, and later ones no longer look back at it. A diagnosis
+/// that was itself damaged is made again.
+pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    capture_journal::unpin_owner(tx, &format!("input:{id}"))?;
+    capture_journal::pins::unpin_from(tx, "input:", id)?;
+    for unfinished in [
+        "DELETE FROM diagnostic_inputs WHERE observation_id=?1 AND acknowledged=0",
+        "DELETE FROM diagnostic_steps WHERE observation_id=?1 AND result_json IS NULL",
+    ] {
+        tx.db().execute(unfinished, [id]).map_err(failed_here!())?;
+    }
+    Ok(())
+}
 pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
     conn.db().query_row(
                 "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",

@@ -16,7 +16,7 @@ use culprit_protocol::connection_control::AttemptPurpose;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
-    CapturedRange, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
+    CapturedRange, DiscardedQuarantine, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
     collector_fleet::DiagnosticAttemptReceipt,
 };
 use std::{path::Path, sync::Arc};
@@ -211,9 +211,26 @@ impl Outbox {
     /// capture cannot be discarded. Recovery completes a deletion after its intent is durable.
     pub async fn discard_incomplete(&mut self, observation_id: &str) -> Result<()> {
         let id = observation_id.to_owned();
-        self.files.run(|| move |files| files.discard_incomplete(&id)).await?;
+        self.files.run(|| move |files| files.discard(&id, false)).await?;
         self.room.free();
         Ok(())
+    }
+    /// Gives up a capture whose files failed an integrity check, with the analysis it still owed.
+    pub async fn discard_quarantined(&mut self, observation_id: &str) -> Result<()> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.discard(&id, true)).await?;
+        self.room.free();
+        Ok(())
+    }
+    pub async fn entry(&self, observation_id: &str) -> Result<OutboxEntry> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.journal.capture(&id).map(super::domain::entry)).await
+    }
+    pub(crate) async fn discarded_quarantines(&self) -> Result<Vec<DiscardedQuarantine>> {
+        self.files.run(|| |files| files.journal.discarded_quarantines()).await
+    }
+    pub(crate) async fn forget_discarded_quarantines(&mut self) -> Result<()> {
+        self.files.run(|| |files| files.journal.forget_discarded_quarantines()).await
     }
     pub(crate) async fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
         self.files.run(|| |files| files.journal.saved_quarantines()).await
