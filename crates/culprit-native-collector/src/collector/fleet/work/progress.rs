@@ -55,7 +55,7 @@ impl Checkpoint {
             return Err(Refusal::OtherDatabase(Box::new(other)));
         }
         let gap = |range: &TelemetryRange, reason| {
-            record_gap(job, range, reason, &manifest.capture, now).map_err(Refusal::Checkpoint)
+            record_gap(job, range, reason, Some(&manifest.capture), now).map_err(Refusal::Checkpoint)
         };
         let after_expiry = self.retained.as_ref().is_some_and(|before| before.expired.is_some());
         let mut durable_gaps = Vec::new();
@@ -166,11 +166,11 @@ fn admit(request: &CollectionRequest, manifest: &CollectionManifest) -> Result<A
     }
 }
 
-fn record_gap(
+pub(in crate::collector::fleet) fn record_gap(
     job: &Job,
     range: &TelemetryRange,
     reason: FleetGapReason,
-    capture: &CaptureIdentity,
+    capture: Option<&CaptureIdentity>,
     now: DateTime<Utc>,
 ) -> Result<FleetGap> {
     let range = range.canonical()?;
@@ -183,6 +183,6 @@ fn record_gap(
         range,
         reason,
         recorded_at: now.to_rfc3339(),
-        capture: Some(capture.clone()),
+        capture: capture.cloned(),
     })
 }

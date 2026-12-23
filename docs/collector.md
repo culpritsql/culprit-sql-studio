@@ -1480,9 +1480,18 @@ reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale
 
 ### SQL Server Query Store in Standard mode
 
-The collector discovers closed intervals separately from activity. The current lane reads the latest
-closed interval first. Backfill starts at the oldest eligible interval. Retention and Query Store capture
-policy limit what the database exposes. The collector does not change either setting.
+The collector discovers closed intervals separately from activity. It looks at the last two hours and reads the
+latest closed interval first. Retention and Query Store capture policy limit what the database exposes. The
+collector does not change either setting.
+
+If the collector or its database was away for longer, the intervals that closed meanwhile follow as soon as the
+last two hours are read, the oldest one first. They make way again for every new hour. The collector goes back 24
+hours at most. Each of these intervals can use the database for up to 12 minutes, so a full day takes less than five
+hours of reading beside the current work. Whatever is older becomes a recorded gap. Before the first start nothing was missed, so the first read covers two hours. If
+Query Store has already deleted an interval, it looks the same as an hour without any query, and no gap says so.
+
+In a schedule of your own, `lookback_seconds` can be longer than `reconcile_seconds`. A second lane then reads the
+older intervals, oldest first, and it replaces the catch-up of 24 hours.
 
 When lookback and reconciliation cover the same window and the total timeout is at most 30 seconds,
 a committed batch can continue after 30 seconds. Separate current and backfill lanes share their

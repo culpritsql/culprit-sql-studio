@@ -26,6 +26,7 @@ mod progress;
 mod retained;
 use catalog::CatalogPosition;
 use progress::Refusal;
+pub(super) use progress::record_gap;
 use retained::Retained;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -41,6 +42,7 @@ pub struct Checkpoint {
     pub(super) catalog: Option<CatalogPosition>,
     pub(super) history: Option<history::Scan>,
     pub(super) recent: history::Reconciliations,
+    pub(super) reach: history::Reach,
 }
 pub(super) struct WorkResult {
     pub event: FleetCollectionEvent,

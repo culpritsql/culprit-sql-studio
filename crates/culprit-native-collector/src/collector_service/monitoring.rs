@@ -245,7 +245,7 @@ impl Enrollment {
                 ScheduledCollection::DeadlockHistory { window_seconds: HISTORY_WINDOW_SECONDS, overlap_seconds: 0 }
             }
             RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
-                // A single current lane reconciles recently closed intervals. Older history requires an explicit lookback.
+                // A single lane reads recently closed intervals, and after an outage those of the last day.
                 ScheduledCollection::QueryHistory {
                     lookback_seconds: QUERY_RECONCILIATION_SECONDS,
                     reconcile_seconds: QUERY_RECONCILIATION_SECONDS,

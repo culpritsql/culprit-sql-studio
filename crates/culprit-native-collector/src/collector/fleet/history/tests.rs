@@ -23,6 +23,8 @@ fn scan(until: &str, end: &str, length: TimeDelta) -> Scan {
             limit: DISCOVERY_PAGE_ROWS,
             budget: CollectionBudget::default(),
         },
+        is_late: false,
+        began: at(until),
         page: Some(IntervalDiscoveryPage {
             database: DatabaseIdentity::server(engine, "db", "original.invalid", 1433, None),
             partition: SourcePartition::Target,
@@ -65,4 +67,17 @@ fn an_hour_that_waited_long_for_its_turn_is_read_before_a_newer_one_is_looked_fo
 fn intervals_that_close_faster_than_they_are_read_keep_their_order() {
     let short = scan("10:05:00", "10:05:00", TimeDelta::minutes(5));
     assert!(!short.is_outdated(at("11:30:00")).unwrap());
+}
+
+#[test]
+fn missed_hours_make_way_for_a_new_one_and_for_short_intervals_every_half_hour() {
+    // Asked at 20:10 for what closed until 18:10.
+    let missed =
+        |length| Scan { is_late: true, began: at("20:10:00"), next: 0, ..scan("18:10:00", "18:00:00", length) };
+    let hours = missed(TimeDelta::hours(1));
+    assert!(!hours.is_outdated(at("20:59:59")).unwrap());
+    assert!(hours.is_outdated(at("21:00:00")).unwrap());
+    let short = missed(TimeDelta::minutes(5));
+    assert!(!short.is_outdated(at("20:39:00")).unwrap());
+    assert!(short.is_outdated(at("20:40:00")).unwrap());
 }

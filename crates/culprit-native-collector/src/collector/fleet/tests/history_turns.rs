@@ -26,6 +26,7 @@ use culprit_protocol::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::Path,
     sync::Mutex,
 };
 
@@ -301,12 +302,22 @@ fn fleet(pools: &[&str]) -> FleetInventory {
     fleet
 }
 
-/// Run the fleet from `start` to `end`, as fast as this machine can. The reads take as long as measured ones.
 async fn run(shard: &Shard, pools: &[&str], start: DateTime<Utc>, end: DateTime<Utc>) {
-    let root = tempfile::tempdir().unwrap();
+    run_in(tempfile::tempdir().unwrap().path(), shard, pools, start, end).await;
+}
+
+/// Run the fleet from `start` to `end`, as fast as this machine can. The reads take as long as measured ones.
+async fn run_in(root: &Path, shard: &Shard, pools: &[&str], start: DateTime<Utc>, end: DateTime<Utc>) {
     let fleet = fleet(pools);
-    let journal = FleetJournal::open(&root.path().join("state"), &fleet, "one").await.unwrap();
-    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let journal = FleetJournal::open(&root.join("state"), &fleet, "one").await.unwrap();
+    let queue = root.join("outbox");
+    let mut outbox = if queue.exists() {
+        let mut outbox = Outbox::open(test_capture_admission(), &queue).unwrap();
+        outbox.recover().await.unwrap();
+        outbox
+    } else {
+        outbox(&queue).await
+    };
     let mut storage = CaptureStorage::local(&mut outbox);
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
     let mut now = Duration::ZERO;
@@ -380,4 +391,32 @@ async fn one_slow_plan_holds_back_neither_the_other_top_queries_nor_the_rest() {
     let reads = shard.reads.lock().unwrap();
     let slow = reads.iter().filter(|(_, read)| !read).map(|(ids, _)| ids.len()).collect::<Vec<_>>();
     assert_eq!(slow[..3], [6, 1, 1], "a batch, the first of its plans, and once more after everything else");
+}
+
+#[tokio::test]
+async fn hours_from_an_outage_are_read_after_the_current_ones_and_each_starts_with_its_top_queries() {
+    let shard = Shard { first_hour: 6, ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    let pools = ["west", "east"];
+    // The collector is down from 09:30 until 18:10. Nine hours close meanwhile, and its current window has two of them.
+    run_in(root.path(), &shard, &pools, at("08:20:00"), at("09:30:00")).await;
+    let before = shard.captures.lock().unwrap().len();
+    run_in(root.path(), &shard, &pools, at("18:10:00"), at("21:10:00")).await;
+    let captures = shard.captures.lock().unwrap().clone();
+    for database in (0..pools.len()).map(|index| format!("db{index}")) {
+        let after = captures[before..].iter().filter(|capture| capture.connection == database).collect::<Vec<_>>();
+        let first = |hour: &str| after.iter().position(|capture| capture.hour.native_id == hour);
+        // The newest hour comes first, then the missed ones from the oldest on.
+        assert_eq!((first("17"), first("08")), (Some(0), None), "08 was read before the outage: {database}");
+        let missed = ["09", "10", "11", "12", "13", "14", "15"].map(|hour| first(hour).unwrap());
+        assert!(missed.is_sorted() && first("16").unwrap() < missed[0], "{database}: {missed:?}");
+        for hour in ["09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"] {
+            let hour = after.iter().filter(|capture| capture.hour.native_id == hour).collect::<Vec<_>>();
+            assert!(hour.last().unwrap().missing.is_empty(), "{database} {hour:?}");
+            assert!(hour.iter().any(|capture| capture.missing_top == 0 && !capture.missing.is_empty()));
+        }
+        // An hour that closes meanwhile doesn't wait for the missed ones.
+        let closed = after[first("18").unwrap()];
+        assert!(closed.at - at("19:00:00") < TimeDelta::minutes(20), "{database}: {}", closed.at);
+    }
 }
