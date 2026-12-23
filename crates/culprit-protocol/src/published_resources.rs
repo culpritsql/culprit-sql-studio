@@ -203,3 +203,6 @@ pub(crate) fn field(name: &'static str, valid: bool) -> Result<()> {
 fn utc(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     culprit_model::parse_zero_offset(value).ok()
 }
+
+#[cfg(test)]
+mod tests;

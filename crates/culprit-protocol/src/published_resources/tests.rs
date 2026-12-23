@@ -1,4 +1,4 @@
-use culprit_protocol::{
+use crate::{
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
     PublishedResourceWindow,
 };
