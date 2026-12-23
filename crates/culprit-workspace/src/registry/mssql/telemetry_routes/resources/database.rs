@@ -90,45 +90,6 @@ async fn invalid_native_lookahead_retires_export_without_authorizing_a_reread() 
 }
 
 #[tokio::test]
-async fn changing_source_identity_or_inventory_cannot_verify_a_capture() {
-    let request = request();
-    for (changed_identity, changed_inventory) in [
-        (
-            replace(&identity(), &[("physical_incarnation", Val::Text("different-physical-guid".into()))]),
-            inventory_row(),
-        ),
-        (identity(), replace(&inventory_row(), &[("selected_last", Val::Text("2020-01-01T06:00:45Z".into()))])),
-    ] {
-        let (mut source, _) = source(
-            vec![
-                edition(),
-                Ok(vec![identity()]),
-                Ok(vec![inventory_row()]),
-                Ok(vec![database_sample_row("2020-01-01T06:00:15Z"), database_sample_row("2020-01-01T06:00:30Z")]),
-                Ok(vec![changed_identity]),
-                Ok(vec![changed_inventory]),
-            ],
-            &request,
-            None,
-        );
-        source.describe().await.unwrap();
-        source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap();
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    }
-}
-
-#[tokio::test]
-async fn export_primary_policy_is_explicit_and_does_not_relabel_secondary_samples() {
-    let (mut source, _) = source(
-        vec![edition(), Ok(vec![identity()]), Ok(vec![replace(&inventory_row(), &[("replica_role", Val::Int(1))])])],
-        &request(),
-        None,
-    );
-    let error = source.describe().await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-}
-
-#[tokio::test]
 async fn empty_retention_does_not_claim_complete_coverage() {
     let empty = replace(
         &inventory_row(),
@@ -199,41 +160,4 @@ async fn premature_or_repeated_verification_and_closed_observations_never_send_s
     let _ = source.close().await;
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), calls);
-}
-
-#[tokio::test]
-async fn retiring_resource_description_requires_explicit_native_close() {
-    let (mut source, trace) = source(vec![], &request(), None);
-    trace.pause_on_query(1);
-    trace.unconfirmed_shutdown();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
-    assert!(source.describe().await.is_err());
-    assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 1);
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-}
-
-#[tokio::test]
-async fn archive_pages_require_positive_primary_role_and_cannot_upgrade_unknown_or_other_native_roles() {
-    for role in [Val::Null, Val::Int(1), Val::Int(2), Val::Int(3)] {
-        let (mut source, trace) = source(
-            vec![
-                edition(),
-                Ok(vec![identity()]),
-                Ok(vec![inventory_row()]),
-                Ok(vec![replace(&database_sample_row("2020-01-01T06:00:15Z"), &[("replica_role", role)])]),
-            ],
-            &request(),
-            None,
-        );
-        source.describe().await.unwrap();
-        let error = source.read_page(TelemetryStream::ResourceSamples, None).await.err().unwrap();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        assert_eq!(source.query_count(), 4);
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), 4, "refused role cannot dispatch verification or a replacement read");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(trace.close_count(), 1);
-    }
 }

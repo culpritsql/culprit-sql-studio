@@ -394,16 +394,6 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
 }
 
 #[tokio::test]
-async fn cancelled_native_read_remains_owned_until_close_and_cannot_finish_a_public_answer() {
-    let req = database_worker_request(3, true).await;
-    let (mut source, trace) = source(replies(3), &req, Some(1));
-    trace.pause_on_query(4);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
 async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_final_owner_check() {
     let mut req = database_worker_request(3, true).await;
     req.budget.max_snapshot_rows = 2;

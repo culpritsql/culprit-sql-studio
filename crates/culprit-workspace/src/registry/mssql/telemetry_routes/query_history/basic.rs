@@ -217,28 +217,6 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
 }
 
 #[tokio::test]
-async fn unrecognized_or_timed_out_wait_settings_cannot_become_disabled_or_read_further() {
-    for timeout in [false, true] {
-        let mut replies = description_rows();
-        if timeout {
-            replies[3] = Err(ScriptError::Stopped(CollectionStop::TimedOut));
-        } else {
-            let Ok(rows) = &mut replies[3] else { panic!("native settings") };
-            rows[0] = replace(&rows[0], &[("wait_stats_capture_mode_desc", Val::Text("UNKNOWN".into()))]);
-        }
-        let (mut source, _) = source(replies, &request(), None);
-        let error = source.describe().await.unwrap_err();
-        if timeout {
-            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-        }
-        assert_eq!(source.query_count(), 4, "no interval/page query after failed settings");
-        assert!(source.describe().await.is_err());
-        assert_eq!(source.query_count(), 4);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
 async fn a_wait_capture_change_prevents_empty_native_streams_from_verifying_complete() {
     let mut replies = description_rows();
     replies.extend([

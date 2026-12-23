@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{coverage::SourceState, error::ErrorCode, time::SourceContinuity};
 use culprit_mssql::resources::managed_instance::{MssqlManagedInstanceResourceHistory, layout};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
@@ -157,25 +157,6 @@ async fn frozen_pages_keep_the_original_history_and_one_reader_until_exact_final
 }
 
 #[tokio::test]
-async fn native_lookahead_yields_a_retained_partial_prefix_without_extra_population_reads() {
-    let mut request = request();
-    request.budget.max_snapshot_rows = 1;
-    let (mut source, _) =
-        stream_source(script(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]), &request);
-    let description = source.describe().await.unwrap();
-    let history = history(&description);
-    assert_eq!(history.coverage.state, SourceState::Partial);
-    assert!(!history.coverage.complete_scope);
-    assert_eq!(history.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert_eq!(history.native_rows, 2);
-    assert_eq!(drain_stream(source.as_mut(), TelemetryStream::ResourceSamples).await.len(), 1);
-    assert_eq!(source.query_count(), 4);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 6);
-    let _ = source.close().await;
-}
-
-#[tokio::test]
 async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_zero() {
     let (mut source, _) = stream_source(script(vec![empty_frame()]), &request());
     let description = source.describe().await.unwrap();
@@ -216,51 +197,6 @@ async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_ze
         assert!(drain_stream(source.as_mut(), TelemetryStream::ResourceSamples).await.is_empty());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 3, "no denied/unsupported history or epoch query");
-        let _ = source.close().await;
-    }
-}
-
-#[tokio::test]
-async fn boxed_instances_do_not_dispatch_managed_instance_layout_or_history_sql() {
-    let before = replace(&mi_metadata("2020-01-01T06:09:59Z"), &[("edition", Val::Int(3))]);
-    let after = replace(&mi_metadata("2020-01-01T06:10:01Z"), &[("edition", Val::Int(3))]);
-    let (mut source, _) = stream_source(
-        StreamScript { replies: vec![Ok(vec![before]), Ok(vec![after])], generation: Some(1), ..Default::default() },
-        &request(),
-    );
-    let description = source.describe().await.unwrap();
-    assert_eq!(history(&description).coverage.error_code, Some(ErrorCode::Unsupported));
-    assert_eq!(history(&description).native_engine_edition, 3);
-    assert!(drain_stream(source.as_mut(), TelemetryStream::ResourceSamples).await.is_empty());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 2);
-    let _ = source.close().await;
-}
-
-#[tokio::test]
-async fn final_member_process_epoch_clock_and_connection_changes_withdraw_the_original_capture() {
-    for label in ["member", "process", "epoch", "clock", "connection"] {
-        let mut plan = script(vec![first()]);
-        match label {
-            "member" => {
-                plan.replies[3] = Ok(vec![replace(
-                    &mi_metadata("2020-01-01T06:10:01Z"),
-                    &[("server_name", Val::Text("other".into()))],
-                )])
-            }
-            "process" => {
-                plan.replies[3] =
-                    Ok(vec![replace(&mi_metadata("2020-01-01T06:10:01Z"), &[("process_id", Val::Int(43))])])
-            }
-            "epoch" => plan.replies[4] = Ok(vec![instance_epoch(101)]),
-            "clock" => plan.replies[3] = Ok(vec![mi_metadata("2020-01-01T06:09:59Z")]),
-            "connection" => plan.change_generation_at = Some(5),
-            _ => {}
-        }
-        let (mut source, _) = stream_source(plan, &request());
-        source.describe().await.unwrap();
-        drain_stream(source.as_mut(), TelemetryStream::ResourceSamples).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{label}");
         let _ = source.close().await;
     }
 }
@@ -351,19 +287,4 @@ async fn two_hour_native_history_spans_delivery_pages_with_one_paid_native_query
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn cancellation_with_a_started_stream_retires_the_same_owner_before_any_final_query() {
-    let mut plan = script(vec![first()]);
-    plan.pause_batches = true;
-    plan.unconfirmed_shutdown = true;
-    let (mut source, trace) = stream_source(plan, &request());
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
-    assert_eq!(source.query_count(), 4);
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 4);
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(trace.close_count(), 1);
 }

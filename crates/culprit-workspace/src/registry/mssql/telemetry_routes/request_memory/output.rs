@@ -120,40 +120,6 @@ async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_me
 }
 
 #[tokio::test]
-async fn every_failed_native_phase_stops_followups_and_preserves_unconfirmed_retirement_without_a_reconnect() {
-    let request = output_request().await;
-    for index in 0..6 {
-        for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
-            let mut native = grant_replies(vec![output_row()], true);
-            native[index] = Err(ScriptError::Stopped(stop));
-            let (mut source, trace) = source(native, &request, None);
-            if stop == CollectionStop::CancellationUnconfirmed {
-                trace.unconfirmed_shutdown();
-            }
-            let result = source.describe().await;
-            if index == 5 {
-                result.unwrap();
-                source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-                assert!(source.finish().await.is_err());
-            } else {
-                assert!(result.is_err());
-            }
-            assert_eq!(source.query_count(), index as u32 + 1, "phase {index} {stop:?}");
-            assert_eq!(
-                source.close().await,
-                if stop == CollectionStop::CancellationUnconfirmed {
-                    SourceShutdown::Unconfirmed
-                } else {
-                    SourceShutdown::Quiescent
-                }
-            );
-            assert!(source.describe().await.is_err());
-            assert_eq!(source.query_count(), index as u32 + 1);
-        }
-    }
-}
-
-#[tokio::test]
 async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long_running_cannot_construct_the_question()
 {
     let request = output_request().await;

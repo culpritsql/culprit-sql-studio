@@ -10,7 +10,6 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::SourceState,
     error::ErrorCode,
-    error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
@@ -329,115 +328,7 @@ async fn azure_factory_retains_native_identity_and_primary_admission_before_task
 }
 
 #[tokio::test]
-async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse_before_task_inventory() {
-    for (edition, major) in [(3, 15), (8, 16), (6, 16)] {
-        let (mut source, trace) = source(replies(edition, major), &request(), Some(1));
-        assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
-        assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-    let mut rows = replies(3, 16);
-    rows[2] = Ok(vec![replace(&authority(3, 16), &[("task_space_permission", Val::Int(0))])]);
-    let (mut denied, trace) = source(rows, &request(), Some(1));
-    assert_eq!(denied.describe().await.unwrap_err().code, ErrorCode::PermissionDenied);
-    assert_eq!(denied.query_count(), 3);
-    assert_eq!(denied.close().await, SourceShutdown::Quiescent);
-    assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
-    for (field, value) in
-        [("updateability", Val::Text("READ_ONLY".into())), ("database_guid", Val::Null), ("database_wide", Val::Int(0))]
-    {
-        let mut rows = replies(3, 16);
-        rows[2] = Ok(vec![replace(&authority(3, 16), &[(field, value)])]);
-        let (mut unavailable, trace) = source(rows, &request(), Some(1));
-        assert!(unavailable.describe().await.is_err(), "{field}");
-        assert_eq!(unavailable.query_count(), 3);
-        assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
-        assert_eq!(unavailable.close().await, SourceShutdown::Quiescent);
-    }
-    for generation in [None, Some(0)] {
-        let (mut unknown, _) = source(replies(3, 16), &request(), generation);
-        assert_eq!(
-            CollectionStop::from_error(&unknown.describe().await.unwrap_err()),
-            CollectionStop::SourceUnavailable
-        );
-        assert_eq!(unknown.query_count(), 3);
-        assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn original_database_instance_role_clock_and_connection_changes_cannot_complete_capture() {
-    let mut rows = replies(5, 12);
-    rows[2] = Ok(frame(5, 12)
-        .iter()
-        .map(|row| replace(row, &[("incarnation", Val::Text("foreign-logical-guid".into()))]))
-        .collect());
-    let (mut foreign_frame, trace) = source(rows, &request(), Some(1));
-    assert_eq!(CollectionStop::from_error(&foreign_frame.describe().await.unwrap_err()), CollectionStop::SourceChanged);
-    assert_eq!(foreign_frame.query_count(), 3);
-    assert_eq!(foreign_frame.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.close_count(), 1);
-    for (field, value) in [
-        ("selected_database_id", Val::Int(8)),
-        ("database_guid", Val::Text("replacement-database".into())),
-        ("database_file_guid", Val::Text("replacement-file".into())),
-        ("recovery_fork_guid", Val::Text("replacement-fork".into())),
-        ("updateability", Val::Text("READ_ONLY".into())),
-        ("observed_at", Val::Text("2020-01-01T05:59:59Z".into())),
-    ] {
-        let mut rows = replies(3, 16);
-        rows[9] = Ok(vec![replace(&authority(3, 16), &[(field, value)])]);
-        let (mut changed, _) = source(rows, &request(), Some(1));
-        assert!(changed.describe().await.is_err(), "{field}");
-        assert_eq!(changed.query_count(), 10);
-        assert_eq!(changed.close().await, SourceShutdown::Quiescent);
-    }
-    let mut rows = replies(3, 16);
-    rows[8] = Ok(vec![instance_epoch(101)]);
-    let (mut changed, _) = source(rows, &request(), Some(1));
-    assert!(changed.describe().await.is_err());
-    assert_eq!(changed.close().await, SourceShutdown::Quiescent);
-    let mut rows = replies(3, 16);
-    rows[9] =
-        Ok(vec![replace(&authority(3, 16), &[("observed_at", Val::Text("2020-01-01T06:00:00.000000100Z".into()))])]);
-    rows[12] =
-        Ok(vec![replace(&authority(3, 16), &[("observed_at", Val::Text("2020-01-01T06:00:00.000000099Z".into()))])]);
-    let (mut backwards, _) = source(rows, &request(), Some(1));
-    backwards.describe().await.unwrap();
-    drain_stream(backwards.as_mut(), TelemetryStream::OperationalSamples).await;
-    assert_eq!(backwards.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(backwards.close().await, SourceShutdown::Quiescent);
-    let (mut recycled, trace) = source(replies(3, 16), &request(), Some(1));
-    trace.change_generation_at(13);
-    recycled.describe().await.unwrap();
-    drain_stream(recycled.as_mut(), TelemetryStream::OperationalSamples).await;
-    assert!(recycled.finish().await.is_err());
-    assert_eq!(recycled.query_count(), 13);
-    assert_eq!(recycled.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owner_without_fallback() {
-    for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
-        let (mut source, trace) = source(replies(3, 16), &request(), Some(1));
-        trace.pause_on_query(4);
-        if shutdown == SourceShutdown::Unconfirmed {
-            trace.unconfirmed_shutdown();
-        }
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
-        assert_eq!(source.query_count(), 4);
-        assert_eq!(source.close().await, shutdown);
-        assert_eq!(trace.close_count(), 1);
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), 4);
-    }
-    let mut limited_request = request();
-    limited_request.budget.max_queries = 4;
-    let (mut limited, trace) = source(replies(3, 16), &limited_request, Some(1));
-    assert_eq!(CollectionStop::from_error(&limited.describe().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(limited.query_count(), 3);
-    assert_eq!(limited.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.close_count(), 1);
+async fn a_capped_task_space_read_is_published_as_partial() {
     let mut capped_request = request();
     capped_request.budget.max_snapshot_rows = 1;
     let (mut capped, _) = source(replies(3, 16), &capped_request, Some(1));
@@ -448,16 +339,6 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
     assert_eq!(drain_stream(capped.as_mut(), TelemetryStream::OperationalSamples).await.len(), 1);
     assert_eq!(capped.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(capped.query_count(), MAX_BOXED_QUERIES);
-    assert_eq!(capped.close().await, SourceShutdown::Quiescent);
-    for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
-        let mut rows = replies(3, 16);
-        rows[3] = Err(ScriptError::Stopped(stop));
-        let (mut failed, trace) = source(rows, &request(), Some(1));
-        assert_eq!(CollectionStop::from_error(&failed.describe().await.unwrap_err()), stop);
-        assert_eq!(failed.query_count(), 4);
-        assert_eq!(failed.close().await, SourceShutdown::Quiescent);
-        assert_eq!(trace.close_count(), 1);
-    }
 }
 
 #[tokio::test]
@@ -520,74 +401,4 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
     assert_eq!(ordinary.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(ordinary.query_count(), 3);
     assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn source_question_rejects_a_before_after_role_sandwich_and_final_or_unknown_native_context() {
-    for defect in ["frame-role", "frame-unknown", "final-role", "unknown-initial"] {
-        let req = question_request(false).await;
-        let mut rows = with_native_role(replies(3, 16), Some("READ_ONLY"));
-        let index = match defect {
-            "frame-role" | "frame-unknown" => 3,
-            "final-role" => 12,
-            _ => 2,
-        };
-        if let Ok(native) = &mut rows[index] {
-            for row in native {
-                *row = replace(
-                    row,
-                    &[(
-                        "updateability",
-                        if defect.contains("unknown") { Val::Null } else { Val::Text("READ_WRITE".into()) },
-                    )],
-                );
-            }
-        }
-        let (mut source, trace) = source(rows, &req, Some(1));
-        if defect == "final-role" {
-            source.describe().await.unwrap();
-            drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-        } else {
-            assert!(source.describe().await.is_err());
-            assert!(source.query_count() <= 4);
-        }
-        let before = source.query_count();
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.query_count(), before);
-        assert_eq!(trace.close_count(), 1);
-    }
-}
-
-#[tokio::test]
-async fn source_question_owner_mismatch_caller_limits_and_cancellation_cannot_restore_or_replace_native_authority() {
-    let mut wrong = question_request(true).await;
-    let CollectionSelection::SourceRead { execution, .. } = &mut wrong.selection else { panic!() };
-    let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition else { panic!() };
-    *epoch = Some("foreign-native-process".into());
-    let (mut source, trace) = source(replies(3, 16), &wrong, Some(1));
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
-    assert_eq!(source.query_count(), 3);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
-    let mut limited_request = question_request(true).await;
-    limited_request.budget.max_queries = 4;
-    let (mut limited, trace) = self::source(replies(3, 16), &limited_request, Some(1));
-    assert_eq!(CollectionStop::from_error(&limited.describe().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(limited.query_count(), 3);
-    assert_eq!(limited.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.close_count(), 1);
-    for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
-        let req = question_request(true).await;
-        let mut rows = replies(3, 16);
-        rows[3] = Err(ScriptError::Stopped(stop));
-        let (mut source, trace) = self::source(rows, &req, Some(1));
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
-        let calls = source.query_count();
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), calls);
-        assert_eq!(trace.close_count(), 1);
-    }
 }

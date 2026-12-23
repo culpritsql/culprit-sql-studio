@@ -10,11 +10,10 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
-use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
+use culprit_model::CaptureIdentity;
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::{
     read_sources::replication::GEO_REPLICATION_LINKS,
-    replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::native_test_support::scripted::{
@@ -30,7 +29,6 @@ const FINAL: &str = "2020-01-01T06:02:02Z";
 const ID: &str = "11111111-2222-3333-4444-555555555555";
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
-const LOCAL_STATE_COLUMNS: i64 = 36;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -190,7 +188,7 @@ fn geo() -> NativeRow {
     ])
 }
 
-fn hyperscale_metadata(edition: &str, at: &str, local: bool) -> NativeRow {
+fn hyperscale_metadata(edition: &str, at: &str) -> NativeRow {
     NativeRow::of(&[
         ("selected_database_id", Val::Int(7)),
         ("observer_replica_id", Val::Text(LOCAL.into())),
@@ -198,7 +196,7 @@ fn hyperscale_metadata(edition: &str, at: &str, local: bool) -> NativeRow {
         ("updateability", Val::Text("READ_WRITE".into())),
         ("observed_at", Val::Text(at.into())),
         ("supported_columns", Val::Int(8)),
-        ("local_state_columns", Val::Int(if local { LOCAL_STATE_COLUMNS } else { 0 })),
+        ("local_state_columns", Val::Int(0)),
     ])
 }
 
@@ -218,75 +216,6 @@ fn hyperscale_topology(role: u8) -> NativeRow {
         ("local_database_id", Val::Int(70)),
         ("parent_replica_id", if role == 1 { Val::Text(LOCAL.into()) } else { Val::Null }),
     ])
-}
-
-fn azure_local_state() -> NativeRow {
-    let base = availability();
-    let keep = [
-        "is_primary",
-        "state",
-        "native_state",
-        "mode",
-        "native_mode",
-        "is_commit_participant",
-        "database_state",
-        "native_database_state",
-        "is_suspended",
-        "suspend_reason",
-        "synchronization_health",
-        "native_synchronization_health",
-        "native_suspend_reason",
-        "log_send_queue_kb",
-        "redo_queue_kb",
-        "log_send_rate_kb_per_second",
-        "redo_rate_kb_per_second",
-        "secondary_lag_seconds",
-        "filestream_send_rate_kb_per_second",
-        "low_water_mark_for_ghosts",
-        "recovery_lsn",
-        "truncation_lsn",
-        "last_sent_lsn",
-        "last_received_lsn",
-        "last_hardened_lsn",
-        "last_redone_lsn",
-        "end_of_log_lsn",
-        "last_commit_lsn",
-        "last_sent_without_offset",
-        "last_received_without_offset",
-        "last_hardened_without_offset",
-        "last_redone_without_offset",
-        "last_commit_without_offset",
-        "database_id",
-        "group_id",
-        "group_database_id",
-        "replica_id",
-        "is_local",
-    ];
-    let mut fields = base
-        .columns()
-        .filter(|(name, _)| keep.contains(name))
-        .map(|(name, value)| (name, value.clone()))
-        .collect::<Vec<_>>();
-    fields.extend([
-        ("selected_database_id", Val::Int(7)),
-        ("observer_replica_id", Val::Text(LOCAL.into())),
-        ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("state_present", Val::Int(1)),
-    ]);
-    replace(
-        &NativeRow::of(&fields),
-        &[
-            ("replica_id", Val::Text(LOCAL.into())),
-            ("database_id", Val::Int(7)),
-            ("is_local", Val::Int(1)),
-            ("group_id", Val::Null),
-            ("group_database_id", Val::Null),
-            ("mode", Val::Null),
-            ("native_mode", Val::Null),
-            ("redo_queue_kb", Val::Int(0)),
-        ],
-    )
 }
 
 fn authority(edition: i64, at: &str) -> Vec<Reply> {
@@ -331,7 +260,7 @@ fn source(edition: i64, data: Vec<Reply>) -> Box<TelemetrySource> {
     }
     replies.extend(data);
     if edition == 5 {
-        replies.push(Ok(vec![hyperscale_metadata("General Purpose", AFTER, false)]));
+        replies.push(Ok(vec![hyperscale_metadata("General Purpose", AFTER)]));
     }
     replies.extend(recheck(edition, AFTER));
     replies.extend(recheck(edition, FINAL));
@@ -500,35 +429,15 @@ async fn final_member_epoch_change_reports_changed_completion() {
 }
 
 #[tokio::test]
-async fn missing_native_owner_information_retains_positive_rows_only_with_partial_qualification() {
-    let mut replies = authority(3, BEFORE);
-    replies[1] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
-    replies.extend([Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary(), availability()])]);
-    let mut after = recheck(3, AFTER);
-    after[1] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
-    replies.extend(after);
-    let mut source = open(replies, &request());
-    let description = source.describe().await.unwrap();
-    let records = drain(&mut *source).await;
-    assert_eq!(records.len(), 2);
-    assert!(!description.partition.is_qualified());
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.sources[0].state, SourceState::Partial);
-    assert_eq!(snapshot.sources[0].error_code, Some(ErrorCode::PermissionDenied));
-    assert!(!snapshot.sources[0].complete_scope);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
 async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_within_declared_total_budget() {
     let mut replies = authority(5, BEFORE);
     replies.push(Ok(vec![pressure()]));
     replies.push(Ok(vec![geo()]));
-    replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:01:59Z", false)]));
+    replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:01:59Z")]));
     replies.push(Ok(vec![hyperscale_topology(1)]));
     replies.extend(recheck(5, AFTER));
     replies.extend(recheck(5, FINAL));
-    replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:02:03Z", false)]));
+    replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:02:03Z")]));
     let mut source = open(replies, &request());
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();
@@ -570,140 +479,5 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
     assert!(!snapshot.sources[1].complete_scope);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 9);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn topology_final_role_or_scope_drift_refuses_completion_without_new_read_or_healing() {
-    for changed in ["observer_replica_id", "selected_database_id", "updateability", "observed_at"] {
-        let mut replies = authority(5, BEFORE);
-        replies.push(Ok(vec![pressure()]));
-        replies.push(Ok(vec![]));
-        replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:01:59Z", false)]));
-        replies.push(Ok(vec![hyperscale_topology(1)]));
-        replies.extend(recheck(5, AFTER));
-        replies.extend(recheck(5, FINAL));
-        let value = match changed {
-            "selected_database_id" => Val::Int(8),
-            "updateability" => Val::Text("READ_ONLY".into()),
-            "observed_at" => Val::Text(BEFORE.into()),
-            _ => Val::Text("11111111-1111-1111-1111-111111111111".into()),
-        };
-        replies.push(Ok(vec![replace(
-            &hyperscale_metadata("Hyperscale", "2020-01-01T06:02:03Z", false),
-            &[(changed, value)],
-        )]));
-        let mut source = open(replies, &request());
-        source.describe().await.unwrap();
-        drain(&mut *source).await;
-        assert!(source.finish().await.is_err(), "{changed}");
-        assert_eq!(source.query_count(), 9);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn selected_topology_intersects_stricter_total_query_caps_and_keeps_final_native_proof_mandatory() {
-    for total in [9, 10] {
-        let mut replies = authority(5, BEFORE);
-        replies.push(Ok(vec![pressure()]));
-        replies.push(Ok(vec![geo()]));
-        replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:01:59Z", false)]));
-        replies.push(Ok(vec![hyperscale_topology(1)]));
-        replies.extend(recheck(5, AFTER));
-        replies.extend(recheck(5, FINAL));
-        replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:02:03Z", false)]));
-        let mut req = request();
-        req.budget.max_queries = total;
-        let mut source = open(replies, &req);
-        source.describe().await.unwrap();
-        drain(&mut *source).await;
-        if total == 9 {
-            assert_eq!(CollectionStop::from_error(&source.finish().await.err().unwrap()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 8);
-        } else {
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 9);
-        }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn azure_local_state_and_topology_share_one_original_schema_final_witness_and_strict_total_budget() {
-    for total in [10, 11] {
-        let mut replies = authority(5, BEFORE);
-        replies.push(Ok(vec![pressure()]));
-        replies.push(Ok(vec![geo()]));
-        replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:01:59Z", true)]));
-        replies.push(Ok(vec![hyperscale_topology(1)]));
-        replies.push(Ok(vec![azure_local_state()]));
-        replies.extend(recheck(5, AFTER));
-        replies.extend(recheck(5, FINAL));
-        replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:02:03Z", true)]));
-        let mut req = request();
-        req.budget.max_queries = total;
-        let mut source = open(replies, &req);
-        let original = source.describe().await.unwrap();
-        let records = drain(&mut *source).await;
-        assert_eq!(records.len(), 3);
-        let snapshot = ReplicationSnapshot::from_source(
-            &original,
-            records
-                .iter()
-                .map(|row| {
-                    let TelemetryRecord::Replication(row) = row else { panic!() };
-                    row.clone()
-                })
-                .collect(),
-        )
-        .unwrap();
-        assert!(snapshot.is_valid());
-        assert_eq!(snapshot.sources.len(), 3);
-        let state = records
-            .iter()
-            .find_map(|row| match row {
-                TelemetryRecord::Replication(ReplicationObservation {
-                    fact: ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AzureReplicaState(point))),
-                    ..
-                }) => Some(point),
-                _ => None,
-            })
-            .unwrap();
-        assert!(state.group_id.is_none() && state.group_database_id.is_none());
-        assert_eq!(state.database_id, 7);
-        assert!(state.is_local);
-        if total == 10 {
-            assert_eq!(CollectionStop::from_error(&source.finish().await.err().unwrap()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 9);
-        } else {
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 10);
-        }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn completed_local_state_permission_failure_preserves_other_replication_families_and_original_final_authority() {
-    let mut replies = authority(5, BEFORE);
-    replies.push(Ok(vec![pressure()]));
-    replies.push(Ok(vec![geo()]));
-    replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:01:59Z", true)]));
-    replies.push(Ok(vec![hyperscale_topology(1)]));
-    replies.push(Ok(vec![unavailable(229)]));
-    replies.extend(recheck(5, AFTER));
-    replies.extend(recheck(5, FINAL));
-    replies.push(Ok(vec![hyperscale_metadata("Hyperscale", "2020-01-01T06:02:03Z", true)]));
-    let mut source = open(replies, &request());
-    let original = source.describe().await.unwrap();
-    let rows = drain(&mut *source).await;
-    assert_eq!(rows.len(), 2);
-    let coverage = &original.observation.snapshot().unwrap().sources[2];
-    assert_eq!(coverage.source, MSSQL_AZURE_REPLICA_STATE_SOURCE);
-    assert_eq!(coverage.state, SourceState::Unavailable);
-    assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

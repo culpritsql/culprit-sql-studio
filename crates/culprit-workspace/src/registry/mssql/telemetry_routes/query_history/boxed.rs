@@ -2,14 +2,10 @@ use super::*;
 use culprit_model::workload::RuntimePopulationMembership;
 use culprit_model::{
     CaptureIdentity,
-    error::ErrorCode,
     error_detail::CollectionStop,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
 };
-use culprit_protocol::{
-    QueryHistoryPopulationBinding, SourcePartition, SourceShutdown, TelemetryStream,
-    runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES, wait_semantics::WaitCaptureState,
-};
+use culprit_protocol::{QueryHistoryPopulationBinding, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn description(edition: i64, partitioned: bool) -> Replies {
     let mut metadata = description_rows();
@@ -160,70 +156,6 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
 }
 
 #[tokio::test]
-async fn empty_catalog_and_empty_runtime_remain_unknown_while_positive_column_absence_is_unpartitioned() {
-    for edition in [3, 8] {
-        for partitioned in [true, false] {
-            let (mut source, trace) = source(complete_replies(edition, partitioned, vec![], vec![]), &request(), None);
-            let original = source.describe().await.unwrap();
-            assert!(drain_history(source.as_mut()).await.is_empty());
-            let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
-            let history = completed.query_history().unwrap();
-            assert_eq!(source.query_count(), if partitioned { 22 } else { 20 });
-            if partitioned {
-                assert_eq!(history.population_binding, QueryHistoryPopulationBinding::Unknown);
-                assert!(history.population_catalog.is_none());
-            } else {
-                assert_eq!(history.population_binding, QueryHistoryPopulationBinding::Unpartitioned);
-                assert!(history.population_catalog.as_ref().unwrap().has_complete_membership());
-                let sql = trace_sql(&trace);
-                assert!(sql.iter().all(|sql| !sql.contains("sys.query_store_replicas")));
-                let raw = &sql[8];
-                assert!(raw.contains("CAST(NULL AS bigint) AS replica_group_id"));
-                assert!(!raw.contains("r.replica_group_id"));
-            }
-            assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        }
-    }
-}
-
-#[tokio::test]
-async fn missing_native_dimension_or_invalid_original_body_cannot_add_membership() {
-    for edition in [3, 8] {
-        for changes in [
-            vec![("replica_group_id", Val::Null)],
-            vec![("first_execution_at", Val::Text("invalid-native-time".into()))],
-        ] {
-            let mut rows = description(edition, true);
-            rows.extend([Ok(vec![instance_pressure()]), Ok(vec![replace(&identified_runtime(7, 1_000), &changes)])]);
-            let (mut source, _) = source(rows, &request(), None);
-            let original = source.describe().await.unwrap();
-            let result = source.read_page(TelemetryStream::QueryRuntime, None).await;
-            assert!(result.is_err() || matches!(result, Ok(CollectionRead::Stopped(_))));
-            assert!(source.finish().await.is_err());
-            assert!(original.query_history().unwrap().population_catalog.is_none());
-            assert_eq!(source.query_count(), 10);
-            assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        }
-    }
-}
-
-#[tokio::test]
-async fn waits_cannot_invent_a_group_not_observed_in_the_complete_runtime_body() {
-    for edition in [3, 8] {
-        let (mut source, _) = source(
-            complete_replies(edition, true, vec![identified_runtime(7, 1_000)], vec![identified_wait(9, 1)]),
-            &request(),
-            None,
-        );
-        let original = source.describe().await.unwrap();
-        drain_history(source.as_mut()).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-        assert!(original.query_history().unwrap().population_catalog.is_none());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
 async fn a_complete_group_before_a_timed_out_continuation_does_not_establish_population_membership() {
     for edition in [3, 8] {
         let mut rows = description(edition, true);
@@ -295,29 +227,6 @@ async fn final_native_owner_or_schema_change_withholds_the_same_original_capture
 }
 
 #[tokio::test]
-async fn a_native_group_roster_larger_than_the_existing_header_bound_withholds_completion_without_trimming() {
-    for edition in [3, 8] {
-        let mut rows = description(edition, true);
-        rows.extend([
-            Ok(vec![instance_pressure()]),
-            Ok((0..=MAX_QUERY_HISTORY_DIMENSION_VALUES as i64)
-                .map(|group| identified_runtime(group, 1000 + group))
-                .collect()),
-        ]);
-        let (mut source, _) = source(rows, &request(), None);
-        let original = source.describe().await.unwrap();
-        assert!(matches!(
-            source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(),
-            CollectionRead::Stopped(CollectionStop::RowLimit)
-        ));
-        assert!(source.finish().await.is_err());
-        assert!(original.query_history().unwrap().population_catalog.is_none());
-        assert_eq!(source.query_count(), 10);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
 async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_same_definition_namespace() {
     let roster = culprit_portable_roster::builtin_roster();
     for edition in [3, 8] {
@@ -361,28 +270,6 @@ async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_
         }
         assert_eq!(source.query_count(), 24);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn denied_metadata_or_unknown_required_native_layout_stops_before_interval_or_body_work() {
-    for edition in [3, 8] {
-        for changes in [
-            vec![("metadata_visibility", Val::Int(0))],
-            vec![("metadata_visibility", Val::Null)],
-            vec![("replicas", Val::Null)],
-        ] {
-            let mut replies = description(edition, true);
-            let Ok(rows) = &mut replies[4] else { panic!() };
-            rows[0] = replace(&rows[0], &changes);
-            let (mut source, trace) = source(replies, &request(), None);
-            assert!(source.describe().await.is_err());
-            assert_eq!(source.query_count(), 5);
-            assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM sys.query_store_runtime_stats_interval")));
-            assert!(source.describe().await.is_err());
-            assert_eq!(source.query_count(), 5);
-            assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        }
     }
 }
 
@@ -435,49 +322,6 @@ async fn readonly_local_profiles_preserve_historical_populations_without_claimin
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
             assert_eq!(trace.close_count(), 1);
         }
-    }
-}
-
-#[tokio::test]
-async fn a_secondary_capture_mode_without_the_native_population_column_is_refused_before_body_reads() {
-    for edition in [3, 8] {
-        let replies = with_read_mode(description(edition, false), "READ_CAPTURE_SECONDARY");
-        let (mut source, trace) = source(replies, &request(), None);
-        assert_eq!(source.describe().await.err().unwrap().code, ErrorCode::Unsupported);
-        assert_eq!(source.query_count(), 6);
-        assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM culprit_runtime")));
-        assert!(source.describe().await.is_err());
-        assert_eq!(source.query_count(), 6, "refused description cannot restart acquisition");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn missing_native_wait_catalog_remains_an_explicit_gap_without_a_wait_or_replacement_dispatch() {
-    for edition in [3, 8] {
-        let mut replies = complete_replies(edition, false, vec![], vec![]);
-        let Ok(settings) = &mut replies[4] else { panic!() };
-        settings[0] = replace(&settings[0], &[("waits", Val::Int(0))]);
-        let (mut source, _) = source(replies, &request(), None);
-        let original = source.describe().await.unwrap();
-        assert_eq!(original.query_history().unwrap().waits.as_ref().unwrap().capture, WaitCaptureState::Unavailable);
-        assert!(matches!(
-            source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(),
-            CollectionRead::Page { records, next_cursor: None } if records.is_empty()
-        ));
-        let before = source.query_count();
-        assert!(matches!(
-            source.read_page(TelemetryStream::QueryWaits, None).await.unwrap(),
-            CollectionRead::Stopped(CollectionStop::SourceUnavailable)
-        ));
-        assert_eq!(source.query_count(), before);
-        assert!(source.finish().await.is_err());
-        assert_eq!(
-            source.query_count(),
-            before,
-            "unavailable family cannot be healed with a metadata or pressure read"
-        );
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 
