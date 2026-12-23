@@ -2,6 +2,9 @@
 
 use crate::{Provider, ProviderReads, ProviderRegistration};
 use culprit_core::facts::EngineFact;
+use culprit_core::telemetry::{
+    RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset, TelemetryCollection,
+};
 use culprit_core::{LiveState, Observation, ObservationBody, SnapshotAcquisition, SnapshotDraft};
 use culprit_model::{
     Ability, Engine, ServerInfo,
@@ -10,12 +13,9 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::SourceShutdown;
-use culprit_seventh_knowledge::{CACHE_FILE, ID, SeventhFact};
+use culprit_protocol::{CollectionBudget, RecipePurpose, SourceShutdown, recipes::RecipeSubject};
+use culprit_seventh_provider::{CACHE_FILE, ID, read_cache_file};
 use std::sync::Arc;
-
-const CACHE_PATH: &str = "/var/lib/seventh/cache";
-const CUSTOMER_VALUE: &str = "jane.doe@example.com";
 
 struct Seventh(Engine);
 
@@ -23,13 +23,30 @@ pub(super) fn registration() -> Result<ProviderRegistration> {
     ProviderRegistration::new(
         ID,
         Arc::new(|spec, context| {
+            // A tunnel that somebody asked for is never skipped.
+            if spec.ssh.is_some() || spec.transport.is_some() {
+                return Err(culprit_model::EngineRefusal::InvalidSource.into());
+            }
             let owner = super::driver_owner(spec, &context, ID)?;
             context.complete_reader_coverage();
             Ok(Box::new(Seventh(owner)))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        Vec::new(),
+        vec![settings_read()],
     )
+}
+
+/// What a collector can ask for. An engine that offers nothing doesn't pass the registry's tests.
+fn settings_read() -> RecipeDescriptor {
+    RecipeDescriptor {
+        id: "seventh.settings".into(),
+        version: 1,
+        purpose: RecipePurpose::Baseline,
+        selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
+        subjects: vec![RecipeSubject::Database],
+        budget: CollectionBudget::upper_limits(),
+        admission: RecipeAdmission::Unqualified,
+    }
 }
 
 fn saved() -> SnapshotDraft {
@@ -39,8 +56,7 @@ fn saved() -> SnapshotDraft {
         query["plan"].take(); // This engine has no plan format, so a plan of its own can't be read.
     }
     let mut scan: SnapshotDraft = serde_json::from_value(demo).unwrap();
-    let fact =
-        EngineFact::from(SeventhFact::CacheFile { path: CACHE_PATH.into(), sampled_value: CUSTOMER_VALUE.into() });
+    let fact = EngineFact::from(read_cache_file());
     scan.observations.push(Observation::database(CACHE_FILE, ObservationBody::Engine(fact)));
     scan
 }
@@ -78,12 +94,13 @@ impl Provider for Seventh {
 mod tests {
     use super::*;
     use culprit_protocol::connection::ConnectionSpec;
+    use culprit_seventh_provider::{CACHE_PATH, CUSTOMER_VALUE, SOURCES};
 
     #[tokio::test]
     async fn a_scan_of_the_new_engine_becomes_a_report_and_its_shared_copy_holds_no_customer_value() {
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&ID).unwrap();
-        assert_eq!(super::super::sources(ID), culprit_seventh_knowledge::SOURCES);
+        assert_eq!(super::super::sources(ID), SOURCES);
 
         let spec = ConnectionSpec { engine: Some(ID), ..Default::default() };
         let provider = super::super::provider(&spec).unwrap();

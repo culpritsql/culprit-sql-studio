@@ -1,10 +1,18 @@
-//! The new engine trial. It has nothing of its own for any native policy.
+//! The new engine trial. It says which sources it reads, and has nothing else of its own for any native policy.
 
 pub(super) struct Seventh;
 
 pub(crate) use culprit_seventh_knowledge::ANALYSIS_POLICY;
 
+impl super::NativeScan for Seventh {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_seventh_knowledge::SCAN_SOURCES
+    }
+}
+
 impl super::NativeEngineSpec for Seventh {
+    super::provide_policies! { scan: NativeScan }
+
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
         catalog: NativeCatalogPolicy,
@@ -24,7 +32,6 @@ impl super::NativeEngineSpec for Seventh {
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
-        scan: NativeScan,
         sections: NativeSections,
         session_census: NativeCensus,
         snapshot_redaction: NativeSnapshotRedaction,

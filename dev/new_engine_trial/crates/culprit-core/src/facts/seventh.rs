@@ -5,7 +5,7 @@ use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, Result, SensitiveKind, StampLookup};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-use culprit_seventh_knowledge::SeventhFact;
+use culprit_seventh_knowledge::facts::SeventhFact;
 use std::mem::discriminant;
 
 impl From<SeventhFact> for EngineFact {

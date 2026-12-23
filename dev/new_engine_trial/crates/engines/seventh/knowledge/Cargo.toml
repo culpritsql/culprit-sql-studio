@@ -11,6 +11,7 @@ doctest = false
 [dependencies]
 culprit-check-kit.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
+culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
 culprit-seventh-portable = { path = "../portable", default-features = false, features = ["native-profile"] }
 serde.workspace = true
 ts-rs.workspace = true
