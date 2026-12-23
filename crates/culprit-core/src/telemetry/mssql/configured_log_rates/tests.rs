@@ -81,17 +81,6 @@ fn configured_rate_admission_counts_only_the_singleton_source_inside_a_shared_ca
 }
 
 #[test]
-fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation() {
-    let original = point();
-    assert!(original.is_valid());
-    let restored: ConfiguredLogRateLimits = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
-    assert_eq!(restored, original);
-    let mut changed = original;
-    changed.workload_group_bytes_per_second = Some(Counter::new(i64::MAX as u64 + 1));
-    assert!(!changed.is_valid());
-}
-
-#[test]
 fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limits() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = source();

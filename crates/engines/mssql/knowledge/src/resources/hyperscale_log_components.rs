@@ -401,3 +401,6 @@ pub async fn read_layout(reader: &mut impl crate::session::SqlServerSession) -> 
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
     Layout::decode(row)
 }
+
+#[cfg(test)]
+mod tests;

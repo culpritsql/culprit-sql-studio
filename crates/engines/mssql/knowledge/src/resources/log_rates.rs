@@ -217,3 +217,6 @@ fn native_integer(value: &str, maximum: u64) -> Option<u64> {
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;
