@@ -169,18 +169,17 @@ impl From<WriteCondition<'_>> for Condition {
         }
     }
 }
+fn etag(headers: &ureq::http::HeaderMap) -> Option<String> {
+    let etag = headers.get("ETag")?.to_str().ok()?;
+    (!etag.is_empty() && etag.len() <= 256).then(|| etag.to_owned())
+}
 fn response_metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)> {
     let headers = response.headers();
     if headers.contains_key("Content-Range") || headers.get("Content-Encoding").is_some_and(|value| value != "identity")
     {
         return Err(DeliveryProblem::Integrity.error());
     }
-    let etag = headers
-        .get("ETag")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty() && value.len() <= 256)
-        .ok_or_else(transport_error)?
-        .to_owned();
+    let etag = etag(headers).ok_or_else(transport_error)?;
     let bytes = headers
         .get("Content-Length")
         .and_then(|value| value.to_str().ok())

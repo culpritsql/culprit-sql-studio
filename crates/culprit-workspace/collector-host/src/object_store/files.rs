@@ -44,7 +44,7 @@ impl FileObjects {
             .and_then(|()| fs::write(&part, bytes))
             .and_then(|()| fs::rename(&part, &path))
             .map_err(|_| locate_error!(transport_error()))?;
-        Ok(ObjectWrite::Written)
+        Ok(ObjectWrite::Written(Some(digest(bytes))))
     }
 }
 fn saved(path: &Path) -> Result<Option<Vec<u8>>> {

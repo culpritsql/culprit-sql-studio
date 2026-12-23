@@ -7,7 +7,7 @@ mod recovery;
 mod tests;
 mod watched;
 use async_trait::async_trait;
-use culprit_collector::delivery::recovery::{RangeManifest, RecoveryStore};
+use culprit_collector::delivery::recovery::{RangeManifest, RecoveryStore, is_lost};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::coverage::coverage_key;
 use culprit_evidence::delivery::evidence::*;
@@ -20,7 +20,13 @@ use culprit_model::plan::digest;
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{DiagnosticCaptureRef, RangeDomain};
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use watched::Watched;
 fn integrity() -> culprit_model::Error {
@@ -52,30 +58,13 @@ pub trait RecoveryPolicy: Send + Sync + 'static {
 pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     reader: TypedRecoveryReader<P::Domain>,
     transport: Arc<Watched>,
-    root_writer: tokio::sync::Mutex<()>,
-    /// The newest commit whose indexes this process has written or checked.
-    indexed: std::sync::Mutex<Option<CommitIndex>>,
+    /// The root and its ETag as this process last saw them. Only a conditional write proves that they are still the
+    /// archive's, so whoever answers without one reads the root itself.
+    kept_root: tokio::sync::Mutex<Option<(Root, String)>>,
+    /// The newest commit has its indexes. Until this owner knows it, the next commit looks after them.
+    indexed: AtomicBool,
 }
 
-/// One local writer owns the read, change and conditional write. The remote ETag
-/// and owner fence still protect us from another process replacing this owner.
-struct RootUpdate<'a, P: RecoveryPolicy> {
-    store: &'a ObjectRecoveryStore<P>,
-    _guard: tokio::sync::MutexGuard<'a, ()>,
-    root: Root,
-    etag: String,
-}
-
-impl<P: RecoveryPolicy> RootUpdate<'_, P> {
-    async fn save(self) -> Result<Root> {
-        self.root.validate(self.store.reader.contract())?;
-        let bytes = encode(&self.root, MAX_ROOT_BYTES)?;
-        match self.store.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(&self.etag)).await? {
-            ObjectWrite::Written => Ok(self.root),
-            ObjectWrite::ConditionNotMet => Err(locate_error!(DeliveryProblem::Conflict.error())),
-        }
-    }
-}
 impl<P: RecoveryPolicy> std::ops::Deref for ObjectRecoveryStore<P> {
     type Target = TypedRecoveryReader<P::Domain>;
     fn deref(&self) -> &Self::Target {
@@ -88,7 +77,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         let transport = Arc::new(Watched::new(transport));
         let root = Root::new(contract.clone())?;
         let bytes = encode(&root, MAX_ROOT_BYTES)?;
-        if !matches!(transport.put(ROOT_KEY, bytes, WriteCondition::Absent).await?, ObjectWrite::Written) {
+        if !matches!(transport.put(ROOT_KEY, bytes, WriteCondition::Absent).await?, ObjectWrite::Written(_)) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let reader = TypedRecoveryReader::from_namespace(transport.clone(), contract, root.store_id)?;
@@ -96,22 +85,66 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
 
     fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
-        Self { reader, transport, root_writer: tokio::sync::Mutex::new(()), indexed: std::sync::Mutex::default() }
+        Self { reader, transport, kept_root: tokio::sync::Mutex::default(), indexed: AtomicBool::new(false) }
     }
 
-    async fn begin_update(&self) -> Result<RootUpdate<'_, P>> {
-        let guard = self.root_writer.lock().await;
-        let (root, etag) = self.root().await?;
-        Ok(RootUpdate { store: self, _guard: guard, root, etag })
+    /// One local writer at a time changes the root. The remote ETag and the owner fence protect us from another process
+    /// that replaces this owner. Whatever fails on the kept root is tried once more on the root itself. A write without
+    /// a clear answer is not repeated, and leaves no kept root.
+    async fn update_root<T: Send>(&self, change: impl Fn(&mut Root) -> Result<T> + Send) -> Result<T> {
+        let mut kept = self.kept_root.lock().await;
+        let mut first = kept.take();
+        loop {
+            let was_kept = first.is_some();
+            let (mut root, etag) = match first.take() {
+                Some(known) => known,
+                None => self.root().await?,
+            };
+            let changed = change(&mut root).and_then(|value| {
+                root.validate(self.reader.contract())?;
+                Ok((value, encode(&root, MAX_ROOT_BYTES)?))
+            });
+            let refused = match changed {
+                Ok((value, bytes)) => {
+                    match self.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(&etag)).await? {
+                        ObjectWrite::Written(etag) => {
+                            *kept = etag.map(|etag| (root, etag));
+                            return Ok(value);
+                        }
+                        ObjectWrite::ConditionNotMet => locate_error!(DeliveryProblem::Conflict.error()),
+                    }
+                }
+                Err(error) => error,
+            };
+            if !was_kept {
+                return Err(refused);
+            }
+        }
+    }
+    /// Whether the archive has an index of this range, or its root names it. Only a commit may follow from a "no": its
+    /// conditional write fails when the kept root is no longer the archive's.
+    async fn may_have(&self, range_id: &str) -> Result<bool> {
+        let mut kept = self.kept_root.lock().await;
+        let known = match kept.take() {
+            Some(known) => known,
+            None => self.root().await?,
+        };
+        let is_head = known.0.head_id() == Some(range_id);
+        *kept = Some(known);
+        drop(kept);
+        Ok(is_head || self.saved_range_index(range_id).await?.is_some())
     }
     /// Call once during explicit owner startup. There is no lease-expiry takeover or automatic reacquisition.
     pub async fn acquire(&self) -> Result<Fence> {
-        let mut update = self.begin_update().await?;
-        update.root.epoch = update.root.epoch.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
         let token = crate::durable_fs::random_id()?;
-        update.root.token = Some(token.clone());
-        let root = update.save().await?;
-        Fence::issued(root.epoch, token, self.reader.id().to_owned())
+        let take_over = |root: &mut Root| {
+            root.epoch = root.epoch.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
+            root.token = Some(token.clone());
+            Ok(root.epoch)
+        };
+        let epoch = self.update_root(take_over).await?;
+        self.indexed.store(false, Ordering::SeqCst);
+        Fence::issued(epoch, token, self.reader.id().to_owned())
     }
     pub async fn checkpoint(&self, key: &str) -> Result<Option<String>> {
         Ok(self.root().await?.0.checkpoints.get(key).cloned())
@@ -120,7 +153,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         let expected = digest(&bytes);
         let count = bytes.len();
         match self.transport.put(key, bytes, WriteCondition::Absent).await? {
-            ObjectWrite::Written => Ok(()),
+            ObjectWrite::Written(_) => Ok(()),
             ObjectWrite::ConditionNotMet => {
                 let value = self
                     .transport
@@ -150,38 +183,50 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         }
         check_payload(value.body, batch).await
     }
-    /// A crash can leave the newest commit without its indexes, so the next one writes them first. One that this
-    /// process has indexed needs no second look.
-    async fn repair_indexes(&self, root: &Root) -> Result<()> {
-        let Some(head) = &root.head else {
+    /// A crash can leave the newest commit without its indexes, so the next one writes them first.
+    async fn repair_indexes(&self) -> Result<()> {
+        if self.indexed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let (root, _) = self.root().await?;
+        let Some(head) = root.head.as_ref().filter(|head| root.indexed_order != head.order) else {
             return Ok(());
         };
-        if root.indexed_order == head.order || self.is_indexed(head) {
-            return Ok(());
+        match self.manifest(head).await {
+            Ok(manifest) => self.write_indexes(head, Some(&manifest)).await,
+            // Later ranges don't wait for a manifest that is gone.
+            Err(error) if is_lost(&error) => self.write_indexes(head, None).await,
+            Err(error) => Err(error),
         }
-        let manifest = self.manifest(head).await?;
-        self.write_indexes(root, head, &manifest).await
     }
-    fn is_indexed(&self, head: &CommitIndex) -> bool {
-        self.indexed.lock().is_ok_and(|indexed| indexed.as_ref() == Some(head))
-    }
-    async fn write_indexes(&self, root: &Root, head: &CommitIndex, manifest: &RangeManifest<P::Domain>) -> Result<()> {
+    /// All of them have to be there before the next commit. Without its manifest nobody knows what a range covers.
+    async fn write_indexes(&self, head: &CommitIndex, manifest: Option<&RangeManifest<P::Domain>>) -> Result<()> {
         let bytes = encode(head, MAX_INDEX_BYTES)?;
-        self.immutable(&head.range_key(), bytes.clone()).await?;
-        self.immutable(&head.order_key(), bytes.clone()).await?;
-        let range = P::Domain::captured_range(&manifest.source)?;
-        if let Some(key) = coverage_key(&range)? {
-            let key = format!("coverage/{key}.json");
-            if matches!(self.transport.put(&key, bytes, WriteCondition::Absent).await?, ObjectWrite::ConditionNotMet) {
-                let existing = self
-                    .index(&key, root)
-                    .await?
-                    .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.coverage.index_exists"))?;
-                self.capture_for_index(&existing, &range, root).await?;
+        let (range_key, order_key) = (head.range_key(), head.order_key());
+        tokio::try_join!(
+            self.immutable(&range_key, bytes.clone()),
+            self.immutable(&order_key, bytes.clone()),
+            async {
+                match manifest {
+                    Some(manifest) => self.write_coverage(manifest, bytes.clone()).await,
+                    None => Ok(()),
+                }
             }
-        }
-        if let Ok(mut indexed) = self.indexed.lock() {
-            *indexed = Some(head.clone());
+        )?;
+        self.indexed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    async fn write_coverage(&self, manifest: &RangeManifest<P::Domain>, index: Vec<u8>) -> Result<()> {
+        let range = P::Domain::captured_range(&manifest.source)?;
+        let Some(key) = coverage_key(&range)? else { return Ok(()) };
+        let key = format!("coverage/{key}.json");
+        if matches!(self.transport.put(&key, index, WriteCondition::Absent).await?, ObjectWrite::ConditionNotMet) {
+            let (root, _) = self.root().await?;
+            let existing = self
+                .index(&key, &root)
+                .await?
+                .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.coverage.index_exists"))?;
+            self.capture_for_index(&existing, &range, &root).await?;
         }
         Ok(())
     }

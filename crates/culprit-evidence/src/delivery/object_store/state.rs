@@ -40,8 +40,11 @@ impl CommitIndex {
         format!("commits/{:020}.json", self.order)
     }
     pub fn manifest_key(&self) -> String {
-        format!("manifests/{}.json", self.manifest_digest)
+        manifest_key(&self.manifest_digest)
     }
+}
+pub fn manifest_key(digest: &str) -> String {
+    format!("manifests/{digest}.json")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -130,6 +133,19 @@ impl Root {
             return Err(locate_error!(DeliveryProblem::Fenced.error()));
         }
         Ok(())
+    }
+    pub fn require_committed(&self, index: &CommitIndex) -> Result<()> {
+        if self.head.as_ref().is_none_or(|head| index.order > head.order) {
+            return Err(locate_error!(integrity(), "evidence.commit_index.head_order"));
+        }
+        Ok(())
+    }
+    /// The commit of a range, given the index that is saved for it. The newest commit may still lack its own.
+    pub fn committed(&self, range_id: &str, saved: Option<CommitIndex>) -> Result<Option<CommitIndex>> {
+        match saved {
+            Some(index) => self.require_committed(&index).map(|()| Some(index)),
+            None => Ok(self.head.as_ref().filter(|head| head.range_id == range_id).cloned()),
+        }
     }
     pub fn head_id(&self) -> Option<&str> {
         self.head.as_ref().map(|head| head.range_id.as_str())

@@ -147,9 +147,9 @@ async fn conditional_writes_do_not_turn_ambiguous_failures_into_acknowledgements
         (412, WriteCondition::Matches("\"old\""), "if-match: \"old\""),
     ] {
         let (port, task) =
-            server(format!("HTTP/1.1 {status} Test\r\nx-ms-error-code: ConditionNotMet\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
+            server(format!("HTTP/1.1 {status} Test\r\nETag: \"new\"\r\nx-ms-error-code: ConditionNotMet\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
         let reply = fixture_transport(port, "/test").put("recovery.json", b"{}".to_vec(), condition).await.unwrap();
-        assert_eq!(matches!(reply, ObjectWrite::Written), status == 201);
+        assert_eq!(matches!(reply, ObjectWrite::Written(Some(etag)) if etag == "\"new\""), status == 201);
         assert!(task.join().unwrap().to_ascii_lowercase().contains(expected_header));
     }
     let (port, task) =

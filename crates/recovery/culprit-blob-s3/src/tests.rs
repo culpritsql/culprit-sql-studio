@@ -103,12 +103,14 @@ async fn signature_matches_the_published_aws_get_object_vector() {
 async fn native_write_results_preserve_preconditions_and_never_hide_ambiguous_outcomes() {
     for status in [200, 412, 409, 403, 500, 302] {
         let (port, server) = server(
-            format!("HTTP/1.1 {status} Result\r\nContent-Length: 17\r\nConnection: close\r\n\r\nprivate-error-msg")
-                .into_bytes(),
+            format!(
+                "HTTP/1.1 {status} Result\r\nETag: \"new\"\r\nContent-Length: 17\r\nConnection: close\r\n\r\nprivate-error-msg"
+            )
+            .into_bytes(),
         );
         let result = transport_at(port).put("state.json", b"{}".to_vec(), WriteCondition::Matches("\"old\"")).await;
         match status {
-            200 => assert!(matches!(result, Ok(ObjectWrite::Written))),
+            200 => assert!(matches!(result, Ok(ObjectWrite::Written(Some(etag))) if etag == "\"new\"")),
             412 => assert!(matches!(result, Ok(ObjectWrite::ConditionNotMet))),
             _ => assert!(!format!("{:?}", result.err().unwrap()).contains("private-error-msg")),
         }

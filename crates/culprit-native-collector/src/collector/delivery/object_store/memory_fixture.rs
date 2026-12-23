@@ -63,11 +63,11 @@ impl MemoryBlobs {
         }
         state.sequence += 1;
         let etag = format!("\"{}\"", state.sequence);
-        state.objects.insert(key.into(), Object { etag, bytes });
+        state.objects.insert(key.into(), Object { etag: etag.clone(), bytes });
         if fault.is_some() {
             return Err(transport_error());
         }
-        Ok(ObjectWrite::Written)
+        Ok(ObjectWrite::Written(Some(etag)))
     }
 }
 #[async_trait]

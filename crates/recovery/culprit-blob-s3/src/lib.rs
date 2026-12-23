@@ -211,24 +211,23 @@ fn write(
     }
     .map_err(|_| transport())?;
     match response.status().as_u16() {
-        200 => Ok(ObjectWrite::Written),
+        200 => Ok(ObjectWrite::Written(etag(response.headers()))),
         412 => Ok(ObjectWrite::ConditionNotMet),
         // A racing delete/conditional write has no commit proof. The shared protocol reconciles before another attempt.
         409 => Err(locate_error!(DeliveryProblem::Conflict.error()).with_class(rejection_class(&response))),
         _ => Err(locate_error!(transport()).with_class(rejection_class(&response))),
     }
 }
+fn etag(headers: &ureq::http::HeaderMap) -> Option<String> {
+    let etag = headers.get("etag")?.to_str().ok()?;
+    (!etag.is_empty() && etag.len() <= 256).then(|| etag.to_owned())
+}
 fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)> {
     let headers = response.headers();
     if headers.contains_key("content-range") || headers.get("content-encoding").is_some_and(|v| v != "identity") {
         return Err(integrity());
     }
-    let etag = headers
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.is_empty() && v.len() <= 256)
-        .ok_or_else(integrity)?
-        .to_string();
+    let etag = etag(headers).ok_or_else(integrity)?;
     let bytes = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())

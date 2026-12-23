@@ -2,7 +2,6 @@ use super::*;
 use culprit_collector::delivery::recovery::{ArchiveSilence, is_lost};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::object_store::bridge::open_upload;
-use culprit_evidence::delivery::originals::OriginalGroupHeads;
 use culprit_model::error::{FailureClass, IoFailure};
 
 #[async_trait]
@@ -114,18 +113,20 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
                 "delivery.object_store.retire.store_matches"
             ));
         }
-        let mut update = self.begin_update().await?;
-        update.root.require_owner(fence)?;
-        let index = self
-            .committed_index(&receipt.range_id, &update.root)
-            .await?
-            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.retire.index_exists"))?;
-        if index.manifest_digest != receipt.manifest_digest {
-            return Err(locate_error!(integrity(), "delivery.object_store.retire.manifest_matches"));
-        }
-        update.root.pending.retire(&receipt.range_id);
-        update.save().await?;
-        Ok(())
+        // Commits wait for the root, but not for this.
+        let saved = self.saved_range_index(&receipt.range_id).await?;
+        self.update_root(|root| {
+            root.require_owner(fence)?;
+            let index = root
+                .committed(&receipt.range_id, saved.clone())?
+                .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.retire.index_exists"))?;
+            if index.manifest_digest != receipt.manifest_digest {
+                return Err(locate_error!(integrity(), "delivery.object_store.retire.manifest_matches"));
+            }
+            root.pending.retire(&receipt.range_id);
+            Ok(())
+        })
+        .await
     }
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<P::Domain>> {
         if limit == 0 || limit > MAX_RECOVERY_PAGE {
@@ -239,34 +240,32 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
                 "delivery.object_store.commit.contract_matches"
             ));
         }
-        let (root, _) = self.root().await?;
-        root.require_owner(fence)?;
         let manifest_digest = manifest.digest()?;
-        if let Some(existing) = self.committed_index(&manifest.range_id, &root).await? {
-            if existing.manifest_digest != manifest_digest {
-                return Err(locate_error!(integrity(), "delivery.object_store.commit.existing_manifest_matches"));
-            }
-            self.manifest(&existing).await?;
-            // A root CAS may have succeeded although its HTTP acknowledgement was lost.
-            return Ok(self.receipt(&existing));
+        // A root CAS may have succeeded although its HTTP acknowledgement was lost.
+        if self.may_have(&manifest.range_id).await? {
+            return self.earlier_commit(fence, manifest, &manifest_digest).await;
         }
-        require_head(&root, expected_head)?;
         self.verify_staged(manifest, staged).await?;
-        self.repair_indexes(&root).await?;
-        let index = next_index(&root, manifest, manifest_digest)?;
-        let originals = self.stage_originals(root.original_groups, manifest).await?;
-        self.immutable(&index.manifest_key(), encode(manifest, MAX_MANIFEST_BYTES)?).await?;
+        self.immutable(&manifest_key(&manifest_digest), encode(manifest, MAX_MANIFEST_BYTES)?).await?;
+        self.repair_indexes().await?;
+        let originals = P::validate_staged(self, manifest).await?;
+        for pointer in &originals {
+            let bytes = pointer.bytes()?;
+            self.immutable(&format!("diagnostic-originals/{}.json", digest(&bytes)), bytes).await?;
+        }
 
-        // Retirements can change the pending set while payloads are being read.
-        // Only a new commit can change the diagnostic history or advance a stream.
-        let mut update = self.begin_update().await?;
-        update.root.require_owner(fence)?;
-        require_head(&update.root, index.previous.as_deref())?;
-        update.root.original_groups = originals;
-        append::<P>(&mut update.root, manifest, &index)?;
-        let root = update.save().await?;
-        // The root already authorizes recovery even if either index write is interrupted.
-        self.write_indexes(&root, &index, manifest).await?;
+        self.indexed.store(false, Ordering::SeqCst);
+        let append = |root: &mut Root| {
+            root.require_owner(fence)?;
+            require_head(root, expected_head)?;
+            for pointer in &originals {
+                root.original_groups.observe(pointer)?;
+            }
+            append::<P>(root, manifest, &manifest_digest)
+        };
+        let index = self.update_root(append).await?;
+        // The root already authorizes recovery even if an index write is interrupted.
+        self.write_indexes(&index, Some(manifest)).await?;
         Ok(self.receipt(&index))
     }
 }
@@ -288,11 +287,7 @@ fn require_head(root: &Root, expected: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn next_index<D: RangeDomain>(
-    root: &Root,
-    manifest: &RangeManifest<D>,
-    manifest_digest: String,
-) -> Result<CommitIndex> {
+fn next_index<D: RangeDomain>(root: &Root, manifest: &RangeManifest<D>, manifest_digest: &str) -> Result<CommitIndex> {
     let sequence = manifest
         .capture
         .revision
@@ -308,13 +303,18 @@ fn next_index<D: RangeDomain>(
         store_id: root.store_id.clone(),
         order,
         range_id: manifest.range_id.clone(),
-        manifest_digest,
+        manifest_digest: manifest_digest.to_owned(),
         high_sequence: root.high_sequence.max(sequence),
         previous: root.head_id().map(str::to_owned),
     })
 }
 
-fn append<P: RecoveryPolicy>(root: &mut Root, manifest: &RangeManifest<P::Domain>, index: &CommitIndex) -> Result<()> {
+fn append<P: RecoveryPolicy>(
+    root: &mut Root,
+    manifest: &RangeManifest<P::Domain>,
+    manifest_digest: &str,
+) -> Result<CommitIndex> {
+    let index = next_index(root, manifest, manifest_digest)?;
     root.diagnostic_heads.observe(manifest, &index.manifest_digest, P::completion(manifest))?;
     for advance in &manifest.advances {
         if root.checkpoints.get(&advance.stream_key) != advance.previous.as_ref() {
@@ -326,7 +326,7 @@ fn append<P: RecoveryPolicy>(root: &mut Root, manifest: &RangeManifest<P::Domain
     root.indexed_order = index.order - 1;
     root.high_sequence = index.high_sequence;
     root.head = Some(index.clone());
-    Ok(())
+    Ok(index)
 }
 
 impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
@@ -340,16 +340,25 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         OriginalHistoryPointer::from_bytes(&read_bytes(object, MAX_POINTER_BYTES).await?, hash)
     }
 
-    async fn stage_originals(
+    async fn earlier_commit(
         &self,
-        mut originals: OriginalGroupHeads,
+        fence: &Fence,
         manifest: &RangeManifest<P::Domain>,
-    ) -> Result<OriginalGroupHeads> {
-        for pointer in P::validate_staged(self, manifest).await? {
-            let hash = originals.observe(&pointer)?;
-            self.immutable(&format!("diagnostic-originals/{hash}.json"), pointer.bytes()?).await?;
+        manifest_digest: &str,
+    ) -> Result<CommitReceipt> {
+        // No write follows that would prove the kept root.
+        self.kept_root.lock().await.take();
+        let (root, _) = self.root().await?;
+        root.require_owner(fence)?;
+        let existing = self
+            .committed_index(&manifest.range_id, &root)
+            .await?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        if existing.manifest_digest != manifest_digest {
+            return Err(locate_error!(integrity(), "delivery.object_store.commit.existing_manifest_matches"));
         }
-        Ok(originals)
+        self.manifest(&existing).await?;
+        Ok(self.receipt(&existing))
     }
 
     fn receipt(&self, index: &CommitIndex) -> CommitReceipt {

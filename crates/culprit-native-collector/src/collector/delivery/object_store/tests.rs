@@ -370,10 +370,33 @@ async fn a_late_commit_from_a_replaced_owner_loses_the_checkpoint_compare_and_sw
         current
     };
     let (result, owner) = tokio::join!(delayed, replace_owner);
-    assert_eq!(failure(result), DeliveryProblem::Conflict);
+    assert_eq!(failure(result), DeliveryProblem::Fenced);
     assert!(store.checkpoint_head().await.unwrap().is_none());
     assert_eq!(failure(store.load(&first.manifest().range_id).await), DeliveryProblem::NotReady);
     stage_and_commit(&store, &owner, None, &first).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_commit_reads_the_root_only_after_a_lost_answer_or_another_writer() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (blobs, store, fence) = fixture().await;
+    let ranges = [1, 2, 3, 4].map(|sequence| prepared(temp.path(), sequence));
+    let id = |range: usize| Some(ranges[range].manifest().range_id.as_str());
+    stage_and_commit(&store, &fence, None, &ranges[0]).await.unwrap();
+    let before = blobs.root_reads();
+    stage_and_commit(&store, &fence, id(0), &ranges[1]).await.unwrap();
+    assert_eq!(blobs.root_reads(), before, "the last write says all");
+
+    // The archive has the third range, but nobody heard it.
+    blobs.fail(ROOT_KEY, true);
+    assert_eq!(failure(stage_and_commit(&store, &fence, id(1), &ranges[2]).await), DeliveryProblem::Transport);
+    stage_and_commit(&store, &fence, id(1), &ranges[2]).await.unwrap();
+
+    let other = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let owner = other.acquire().await.unwrap();
+    assert_eq!(failure(stage_and_commit(&store, &fence, id(2), &ranges[3]).await), DeliveryProblem::Fenced);
+    stage_and_commit(&store, &owner, id(2), &ranges[3]).await.unwrap();
+    assert_eq!(other.recover(None, 8).await.unwrap().ranges, ranges.each_ref().map(|range| range.manifest().clone()));
 }
 
 #[tokio::test]

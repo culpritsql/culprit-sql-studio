@@ -110,8 +110,8 @@ impl ObjectTransport for Objects {
             return Ok(ObjectWrite::ConditionNotMet);
         }
         let etag = self.revision.fetch_add(1, Ordering::SeqCst).to_string();
-        entries.insert(key.into(), (bytes, etag));
-        Ok(ObjectWrite::Written)
+        entries.insert(key.into(), (bytes, etag.clone()));
+        Ok(ObjectWrite::Written(Some(etag)))
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
         let content = std::fs::read(path).unwrap();

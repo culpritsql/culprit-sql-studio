@@ -113,7 +113,6 @@ async fn a_commit_reads_its_own_payload_once_and_nothing_of_the_commit_before_it
     let mut expected = vec![
         (second.manifest().batches[0].object.clone(), 1),
         (format!("ranges/{}.json", second.manifest().range_id), 1),
-        (ROOT_KEY.to_owned(), 2),
     ];
     expected.sort();
     assert_eq!(objects.take_reads(), expected);
@@ -144,10 +143,28 @@ async fn the_first_commit_after_a_crash_writes_the_indexes_that_the_crash_left_o
 }
 
 #[tokio::test]
+async fn the_next_range_does_not_wait_for_a_lost_manifest_whose_indexes_a_crash_left_out() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
+    let contract = first.manifest().contract.clone();
+    let head = &first.manifest().range_id;
+    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    stage_and_commit(&store, &store.acquire().await.unwrap(), None, &first).await.unwrap();
+    drop(store);
+    std::fs::remove_file(files.join(manifest_key(&first.manifest().digest().unwrap()))).unwrap();
+    std::fs::remove_file(files.join(format!("ranges/{head}.json"))).unwrap();
+
+    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
+    assert_eq!(store.load(&second.manifest().range_id).await.unwrap(), *second.manifest());
+}
+
+#[tokio::test]
 async fn file_objects_keep_the_conditions_that_the_protocol_relies_on() {
     let root = tempfile::tempdir().unwrap();
     let objects = FileObjects::at(root.path());
-    let written = |write: ObjectWrite| matches!(write, ObjectWrite::Written);
+    let written = |write: ObjectWrite| matches!(write, ObjectWrite::Written(_));
     let put = |bytes: &[u8], condition| objects.put("payloads/one", bytes.to_vec(), condition);
     assert!(!written(put(b"first", WriteCondition::Matches("none")).await.unwrap()));
     assert!(written(put(b"first", WriteCondition::Absent).await.unwrap()));

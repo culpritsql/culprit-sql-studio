@@ -42,7 +42,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for He
         self.release.notified().await;
         assert_eq!(std::fs::read(path).unwrap().len() as u64, bytes);
         self.finished.notify_one();
-        Ok(culprit_evidence::delivery::object_store::transport::ObjectWrite::Written)
+        Ok(culprit_evidence::delivery::object_store::transport::ObjectWrite::Written(None))
     }
 }
 

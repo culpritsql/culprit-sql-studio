@@ -66,12 +66,20 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
         Ok((root, etag))
     }
     pub async fn index(&self, key: &str, root: &Root) -> Result<Option<CommitIndex>> {
+        let index = self.saved_index(key).await?;
+        index.iter().try_for_each(|index| root.require_committed(index))?;
+        Ok(index)
+    }
+    /// What the object says. Only a root that is as new confirms it.
+    async fn saved_index(&self, key: &str) -> Result<Option<CommitIndex>> {
         let index = read_json::<CommitIndex>(&*self.transport, key, MAX_INDEX_BYTES).await?.map(|(index, _)| index);
-        if let Some(index) = &index {
-            index.validate(&self.id)?;
-            if root.head.as_ref().is_none_or(|head| index.order > head.order) {
-                return Err(locate_error!(integrity(), "evidence.commit_index.head_order"));
-            }
+        index.iter().try_for_each(|index| index.validate(&self.id))?;
+        Ok(index)
+    }
+    pub async fn saved_range_index(&self, range_id: &str) -> Result<Option<CommitIndex>> {
+        let index = self.saved_index(&format!("ranges/{range_id}.json")).await?;
+        if index.as_ref().is_some_and(|index| index.range_id != range_id) {
+            return Err(locate_error!(integrity(), "evidence.committed_index.range_id"));
         }
         Ok(index)
     }
@@ -104,13 +112,7 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
         Ok(manifest)
     }
     pub async fn committed_index(&self, range_id: &str, root: &Root) -> Result<Option<CommitIndex>> {
-        let Some(index) = self.index(&format!("ranges/{range_id}.json"), root).await? else {
-            return Ok(root.head.as_ref().filter(|head| head.range_id == range_id).cloned());
-        };
-        if index.range_id != range_id {
-            return Err(locate_error!(integrity(), "evidence.committed_index.range_id"));
-        }
-        Ok(Some(index))
+        root.committed(range_id, self.saved_range_index(range_id).await?)
     }
     pub async fn capture_for_index(
         &self,

@@ -27,7 +27,7 @@ impl ObjectTransport for Blobs {
             return Ok(ObjectWrite::ConditionNotMet);
         }
         objects.insert(key.into(), bytes);
-        Ok(ObjectWrite::Written)
+        Ok(ObjectWrite::Written(None))
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
         self.uploads.lock().unwrap().push(key.into());

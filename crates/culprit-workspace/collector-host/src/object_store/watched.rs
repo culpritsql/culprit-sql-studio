@@ -18,11 +18,19 @@ struct Heard {
     silence: Option<ArchiveSilence>,
 }
 
-/// None for `answered` when the caller dropped the request before its end.
+enum Answer {
+    /// The caller dropped the request before its end.
+    Dropped,
+    Archive,
+    NoArchive,
+    /// The object isn't there, and the same would be said without an archive.
+    NoObject,
+}
+
 struct Request<'a> {
     heard: &'a Mutex<Heard>,
     asked: Instant,
-    answered: Option<bool>,
+    answer: Answer,
 }
 impl Drop for Request<'_> {
     fn drop(&mut self) {
@@ -33,9 +41,16 @@ impl Drop for Request<'_> {
         let gave_up = || {
             now.duration_since(self.asked) >= LONG_WAIT && heard.last_answer.is_none_or(|answer| answer <= self.asked)
         };
-        if self.answered == Some(true) {
-            *heard = Heard { last_answer: Some(now), silence: None };
-        } else if self.answered.is_some() || gave_up() {
+        let silent = match self.answer {
+            Answer::Archive => {
+                *heard = Heard { last_answer: Some(now), silence: None };
+                false
+            }
+            Answer::NoArchive => true,
+            Answer::Dropped => gave_up(),
+            Answer::NoObject => false,
+        };
+        if silent {
             let since = heard.silence.map_or(now, |silence| silence.since);
             heard.silence = Some(ArchiveSilence { since, last_asked: now });
         }
@@ -49,14 +64,14 @@ impl Watched {
     pub fn silence(&self) -> Option<ArchiveSilence> {
         self.heard.lock().unwrap_or_else(PoisonError::into_inner).silence
     }
-    /// A store without the archive's root answers for nobody.
-    async fn ask<T>(&self, answer: impl Future<Output = Result<T>>, has_archive: impl Fn(&T) -> bool) -> Result<T> {
-        let mut request = Request { heard: &self.heard, asked: Instant::now(), answered: None };
+    async fn ask<T>(&self, answer: impl Future<Output = Result<T>>, meaning: impl Fn(&T) -> Answer) -> Result<T> {
+        let mut request = Request { heard: &self.heard, asked: Instant::now(), answer: Answer::Dropped };
         let answer = answer.await;
-        request.answered = Some(match &answer {
-            Ok(object) => has_archive(object),
-            Err(error) => !unreachable(error),
-        });
+        request.answer = match &answer {
+            Ok(object) => meaning(object),
+            Err(error) if unreachable(error) => Answer::NoArchive,
+            Err(_) => Answer::Archive,
+        };
         answer
     }
 }
@@ -67,17 +82,22 @@ impl ObjectReadTransport for Watched {
         self.transport.native_reads_settled()
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
-        self.ask(self.transport.get(key), |object| key != ROOT_KEY || object.is_some()).await
+        let meaning = |object: &Option<ObjectRead>| match object {
+            Some(_) => Answer::Archive,
+            None if key == ROOT_KEY => Answer::NoArchive,
+            None => Answer::NoObject,
+        };
+        self.ask(self.transport.get(key), meaning).await
     }
 }
 
 #[async_trait]
 impl ObjectTransport for Watched {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
-        self.ask(self.transport.put(key, bytes, condition), |_| true).await
+        self.ask(self.transport.put(key, bytes, condition), |_| Answer::Archive).await
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.ask(self.transport.put_file(key, path, bytes), |_| true).await
+        self.ask(self.transport.put_file(key, path, bytes), |_| Answer::Archive).await
     }
 }
 
@@ -86,9 +106,10 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU8, Ordering};
 
-    /// Answers with an object that isn't there, with an error, or never.
+    /// Answers with an object or without one, with an error, or never.
     struct Archive(AtomicU8);
     const ANSWERS: u8 = 0;
+    const MISSES: u8 = 4;
     const REFUSES: u8 = 1;
     const HANGS: u8 = 2;
     const DAMAGED: u8 = 3;
@@ -97,7 +118,8 @@ mod tests {
     impl ObjectReadTransport for Archive {
         async fn get(&self, _: &str) -> Result<Option<ObjectRead>> {
             match self.0.load(Ordering::SeqCst) {
-                ANSWERS => Ok(None),
+                ANSWERS => Ok(Some(ObjectRead { etag: "one".into(), bytes: 0, body: Box::pin(tokio::io::empty()) })),
+                MISSES => Ok(None),
                 REFUSES => Err(transport_error()),
                 HANGS => std::future::pending().await,
                 _ => Err(integrity()),
@@ -107,10 +129,10 @@ mod tests {
     #[async_trait]
     impl ObjectTransport for Archive {
         async fn put(&self, _: &str, _: Vec<u8>, _: WriteCondition<'_>) -> Result<ObjectWrite> {
-            self.get("").await.map(|_| ObjectWrite::Written)
+            self.get("").await.map(|_| ObjectWrite::Written(None))
         }
         async fn put_file(&self, _: &str, _: &Path, _: u64) -> Result<ObjectWrite> {
-            self.get("").await.map(|_| ObjectWrite::Written)
+            self.get("").await.map(|_| ObjectWrite::Written(None))
         }
     }
 
@@ -138,8 +160,13 @@ mod tests {
         set(ANSWERS);
         watched.get("key").await.unwrap();
         assert!(watched.silence().is_none());
+        set(MISSES);
+        watched.get("key").await.unwrap();
+        assert!(watched.silence().is_none());
         watched.get(ROOT_KEY).await.unwrap();
         assert!(watched.silence().is_some(), "without its root there is no archive");
+        watched.get("key").await.unwrap();
+        assert!(watched.silence().is_some(), "without an archive this object is missing as well");
     }
 
     #[tokio::test(start_paused = true)]
