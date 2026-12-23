@@ -719,6 +719,7 @@ queries[].text = "SELECT \"?\".* FROM \"?\" WHERE \"?\".\"?\" = ? ORDER BY \"?\"
 queries[].total_time_ms = 22205.6  (first of 3, #680d59be)
 queries[].trend = null  (all 3)
 workload.log = "Rails"
+workload.query_count = 7.0
 workload.source = "Rails log"
 workload.window_end = "2026-10-15T10:29:57Z"
 workload.window_hours = 1.499166667
@@ -760,6 +761,7 @@ queries[].text = "SELECT \"?\".* FROM \"?\" WHERE \"?\".\"?\" = ? ORDER BY \"?\"
 queries[].total_time_ms = 22205.6  (first of 5, #470f77d2)
 queries[].trend = null  (all 5)
 workload.log = "Rails"
+workload.query_count = 7.0
 workload.source = "Rails log"
 workload.window_end = "2026-10-15T10:29:57Z"
 workload.window_hours = 1.499166667

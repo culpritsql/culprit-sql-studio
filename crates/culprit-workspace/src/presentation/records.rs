@@ -457,6 +457,7 @@ pub fn workload(report: &Published<'_>) -> Value {
         "window_start": workload.window_start,
         "window_end": workload.window_end,
         "window_hours": workload.window_hours,
+        "query_count": workload.query_count,
     })))
 }
 

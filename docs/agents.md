@@ -326,7 +326,7 @@ culprit changes shop --recent 6h --min-runs 20 --threshold 2
 
 ## A statement in JSON
 
-`top`, `show` and MCP `query` print a statement under the names it has in the report (`scan --json`, `snapshot.workload.queries[]`). `cost` is the report's own answer to what a statement costs, so use it before dividing a total. MCP `top_queries` prints fewer of these fields, and MCP cuts long text and digits. What the statements were counted over is in `workload`, once per answer. `top` and `top_queries` add `queries_total` when the scan has more statements than they print.
+`top`, `show` and MCP `query` print a statement under the names it has in the report (`scan --json`, `snapshot.workload.queries[]`). `cost` is the report's own answer to what a statement costs, so use it before dividing a total. MCP `top_queries` prints fewer of these fields, and MCP cuts long text and digits. What the statements were counted over is in `workload`, once per answer. `top` and `top_queries` add `queries_total` when the scan kept more statements than they print. `workload.query_count` is how many the source counted, which can be more.
 
 | Field | What it says |
 |---|---|

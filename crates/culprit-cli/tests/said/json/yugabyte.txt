@@ -1105,6 +1105,7 @@ queries[].text = "SELECT id,status,total FROM public.orders WHERE customer_id = 
 queries[].total_time_ms = 113.869271
 queries[].trend = null
 workload.log = null
+workload.query_count = 5.0
 workload.source = "YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416)"
 workload.window_end = "2026-10-24T06:52:49.190547Z"
 workload.window_hours = 0.001489345564
@@ -1190,6 +1191,7 @@ queries[].text = "SELECT id,total FROM public.orders WHERE created_at >= $1::tim
 queries[].total_time_ms = 252.867974  (first of 5, #2d9f9a25)
 queries[].trend = null  (all 5)
 workload.log = null
+workload.query_count = 5.0
 workload.source = "YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416)"
 workload.window_end = "2026-10-24T06:52:49.190547Z"
 workload.window_hours = 0.001489345564

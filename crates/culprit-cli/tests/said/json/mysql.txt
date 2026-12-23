@@ -1284,6 +1284,7 @@ queries[].text = "UPDATE `orders` SET STATUS = STATUS WHERE `id` = ?"
 queries[].total_time_ms = 12045.94003
 queries[].trend = null
 workload.log = null
+workload.query_count = 10.0
 workload.source = "performance_schema"
 workload.window_end = "2026-10-11T12:09:00Z"
 workload.window_hours = 0.02972222222
@@ -1373,6 +1374,7 @@ queries[].text = "SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE"  (first o
 queries[].total_time_ms = 115300.4829  (first of 10, #18905c47)
 queries[].trend = null  (all 10)
 workload.log = null
+workload.query_count = 10.0
 workload.source = "performance_schema"
 workload.window_end = "2026-10-11T12:09:00Z"
 workload.window_hours = 0.02972222222

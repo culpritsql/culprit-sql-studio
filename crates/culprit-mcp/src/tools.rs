@@ -523,7 +523,8 @@ fn native_definitions() -> Vec<Tool> {
             "Top queries",
             format!(
                 "The heaviest queries from the latest scan with their share of database time, runs per day and \
-                 per-run cost. Ids work with `query` and `query_plan`.{DATA_NOTE}"
+                 per-run cost. `queries_total` is how many the scan kept, `workload.query_count` how many the source \
+                 counted. Ids work with `query` and `query_plan`.{DATA_NOTE}"
             ),
         ),
         tool(
