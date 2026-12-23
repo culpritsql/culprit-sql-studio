@@ -72,7 +72,7 @@ impl ClickHouseBinding {
     }
 }
 
-fn selection(request: &CollectionRequest) -> CaptureSelection {
+pub(super) fn selection(request: &CollectionRequest) -> CaptureSelection {
     if let CollectionSubject::Shared { resource } = &request.subject {
         return CaptureSelection::Node(resource.clone());
     }
