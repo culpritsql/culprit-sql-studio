@@ -30,6 +30,11 @@ pub fn friendly_date_value(iso: &str, now: &str) -> MessageValue {
     day(at, !same_year).into()
 }
 
+/// [`friendly_date_value`] relative to today (UTC).
+pub fn friendly_date_today(iso: &str) -> MessageValue {
+    friendly_date_value(iso, &Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+
 fn day_and_time(iso: &str) -> Option<(Message, Message)> {
     let at = crate::parse_utc_instant(iso).ok()?;
     let time = message!(

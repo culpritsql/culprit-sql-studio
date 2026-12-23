@@ -212,9 +212,6 @@ pub use pressure::PressureLabels;
 mod recorded;
 pub use recorded::*;
 
-mod roles;
-pub use roles::{shown_argument, shown_name, shows_argument};
-
 pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     use crate::i18n::MessageLeaf;
     message.visit_leaves(&mut |leaf| match leaf {

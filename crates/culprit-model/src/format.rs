@@ -362,11 +362,6 @@ pub fn friendly_date(iso: &str, now: &str) -> String {
     }
 }
 
-/// [`friendly_date_value`] relative to today (UTC).
-pub fn friendly_date_today(iso: &str) -> crate::i18n::MessageValue {
-    friendly_date_value(iso, &chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string())
-}
-
 /// Two moments (ISO 8601) as UTC dates and times: (day, time) of each, "Oct 11" and "13:58".
 #[doc(hidden)]
 pub fn moments(from: &str, to: &str) -> Option<((String, String), (String, String))> {
@@ -397,7 +392,9 @@ pub fn span_when(from: &str, to: &str) -> String {
 #[cfg(not(culprit_browser_catalog))]
 mod recorded_date;
 #[cfg(not(culprit_browser_catalog))]
-pub use recorded_date::{friendly_date_value, short_when, short_when_value, when_phrase, when_phrase_message};
+pub use recorded_date::{
+    friendly_date_today, friendly_date_value, short_when, short_when_value, when_phrase, when_phrase_message,
+};
 
 #[cfg(test)]
 mod tests {

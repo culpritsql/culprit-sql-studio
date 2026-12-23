@@ -220,7 +220,6 @@ mod maintenance;
 mod predicate;
 mod preview;
 pub use preview::{ColumnSort, EditorPreview, SortDirection, TablePreviewOptions, unfiltered_editor_preview};
-#[cfg(not(culprit_browser_catalog))]
 mod session;
 
 #[cfg(not(culprit_browser_catalog))]
@@ -235,7 +234,6 @@ pub use maintenance::maintenance_statement_for_grammar;
 pub use predicate::same_predicate;
 #[cfg(not(culprit_browser_catalog))]
 pub use preview::{TablePreview, table_preview_sql_for_grammar};
-#[cfg(not(culprit_browser_catalog))]
 pub use session::is_session_statement;
 
 #[cfg(test)]

@@ -252,6 +252,7 @@ core.engines.write_rows.rows
 core.engines.yugabyte.accepts
 core.engines.yugabyte.change_setting
 core.engines.yugabyte.database_setting
+core.engines.yugabyte.deadlocks
 core.engines.yugabyte.index_advice_sources.no_workload
 core.engines.yugabyte.index_advice_sources.workload
 core.engines.yugabyte.limitation.generic_plans
