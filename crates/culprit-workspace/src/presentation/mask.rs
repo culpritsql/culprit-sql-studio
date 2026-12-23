@@ -614,20 +614,18 @@ mod tests {
             ),
             holders = 2
         ));
-        let public = project_report_text(&source, redacted_pg(), &IdentityMasker::unstamped());
-        let object =
-            culprit_model::t!("view.metadata_queue.resource.native_relation", database = "60587", relation = "78616");
-        assert_eq!(
-            public,
-            culprit_model::t!(
-                "view.metadata_queue.mechanism",
-                gate = "91721",
-                mode = "…",
-                resource = object,
-                holders = 2
-            )
-        );
+        let share = |text: &ReportText| project_report_text(text, redacted_pg(), &IdentityMasker::unstamped());
+        // A session, the mode of a lock and the object that it is on are names.
+        assert_eq!(share(&source), source.as_str());
+
+        let source = ReportText::from(culprit_model::message!(
+            "core.plan_compare.parallelism.blocked",
+            plan = "orders.sqlplan",
+            reason = "customer 805877"
+        ));
+        let public = share(&source);
         assert!(source.contains("805877"));
+        assert!(!public.contains("805877") && public.contains("orders.sqlplan"), "{public}");
         assert!(public.source().unwrap().matches_rendering(&public));
     }
 
