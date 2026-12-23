@@ -546,18 +546,19 @@ fn a_native_lock_point_is_independent_of_threshold_policy_changes() {
 }
 
 #[test]
-fn recovery_keeps_original_evidence_and_pending_analysis_and_recurrence_is_a_new_episode() {
+fn a_wait_that_ended_keeps_its_evidence_and_closes_its_question_and_recurrence_is_a_new_episode() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let recovered = observe(&frame(2, vec![], true), Some(&first.checkpoint));
-    let episode = &recovered.checkpoint.episodes[0];
+    let episode = &recovered.revisions[0].episode;
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(!episode.has_owed_question() && recovered.checkpoint.episodes.is_empty());
     assert_eq!(episode.first, first.checkpoint.episodes[0].first);
     assert!(episode.recovery.is_some());
     let recurrence = observe(&frame(3, vec![actor()], true), Some(&recovered.checkpoint));
-    assert_eq!(recurrence.checkpoint.episodes.len(), 2);
-    let active =
-        recurrence.checkpoint.episodes.iter().find(|episode| episode.lifecycle == DiagnosticLifecycle::Active).unwrap();
+    let [active] = recurrence.checkpoint.episodes.as_slice() else { panic!("one new incident") };
+    assert_eq!(active.lifecycle, DiagnosticLifecycle::Active);
     assert_ne!(active.id, episode.id);
 }
 
@@ -601,7 +602,12 @@ fn a_clock_that_goes_back_changes_no_incident_and_the_next_sample_is_diagnosed_w
 fn an_incident_that_is_gone_ends_although_the_clock_never_catches_up() {
     let first = observe(&sample_at(10, 2, &["50"]), None);
     let refused = observe(&sample_at(4, 3, &[]), Some(&first.checkpoint));
-    assert_eq!(refused.checkpoint.episodes.len(), 1);
+    let [unsure] = &refused.checkpoint.episodes[..] else { panic!("the incident stays") };
+    assert_eq!(
+        (&unsure.analysis, &unsure.issue),
+        (&first.checkpoint.episodes[0].analysis, &first.checkpoint.episodes[0].issue)
+    );
+    assert!(unsure.has_owed_question(), "the request may still be there");
     let next = observe(&sample_at(5, 4, &[]), Some(&refused.checkpoint));
     let [ended] = &next.revisions[..] else { panic!("one incident ends") };
     assert_eq!(ended.episode.id, first.checkpoint.episodes[0].id);
@@ -633,7 +639,7 @@ fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_
     rejected(before, freshened);
 
     let closed = observe(&frame(4, vec![], true), Some(&later.checkpoint));
-    let resolved = &closed.checkpoint.episodes[0];
+    let resolved = &closed.revisions[0].episode;
     let mut reopened = resolved.clone();
     reopened.lifecycle = DiagnosticLifecycle::Active;
     reopened.recovery = None;
@@ -663,8 +669,9 @@ fn a_declared_complete_activity_frame_cannot_prove_absence_after_a_stop_or_sourc
         assert_eq!(uncertain.lifecycle, DiagnosticLifecycle::Uncertain);
         assert!(uncertain.recovery.is_none());
         assert_eq!(uncertain.latest, active.latest);
+        assert!(uncertain.has_owed_question(), "the request may still be there");
         let recovered = observe(&frame(3, vec![], true), Some(&next.checkpoint));
-        assert_eq!(recovered.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
+        assert_eq!(recovered.revisions[0].episode.lifecycle, DiagnosticLifecycle::Resolved);
     }
 }
 
@@ -676,8 +683,9 @@ fn partial_absence_never_resolves_and_later_qualified_evidence_can_finish_recove
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
     assert!(episode.recovery.is_none());
     assert_eq!(episode.last_seen_at, first.checkpoint.episodes[0].last_seen_at);
+    assert!(episode.has_owed_question(), "the request may still be there");
     let recovered = observe(&frame(3, vec![], true), Some(&partial.checkpoint));
-    assert_eq!(recovered.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(recovered.revisions[0].episode.lifecycle, DiagnosticLifecycle::Resolved);
 }
 
 #[test]
@@ -720,6 +728,7 @@ fn a_recycled_native_epoch_cannot_clear_an_older_episode() {
     let next = observe(&later, Some(&first.checkpoint));
     assert_eq!(next.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
     assert!(next.checkpoint.episodes[0].recovery.is_none());
+    assert!(next.checkpoint.episodes[0].has_owed_question(), "after a failover, an empty list says nothing about it");
 }
 
 #[test]

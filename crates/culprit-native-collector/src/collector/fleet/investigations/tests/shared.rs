@@ -12,6 +12,7 @@ use super::{
 };
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::diagnostics::drain_pending;
+use crate::collector::diagnostics::record_investigation;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::FleetRunner;
 use crate::collector::fleet::investigations::Investigations;
@@ -21,7 +22,7 @@ use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
-use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     SourcePartition, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
@@ -331,9 +332,8 @@ async fn shared_receipt_cannot_exceed_the_selected_baseline_budget() {
     assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
-async fn recovered_database_symptom_still_owes_shared_question_without_reassigning_the_original() {
-    let mut runtime = shared_runtime().await;
+/// A poll of the database that saw every session, and the request was gone.
+async fn poll_after_the_end(runtime: &mut Runtime) -> CaptureIdentity {
     let mut recovered = runtime.fixture.backend.activity.clone();
     let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
     frame.observed_from = "2020-01-01T12:00:00.100Z".into();
@@ -343,11 +343,46 @@ async fn recovered_database_symptom_still_owes_shared_question_without_reassigni
     frame.observations = 0;
     frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
     recovered.records.clear();
-    capture_frame(&mut runtime.fixture.outbox, recovered).await;
+    let poll = capture_frame(&mut runtime.fixture.outbox, recovered).await;
     let policies = runtime.policies();
     drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+    poll
+}
+
+#[tokio::test]
+async fn a_shared_question_is_closed_when_a_complete_poll_saw_its_request_end() {
+    let mut runtime = shared_runtime().await;
     assert!(runtime.enroll().await);
     let intent = only_intent(&runtime).await;
+    let original = runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap();
+    let calls = runtime.native_calls();
+    let poll = poll_after_the_end(&mut runtime).await;
+    let revisions = runtime.revisions(&poll).await;
+    let [ended] = revisions.as_slice() else { panic!("the poll ends one incident") };
+    let ended = &ended.episode;
+    assert_eq!(ended.id, intent.episode_id);
+    assert_eq!(ended.lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(matches!(ended.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
+    assert_eq!(ended.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(ended.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert_eq!(ended.latest, intent.focus.parent().clone());
+    assert!(ended.report.is_none());
+    runtime.reconcile().await;
+    assert_not_enrolled(&mut runtime).await;
+    assert_eq!(runtime.native_calls(), calls, "nobody asks the server about a request that has ended");
+    assert_eq!(runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap(), original);
+}
+
+#[tokio::test]
+async fn a_late_result_of_a_shared_read_that_had_begun_does_not_reassign_the_original() {
+    let mut runtime = shared_runtime().await;
+    assert!(runtime.enroll().await);
+    let intent = only_intent(&runtime).await;
+    let begun = DiagnosticInvestigationOutcome::Admitted;
+    let begun = intent.record_attempt(None, SourceWorkState::NotStarted, begun).unwrap();
+    record_investigation(&mut runtime.fixture.outbox, begun).await.unwrap();
+    poll_after_the_end(&mut runtime).await;
+    let policies = runtime.policies();
     let input = runtime
         .fixture
         .outbox
@@ -357,7 +392,7 @@ async fn recovered_database_symptom_still_owes_shared_question_without_reassigni
     let before =
         input.checkpoint.unwrap().episodes.into_iter().find(|episode| episode.id == intent.episode_id).unwrap();
     assert_eq!(before.lifecycle, DiagnosticLifecycle::Resolved);
-    assert!(before.analysis.needs_work());
+    assert_eq!(before.analysis, DiagnosticAnalysisStatus::Collecting);
     assert!(matches!(before.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
     let original = runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap();
     runtime.fixture.backend.focus_request = PageWaitRequestState::Changed;

@@ -372,26 +372,35 @@ fn missing_changed_unverified_and_partial_points_preserve_the_incident_and_analy
 }
 
 #[test]
-fn symptom_recovery_retains_native_work_debt_and_later_analysis_cannot_reopen_or_rewrite_it() {
+fn a_request_that_ended_keeps_what_was_read_about_it_and_a_late_result_changes_nothing() {
     let (first, focus) = original();
-    let recovered = observe(&current_frame(3, vec![], true), Some(&first.checkpoint));
-    let recovery = recovered.checkpoint.episodes[0].recovery.clone();
-    let unavailable =
-        result(&focus, FocusedRequestBinding::ParticipantMissing, FocusedRequestMembership::NotObserved, false);
-    let partial = apply(&unavailable, &recovered.checkpoint);
-    let next = &partial.checkpoint.episodes[0];
-    assert_eq!(next.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(next.analysis, DiagnosticAnalysisStatus::Partial);
-    assert_eq!(next.recovery, recovery);
-    assert!(next.retained_in_checkpoint());
-    let captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let analyzed = apply(&captured, &partial.checkpoint);
-    assert!(analyzed.checkpoint.episodes.is_empty());
-    let historical = &analyzed.revisions[0].episode;
-    assert_eq!(historical.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(historical.recovery, recovery);
-    assert_eq!(historical.first, first.checkpoint.episodes[0].first);
-    assert!(historical.report.is_some());
+    let read = |membership, complete| result(&focus, FocusedRequestBinding::Matched, membership, complete);
+    for (answer, analysis, issue) in [
+        (None, DiagnosticAnalysisStatus::Unresolved, DiagnosticAnalysisIssue::NativeContextGone),
+        (
+            Some(read(FocusedRequestMembership::NotObserved, false)),
+            DiagnosticAnalysisStatus::Unresolved,
+            DiagnosticAnalysisIssue::NativeContextGone,
+        ),
+        (
+            Some(read(FocusedRequestMembership::Observed, false)),
+            DiagnosticAnalysisStatus::Partial,
+            DiagnosticAnalysisIssue::EvidenceUnavailable,
+        ),
+    ] {
+        let before =
+            answer.map_or_else(|| first.checkpoint.clone(), |answer| apply(&answer, &first.checkpoint).checkpoint);
+        let ended = observe(&current_frame(3, vec![], true), Some(&before));
+        let [revision] = ended.revisions.as_slice() else { panic!("the poll ends one incident") };
+        let closed = &revision.episode;
+        assert_eq!(closed.lifecycle, DiagnosticLifecycle::Resolved);
+        assert_eq!((closed.analysis, closed.issue.clone()), (analysis, Some(issue)));
+        assert_eq!(closed.report, before.episodes[0].report);
+        assert_eq!(closed.first, first.checkpoint.episodes[0].first);
+        assert!(ended.checkpoint.episodes.is_empty());
+        let late = apply(&read(FocusedRequestMembership::Observed, true), &ended.checkpoint);
+        assert!(late.revisions.is_empty() && late.checkpoint.episodes.is_empty());
+    }
 }
 
 #[test]

@@ -1801,7 +1801,8 @@ After the native source has settled and its capture is sealed, the same source-i
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
 stream and ordinal instead of copying native evidence into an inline incident stream. Episode lifecycle
 (`active`, `uncertain`, `resolved`) is independent of analysis status (`pending`, `deferred`, `collecting`, `partial`,
-`analyzed`, `unresolved`). Recovery can leave historical analysis pending. Failed or partial absence cannot clear
+`analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
+recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
 an old epoch is not declared healthy when a different source generation is observed.
 

@@ -393,17 +393,18 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
 }
 
 #[test]
-fn newer_same_episode_and_qualified_recovery_preserve_owed_work_but_rollback_and_terminal_analysis_do_not() {
+fn a_newer_sighting_preserves_owed_work_but_an_ended_request_and_a_rollback_do_not() {
     let scenario = scenario();
     let intent = scenario.intent();
     let original = observe(&frame(1, vec![actor()], true), None);
     let newer = observe(&frame(2, vec![actor()], true), Some(&original.checkpoint));
-    let recovered = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
-    for episode in [&newer.checkpoint.episodes[0], &recovered.checkpoint.episodes[0]] {
-        assert!(intent.matches_admission(episode, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
-        assert_eq!(intent.episode_revision.get(), 1, "the queued origin is immutable");
-    }
-    assert_eq!(recovered.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(intent.matches_admission(
+        &newer.checkpoint.episodes[0],
+        &scenario.recipe,
+        &scenario.component,
+        &CollectionBudget::default()
+    ));
+    assert_eq!(intent.episode_revision.get(), 1, "the queued origin is immutable");
     let mut later_bound = intent.clone();
     later_bound.episode_revision = "2".parse().unwrap();
     assert!(!later_bound.matches_admission(
@@ -412,11 +413,11 @@ fn newer_same_episode_and_qualified_recovery_preserve_owed_work_but_rollback_and
         &scenario.component,
         &CollectionBudget::default()
     ));
-    let mut terminal = recovered.checkpoint.episodes[0].clone();
-    terminal.analysis = DiagnosticAnalysisStatus::Unresolved;
-    terminal.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    assert!(terminal.is_valid());
-    assert!(!intent.matches_admission(&terminal, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
+    let ended = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
+    let terminal = &ended.revisions[0].episode;
+    assert_eq!(terminal.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(terminal.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(!intent.matches_admission(terminal, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
 }
 
 #[test]

@@ -485,25 +485,23 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
 }
 
 #[tokio::test]
-async fn a_complete_empty_baseline_keeps_pending_history_until_the_later_focus_finishes_analysis() {
+async fn a_complete_empty_poll_closes_the_question_and_a_later_result_changes_nothing() {
     let mut harness = Harness::new().await;
     let original = harness.capture(baseline(0, vec![participant()])).await;
     assert_eq!(harness.work(1).await, 1);
     let focus = harness.focus(&original).await;
-    harness.capture(baseline(10, vec![])).await;
+    let empty = harness.capture(baseline(10, vec![])).await;
     assert_eq!(harness.work(1).await, 1);
-    let recovered = harness.checkpoint().await.episodes.remove(0);
-    assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(recovered.analysis, DiagnosticAnalysisStatus::Pending);
-    assert!(matches!(recovered.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
+    let revisions = harness.revisions(&empty).await;
+    let [ended] = revisions.as_slice() else { panic!("the poll ends one incident") };
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(matches!(ended.episode.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
+    assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(harness.checkpoint().await.episodes.is_empty());
     let later = harness.capture(missing(focus, 20)).await;
     assert_eq!(harness.work(1).await, 1);
-    let revisions = harness.revisions(&later).await;
-    assert_eq!(revisions.len(), 1);
-    assert_eq!(revisions[0].episode.first, recovered.first);
-    assert_eq!(revisions[0].episode.recovery, recovered.recovery, "the first qualified recovery proof is immutable");
-    assert_eq!(revisions[0].episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert!(harness.checkpoint().await.episodes.is_empty());
+    assert!(harness.revisions(&later).await.is_empty());
 }
 
 #[tokio::test]

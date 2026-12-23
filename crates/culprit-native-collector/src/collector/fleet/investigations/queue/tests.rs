@@ -59,7 +59,8 @@ async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> Diagnostic
     scheduler.persisted(harness.journal.enqueue_focused(candidate.intent.clone(), *update).await.unwrap()).unwrap();
     candidate.intent
 }
-async fn recover_symptom(harness: &mut Harness, manager: &mut Investigations) {
+/// The next poll doesn't see the request any more. Only one that saw every session shows that it ended.
+async fn poll_without_the_request(harness: &mut Harness, manager: &mut Investigations, saw_every_session: bool) {
     let mut recovered = harness.backend.activity.clone();
     recovered.records.clear();
     let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
@@ -68,7 +69,7 @@ async fn recover_symptom(harness: &mut Harness, manager: &mut Investigations) {
     frame.observed_until = frame.at.clone();
     frame.native_rows = 0;
     frame.observations = 0;
-    frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
+    frame.coverage = StateSourceCoverage::observed(recovered.source.source.clone(), 0, saw_every_session);
     capture_frame(&mut harness.outbox, recovered.clone()).await;
     let policies = DiagnosticPolicies::from_inventory(&harness.inventory, "one").unwrap();
     drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
@@ -103,35 +104,43 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
 }
 
 #[tokio::test]
-async fn qualified_symptom_recovery_preserves_owed_work_and_does_not_claim_the_native_request_is_gone() {
-    let mut harness = Harness::new(1).await;
-    let mut scheduler = scheduler(&harness).await;
-    let intent = enqueue(&mut harness, &mut scheduler).await;
-    let mut manager = investigations(&mut harness);
-    recover_symptom(&mut harness, &mut manager).await;
-    manager
-        .reconcile(
-            &harness.backend,
-            &harness.journal,
-            &mut CaptureStorage::local(&mut harness.outbox),
-            &mut scheduler,
-            tokio::time::Instant::now(),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let input = harness
-        .outbox
-        .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-        .await
-        .unwrap();
-    let episode =
-        input.checkpoint.unwrap().episodes.into_iter().find(|episode| episode.id == intent.episode_id).unwrap();
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
-    assert!(episode.analysis.needs_work());
-    assert!(episode.recovery.is_some());
-    assert_ne!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    assert_eq!(harness.journal.focused_intent(&intent.key().unwrap()).await.unwrap(), Some(intent));
+async fn a_queued_question_stays_until_a_poll_that_saw_every_session_misses_its_request() {
+    for saw_every_session in [false, true] {
+        let mut harness = Harness::new(1).await;
+        let mut scheduler = scheduler(&harness).await;
+        let intent = enqueue(&mut harness, &mut scheduler).await;
+        let mut manager = investigations(&mut harness);
+        poll_without_the_request(&mut harness, &mut manager, saw_every_session).await;
+        manager
+            .reconcile(
+                &harness.backend,
+                &harness.journal,
+                &mut CaptureStorage::local(&mut harness.outbox),
+                &mut scheduler,
+                tokio::time::Instant::now(),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let input = harness
+            .outbox
+            .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+            .await
+            .unwrap();
+        let mut episodes = input.checkpoint.unwrap().episodes.into_iter();
+        let episode = episodes.find(|episode| episode.id == intent.episode_id);
+        let queued = harness.journal.focused_intent(&intent.key().unwrap()).await.unwrap();
+        if saw_every_session {
+            assert!(episode.is_none() && queued.is_none(), "nothing is left to ask about it");
+            assert!(harness.outbox.investigation_parent_keys().await.unwrap().is_empty());
+        } else {
+            let episode = episode.unwrap();
+            assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
+            assert!(episode.analysis.needs_work() && episode.recovery.is_none());
+            assert_ne!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+            assert_eq!(queued, Some(intent));
+        }
+    }
 }
 
 #[tokio::test]
@@ -340,7 +349,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
         .await
         .unwrap();
     assert_eq!(harness.journal.focused_receipt_episode_ids().await.unwrap(), [intent.episode_id.clone()].into());
-    recover_symptom(&mut harness, &mut manager).await;
+    poll_without_the_request(&mut harness, &mut manager, true).await;
     set_analysis(
         &mut harness.outbox,
         intent.focus.parent(),

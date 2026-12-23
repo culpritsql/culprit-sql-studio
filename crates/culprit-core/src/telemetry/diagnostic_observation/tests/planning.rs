@@ -61,18 +61,18 @@ fn a_restored_partial_positive_reconstructs_the_original_question_without_mutati
 }
 
 #[test]
-fn qualified_recovery_before_analysis_does_not_erase_the_owed_original_question() {
+fn a_poll_that_did_not_see_everything_does_not_erase_the_owed_original_question() {
     let baseline = frame(1, vec![actor()], true);
     let observed = observe(&baseline, None);
-    let recovered = observe(&frame(2, vec![], true), Some(&observed.checkpoint));
-    let restored = restore(&recovered.checkpoint);
+    let unsure = observe(&frame(2, vec![], false), Some(&observed.checkpoint));
+    let restored = restore(&unsure.checkpoint);
     let episode = &restored.episodes[0];
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     let focus = ready(episode, &baseline);
     assert_eq!(focus, observed.focuses[0].1.page_wait().unwrap().clone());
     assert_eq!(focus.participant().original_observed_at, episode.first_seen_at.as_str());
-    assert_eq!(restored, recovered.checkpoint, "the first recovery proof remains unchanged");
+    assert_eq!(restored, unsure.checkpoint);
 }
 
 #[test]

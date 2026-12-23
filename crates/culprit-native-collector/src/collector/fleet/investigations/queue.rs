@@ -265,6 +265,9 @@ impl Investigations {
         }
         let owed = episode.filter(|episode| episode.needs_question(&intent.focus));
         let issue = match owed {
+            None if episode.is_none() && intent.focus.activity_participant().is_some() => {
+                DiagnosticAnalysisIssue::NativeContextGone
+            }
             None => DiagnosticAnalysisIssue::PolicyChanged,
             Some(episode) => {
                 let Some(issue) = self.metadata_issue(owners.backend, job, intent, episode)? else {

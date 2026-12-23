@@ -439,16 +439,15 @@ fn peer_only_missing_duplicate_foreign_clock_source_or_resource_cannot_close_a_f
 }
 
 #[test]
-fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent() {
+fn a_restored_episode_can_reconstruct_its_exact_middle_parent() {
     let first = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let middle = memory_frame(2, vec![memory_actor()], false);
     let second = observe(&middle, Some(&first.checkpoint));
     let third = observe(&memory_frame(3, vec![memory_actor()], true), Some(&second.checkpoint));
-    let recovered = observe(&memory_frame(4, vec![], true), Some(&third.checkpoint));
     let restored: DiagnosticCheckpoint =
-        serde_json::from_slice(&serde_json::to_vec(&recovered.checkpoint).unwrap()).unwrap();
+        serde_json::from_slice(&serde_json::to_vec(&third.checkpoint).unwrap()).unwrap();
     let episode = &restored.episodes[0];
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.latest, third.checkpoint.episodes[0].latest);
     let DiagnosticFocusPlan::Ready(question) = episode.plan_focus(&middle.0, &middle.2[0].1, &middle.2[0].0).unwrap()
     else {
         panic!()
@@ -457,8 +456,8 @@ fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent(
     let (source, input, _) =
         captured(question.activity_participant().unwrap().clone(), RequestMemoryMembership::NotObserved);
     let update = analyze_diagnostic_memory(&source, &input, &[], &restored, "2020-01-01T01:00:00Z", None).unwrap();
-    assert_eq!(update.revisions[0].episode.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(update.revisions[0].episode.recovery, episode.recovery);
+    assert_eq!(update.revisions[0].episode.id, episode.id);
+    assert!(update.revisions[0].episode.recovery.is_none());
 }
 
 #[test]

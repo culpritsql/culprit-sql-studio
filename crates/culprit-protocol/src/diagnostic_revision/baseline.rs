@@ -4,8 +4,9 @@ use super::{
     RevisionEpisode, RevisionSignal,
 };
 use crate::{
-    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, collector_fleet::DiagnosticAnalysisIssue, diagnostic_scope::DiagnosticScope, invalid_page,
+    DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, DiagnosticRecoveryProof, collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_scope::DiagnosticScope, invalid_page,
 };
 use culprit_model::{Result, UtcInstant};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Evidence for an admitted episode that was missing from an observed population.
 pub struct Absence {
     pub recovery: Option<DiagnosticRecoveryProof>,
+    /// With a recovery, why the open question about it can't be answered any more.
     pub issue: Option<DiagnosticAnalysisIssue>,
 }
 
@@ -119,9 +121,12 @@ where
         let refused = self.clock_went_back();
         for episode in self.unobserved() {
             if let Some(absence) = assess(episode) {
+                let had_proof = absence.recovery.is_some();
                 let recovery =
                     absence.recovery.filter(|proof| !refused && episode.history().is_ended_by(proof, self.at));
-                self.mark_absent(episode, recovery, absence.issue)?;
+                // Without its proof, the request may still be there, so the reason that came with it doesn't hold.
+                let issue = absence.issue.filter(|_| recovery.is_some() == had_proof);
+                self.mark_absent(episode, recovery, issue)?;
             }
         }
         Ok(())
@@ -137,6 +142,10 @@ where
         next.history_mut().mark_absent(recovery)?;
         if next.history().lifecycle == DiagnosticLifecycle::Resolved {
             next = next.settle_recovery()?;
+            if issue.is_some() {
+                next.history_mut().analysis = DiagnosticAnalysisStatus::Unresolved;
+                next.history_mut().issue = issue;
+            }
         } else if let Some(issue) = issue {
             next.history_mut().issue = Some(issue);
         }

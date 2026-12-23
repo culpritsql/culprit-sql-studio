@@ -398,43 +398,29 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
 }
 
 #[tokio::test]
-async fn complete_scope_recovery_preserves_one_owed_original_revalidation() {
+async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     let mut runtime = Runtime::new().await;
-    runtime.complete_empty_baseline().await;
-    assert_eq!(runtime.native_calls(), [2; 5]);
-    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    let episodes: Vec<_> = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect();
-    assert_eq!(episodes.len(), 1);
-    let recovered = &episodes[0];
-    assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
-    assert!(recovered.analysis.needs_work(), "symptom recovery does not settle the retained analysis question");
-    assert!(matches!(recovered.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
     assert!(runtime.enroll().await);
-    let job = runtime.take_focus().await;
-    let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
-    assert_eq!(intent.episode_id, recovered.id);
-    assert_eq!(intent.focus.parent().clone(), recovered.latest);
-    let result = runtime.execute(&job).await;
-    let Outcome::FocusedComplete { result: captured } = &result.outcome else { panic!() };
-    let captured = captured.clone();
-    runtime.finish(result.outcome).await;
-    let policies = runtime.policies();
-    assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
-        1
-    );
-    let revisions = runtime.revisions(&captured.capture).await;
-    assert_eq!(revisions.len(), 1);
-    assert_eq!(revisions[0].episode.first, recovered.first);
-    assert_eq!(
-        revisions[0].episode.recovery, recovered.recovery,
-        "the earlier native recovery proof remains authoritative"
-    );
-    assert_eq!(revisions[0].episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(revisions[0].episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    let [key] = runtime.scheduler.focused_keys().try_into().unwrap();
+    let intent = runtime.fixture.journal.focused_intent(&key).await.unwrap().unwrap();
+    runtime.complete_empty_baseline().await;
+    let status = runtime.fixture.outbox.status(100, None).await.unwrap();
+    let last_poll = status.entries.iter().find(|entry| {
+        matches!(entry.request.selection, CollectionSelection::Activity { .. })
+            && entry.capture != intent.focus.parent().capture
+    });
+    let ended = runtime.revisions(&last_poll.unwrap().capture).await;
+    let [ended] = ended.as_slice() else { panic!("one incident ended") };
+    assert_eq!(ended.episode.id, intent.episode_id);
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(matches!(ended.episode.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
+    assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     runtime.reconcile().await;
-    assert!(!runtime.enroll().await, "a terminal single revalidation cannot become repeated native polling");
-    assert_eq!(runtime.native_calls(), [3; 5]);
+    assert!(runtime.scheduler.focused_keys().is_empty(), "the queued question left with the wait");
+    assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
+    assert!(!runtime.enroll().await);
+    assert_eq!(runtime.native_calls(), [2; 5], "two polls and no follow-up");
 }
 
 #[tokio::test]

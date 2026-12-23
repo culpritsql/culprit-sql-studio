@@ -213,12 +213,11 @@ async fn one_admitted_native_event_is_captured_consumed_and_pinned_on_the_origin
 }
 
 #[tokio::test]
-async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_one_completed_stage_across_restart() {
+async fn missing_current_work_retains_debt_history_and_one_completed_stage_across_restart() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
-    runtime.complete_empty_baseline().await;
     let checkpoints =
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    let recovered = checkpoints
+    let asked = checkpoints
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
@@ -226,8 +225,7 @@ async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_on
             matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
         })
         .unwrap();
-    assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
-    assert!(recovered.analysis.needs_work());
+    assert!(asked.analysis.needs_work());
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
     runtime.fixture.backend.current_work = Some(missing_frame(intent.focus.activity_participant().unwrap()));
@@ -240,11 +238,11 @@ async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_on
     analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let next = &revisions[0].episode;
-    assert_eq!(next.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(next.lifecycle, DiagnosticLifecycle::Active, "only a poll of every session shows that it ended");
     assert_eq!(next.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(next.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    assert_eq!(next.recovery, recovered.recovery);
-    assert_eq!(next.first, recovered.first);
+    assert!(next.recovery.is_none());
+    assert_eq!(next.first, asked.first);
     assert!(next.report.is_none() && next.retained_in_checkpoint());
     runtime.reconcile().await;
     assert!(matches!(
@@ -274,7 +272,7 @@ async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_on
         restarted.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints,
         expected
     );
-    assert!(restarted.outbox.diagnostic_evidence(&recovered.first).await.is_ok());
+    assert!(restarted.outbox.diagnostic_evidence(&asked.first).await.is_ok());
     assert!(matches!(
         restarted.journal.focused_stage(&intent.episode_stage_key().unwrap()).await.unwrap(),
         Some(FocusedStage::Completed)

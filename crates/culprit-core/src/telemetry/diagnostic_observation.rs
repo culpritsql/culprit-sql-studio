@@ -106,9 +106,15 @@ pub fn observe_diagnostic_activity(
         // Only a missing actor in a complete native inventory can prove recovery.
         let gone = episode.scope.same_scope(&scope)
             && episode.signal.activity_key().is_some_and(|key| frame.proves_absence(key));
-        let issue = (!gone
-            && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy))
-        .then_some(DiagnosticAnalysisIssue::PolicyChanged);
+        let issue = if gone {
+            // A request that ended can't be read any more. What an earlier read found or brought back still counts.
+            let read = episode.analysis == DiagnosticAnalysisStatus::Collecting
+                || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.report.is_some();
+            (episode.owes_primary_analysis() && !read).then_some(DiagnosticAnalysisIssue::NativeContextGone)
+        } else {
+            matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
+                .then_some(DiagnosticAnalysisIssue::PolicyChanged)
+        };
         Some(culprit_protocol::diagnostic_revision::Absence {
             recovery: gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
             issue,

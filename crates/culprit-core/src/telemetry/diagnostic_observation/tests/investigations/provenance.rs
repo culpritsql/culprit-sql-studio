@@ -312,11 +312,14 @@ fn delayed_parent_event_is_an_exact_input_and_missing_or_conflicting_provenance_
 #[test]
 fn recovered_lifecycle_and_first_native_recovery_proof_survive_owner_events() {
     let scenario = scenario();
+    // Only a question whose read has begun stays open after its request ended.
+    let mut collecting = scenario.episode.clone();
+    collecting.analysis = DiagnosticAnalysisStatus::Collecting;
     let previous = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: scenario.episode.scope.target.clone(),
         input: scenario.episode.first.capture_ref(),
-        episodes: vec![scenario.episode.clone()],
+        episodes: vec![collecting],
     };
     let empty = frame(2, vec![], true);
     let recovered = observe(&empty, Some(&previous)).checkpoint.episodes.remove(0);
