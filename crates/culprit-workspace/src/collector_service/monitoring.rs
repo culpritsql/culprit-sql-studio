@@ -4,6 +4,7 @@ use super::*;
 use crate::collector::fleet::{
     FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
 };
+use culprit_collector_host::fleet::enrollment::{self, SchedulingScope};
 use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -19,8 +20,6 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-mod cadence;
-use cadence::SchedulingScope;
 const HISTORY_WINDOW_SECONDS: u32 = 3_600;
 const QUERY_RECONCILIATION_SECONDS: u32 = 2 * 3_600;
 // Leave space for publication delay in sources retaining roughly one hour of samples.
@@ -223,7 +222,7 @@ impl Enrollment {
             }
             let schedule = FleetSchedule {
                 id: recipe.id.clone(),
-                every_seconds: cadence::preferred_period(&collection, &budget),
+                every_seconds: enrollment::preferred_period(&collection, &budget),
                 jitter_seconds: 0,
                 collection,
                 budget,
@@ -311,13 +310,14 @@ impl Enrollment {
         explicit: &[&FleetSchedule],
         mut candidates: Vec<Candidate>,
     ) -> Result<Vec<Candidate>> {
-        let periods = scope.periods(explicit, &candidates)?;
+        let schedules = candidates.iter().map(|candidate| &candidate.schedule).collect::<Vec<_>>();
+        let periods = scope.periods(explicit, &schedules)?;
         candidates.retain_mut(|candidate| {
             let Some(minimum) = periods.and_then(|periods| periods.minimum(&candidate.schedule)) else {
                 self.gap(&candidate.target, Some(&candidate.schedule.id), MonitoringGapReason::InfeasibleCadence);
                 return false;
             };
-            cadence::apply_period(&mut candidate.schedule, minimum);
+            enrollment::apply_period(&mut candidate.schedule, minimum);
             true
         });
         Ok(candidates)

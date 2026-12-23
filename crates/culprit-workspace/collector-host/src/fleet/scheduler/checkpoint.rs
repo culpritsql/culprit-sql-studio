@@ -231,7 +231,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         Ok(())
     }
 }
-pub fn native_reservation(budget: &CollectionBudget) -> Duration {
+pub(in crate::fleet) fn native_reservation(budget: &CollectionBudget) -> Duration {
     ADMISSION_START_WINDOW
         + Duration::from_millis(u64::from(budget.total_timeout_ms))
         + culprit_collector::capture::SOURCE_SHUTDOWN_TIMEOUT

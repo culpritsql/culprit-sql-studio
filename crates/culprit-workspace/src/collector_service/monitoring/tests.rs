@@ -1,4 +1,3 @@
-use super::cadence::{CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS};
 use super::*;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
@@ -7,6 +6,9 @@ use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{
     NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
     TelemetryRequest,
+};
+use culprit_collector_host::fleet::enrollment::{
+    CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS,
 };
 use culprit_core::LiveState;
 use culprit_core::telemetry::NativeDataset;
@@ -966,7 +968,7 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
         assert_eq!(period("tuning"), 3600);
         assert_eq!(period("mssql.activity"), 60);
         assert_eq!(period("mssql.deadlock-history"), 60);
-        assert_eq!(period("mssql.query-history"), cadence::QUERY_STEP_SECONDS);
+        assert_eq!(period("mssql.query-history"), enrollment::QUERY_STEP_SECONDS);
         assert_eq!(period("mssql.tables"), CATALOG_PERIOD_SECONDS);
     }
 }

@@ -50,8 +50,8 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
         }
     }
     let before_start = Some(SourceWorkState::NotStarted);
-    assert!(matches!(retry_outcome(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
-    assert!(matches!(retry_outcome(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
+    assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
+    assert!(matches!(Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
 }
 
 #[test]

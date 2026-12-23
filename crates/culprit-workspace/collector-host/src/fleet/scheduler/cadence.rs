@@ -19,7 +19,7 @@ const LOGICAL_READS_PER_SECOND_OF_REST: u64 = 5_000;
 pub(super) const CONTINUATION_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ScheduleClass {
+pub(in crate::fleet) enum ScheduleClass {
     Incident,
     Background,
 }

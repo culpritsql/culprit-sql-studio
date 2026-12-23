@@ -19,15 +19,15 @@ use super::admission_state::{
     MIN_RESOURCE_GAP_SECONDS, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey, focus_family_key,
     state_failed, valid_attempt, valid_wall,
 };
-pub use cadence::ScheduleClass;
-pub use checkpoint::native_reservation;
+pub(super) use cadence::ScheduleClass;
+pub(super) use checkpoint::native_reservation;
 use deadlines::PeriodicDeadlines;
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
 
 type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
-type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
-type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
+pub(super) type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
+pub(super) type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
 
 const RESOURCE_GAP: Duration = Duration::from_secs(MIN_RESOURCE_GAP_SECONDS as u64);
 /// Worst admitted native lifetime plus the existing resource cooldown. This is a scheduling bound, not cost proof.
