@@ -65,4 +65,6 @@ SELECT @signalled AS signalled;"#
 }
 
 #[cfg(test)]
+mod native_tests;
+#[cfg(test)]
 mod tests;

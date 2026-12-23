@@ -48,6 +48,39 @@ async fn one_held_native_owner_rechecks_original_generation_and_returns_only_sig
     );
 }
 
+/// The session can change after the last read, so the batch with the KILL compares everything once more.
+#[tokio::test]
+async fn the_batch_that_ends_a_session_checks_every_condition_first() {
+    let mut reader = ready();
+    terminate(&mut reader).await.unwrap();
+    let dispatch = &reader.calls[4];
+    assert_eq!(
+        dispatch.sql,
+        r#"DECLARE /* culprit */ @signalled bit=0;
+IF DB_NAME()=@P3
+ AND CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'Updateability'))=CASE @P4 WHEN 1 THEN N'READ_WRITE' ELSE N'READ_ONLY' END
+ AND EXISTS(SELECT 1 FROM sys.dm_exec_sessions s
+   WHERE s.session_id=@P1 AND CAST(s.login_time AS datetime2(7))=CONVERT(datetime2(7),@P2,126)
+    AND s.is_user_process=1 AND s.session_id<>@@SPID AND LOWER(COALESCE(s.program_name,N''))<>N'culprit'
+    AND s.login_time IS NOT NULL AND CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112) AND LOWER(s.status) NOT IN(N'dormant',N'preconnect'))
+BEGIN
+ KILL 42;
+ SET @signalled=1;
+END;
+SELECT @signalled AS signalled;"#
+    );
+    let target = target();
+    assert_eq!(
+        dispatch.parameters,
+        [
+            Parameter::Integer(42),
+            Parameter::Text(target.activity.session.generation),
+            Parameter::Text(target.context.target.database().unwrap().database.clone()),
+            Parameter::Integer(1),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_missing_recycled_or_ambiguous_spid_never_reaches_kill_or_retries() {
     let replacement = replace(&session(), &[("session_generation", Val::Text("2020-01-01T07:00:01".into()))]);
