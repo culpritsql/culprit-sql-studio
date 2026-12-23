@@ -56,19 +56,26 @@ impl PreparedDashboard {
         self.engine
     }
 
+    /// What `policy` lets a reader see of the report behind the tiles.
+    pub fn policy_for(
+        &self,
+        policy: culprit_model::disclosure::SqlDisclosure,
+    ) -> culprit_model::disclosure::SqlDisclosure {
+        if self.identities.holds_another_engine {
+            culprit_model::disclosure::SqlDisclosure::redacted(self.engine)
+        } else {
+            policy.for_owner(self.engine)
+        }
+    }
+
     pub fn present(
         mut self,
         policy: culprit_model::disclosure::SqlDisclosure,
         route_masker: impl FnOnce() -> Result<crate::presentation::mask::IdentityMasker<'static>>,
     ) -> Result<Dashboard> {
+        let policy = self.policy_for(policy);
         let masker = self.identities.publication_masker(route_masker)?;
-        crate::presentation::dashboard::project(
-            &mut self.dashboard,
-            self.engine,
-            policy.for_owner(self.engine),
-            &masker,
-            &self.identities,
-        )?;
+        crate::presentation::dashboard::project(&mut self.dashboard, self.engine, policy, &masker, &self.identities)?;
         Ok(self.dashboard)
     }
 }

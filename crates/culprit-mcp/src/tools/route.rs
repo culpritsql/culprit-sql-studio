@@ -46,6 +46,11 @@ impl ToolRead<'_> {
         Ok(crate::disclosure::for_current_grant(engine, &current))
     }
 
+    /// What the grant covers of a scan, for every answer worked out from one.
+    pub(super) fn policy_for(&self, report: &culprit_core::ResolvedReport<'_>) -> Result<SqlDisclosure> {
+        Ok(culprit_workspace::presentation::disclosure::policy_for(report, self.policy()?))
+    }
+
     pub(super) fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Report> {
         let report = self.read.report(window_minutes, report_id);
         let mut report = self

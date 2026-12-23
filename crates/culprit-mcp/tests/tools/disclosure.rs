@@ -15,7 +15,7 @@ const SQL: &str = "SELECT total FROM shop.orders WHERE label = N'private-order' 
 const MASKED: &str = "SELECT total FROM shop.orders WHERE label = '?' AND id = ?";
 const PARAMETERS: &str = "@p int = 84621";
 const COMPILED: &str = "@p = N'private-compiled'";
-const FIX_CONNECTION: &str = "local-orders";
+const FIX_CONNECTION: &str = "local-shop";
 const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -506,7 +506,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let mut original = success(&s, "query", args.clone()).await;
-    assert_base_response(&original, "d33f5c47fcc228ef814f39a1285b806292b04f09625412b89e78f31f04bc45eb");
+    assert_base_response(&original, "5345982815f85c09aeea7afdd40a64f93d7f5ab34c0a871959c642fe0978c04d");
     let mut exact = args.clone();
     exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);

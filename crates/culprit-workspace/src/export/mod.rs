@@ -205,6 +205,7 @@ pub fn finding_markdown_at_publication(
     use culprit_plans::export::markdown::{code, fence, footer, text};
     use std::fmt::Write as _;
 
+    let policy = crate::presentation::disclosure::policy_for(report, policy);
     if policy.allows_original() {
         let options = ExportOptions { redact: false, notes: Vec::new() };
         return finding_markdown_in(report, original, &options);

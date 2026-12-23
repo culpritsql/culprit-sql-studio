@@ -739,7 +739,9 @@ impl AgentRead<'_> {
             .with_hint(t!("engine.share.no_finding_hint", name = name));
         let (report, index) =
             self.select_report_finding(None, None, id, missing)?.ok_or_else(|| crate::share::not_scanned(name))?;
-        let file = crate::share::finding_export(&report, self.workspace.roster(), index, format, options);
+        let mut options = options.clone();
+        options.redact |= crate::presentation::disclosure::holds_another_engine(&report);
+        let file = crate::share::finding_export(&report, self.workspace.roster(), index, format, &options);
         // Publishing a rendered document still requires the exact route that admitted the read.
         self.finish_visible_read(file)
     }

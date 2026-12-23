@@ -32,12 +32,13 @@ impl ToolRead<'_> {
             Ok(policy) => policy,
             Err(hidden) => return Ok(ToolOutput::HiddenScan(hidden)),
         };
-        let masker = successor.read.identity_masker()?;
         let mut published = Ok(());
         let call = call?.map(|report| {
-            let masker = masker.with_findings(&report.findings);
             culprit_workspace::resolve_report(&report, self.server.roster())
-                .and_then(|report| view::findings(&report, None, Severity::Low, 30, policy, &masker))
+                .and_then(|report| {
+                    let policy = culprit_workspace::presentation::disclosure::policy_for(&report, policy);
+                    view::findings(&report, self.name, None, Severity::Low, 30, policy)
+                })
                 .unwrap_or_else(|error| {
                     published = Err(error);
                     Value::Null
@@ -73,7 +74,7 @@ impl ToolRead<'_> {
         let result = self.read.dashboard(window, live).await;
         let selected = self.authorized(result)?;
         let engine = selected.engine();
-        let policy = self.policy()?.for_owner(engine);
+        let policy = selected.policy_for(self.policy()?);
         let mut dashboard = selected.present(policy, || self.read.identity_masker())?;
         for tile in &mut dashboard.tiles {
             tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());

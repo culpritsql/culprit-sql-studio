@@ -97,10 +97,11 @@ impl Deref for Published<'_> {
     }
 }
 
-/// The report as `policy` lets a reader see it: the saved one, or the masked one a shared report holds.
+/// The report as `policy` lets a reader see it ([`super::disclosure::policy_for`]): the saved one, or the masked one a
+/// shared report holds.
 pub fn published<'a>(report: &'a ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Published<'a>> {
     let roster = report.snapshot().roster();
-    let report = if policy.for_owner(report.snapshot().engine()).allows_original() {
+    let report = if super::disclosure::policy_for(report, policy).allows_original() {
         Cow::Borrowed(report.wire())
     } else {
         Cow::Owned(super::disclosure::report(report)?)
@@ -243,6 +244,66 @@ mod tests {
                 engine.id().as_str()
             );
         }
+    }
+
+    #[test]
+    fn query_access_publishes_an_ordinary_report_whole_and_one_with_another_engines_plan_masked() {
+        const DEMOS: [&str; 7] = [
+            include_str!("../../../../fixtures/mssql-demo.report.json"),
+            include_str!("../../../../fixtures/pg-demo.report.json"),
+            include_str!("../../../../fixtures/timescale-demo.report.json"),
+            include_str!("../../../../fixtures/yugabyte-demo.report.json"),
+            include_str!("../../../../fixtures/mysql-demo.report.json"),
+            include_str!("../../../../fixtures/mariadb-demo.report.json"),
+            include_str!("../../../../fixtures/sqlite-demo.report.json"),
+        ];
+        let reports = DEMOS.map(|demo| serde_json::from_str::<culprit_core::Report>(demo).unwrap());
+        let step = |report: &culprit_core::Report| {
+            let admitted = crate::fixture_admission::admit_report(report);
+            let policy = crate::presentation::waits::wire::granted_policy_for(admitted.snapshot().engine());
+            let published = super::published(&admitted, policy).unwrap();
+            let whole = json!(&*published) == json!(report);
+            let query = &published.snapshot.queries()[0];
+            let row = super::query(&published, query, super::QueryDetail::Whole).unwrap();
+            (whole, row["hottest_operator"]["predicate"].clone())
+        };
+        let mut original_steps = 0;
+        for report in &reports {
+            let mut report = report.clone();
+            let engine = report.snapshot.server.engine.clone();
+            let queries = &mut report.snapshot.workload.as_mut().unwrap().queries;
+            queries[0].plan = queries.iter().find_map(|query| query.plan.clone());
+            let mut private = |plan: &culprit_portable_roster::BuiltinPlan| {
+                let mut plan = plan.clone();
+                plan.edit_portable(|plan| {
+                    mark(&mut plan.root);
+                    Ok(())
+                })
+                .unwrap();
+                report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+                step(&report)
+            };
+            let own = reports.iter().filter(|other| other.snapshot.server.engine == engine);
+            for plan in own.flat_map(|other| other.snapshot.queries()).filter_map(|query| query.plan.as_ref()) {
+                let (whole, predicate) = private(plan);
+                assert!(whole, "{}", engine.as_str());
+                original_steps += usize::from(predicate == PRIVATE);
+            }
+            let foreign = reports.iter().filter(|other| other.snapshot.server.engine != engine);
+            for plan in foreign.filter_map(|other| other.snapshot.queries().iter().find_map(|q| q.plan.as_ref())) {
+                let (whole, predicate) = private(plan);
+                assert!(!whole, "{} with a plan of {}", engine.as_str(), plan.engine.as_str());
+                assert!(!predicate.to_string().contains("private"), "{} {predicate}", plan.engine.as_str());
+            }
+        }
+        assert!(original_steps > 0, "no plan shows its hottest step");
+    }
+
+    const PRIVATE: &str = "token = 'private'";
+
+    fn mark(step: &mut culprit_model::plan::PlanNode) {
+        step.predicate = Some(PRIVATE.into());
+        step.children.iter_mut().for_each(mark);
     }
 
     #[test]

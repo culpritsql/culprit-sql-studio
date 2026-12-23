@@ -17,6 +17,7 @@ use culprit_core::page_server_read_report::{PageServerReadEntry, PageServerReadE
 use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionSet, SharedDetail};
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::engine_owners::OwnerVisitor;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote, NewPlan, PlanIndexUse, StorageReading, Summary};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
@@ -599,6 +600,20 @@ fn project_refinement(
     }
 }
 
+/// What `policy` lets a reader see of this report. A grant covers one engine, and a scan may hold a plan of another. The
+/// findings and advice also say what that plan does, so such a report is only published masked.
+pub fn policy_for(report: &ResolvedReport<'_>, policy: SqlDisclosure) -> SqlDisclosure {
+    let engine = report.snapshot().engine();
+    if holds_another_engine(report.wire()) { SqlDisclosure::redacted(engine) } else { policy.for_owner(engine) }
+}
+
+/// Whether any part of the report was written by another engine than the scanned one. Each type says who owns its parts,
+/// so a new place for a plan is counted without being named here.
+pub(crate) fn holds_another_engine(report: &Report) -> bool {
+    let own = &report.snapshot.server.engine;
+    OwnerVisitor::walk(report, &mut |owner| owner == own).is_err()
+}
+
 /// Project an admitted report using the grammar-aware [`SqlDisclosure::redacted`] policy.
 pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let policy = SqlDisclosure::redacted(source.snapshot().engine());
@@ -678,22 +693,6 @@ pub fn sanitize_relation_identifier(
 ) -> String {
     culprit_model::plan::sanitize_scanner_identifier_keep(text.trim(), grammar, max_parts, keep_parts, false)
         .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.to_owned())
-}
-
-/// Format `product` and `version` for a scan header, withholding any raw server banner beyond the engine's declared
-/// product label and typed numeric version when `!policy.allows_original()`.
-pub fn sanitized_server_header(
-    product: &str,
-    version: &str,
-    engine: culprit_model::Engine,
-    policy: SqlDisclosure,
-) -> String {
-    if policy.allows_original() {
-        return format!("{product} {version}");
-    }
-    let safe_product = sanitize_product_label(product, engine);
-    let safe_version = typed_numeric_version(version).unwrap_or(culprit_model::REDACTED_PLACEHOLDER);
-    format!("{safe_product} {safe_version}")
 }
 
 /// Sanitize a server-reported product banner to an engine-declared product label (plus optional pure numeric version),
@@ -1776,7 +1775,8 @@ mod tests {
                 note: None,
             }],
         };
-        let identities = VerificationIdentities { finding_ids: known, before_owned: false };
+        let identities =
+            VerificationIdentities { finding_ids: known, before_owned: false, holds_another_engine: false };
         redact_verification(&mut verification, Some(&identities), &masker);
         assert_eq!(verification.before_report_id.as_deref(), Some(kept_scan));
         assert_eq!(verification.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
@@ -1971,29 +1971,17 @@ mod tests {
     }
 
     #[test]
-    fn sanitized_server_header_and_product_label_enforce_narrow_numeric_version_grammar() {
+    fn a_published_version_is_a_short_number() {
         let roster = culprit_portable_roster::builtin_roster();
         let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let pg_policy = SqlDisclosure::redacted(pg);
-        let mssql_policy = SqlDisclosure::redacted(mssql);
-
-        // Accepted: 1..=4 digit dotless major/year, and 2..=4 dotted parts of 1..=6 digits each.
-        assert_eq!(sanitized_server_header("PostgreSQL", "16", pg, pg_policy), "PostgreSQL 16");
-        assert_eq!(sanitized_server_header("PostgreSQL", "16.4 (Ubuntu secret)", pg, pg_policy), "PostgreSQL 16.4");
-        assert_eq!(
-            sanitized_server_header("SQL Server 2022", "16.0.4295.3", mssql, mssql_policy),
-            "SQL Server 2022 16.0.4295.3"
-        );
+        // One number of up to 4 digits, or 2 to 4 of up to 6 digits each.
+        assert_eq!(typed_numeric_version("16"), Some("16"));
+        assert_eq!(typed_numeric_version("16.4 (Ubuntu secret)"), Some("16.4"));
+        assert_eq!(typed_numeric_version("16.0.4295.3"), Some("16.0.4295.3"));
         assert_eq!(sanitize_product_label("SQL Server 2022", mssql), "SQL Server 2022");
-
-        // Rejected: dotless >= 5 digits, >= 5 dotted parts, any dotted part >= 7 digits, malformed dots.
         for rejected in ["12345", "1234567890123456", "1.2.3.4.5", "16.1234567", "16.", ".4", "16..4"] {
-            assert_eq!(
-                sanitized_server_header("PostgreSQL", rejected, pg, pg_policy),
-                format!("PostgreSQL {}", culprit_model::REDACTED_PLACEHOLDER),
-                "version `{rejected}` must be withheld"
-            );
+            assert_eq!(typed_numeric_version(rejected), None, "version `{rejected}` must be withheld");
             assert_eq!(
                 sanitize_product_label(&format!("PostgreSQL {rejected}"), pg),
                 "PostgreSQL",

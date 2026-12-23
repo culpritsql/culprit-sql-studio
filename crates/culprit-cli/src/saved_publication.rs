@@ -90,6 +90,39 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
 }
 
 #[tokio::test]
+async fn a_plan_of_another_engine_is_masked_in_the_records_of_its_scan() {
+    use culprit_workspace::{NewConnection, reports};
+    for engine in disclosure_snapshot::engines() {
+        let saved = SavedWorkspace::new();
+        let ws = &saved.workspace;
+        let input = if engine == culprit_portable_roster::engine_ids::SQLITE {
+            "sqlite:///offline/fixture.sqlite".to_owned()
+        } else {
+            format!("{}://reader@fixture.invalid/shop", engine.as_str())
+        };
+        ws.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: input.into(),
+                engine: Some(engine.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = disclosure_snapshot::snapshot_with_a_foreign_plan(&engine);
+        let owner = ws.roster().require(&engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+        reports::save_for_connection(ws, "shop", &report).unwrap();
+        let findings = saved.json(&["--format", "json", "findings", "shop"]).await;
+        let ids = findings["findings"].as_array().unwrap().iter().map(|finding| finding["id"].as_str().unwrap());
+        let shown = ids.map(|id| vec!["show", "shop", id]);
+        for command in [vec!["findings", "shop"], vec!["top", "shop"]].into_iter().chain(shown) {
+            let answer = saved.publish(&[&["--format", "json"], command.as_slice()].concat()).await;
+            assert_eq!(disclosure_probe::violation(&answer), None, "{}: {command:?}", engine.as_str());
+        }
+    }
+}
+
+#[tokio::test]
 async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     use culprit_core::Report;
     use culprit_core::telemetry::TelemetryRecord;

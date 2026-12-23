@@ -127,7 +127,9 @@ fn listed_table_names_select_exact_indexes_even_when_flattened_spellings_collide
         query_id,
         ops: vec!["Seek".into()],
     });
-    let list = tables(&report, owner(), test_policy(owner(), AgentAccess::Query), &IdentityMasker::unstamped());
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = culprit_workspace::resolve_report(&report, &roster).unwrap();
+    let list = tables(&source, "shop", test_policy(owner(), AgentAccess::Query)).unwrap();
     let names = list["tables"].as_array().unwrap();
     assert_eq!(names.len(), 3);
     for name in names {

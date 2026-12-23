@@ -546,8 +546,13 @@ async fn supplied_event_tool_withholds_native_context_and_statement_values() {
 }
 
 fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> Report {
+    save_scan(server, disclosure_snapshot::marked_snapshot(engine))
+}
+
+fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
+    let engine = &snapshot.server.engine.clone();
     let (input, auth) = if engine == &engine_ids::SQLITE {
         ("sqlite:///offline/fixture.sqlite".to_owned(), AuthKind::NONE)
     } else {
@@ -565,7 +570,6 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> 
         })
         .unwrap();
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
-    let mut snapshot = disclosure_snapshot::marked_snapshot(engine);
     snapshot.connection = "shop".into();
     let roster = server.roster();
     let owner = roster.require(engine).unwrap();
@@ -708,35 +712,35 @@ impl culprit_workspace::Provider for MarkedScan {
     }
 }
 
+/// A server whose database answers every scan with `snapshot`, which is also its saved report.
+fn server_with_scan(host: &Host, mut snapshot: culprit_core::SnapshotDraft) -> (CulpritMcp, Report) {
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+    let engine = snapshot.server.engine.clone();
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    let owner = roster.require(&engine).unwrap();
+    snapshot.connection = "shop".into();
+    let scanned = std::sync::Arc::new(snapshot.clone());
+    let registration = ProviderRegistration::new(
+        engine.clone(),
+        std::sync::Arc::new(move |_, _| Ok(Box::new(MarkedScan { engine: owner, snapshot: scanned.clone() }))),
+        ProviderConstructionPolicy::DeferredNativeWork,
+        Vec::new(),
+    )
+    .unwrap();
+    let ws = host.reopen(roster).with_provider(engine, registration).unwrap();
+    let server = CulpritMcp::new(std::sync::Arc::new(ws), Default::default());
+    let report = save_scan(&server, snapshot);
+    (server, report)
+}
+
 /// `scan` and `verify` publish what the provider just returned, with IDs that the other tools accept.
 #[tokio::test]
 async fn a_new_scan_from_every_engine_withholds_what_a_saved_one_does() {
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
     let mut asked = std::collections::BTreeSet::new();
     for engine in disclosure_snapshot::engines() {
         let host = Host::new();
-        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-        let owner = roster.require(&engine).unwrap();
-        let mut snapshot = disclosure_snapshot::marked_snapshot(&engine);
-        snapshot.connection = "shop".into();
-        let snapshot = std::sync::Arc::new(snapshot);
-        let ws = host
-            .reopen(roster)
-            .with_provider(
-                engine.clone(),
-                ProviderRegistration::new(
-                    engine.clone(),
-                    std::sync::Arc::new(move |_, _| {
-                        Ok(Box::new(MarkedScan { engine: owner, snapshot: snapshot.clone() }))
-                    }),
-                    ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            )
-            .unwrap();
-        let server = CulpritMcp::new(std::sync::Arc::new(ws), Default::default());
-        let report = save_marked_report(&server, &engine);
+        let (server, report) = server_with_scan(&host, disclosure_snapshot::marked_snapshot(&engine));
+        let abilities = server.roster().require(&engine).unwrap().spec().abilities();
         let connection = json!({"connection":"shop"});
         let scan = marked_reply(&server, ToolId::Scan, connection.clone()).await;
         let findings = scan["findings"].as_array().unwrap();
@@ -750,7 +754,7 @@ async fn a_new_scan_from_every_engine_withholds_what_a_saved_one_does() {
             (ToolId::Verify, Some(connection.clone())),
             (ToolId::QueryPlan, planned.clone()),
             (ToolId::PlanInsights, planned),
-            (ToolId::WhatChanged, owner.spec().abilities().periods.then(|| connection.clone())),
+            (ToolId::WhatChanged, abilities.periods.then(|| connection.clone())),
             (ToolId::Events, Some(connection)),
         ] {
             if let Some(arguments) = arguments {
@@ -761,6 +765,67 @@ async fn a_new_scan_from_every_engine_withholds_what_a_saved_one_does() {
         asked.insert(ToolId::Scan.name());
     }
     assert_eq!(asked, WITH_A_PROVIDER.iter().map(|tool| tool.name()).collect());
+}
+
+/// Query access to a database covers what its own engine wrote. A plan of another engine in the same scan stays masked,
+/// and so does what the findings say about it.
+#[tokio::test]
+async fn query_access_to_a_scan_withholds_a_plan_of_another_engine() {
+    let mut leaks = Vec::new();
+    for engine in disclosure_snapshot::engines() {
+        let host = Host::new();
+        let (server, report) = server_with_scan(&host, disclosure_snapshot::snapshot_with_a_foreign_plan(&engine));
+        server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+        let query = &report.snapshot.queries()[0];
+        assert_ne!(query.plan.as_ref().unwrap().engine, engine);
+        let connection = json!({"connection":"shop"});
+        let about_the_query = json!({"connection":"shop", "query_id":query.id});
+        let table = report.snapshot.tables.first().map(|table| table.qualified());
+        let mut asked = vec![
+            (ToolId::TopQueries, connection.clone()),
+            (ToolId::Query, about_the_query.clone()),
+            (ToolId::QueryPlan, about_the_query.clone()),
+            (ToolId::PlanInsights, about_the_query),
+            (ToolId::Findings, connection.clone()),
+            (ToolId::Schema, json!({"connection":"shop", "table":table})),
+            (ToolId::IndexAdvice, connection.clone()),
+            (ToolId::Waits, json!({"connection":"shop", "report_id":report.snapshot.id})),
+            (ToolId::Dashboard, json!({"connection":"shop", "live":false})),
+            (ToolId::Drift, json!({"a":"shop", "b":"shop"})),
+            (ToolId::LintSql, json!({"connection":"shop", "sql":"ALTER TABLE orders ADD COLUMN note varchar(80)"})),
+        ];
+        for finding in &report.findings {
+            asked.push((ToolId::Finding, json!({"connection":"shop", "id":finding.id})));
+            asked.push((ToolId::ExportFinding, json!({"connection":"shop", "finding_id":finding.id, "redact":false})));
+        }
+        // A new scan replaces the saved one, so what is asked by ID comes first.
+        asked.extend([ToolId::Scan, ToolId::Verify, ToolId::Events].map(|tool| (tool, connection.clone())));
+        if server.roster().require(&engine).unwrap().spec().abilities().periods {
+            asked.push((ToolId::WhatChanged, connection));
+        }
+        let raw = culprit_model::plan::export::ExportOptions { redact: false, ..Default::default() };
+        let read = server.ws.agent_read("shop").unwrap();
+        for finding in &report.findings {
+            let markdown = culprit_model::plan::export::ExportFormat::Markdown;
+            let file = read.export_finding(finding.id.as_str(), markdown, &raw).unwrap();
+            // A shared file names the tables, and never holds a value.
+            if file.contents.contains(disclosure_probe::VALUE) {
+                leaks.push(format!("{}: an exported file", engine.as_str()));
+            }
+        }
+        for (tool, arguments) in asked {
+            let name = tool.name();
+            let reply = server.handle("contract", name, arguments.as_object().unwrap().clone()).await;
+            // A plan is only opened by its own engine's connection.
+            let refused = matches!(tool, ToolId::QueryPlan | ToolId::PlanInsights);
+            assert_eq!(reply.is_error == Some(true), refused, "{}: {name}: {}", engine.as_str(), body(&reply));
+            if let Some(leak) = disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()) {
+                leaks.push(format!("{}: {name}: {leak}", engine.as_str()));
+            }
+        }
+    }
+    leaks.dedup();
+    assert!(leaks.is_empty(), "{} leaks:\n{}", leaks.len(), leaks.join("\n"));
 }
 
 #[tokio::test]

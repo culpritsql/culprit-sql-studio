@@ -60,6 +60,8 @@ enum RouteKeyScope {
 pub struct DashboardIdentities {
     finding_ids: BTreeMap<String, String>,
     route: RouteKeyScope,
+    /// The report also holds a plan of another engine, which no grant for this one covers.
+    pub(crate) holds_another_engine: bool,
 }
 
 impl DashboardIdentities {
@@ -75,7 +77,7 @@ impl DashboardIdentities {
         } else {
             RouteKeyScope::Detached
         };
-        Self { finding_ids, route }
+        Self { finding_ids, route, holds_another_engine: super::disclosure::holds_another_engine(report) }
     }
 
     pub(crate) fn include_live_tile(&mut self) {

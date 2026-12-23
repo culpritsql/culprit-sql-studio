@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 pub struct VerificationIdentities {
     pub(super) finding_ids: BTreeMap<String, String>,
     pub(super) before_owned: bool,
+    /// One of the two scans also holds a plan of another engine, which no grant for this one covers.
+    pub(super) holds_another_engine: bool,
 }
 
 impl VerificationIdentities {
@@ -41,7 +43,11 @@ impl VerificationIdentities {
         for (finding, masker) in findings {
             finding_ids.entry(finding.id.to_string()).or_insert_with(|| mask_finding_id_for_redaction(finding, masker));
         }
-        let identities = Self { finding_ids, before_owned: before.snapshot.redaction_stamps.is_some() };
+        let identities = Self {
+            finding_ids,
+            before_owned: before.snapshot.redaction_stamps.is_some(),
+            holds_another_engine: [before, after].into_iter().any(super::holds_another_engine),
+        };
         (identities, resolved)
     }
 }
@@ -53,7 +59,7 @@ pub fn verification(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
-    if policy.allows_original() {
+    if policy.allows_original() && !identities.is_some_and(|scans| scans.holds_another_engine) {
         return;
     }
     redact_verification(verification, identities, masker);

@@ -139,7 +139,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         culprit_model::t!("view.table_catalog.unknown_source")
     );
     report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
+    assert!(super::table(&report, &name).is_err(), "a catalog of another engine");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     report.snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     assert_eq!(super::table(&report, &name).unwrap()["change_data_capture"]["source_state"], Value::Null);
     report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
+    assert!(super::table(&report, &name).is_err(), "a catalog of another engine");
 }
 
 #[test]
@@ -226,16 +226,10 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
     source.state = culprit_model::coverage::SourceState::Partial;
     source.reason = Some(culprit_model::LocalizedText::raw(CANARY));
 
-    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let masker = IdentityMasker::unstamped();
-    let granted =
-        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)
-            .unwrap();
+    let granted = super::table_for(&report, &name, AgentAccess::Query).unwrap();
     assert_eq!(granted["full_text"]["source_reason"], CANARY);
 
-    let stats =
-        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Stats), &masker)
-            .unwrap();
+    let stats = super::table_for(&report, &name, AgentAccess::Stats).unwrap();
     assert!(stats["full_text"]["source_reason"].is_null(), "Stats leaked source_reason: {stats}");
     assert!(!stats.to_string().contains(CANARY), "Stats leaked full_text engine reason: {stats}");
 }

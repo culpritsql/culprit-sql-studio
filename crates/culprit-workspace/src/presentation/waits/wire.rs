@@ -248,7 +248,7 @@ pub fn with_retained<T>(
     render: impl FnOnce(RetainedWaits<'_>) -> culprit_model::error::Result<T>,
 ) -> culprit_model::error::Result<T> {
     let source = admitted.snapshot();
-    let policy = policy.for_owner(source.engine());
+    let policy = crate::presentation::disclosure::policy_for(admitted, policy);
     let (shared, waits) = source.shared_waits()?;
     let display = ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies());
     let overview = RetainedOverview::from_snapshot(&display);
