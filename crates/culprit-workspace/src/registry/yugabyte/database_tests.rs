@@ -868,7 +868,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(orders.rows, Some(20_000.0));
     assert!(orders.data_bytes.is_some_and(|n| n > 0.0));
     assert!(orders.dead_rows.is_none() && orders.xid_age.is_none());
-    assert!(orders.storage.as_ref().unwrap().docdb.is_some());
+    assert!(orders.docdb().is_some());
     let index = snapshot.indexes.iter().find(|i| i.name == "orders_created_idx").unwrap();
     assert_eq!(index.docdb.as_ref().unwrap().hash_columns, vec!["created_at"]);
     assert!(index.size_bytes.is_some_and(|n| n > 0.0));

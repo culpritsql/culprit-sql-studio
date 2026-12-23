@@ -1,6 +1,7 @@
 import { sectionBody } from "../../lib/report-sections";
 import { TagDetails } from "../../components/ui/TagDetails";
 import { t } from "../../lib/i18n";
+import { tableFacts } from "./facts";
 import { IndexConfigurationDetails, IndexConfigurationFields } from "./IndexConfigurations";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
@@ -8,7 +9,7 @@ import type { TableStat } from "../../gen/TableStat";
 
 /** Current report entries match the embedded native owner, never a historical capture with similar labels. */
 export function IndexConfiguration({ report, index, table }: { report: Report; index?: IndexStat; table?: TableStat }) {
-  const native = index?.mssql?.configuration ?? table?.mssql?.heap_configuration ?? null;
+  const native = index?.mssql?.configuration ?? tableFacts(table)?.heap_configuration ?? null;
   if (native?.parent_kind !== "table" || report.snapshot.server?.engine !== "mssql") return null;
   const expectedDataset = index ? "indexes" : "tables";
   if (report.snapshot.sources?.find((source) => source.source === expectedDataset)?.state === "unavailable") return null;

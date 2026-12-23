@@ -23,12 +23,12 @@ pub fn withhold_usage(server: &mut ServerInfo, role: &str) {
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also
 /// lack counters for writes that they replay.
-pub fn clear_usage_counters<'a, S: 'a>(
+pub fn clear_usage_counters<'a>(
     server: &mut ServerInfo,
     role: &str,
     clear_table_writes: bool,
     indexes: impl IntoIterator<Item = &'a mut culprit_model::catalog::IndexStat>,
-    tables: impl IntoIterator<Item = &'a mut culprit_model::catalog::TableStat<S>>,
+    tables: impl IntoIterator<Item = &'a mut culprit_model::catalog::TableStat>,
 ) {
     withhold_usage(server, role);
     for i in indexes {

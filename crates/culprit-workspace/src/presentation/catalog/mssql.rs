@@ -67,7 +67,7 @@ impl<'a> NativeCatalog<'a> {
 
     pub fn table_configuration(&self, table: &TableStat) -> Option<Value> {
         let configuration =
-            table.mssql.as_ref().and_then(|m| m.storage_configuration.as_ref()).filter(|value| value.is_valid())?;
+            table.mssql().and_then(|m| m.storage_configuration.as_ref()).filter(|value| value.is_valid())?;
         let source = self.table_source()?;
         Some(json!({
             "source_state":source.state,
@@ -82,7 +82,7 @@ impl<'a> NativeCatalog<'a> {
     pub fn change_data_capture(&self, table: &TableStat) -> Option<Value> {
         let source = self.table_source()?;
         Some(json!({
-            "tracked_by_cdc":table.mssql.as_ref().and_then(|m| m.tracked_by_cdc),
+            "tracked_by_cdc":table.mssql().and_then(|m| m.tracked_by_cdc),
             "source_state":source.state,
             "source_qualification":source.qualification,
             "qualification":t!("view.table_cdc.qualification"),

@@ -2,10 +2,8 @@
 
 use super::{Snapshot, SnapshotShare};
 use crate::model::{IndexStat, TableStat};
-use crate::{ObservationBody, TableStorage};
-use culprit_model::catalog::{
-    ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo, TableMeasurements,
-};
+use crate::{NativeTableFacts, ObservationBody};
+use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::redact::{
     public, redact_catalog_schema_names, redact_catalog_settings, redact_deadlock_report, redact_identity_with,
@@ -259,8 +257,8 @@ impl SnapshotShare<'_, '_> {
 
     fn table(&self, table: &mut TableStat) {
         let grammar = self.profile.grammar();
-        let TableStat { base, mssql } = table;
-        let TableMeasurements {
+        let TableStat { base, native } = table;
+        let culprit_model::catalog::TableStat {
             schema,
             name,
             rows,
@@ -292,16 +290,20 @@ impl SnapshotShare<'_, '_> {
             definition,
         } = base;
         masked(schema);
-        public((mssql, name, rows, total_bytes, data_bytes, index_bytes, in_row_bytes, lob_bytes, overflow_bytes));
+        public((name, rows, total_bytes, data_bytes, index_bytes, in_row_bytes, lob_bytes, overflow_bytes));
         public((has_primary_key, is_heap, seq_scans, seq_rows_read, index_scans, inserts, updates, deletes, dead_rows));
         public((modifications_since_analyze, last_vacuum, last_analyze, xid_age, counters_since, kind));
         public((forwarded_records, forwarded_fetches));
         redact_partition_parent(partition_of, grammar);
         *definition = definition.as_deref().map(|text| self.statement(text));
-        if let Some(TableStorage { base, hypertable, docdb }) = storage {
-            public((hypertable, docdb));
+        if let Some(storage) = storage {
             // Only facts recomputed from the original tables survive, never a stored `partition_expiry`.
-            redact_table_storage_partitions(base, grammar);
+            redact_table_storage_partitions(storage, grammar);
+        }
+        // Names, settings and counts, so nothing of the customer's data. A new engine has to be judged here.
+        match native {
+            None | Some(NativeTableFacts::Mssql(_) | NativeTableFacts::Postgres(_) | NativeTableFacts::Yugabyte(_)) => {
+            }
         }
     }
 

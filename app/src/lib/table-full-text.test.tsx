@@ -41,7 +41,7 @@ test("unavailable and no-index summaries retain honest empty fields instead of a
 test("the selected table cannot borrow another schema or a duplicate catalog explanation", () => {
   const report = fromRust<Report>(demo); const table = report.snapshot.tables[0]!;
   // Only a table with a full-text index carries the tag.
-  table.mssql = { ...table.mssql!, full_text: { availability: "available", index: { unique_index_id: 1, catalog_id: 3, enabled: true, change_tracking: "manual", last_crawl_completed: null } } };
+  table.native = { engine: "mssql", facts: { full_text: { availability: "available", index: { unique_index_id: 1, catalog_id: 3, enabled: true, change_tracking: "manual", last_crawl_completed: null } } } };
   const catalog = details(); catalog.entries[0]!.schema = table.schema; catalog.entries[0]!.table = table.name;
   removeDetail(report, "table_full_text");
   report.sections.push(nativeSection({ kind: "table_full_text", body: catalog }));

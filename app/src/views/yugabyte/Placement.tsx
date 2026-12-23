@@ -5,8 +5,8 @@ import { t } from "../../lib/i18n";
 import type { TableSignalProps } from "../../components/BeyondTime";
 
 export function TableSignalFacts({ table }: TableSignalProps) {
-  const native = table.storage?.docdb;
-  if (!native) return null;
+  if (table.native?.engine !== "yugabyte") return null;
+  const native = table.native.facts;
   return <>
     <TableFact
       label={t("ui.beyond_time.docdb.tablets")}

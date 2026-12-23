@@ -63,8 +63,8 @@ for (const [kind, code] of examples) {
 test("native storage fields, table kinds and types stay with their engine panel", () => {
   const shared = "app/src/views/schema-table/Header.tsx";
   for (const [engine, site] of [
-    ["postgres", "const count = table.storage?.hypertable?.chunks;"],
-    ["yugabyte", 'const native = table.storage?.["docdb"];'],
+    ["postgres", 'const count = table.native?.engine === "postgres" ? table.native.facts.chunks : 0;'],
+    ["yugabyte", 'const native = table.native?.engine === "yugabyte" ? table.native.facts : null;'],
     ["postgres", 'const selected = table.kind === "hypertable";'],
     ["postgres", 'import type { HypertableStorage } from "../../gen/HypertableStorage";'],
   ] as const) {

@@ -4,7 +4,10 @@ use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition, YugabyteW
 
 use super::{Acquisition, SnapshotAcquisition};
 use crate::model::snapshot_pair::workload_rows;
-use crate::{IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact};
+use crate::{
+    IndexNative, NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
+    facts::EngineFact,
+};
 use culprit_model::snapshot_options::RecordedScanRequest;
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
@@ -44,13 +47,7 @@ impl YugabytePending {
         for (position, docdb) in tables {
             native.tables.insert(
                 position,
-                TableNative {
-                    schema: docdb.schema,
-                    name: docdb.name,
-                    mssql: None,
-                    hypertable: None,
-                    docdb: Some(docdb.facts),
-                },
+                TableNative { schema: docdb.schema, name: docdb.name, facts: NativeTableFacts::Yugabyte(docdb.facts) },
             );
         }
         for (position, docdb) in indexes {

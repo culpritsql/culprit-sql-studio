@@ -18,9 +18,7 @@ impl crate::SnapshotNative {
                     crate::TableNative {
                         schema: table.row.schema.clone(),
                         name: table.row.name.clone(),
-                        mssql: Some(table.native),
-                        hypertable: None,
-                        docdb: None,
+                        facts: table.native.into(),
                     },
                 );
                 table.row
@@ -59,7 +57,7 @@ impl crate::SnapshotNative {
 
 impl From<ProjectedTable> for TableStat {
     fn from(table: ProjectedTable) -> Self {
-        Self { mssql: Some(table.native), ..table.row.into() }
+        Self { native: Some(table.native.into()), ..table.row.into() }
     }
 }
 

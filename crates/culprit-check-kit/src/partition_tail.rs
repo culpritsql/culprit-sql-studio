@@ -1,6 +1,6 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
 use crate::Words;
-use culprit_model::catalog::{PartitionExpiryFacts, TableStat, TableStorage};
+use culprit_model::catalog::{PartitionExpiryFacts, TableStat};
 use culprit_model::time::{parse_clock, seconds};
 use culprit_model::{CheckId, Fix, Severity, format, t};
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,19 +96,17 @@ impl<'a> Inventory<'a> {
 }
 
 impl PartitionBounds {
-    fn observe<'a, S: 'a>(
+    fn observe<'a>(
         self,
         taken_at: &str,
-        rows: impl IntoIterator<Item = &'a TableStat<S>>,
-        storage: impl Fn(&'a S) -> &'a TableStorage,
+        rows: impl IntoIterator<Item = &'a TableStat>,
     ) -> Vec<(usize, ExpiringPartition)> {
         let Some(now) = format::epoch_seconds(taken_at) else {
             return Vec::new();
         };
         let mut parents: BTreeMap<String, Inventory<'_>> = BTreeMap::new();
         for (row, table) in rows.into_iter().enumerate() {
-            let mut bounds =
-                table.storage.as_ref().map(&storage).into_iter().flat_map(|s| s.parsed_options().partition_bounds());
+            let mut bounds = table.storage.iter().flat_map(|s| s.parsed_options().partition_bounds());
             match self {
                 Self::ChildRows(parse) => {
                     let Some(name) = table.partition_of.as_deref().filter(|name| !name.is_empty()) else {
@@ -142,13 +140,12 @@ impl PartitionBounds {
     }
 
     /// Keep the exact catalog row which supplied the maximum bound, before the original literals are masked.
-    pub fn before_sharing<'a, S: 'a>(
+    pub fn before_sharing<'a>(
         self,
         taken_at: &str,
-        rows: impl IntoIterator<Item = &'a TableStat<S>>,
-        storage: impl Fn(&'a S) -> &'a TableStorage,
+        rows: impl IntoIterator<Item = &'a TableStat>,
     ) -> Vec<(usize, PartitionExpiryFacts)> {
-        self.observe(taken_at, rows, storage)
+        self.observe(taken_at, rows)
             .into_iter()
             .filter_map(|(row, expiry)| {
                 let facts = PartitionExpiryFacts {
@@ -165,7 +162,7 @@ impl PartitionBounds {
 
     pub fn expiring(self, snapshot: &culprit_model::SnapshotBase) -> Vec<ExpiringPartition> {
         let fields = snapshot.fields();
-        let observed = self.observe(fields.taken_at.as_str(), &fields.tables, |s| s);
+        let observed = self.observe(fields.taken_at.as_str(), &fields.tables);
         if !observed.is_empty() {
             return observed.into_iter().map(|(_, expiry)| expiry).collect();
         }

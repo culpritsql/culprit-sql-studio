@@ -1614,7 +1614,16 @@
           "counter_hours": null,
           "fillfactor": null,
           "hot_updates": null,
-          "hypertable": {
+          "new_page_updates": null,
+          "options": [],
+          "planner_rows": null
+        },
+        "total_bytes": 17162240.0,
+        "updates": null,
+        "xid_age": null,
+        "native": {
+          "engine": "postgres",
+          "facts": {
             "chunk_details": [
               {
                 "compressed": false,
@@ -1721,14 +1730,8 @@
             "dimensions": [
               "observed_at"
             ]
-          },
-          "new_page_updates": null,
-          "options": [],
-          "planner_rows": null
-        },
-        "total_bytes": 17162240.0,
-        "updates": null,
-        "xid_age": null
+          }
+        }
       },
       {
         "counters_since": null,

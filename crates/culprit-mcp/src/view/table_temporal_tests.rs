@@ -16,8 +16,8 @@ fn scan(case: TableTemporalCase) -> Report {
     else {
         panic!()
     };
-    report.snapshot.tables[0].mssql = None;
-    report.snapshot.tables[0].mssql_mut().temporal_configuration = Some(native.temporal_configuration.clone());
+    report.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+    report.snapshot.tables[0].mssql_mut().unwrap().temporal_configuration = Some(native.temporal_configuration.clone());
     report
 }
 #[test]
@@ -56,8 +56,13 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
 fn unavailable_source_and_invalid_retention_cannot_become_a_healthy_or_synthetic_table_configuration() {
     let mut report = scan(TableTemporalCase::SystemVersioned);
     let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
-    report.snapshot.tables[0].mssql_mut().temporal_configuration.as_mut().unwrap().history_retention_period_unit =
-        Some(7);
+    report.snapshot.tables[0]
+        .mssql_mut()
+        .unwrap()
+        .temporal_configuration
+        .as_mut()
+        .unwrap()
+        .history_retention_period_unit = Some(7);
     assert!(super::table(&report, &name).is_err());
     report = scan(TableTemporalCase::SystemVersioned);
     report
@@ -71,7 +76,7 @@ fn unavailable_source_and_invalid_retention_cannot_become_a_healthy_or_synthetic
     report = scan(TableTemporalCase::SystemVersioned);
     let mut other = report.snapshot.tables[0].clone();
     other.name = "Independent".into();
-    other.mssql = None;
+    other.native = None;
     report.snapshot.tables.push(other);
     let other_name = format!("{}.Independent", report.snapshot.tables[0].schema);
     assert!(super::table(&report, &other_name).unwrap().get("temporal_configuration").is_none());

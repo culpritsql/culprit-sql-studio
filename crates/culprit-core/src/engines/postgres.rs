@@ -271,7 +271,7 @@ impl super::NativeCatalogPolicy for Postgres {
     fn permits_drift_index(&self, target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
         culprit_postgres_knowledge::timescale::permits_drift_index(
             target.and_then(|table| table.kind.as_deref()),
-            target.and_then(|table| table.storage.as_ref()?.hypertable.as_ref()),
+            target.and_then(crate::TableStat::hypertable),
             source.is_unique,
             &source.key_names(),
         )

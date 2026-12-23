@@ -1328,10 +1328,7 @@ fn a_foreign_key_whose_parent_deletes() {
     let orders = table(&mut s, "orders");
     orders.deletes = Some(40_000.0);
     orders.updates = Some(1_000_000.0);
-    orders.storage = Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage { hot_updates: Some(100_000.0), ..Default::default() },
-        ..Default::default()
-    });
+    orders.storage = Some(culprit_model::catalog::TableStorage { hot_updates: Some(100_000.0), ..Default::default() });
     for fk in &mut s.foreign_keys {
         fk.delete_rule = Some(if fk.table == "order_items" { "CASCADE" } else { "SET NULL" }.into());
     }

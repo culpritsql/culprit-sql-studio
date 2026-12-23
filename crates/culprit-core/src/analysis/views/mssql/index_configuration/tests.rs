@@ -111,7 +111,8 @@ fn current() -> Snapshot {
     table.schema = "dbo".into();
     table.name = "Orders".into();
     table.is_heap = Some(true);
-    table.mssql_mut().heap_configuration = Some(Box::new(heap));
+    table.native = Some(crate::NativeTableFacts::Mssql(Default::default()));
+    table.mssql_mut().unwrap().heap_configuration = Some(Box::new(heap));
     snapshot.sources.retain(|source| {
         ![culprit_model::coverage::sources::TABLES, culprit_model::coverage::sources::INDEXES]
             .contains(&source.source.as_str())
@@ -145,7 +146,7 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
     assert!(explain_snapshot(&changed, SnapshotDataset::Indexes).unwrap().is_some());
     let mut without = input.clone();
     without.indexes[0].mssql = None;
-    without.tables[0].mssql = None;
+    without.tables[0].native = None;
     assert_eq!(
         serde_json::to_value(
             {

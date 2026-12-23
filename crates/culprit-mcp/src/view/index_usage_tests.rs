@@ -111,7 +111,7 @@ fn listed_table_names_select_exact_indexes_even_when_flattened_spellings_collide
         let mut table = sample_table.clone();
         table.base.schema = schema.into();
         table.base.name = name.into();
-        table.mssql = None;
+        table.native = None;
         report.snapshot.tables.push(table);
         let mut stat = sample_index.clone();
         stat.base.schema = schema.into();

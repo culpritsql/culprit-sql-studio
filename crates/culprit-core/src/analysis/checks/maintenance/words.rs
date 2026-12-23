@@ -3,9 +3,9 @@
 
 use super::CHECKS;
 use crate::SnapshotDraft as Snapshot;
-use crate::TableStorage;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
+use culprit_model::catalog::TableStorage;
 use culprit_model::{
     catalog::{Setting, StatisticsInfo},
     resources::{CleanupHolder, OpenTransaction},
@@ -22,7 +22,7 @@ fn table<'a>(s: &'a mut Snapshot, name: &str) -> &'a mut crate::TableStat {
 }
 
 fn options(t: &mut crate::TableStat, options: &[&str]) {
-    t.storage.get_or_insert_with(TableStorage::default).base.options = options.iter().map(|o| o.to_string()).collect();
+    t.storage.get_or_insert_with(TableStorage::default).options = options.iter().map(|o| o.to_string()).collect();
 }
 
 fn holder(s: &mut Snapshot, t: OpenTransaction) {

@@ -38,7 +38,7 @@ function labels(markup: string): string[] {
 }
 
 test("native table facts keep their positions relative to shared constraint status", () => {
-  const ysql = partial<TableStat>({ ...table, storage: { docdb: { tablets: 0, hash_key_columns: null, colocated: true } } });
+  const ysql = partial<TableStat>({ ...table, native: { engine: "yugabyte", facts: { tablets: 0, hash_key_columns: null, colocated: true } } });
   const placement = renderToStaticMarkup(<TableSignalFacts report={reportFor("yugabyte")} table={ysql} />);
   expect(labels(placement)).toEqual(["DocDB tablets", "Sharding", "Validation deferred"]);
   expect(placement).toContain('<div class="v">0</div>');

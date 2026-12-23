@@ -163,7 +163,7 @@ async fn a_retained_table_keeps_its_native_options_when_the_table_capture_arrive
     originals.push(&table);
     let (context, with_parent) = project(&primary, &originals);
     assert!(!context.issues().contains(&DerivedContextIssue::PartialCatalog));
-    assert!(with_parent.tables[0].mssql.is_some());
+    assert!(with_parent.tables[0].mssql().is_some());
     assert!(options(&with_parent).iter().any(|option| option == "trigger=Audit:Documents:IU"));
     assert!(options(&with_parent).iter().any(|option| option == "partition_bound=VALUES LESS THAN ('?'):p1"));
 }

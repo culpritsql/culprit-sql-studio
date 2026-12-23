@@ -5401,12 +5401,6 @@
         "storage": {
           "bloat_bytes": null,
           "counter_hours": null,
-          "docdb": {
-            "colocated": false,
-            "hash_key_columns": 1,
-            "tablegroup": null,
-            "tablets": 1
-          },
           "fillfactor": null,
           "hot_updates": null,
           "new_page_updates": null,
@@ -5415,7 +5409,16 @@
         },
         "total_bytes": 1048576.0,
         "updates": null,
-        "xid_age": null
+        "xid_age": null,
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "colocated": false,
+            "hash_key_columns": 1,
+            "tablegroup": null,
+            "tablets": 1
+          }
+        }
       },
       {
         "counters_since": null,
@@ -5445,12 +5448,6 @@
         "storage": {
           "bloat_bytes": null,
           "counter_hours": null,
-          "docdb": {
-            "colocated": false,
-            "hash_key_columns": 1,
-            "tablegroup": null,
-            "tablets": 1
-          },
           "fillfactor": null,
           "hot_updates": null,
           "new_page_updates": null,
@@ -5459,7 +5456,16 @@
         },
         "total_bytes": 4676802.0,
         "updates": null,
-        "xid_age": null
+        "xid_age": null,
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "colocated": false,
+            "hash_key_columns": 1,
+            "tablegroup": null,
+            "tablets": 1
+          }
+        }
       }
     ],
     "taken_at": "2026-10-24T06:52:49.190547Z",

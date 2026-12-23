@@ -968,18 +968,15 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     snapshot.indexes[0].definition =
         Some("CREATE INDEX ix ON public.orders (id) WHERE tenant = 'literal-value-canary'".into());
     snapshot.columns[0].default = Some("'literal-value-canary'".into());
-    snapshot.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec![
-                "partition_bound=FOR VALUES IN ('literal-value-canary')".into(),
-                concat!(
-                    "partition_bound=FOR VALUES FROM ('literal-value-canary', '2026-10-01') ",
-                    "TO ('literal-value-canary', '2026-11-01')"
-                )
-                .into(),
-            ],
-            ..Default::default()
-        },
+    snapshot.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        options: vec![
+            "partition_bound=FOR VALUES IN ('literal-value-canary')".into(),
+            concat!(
+                "partition_bound=FOR VALUES FROM ('literal-value-canary', '2026-10-01') ",
+                "TO ('literal-value-canary', '2026-11-01')"
+            )
+            .into(),
+        ],
         ..Default::default()
     });
     let shared = share_with_private_endpoint(&snapshot);
@@ -1479,10 +1476,8 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
             default_value: None,
             scope: "session".into(),
         });
-        snapshot.tables[0].storage = Some(crate::TableStorage {
-            base: culprit_model::catalog::TableStorage { options: vec![source.into()], ..Default::default() },
-            ..Default::default()
-        });
+        snapshot.tables[0].storage =
+            Some(culprit_model::catalog::TableStorage { options: vec![source.into()], ..Default::default() });
     };
 
     let mut mysql: SnapshotDraft = serde_json::from_str(mysql).unwrap();
@@ -2568,17 +2563,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 1: exact R43b-H2 tampered JSON payload (impossible calendar date 2026-02-31 + smuggled literals & DB qualifier).
     let mut snap1 = base.clone();
-    snap1.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "secret_db.dbo.orders 'SECRET'".into(),
-                parts: 1,
-                last_part: "p1 'CANARY'".into(),
-                ends_on: "2026-02-31".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    snap1.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders 'SECRET'".into(),
+            parts: 1,
+            last_part: "p1 'CANARY'".into(),
+            ends_on: "2026-02-31".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     let red1 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap1)).unwrap();
@@ -2590,17 +2582,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 2: valid calendar date 2026-02-28 with smuggled quotes/literals.
     let mut snap2 = base.clone();
-    snap2.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "secret_db.dbo.orders 'SECRET'".into(),
-                parts: 1,
-                last_part: "p1 'CANARY'".into(),
-                ends_on: "2026-02-28".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    snap2.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders 'SECRET'".into(),
+            parts: 1,
+            last_part: "p1 'CANARY'".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     let red2 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap2)).unwrap();
@@ -2612,17 +2601,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 3: forged stored PartitionExpiryFacts with valid date and 3-part names on an unpartitioned table MUST be dropped (R45b-H1).
     let mut snap3 = base.clone();
-    snap3.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "secret_db.dbo.orders".into(),
-                parts: 3,
-                last_part: "secret_db.dbo.p1".into(),
-                ends_on: "2026-02-28".into(),
-                days_remaining: 5.0,
-            }),
-            ..Default::default()
-        },
+    snap3.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders".into(),
+            parts: 3,
+            last_part: "secret_db.dbo.p1".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 5.0,
+        }),
         ..Default::default()
     });
     let red3 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap3)).unwrap();
@@ -2634,17 +2620,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     // Case 4: out-of-bounds parts / invalid leap date 2025-02-29 dropped.
     for (parts, date) in [(0, "2026-02-28"), (100_001, "2026-02-28"), (2, "2025-02-29")] {
         let mut snap4 = base.clone();
-        snap4.tables[0].storage = Some(crate::TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                    parent: "dbo.orders".into(),
-                    parts,
-                    last_part: "p1".into(),
-                    ends_on: date.into(),
-                    days_remaining: 2.0,
-                }),
-                ..Default::default()
-            },
+        snap4.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+                parent: "dbo.orders".into(),
+                parts,
+                last_part: "p1".into(),
+                ends_on: date.into(),
+                days_remaining: 2.0,
+            }),
             ..Default::default()
         });
         let red4 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap4)).unwrap();
@@ -2656,17 +2639,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 5: forged stored PartitionExpiryFacts with valid 2-part names and bounded numbers on unpartitioned table is still dropped (R45b-H1).
     let mut snap5 = base;
-    snap5.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "dbo.fake_parent".into(),
-                parts: 99_999,
-                last_part: "p1".into(),
-                ends_on: "2026-02-28".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    snap5.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "dbo.fake_parent".into(),
+            parts: 99_999,
+            last_part: "p1".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     let red5 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap5)).unwrap();
@@ -2684,18 +2664,15 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     part_table.schema = "public".into();
     part_table.name = "events_2026_02".into();
     part_table.partition_of = Some("secret_db.public.events".into());
-    part_table.storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["partition_bound=FOR VALUES FROM ('2026-02-01') TO ('2026-02-28')".into()],
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "forged.wrong.parent".into(),
-                parts: 42,
-                last_part: "forged_part".into(),
-                ends_on: "2026-02-26".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    part_table.storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["partition_bound=FOR VALUES FROM ('2026-02-01') TO ('2026-02-28')".into()],
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "forged.wrong.parent".into(),
+            parts: 42,
+            last_part: "forged_part".into(),
+            ends_on: "2026-02-26".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     pg_snap.tables.push(part_table);

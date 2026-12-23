@@ -102,8 +102,8 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     let owner = table.qualified();
     let parent = relation(&table.schema, &table.name);
     table.kind = Some("hypertable".into());
-    table.storage = Some(culprit_core::TableStorage {
-        hypertable: Some(culprit_postgres_knowledge::timescale::HypertableStorage {
+    table.native =
+        Some(culprit_core::NativeTableFacts::Postgres(culprit_postgres_knowledge::timescale::HypertableStorage {
             chunk_details: Some(vec![culprit_postgres_knowledge::timescale::HypertableChunk {
                 schema: "_timescaledb_internal".into(),
                 name: "_hyper_1_1_chunk".into(),
@@ -112,9 +112,7 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
                 compressed: false,
             }]),
             ..Default::default()
-        }),
-        ..Default::default()
-    });
+        }));
     let mut scan = node(1, "Seq Scan", NodeKind::Scan);
     scan.object = Some("_timescaledb_internal._hyper_1_1_chunk".into());
     scan.names.relation = Some(relation("_timescaledb_internal", "_hyper_1_1_chunk"));
@@ -144,7 +142,8 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     assert!(sql.contains("transaction_per_chunk") && !sql.contains("CONCURRENTLY"), "{sql}");
     assert!(!sql.contains("_timescaledb_internal"), "{sql}");
     assert!(advice.title.contains(&owner), "{}", advice.title);
-    snapshot.tables[0].storage.as_mut().unwrap().hypertable.as_mut().unwrap().chunk_details = None;
+    let Some(culprit_core::NativeTableFacts::Postgres(hypertable)) = &mut snapshot.tables[0].native else { panic!() };
+    hypertable.chunk_details = None;
     mark_selected_plan(&mut p, &snapshot);
     assert!(
         !culprit_core::analysis::plan_presentation::insights_in(

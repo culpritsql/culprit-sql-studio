@@ -314,14 +314,14 @@ pub fn drop_index_for_table_in(
 }
 
 /// Inserts establish the row counter. Some sources report only that value.
-pub fn table_row_writes<Storage>(table: &TableStat<Storage>) -> Option<f64> {
+pub fn table_row_writes(table: &TableStat) -> Option<f64> {
     Some(table.inserts? + table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0))
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
 /// Prefer the first primary or clustered counter over the table's row totals.
-pub fn measured_table_writes<'a, Storage>(
-    table: Option<&TableStat<Storage>>,
+pub fn measured_table_writes<'a>(
+    table: Option<&TableStat>,
     indexes: impl Iterator<Item = &'a IndexStat>,
     uptime_hours: Option<f64>,
 ) -> Option<(f64, f64)> {
@@ -329,10 +329,7 @@ pub fn measured_table_writes<'a, Storage>(
     Some((table_write_total(table, indexes)?, days))
 }
 
-fn table_write_total<'a, Storage>(
-    table: Option<&TableStat<Storage>>,
-    mut indexes: impl Iterator<Item = &'a IndexStat>,
-) -> Option<f64> {
+fn table_write_total<'a>(table: Option<&TableStat>, mut indexes: impl Iterator<Item = &'a IndexStat>) -> Option<f64> {
     indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)

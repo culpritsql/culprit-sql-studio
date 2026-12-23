@@ -83,7 +83,7 @@ pub struct LintTable<'a> {
 }
 
 impl<'a> LintTable<'a> {
-    pub fn observed<S>(table: &'a TableStat<S>, planner_rows: Option<f64>) -> Self {
+    pub fn observed(table: &'a TableStat, planner_rows: Option<f64>) -> Self {
         Self {
             schema: &table.schema,
             name: &table.name,

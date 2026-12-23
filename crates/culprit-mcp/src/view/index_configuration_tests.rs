@@ -24,7 +24,7 @@ fn scan(case: IndexConfigurationCase) -> Report {
             index.mssql_mut().configuration = native.configuration.clone();
             report.snapshot.tables[0].schema = native.parent_schema.clone();
             report.snapshot.tables[0].name = native.parent_name.clone();
-            report.snapshot.tables[0].mssql = None;
+            report.snapshot.tables[0].native = None;
             report.snapshot.indexes = vec![index];
         }
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -33,8 +33,8 @@ fn scan(case: IndexConfigurationCase) -> Report {
             report.snapshot.tables[0].schema = native.schema.clone();
             report.snapshot.tables[0].name = native.name.clone();
             report.snapshot.tables[0].is_heap = Some(true);
-            report.snapshot.tables[0].mssql = None;
-            report.snapshot.tables[0].mssql_mut().heap_configuration = native.heap_configuration.clone();
+            report.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+            report.snapshot.tables[0].mssql_mut().unwrap().heap_configuration = native.heap_configuration.clone();
             report.snapshot.indexes.clear();
         }
         _ => panic!(),

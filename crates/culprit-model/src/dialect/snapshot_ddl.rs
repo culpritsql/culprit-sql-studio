@@ -11,14 +11,14 @@ use crate::{
 };
 
 /// Borrow the original catalog records, keeping the primary key separate from indexes emitted after the table.
-pub struct TableDefinition<'a, Storage> {
-    pub table: &'a TableStat<Storage>,
+pub struct TableDefinition<'a> {
+    pub table: &'a TableStat,
     pub columns: &'a [&'a ColumnInfo],
     pub primary_key: Option<&'a IndexStat>,
     pub outgoing_foreign_keys: &'a [&'a ForeignKey],
 }
 
-impl<'a, Storage> TableDefinition<'a, Storage> {
+impl<'a> TableDefinition<'a> {
     pub fn render(
         self,
         spec: &Profile,

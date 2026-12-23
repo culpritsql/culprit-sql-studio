@@ -1,7 +1,7 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
-use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, TableStorage, WaitStat};
+use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
     FileKind, Severity,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, Setting},
@@ -313,13 +313,10 @@ fn a_lagging_logical_consumer_is_worded_as_one() {
 fn updated(s: &mut Snapshot, table: &str, updates: f64, counter_hours: Option<f64>) {
     let t = s.tables.iter_mut().find(|t| t.qualified() == table).expect("table");
     t.updates = Some(updates);
-    t.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            hot_updates: Some(0.0),
-            fillfactor: Some(100.0),
-            counter_hours,
-            ..Default::default()
-        },
+    t.storage = Some(culprit_model::catalog::TableStorage {
+        hot_updates: Some(0.0),
+        fillfactor: Some(100.0),
+        counter_hours,
         ..Default::default()
     });
 }
@@ -436,10 +433,7 @@ fn bloat_made_of_dead_rows_is_vacuumed_not_rewritten() {
         let mut s = fixture("postgres-demo");
         let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         (t.data_bytes, t.rows, t.dead_rows) = (Some(4.0 * GB), Some(rows), Some(dead));
-        t.storage = Some(TableStorage {
-            base: culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() },
-            ..Default::default()
-        });
+        t.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
         {
             let snapshot = s;
             let roster =
@@ -779,10 +773,7 @@ fn large_rows_need_live_large_rows() {
     // A statistics reset zeroed the live-row count; the planner still counts a million rows: 3 KB a row.
     let mut s = tickets("postgres-demo");
     let t = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
-    t.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage { planner_rows: Some(1_000_000.0), ..Default::default() },
-        ..Default::default()
-    });
+    t.storage = Some(culprit_model::catalog::TableStorage { planner_rows: Some(1_000_000.0), ..Default::default() });
     assert!(
         of(
             &{

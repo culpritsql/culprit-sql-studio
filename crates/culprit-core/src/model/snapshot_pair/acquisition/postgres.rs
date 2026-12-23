@@ -120,9 +120,7 @@ impl PostgresPending {
                     TableNative {
                         schema: table.schema.clone(),
                         name: table.name.clone(),
-                        hypertable: Some(hypertable),
-                        mssql: None,
-                        docdb: None,
+                        facts: crate::NativeTableFacts::Postgres(hypertable),
                     },
                 );
             }

@@ -29,7 +29,6 @@ impl Snapshot {
 mod telemetry_signals {
     use super::{Deserialize, Serialize, Snapshot, TS};
     use culprit_model::resources::SizeBaseline;
-    use culprit_yugabyte_knowledge::catalog_scan::DocdbTable;
 
     use culprit_mssql::query_store::compilation::CompileHistory;
 
@@ -87,53 +86,15 @@ mod telemetry_signals {
         )
     }
 
-    use culprit_postgres_knowledge::timescale::HypertableStorage;
-
-    /// Physical table storage, including PostgreSQL page counters and TimescaleDB's managed hypertable metadata.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct TableStorage {
-        #[serde(flatten)]
-        #[ts(flatten)]
-        pub base: culprit_model::catalog::TableStorage,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub hypertable: Option<HypertableStorage>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub docdb: Option<DocdbTable>,
-    }
-
-    impl std::ops::Deref for TableStorage {
-        type Target = culprit_model::catalog::TableStorage;
-
-        fn deref(&self) -> &Self::Target {
-            &self.base
-        }
-    }
-
-    impl std::ops::DerefMut for TableStorage {
-        fn deref_mut(&mut self) -> &mut Self::Target {
-            &mut self.base
-        }
-    }
-
     #[cfg(test)]
     mod merge_tests {
-        use super::{Snapshot, TableStorage};
+        use super::Snapshot;
         use crate::analysis::history::eviction_comparison;
+        use culprit_model::catalog::TableStorage;
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
             let storage = TableStorage {
-                base: culprit_model::catalog::TableStorage {
-                    options: vec![
-                        "trigger=tenant:audit:IDU".into(),
-                        "trigger=unknown:".into(),
-                        "trigger=malformed".into(),
-                    ],
-                    ..Default::default()
-                },
+                options: vec!["trigger=tenant:audit:IDU".into(), "trigger=unknown:".into(), "trigger=malformed".into()],
                 ..Default::default()
             };
             assert_eq!(
@@ -170,7 +131,7 @@ mod telemetry_signals {
     }
 }
 
-pub use telemetry_signals::{QueryCosts, TableStorage, size_baseline};
+pub use telemetry_signals::{QueryCosts, size_baseline};
 
 #[cfg(test)]
 mod contention_tests;

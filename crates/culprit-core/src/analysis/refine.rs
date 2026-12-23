@@ -50,14 +50,8 @@ impl RefinableFinding for Finding {
 }
 
 impl RefineTable for crate::TableStat {
-    type Storage = crate::signals::TableStorage;
-
-    fn table_stat(&self) -> &culprit_model::catalog::TableStat<Self::Storage> {
+    fn table_stat(&self) -> &culprit_model::catalog::TableStat {
         &self.base
-    }
-
-    fn hot_updates(&self) -> Option<f64> {
-        self.storage.as_ref().and_then(|storage| storage.hot_updates)
     }
 }
 

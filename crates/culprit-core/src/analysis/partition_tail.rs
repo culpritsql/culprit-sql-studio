@@ -17,18 +17,14 @@ pub(crate) fn for_sharing(
     let Some(policy) = policy else {
         return Vec::new();
     };
-    policy.bounds().before_sharing(
-        snapshot.taken_at.as_str(),
-        snapshot.tables.iter().map(|table| &table.base),
-        |storage| &storage.base,
-    )
+    policy.bounds().before_sharing(snapshot.taken_at.as_str(), snapshot.tables.iter().map(|table| &table.base))
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::SnapshotDraft;
     use crate::analysis::waits::snapshot_with;
-    use crate::{SnapshotDraft, TableStorage};
-    use culprit_model::catalog::options;
+    use culprit_model::catalog::{TableStorage, options};
     use culprit_portable_roster::engine_ids;
 
     const CHILD: &str = "FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')";

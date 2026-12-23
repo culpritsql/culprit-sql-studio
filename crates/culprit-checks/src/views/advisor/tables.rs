@@ -52,7 +52,7 @@ impl<'a, T: RefineTable> ObservedTables<'a, T> {
         self.positions.lookup(Some(schema), table)
     }
 
-    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableStat<T::Storage>> {
+    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableStat> {
         let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
         self.rows.get(position).map(RefineTable::table_stat)
     }
@@ -73,8 +73,8 @@ impl<'a, T: RefineTable> ObservedTables<'a, T> {
     }
 }
 
-fn advice_for<Storage>(
-    table: &TableStat<Storage>,
+fn advice_for(
+    table: &TableStat,
     kind: TableAdviceKind,
     finding_id: &str,
     reason: String,

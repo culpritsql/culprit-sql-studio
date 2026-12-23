@@ -41,13 +41,13 @@ pub struct CatalogContext<'a> {
 }
 
 impl<'a> CatalogContext<'a> {
-    pub fn new<S: 'a, Chunks: IntoIterator<Item = (&'a str, &'a str)>>(
+    pub fn new<Chunks: IntoIterator<Item = (&'a str, &'a str)>>(
         owner: Engine,
         policies: &'a AnalysisPolicies,
         database: &'a str,
         columns: &'a [ColumnInfo],
         settings: &'a [Setting],
-        tables: impl Iterator<Item = (&'a TableStat<S>, Chunks)> + Clone,
+        tables: impl Iterator<Item = (&'a TableStat, Chunks)> + Clone,
         indexes: impl Iterator<Item = SearchIndex<'a>>,
     ) -> Self {
         let case_ambiguous = owner.grammar().catalog_identifier_case_may_be_ambiguous;
@@ -223,7 +223,7 @@ fn record<'a>(
         .or_insert(Some(relation));
 }
 
-fn relation_name<S>(table: &TableStat<S>) -> Option<PlanRelationName> {
+fn relation_name(table: &TableStat) -> Option<PlanRelationName> {
     Some(PlanRelationName {
         catalog: None,
         schema: Some(SqlIdent::new(table.schema.as_str()).ok()?),
@@ -233,9 +233,9 @@ fn relation_name<S>(table: &TableStat<S>) -> Option<PlanRelationName> {
 
 /// The stored partition reference is a single qualified string. A collision
 /// cannot identify one parent, even when both actual names are well formed.
-fn partition_candidates<'a, S: 'a>(
-    tables: impl Iterator<Item = &'a TableStat<S>> + Clone,
-) -> HashMap<String, Option<&'a TableStat<S>>> {
+fn partition_candidates<'a>(
+    tables: impl Iterator<Item = &'a TableStat> + Clone,
+) -> HashMap<String, Option<&'a TableStat>> {
     let mut parents = HashMap::new();
     if tables.clone().any(|table| table.partition_of.is_some()) {
         for table in tables {

@@ -7,24 +7,9 @@ pub(super) fn split_tables(rows: Vec<crate::TableStat>) -> (Vec<catalog::TableSt
         .into_iter()
         .enumerate()
         .map(|(i, row)| {
-            let mut hypertable = None;
-            let mut docdb = None;
-            let base = row.base.map_storage(|storage| {
-                hypertable = storage.hypertable;
-                docdb = storage.docdb;
-                storage.base
-            });
-            if row.mssql.is_some() || hypertable.is_some() || docdb.is_some() {
-                native.insert(
-                    i,
-                    TableNative {
-                        schema: base.schema.clone(),
-                        name: base.name.clone(),
-                        mssql: row.mssql,
-                        hypertable,
-                        docdb,
-                    },
-                );
+            let base = row.base;
+            if let Some(facts) = row.native {
+                native.insert(i, TableNative { schema: base.schema.clone(), name: base.name.clone(), facts });
             }
             base
         })
@@ -45,15 +30,8 @@ impl From<catalog::TableStat> for crate::TableStat {
     }
 }
 
-fn join_table(row: catalog::TableStat, mut native: Option<TableNative>) -> crate::TableStat {
-    crate::TableStat {
-        base: row.map_storage(|base| crate::TableStorage {
-            base,
-            hypertable: native.as_mut().and_then(|facts| facts.hypertable.take()),
-            docdb: native.as_mut().and_then(|facts| facts.docdb.take()),
-        }),
-        mssql: native.and_then(|facts| facts.mssql),
-    }
+fn join_table(base: catalog::TableStat, native: Option<TableNative>) -> crate::TableStat {
+    crate::TableStat { base, native: native.map(|row| row.facts) }
 }
 
 pub(super) fn split_indexes(rows: Vec<crate::IndexStat>) -> (Vec<catalog::IndexStat>, BTreeMap<usize, IndexNative>) {

@@ -4,6 +4,7 @@ import type { TableStat } from "../../gen/TableStat";
 import { contextPreview } from "../../lib/context-preview";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { tableFacts } from "./facts";
 import { MssqlTableCatalog } from "./MssqlTableCatalog";
 
 const MAX_NATIVE_DESCRIPTION = 60;
@@ -15,7 +16,7 @@ const MAX_NATIVE_DESCRIPTION = 60;
 export function StorageConfiguration({ engine, table, sourceState }: {
   engine: Engine; table: TableStat; sourceState: SourceState | null;
 }) {
-  const configuration = table.mssql?.storage_configuration ?? null;
+  const configuration = tableFacts(table)?.storage_configuration;
   if (configuration?.memory_optimized !== true) return null;
   const unknown = t("ui.indexes.columnstore.native_null");
   const description = configuration.durability_desc === null

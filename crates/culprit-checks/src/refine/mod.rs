@@ -294,11 +294,13 @@ fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &Gr
     TableCatalogIndex::from_names([(schema, table)], grammar).find_target(object, grammar).is_some()
 }
 
-/// The catalog row is shared. Only its storage extension varies by host.
+/// A host may keep more about a table than its catalog row.
 pub trait RefineTable {
-    type Storage;
-    fn table_stat(&self) -> &TableStat<Self::Storage>;
-    fn hot_updates(&self) -> Option<f64>;
+    fn table_stat(&self) -> &TableStat;
+
+    fn hot_updates(&self) -> Option<f64> {
+        self.table_stat().storage.as_ref().and_then(|storage| storage.hot_updates)
+    }
 
     fn identity(&self) -> (&str, &str) {
         let table = self.table_stat();
@@ -307,14 +309,8 @@ pub trait RefineTable {
 }
 
 impl RefineTable for TableStat {
-    type Storage = culprit_model::catalog::TableStorage;
-
-    fn table_stat(&self) -> &TableStat<Self::Storage> {
+    fn table_stat(&self) -> &TableStat {
         self
-    }
-
-    fn hot_updates(&self) -> Option<f64> {
-        self.storage.as_ref().and_then(|storage| storage.hot_updates)
     }
 }
 

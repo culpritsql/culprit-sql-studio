@@ -1,6 +1,6 @@
 use super::{ClickHouseAcquisition, CollectionStop, ResolvedServer, SnapshotAcquisition, SnapshotDraft};
-use crate::ResolvedSnapshot;
 use crate::facts::clickhouse::observations;
+use crate::{NativeTableFacts, ResolvedSnapshot};
 use culprit_model::{DatabaseLocation, snapshot::SnapshotBase};
 use culprit_mssql::snapshot_facts::MssqlSnapshotFacts;
 use culprit_portable_roster::engine_ids;
@@ -132,7 +132,7 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
         .unwrap()
         .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
         .unwrap();
-    let storage = reopened.tables[0].storage.as_ref().unwrap().docdb.as_ref().unwrap();
+    let storage = reopened.tables[0].docdb().unwrap();
     assert!(storage.colocated);
     assert_eq!(storage.tablets, Some(3));
     assert_eq!(storage.hash_key_columns, None);
@@ -231,6 +231,24 @@ fn a_snapshot_holds_facts_of_its_own_engine_only_and_opens_only_where_that_engin
         assert!(ResolvedSnapshot::resolve(&draft, &only(engine_ids::POSTGRES)).is_err());
         assert!(draft.checked_pair().is_err());
         assert!(serde_json::from_value::<SnapshotDraft>(wire.clone()).is_err());
+    }
+}
+
+#[test]
+fn a_table_holds_facts_of_its_own_engine_only() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let only = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let mut draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    draft.tables[0].native = Some(NativeTableFacts::Postgres(Default::default()));
+    assert!(ResolvedSnapshot::resolve(&draft, &roster).is_ok());
+    assert!(ResolvedSnapshot::resolve(&draft, &only).is_ok());
+    for foreign in [NativeTableFacts::Mssql(Default::default()), NativeTableFacts::Yugabyte(Default::default())] {
+        draft.tables[0].native = Some(foreign);
+        assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
+        assert!(ResolvedSnapshot::resolve(&draft, &only).is_err());
+        assert!(draft.checked_pair().is_err());
+        assert!(serde_json::from_value::<SnapshotDraft>(serde_json::to_value(&draft).unwrap()).is_err());
     }
 }
 

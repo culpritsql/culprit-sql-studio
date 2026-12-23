@@ -11,7 +11,7 @@ mod snapshot_pair;
 mod tests;
 mod workload;
 
-pub use native_facts::NativeSnapshotFacts;
+pub use native_facts::{NativeSnapshotFacts, NativeTableFacts};
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use workload::{
@@ -52,7 +52,7 @@ mod telemetry_model {
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
     use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
-    use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
+    use culprit_mssql::catalog::projection::MssqlIndexExt;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -60,11 +60,11 @@ mod telemetry_model {
     pub struct TableStat {
         #[serde(flatten)]
         #[ts(flatten)]
-        pub base: culprit_model::catalog::TableStat<crate::signals::TableStorage>,
-        /// SQL Server table-scoped catalog metadata; absent on other engines or when none was collected.
+        pub base: culprit_model::catalog::TableStat,
+        /// What only this table's own engine knows about it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub mssql: Option<MssqlTableExt>,
+        pub native: Option<super::NativeTableFacts>,
     }
     impl TableStat {
         pub(crate) fn lookup(tables: &[Self], schema: &str, name: &str) -> Option<culprit_model::catalog::TableMatch> {
@@ -74,14 +74,10 @@ mod telemetry_model {
                 name,
             )
         }
-
-        pub fn mssql_mut(&mut self) -> &mut MssqlTableExt {
-            self.mssql.get_or_insert_with(MssqlTableExt::default)
-        }
     }
 
     impl std::ops::Deref for TableStat {
-        type Target = culprit_model::catalog::TableStat<crate::signals::TableStorage>;
+        type Target = culprit_model::catalog::TableStat;
 
         fn deref(&self) -> &Self::Target {
             &self.base

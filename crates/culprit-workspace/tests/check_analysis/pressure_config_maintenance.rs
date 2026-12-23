@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use culprit_core::{Check, Finding, Pressure, Report, SnapshotDraft as Snapshot, TableStorage, WaitStat};
+use culprit_core::{Check, Finding, Pressure, Report, SnapshotDraft as Snapshot, WaitStat};
+use culprit_model::catalog::TableStorage;
 use culprit_model::{
     Counter, Severity, Unit,
     catalog::{Setting, StatisticsInfo},
@@ -300,7 +301,7 @@ fn vacuum_backlogs_take_precedence_before_the_five_configuration_targets_are_ran
     recent.last_vacuum = Some(scan.taken_at.clone());
     let mut capped = behind.clone();
     capped.name = "capped".into();
-    capped.storage.get_or_insert_default().base.options = vec!["autovacuum_vacuum_max_threshold=100000".into()];
+    capped.storage.get_or_insert_default().options = vec!["autovacuum_vacuum_max_threshold=100000".into()];
     scan.tables.extend([behind, recent, capped]);
 
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&scan.server.engine)).unwrap();
@@ -384,8 +385,7 @@ fn dead_rows_wait_for_the_tables_own_trigger_and_absorb_stale_statistics() {
     );
     // With its own lower trigger, the same dead rows are well past it.
     let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
-    t.storage.get_or_insert_with(TableStorage::default).base.options =
-        vec!["autovacuum_vacuum_scale_factor=0.05".into()];
+    t.storage.get_or_insert_with(TableStorage::default).options = vec!["autovacuum_vacuum_scale_factor=0.05".into()];
     assert!(
         find(
             &{

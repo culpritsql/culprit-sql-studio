@@ -37,7 +37,6 @@ fn side(scan: &FixtureScan) -> DriftSnapshot<'_> {
         taken_at: fields.taken_at.as_str(),
         catalog: Catalog::new(
             fields.tables.iter(),
-            TableStorage::parsed_options,
             fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)),
         ),
         columns: &fields.columns,

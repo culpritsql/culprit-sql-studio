@@ -127,13 +127,11 @@ mod tests {
         let mut index = snapshot.indexes[0].clone();
         let table = snapshot.tables.iter_mut().find(|t| t.schema == index.schema && t.name == index.table).unwrap();
         table.kind = Some("hypertable".into());
-        table.storage = Some(crate::TableStorage {
-            hypertable: Some(culprit_postgres_knowledge::timescale::HypertableStorage {
+        table.native =
+            Some(crate::NativeTableFacts::Postgres(culprit_postgres_knowledge::timescale::HypertableStorage {
                 dimensions: vec!["observed_at".into()],
                 ..Default::default()
-            }),
-            ..Default::default()
-        });
+            }));
         index.is_primary_key = false;
         index.is_clustered = false;
         index.is_unique = true;

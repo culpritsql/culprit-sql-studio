@@ -3,7 +3,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
 use crate::test_support::granted_fix;
-use crate::{Pressure, TableStorage, WaitStat};
+use crate::{Pressure, WaitStat};
 use culprit_model::Severity;
 use culprit_model::SignalScope;
 use culprit_model::{
@@ -588,11 +588,8 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
     s.tables[0].updates = Some(2_000_000.0);
     let f = found(&check_config(&s), "config:autovacuum-scale").cloned().unwrap();
     assert!(f.title.starts_with("Autovacuum waits for 30% of"), "{}", f.title);
-    s.tables[0].storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["autovacuum_vacuum_scale_factor=0.01".into()],
-            ..Default::default()
-        },
+    s.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["autovacuum_vacuum_scale_factor=0.01".into()],
         ..Default::default()
     });
     assert!(found(&check_config(&s), "config:autovacuum-scale").is_none(), "it has its own factor");

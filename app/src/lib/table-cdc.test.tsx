@@ -8,7 +8,7 @@ import { CdcEnrollment } from "../views/mssql/CdcEnrollment";
 import { t } from "./i18n";
 
 function render(tracked: boolean | null, sourceState: SourceState | null = "collected", engine: Engine = "mssql") {
-  return renderToStaticMarkup(<CdcEnrollment engine={engine} sourceState={sourceState} table={partial<TableStat>({ mssql: { tracked_by_cdc: tracked } })} />);
+  return renderToStaticMarkup(<CdcEnrollment engine={engine} sourceState={sourceState} table={partial<TableStat>({ native: { engine: "mssql", facts: { tracked_by_cdc: tracked ?? undefined } } })} />);
 }
 
 test("only a tracked table carries the change-capture tag, folded, without a job-health verdict", () => {

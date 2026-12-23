@@ -1,5 +1,4 @@
 use super::{ColumnInfo, IndexStat, TableDdlRenderer, TableStat};
-use crate::signals::TableStorage;
 use culprit_model::engine_access::EngineAccess;
 use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
@@ -39,7 +38,7 @@ fn base_table(schema: &str, name: &str) -> TableStat {
             kind: Some("table".into()),
             definition: None,
         },
-        mssql: None,
+        native: None,
     }
 }
 
@@ -181,20 +180,12 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
     assert!(
         !render(yugabyte, TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[], &[])).contains("CREATE TABLE")
     );
-    yb_table.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            hot_updates: None,
-            new_page_updates: None,
-            fillfactor: None,
-            bloat_bytes: None,
-            counter_hours: None,
-            planner_rows: None,
-            options: Vec::new(),
-            partition_expiry: None,
-        },
-        hypertable: None,
-        docdb: Some(DocdbTable { tablets: Some(3), hash_key_columns: Some(2), colocated: false, tablegroup: None }),
-    });
+    yb_table.native = Some(crate::NativeTableFacts::Yugabyte(DocdbTable {
+        tablets: Some(3),
+        hash_key_columns: Some(2),
+        colocated: false,
+        tablegroup: None,
+    }));
     let yb_pk = IndexStat {
         base: culprit_model::catalog::IndexStat {
             schema: "public".into(),

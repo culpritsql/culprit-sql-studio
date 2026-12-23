@@ -114,7 +114,6 @@ impl<'a> IndexCatalogRows<'a> {
         let engine = self.engine;
         culprit_checks::views::comparison::Catalog::new(
             self.tables.iter().map(|table| &table.base),
-            |storage| storage.parsed_options(),
             self.indexes.iter().map(move |index| diagnosis::search_index(index, engine)),
         )
     }

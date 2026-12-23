@@ -1789,20 +1789,23 @@
         "bloat_bytes": null,
         "counter_hours": null,
         "planner_rows": null,
-        "options": [],
-        "docdb": {
-          "tablets": 1,
-          "hash_key_columns": 1,
-          "colocated": false,
-          "tablegroup": null
-        }
+        "options": []
       },
       "in_row_bytes": null,
       "lob_bytes": null,
       "overflow_bytes": null,
       "partition_of": null,
       "counters_since": null,
-      "kind": "docdb"
+      "kind": "docdb",
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "tablets": 1,
+          "hash_key_columns": 1,
+          "colocated": false,
+          "tablegroup": null
+        }
+      }
     },
     {
       "schema": "public",
@@ -1833,20 +1836,23 @@
         "bloat_bytes": null,
         "counter_hours": null,
         "planner_rows": null,
-        "options": [],
-        "docdb": {
-          "tablets": 1,
-          "hash_key_columns": 1,
-          "colocated": false,
-          "tablegroup": null
-        }
+        "options": []
       },
       "in_row_bytes": null,
       "lob_bytes": null,
       "overflow_bytes": null,
       "partition_of": null,
       "counters_since": null,
-      "kind": "docdb"
+      "kind": "docdb",
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "tablets": 1,
+          "hash_key_columns": 1,
+          "colocated": false,
+          "tablegroup": null
+        }
+      }
     }
   ],
   "indexes": [

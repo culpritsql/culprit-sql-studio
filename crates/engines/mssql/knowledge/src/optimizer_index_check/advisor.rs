@@ -30,11 +30,11 @@ pub struct Advisor<'a, P, C, V, W> {
 impl<P, C, V, W> Advisor<'_, P, C, V, W> {
     /// The caller binds the exact table and preserves original catalog positions.
     /// The remedy callback runs only when a filtered definition cannot serve this request.
-    pub fn candidate<'s, Storage>(
+    pub fn candidate<'s>(
         &self,
         mut candidate: Candidate,
         linked: &[&QueryStat<P, C, V, W>],
-        table: &'s TableStat<Storage>,
+        table: &'s TableStat,
         mut indexes: impl Iterator<Item = &'s IndexStat> + Clone,
         catalog_fix: impl FnOnce(IndexShape<'_>, Option<IndexWriteCost>) -> IndexFix,
     ) -> Option<IndexCandidate> {

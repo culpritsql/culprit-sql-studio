@@ -1,7 +1,7 @@
 //! Identity and observations used when comparing a catalog to another point in time or another environment.
 use std::collections::BTreeMap;
 
-use culprit_model::catalog::{ForeignKey, Setting, TableOptions, TableStat};
+use culprit_model::catalog::{ForeignKey, Setting, TableOptions, TableStat, TableStorage};
 
 use crate::indexes::catalog::SearchIndex;
 
@@ -75,19 +75,14 @@ impl Table<'_> {
     }
 }
 
-/// A table's native storage can supply options. Its indexes retain their
-/// admitted key layout and ordinal for target-specific creation advice.
+/// Its indexes retain their admitted key layout and ordinal for target-specific creation advice.
 pub struct Catalog<'a> {
     pub(super) tables: Vec<Table<'a>>,
     pub(super) indexes: Vec<SearchIndex<'a>>,
 }
 
 impl<'a> Catalog<'a> {
-    pub fn new<S: 'a>(
-        tables: impl Iterator<Item = &'a TableStat<S>>,
-        options: impl Fn(&'a S) -> TableOptions<'a>,
-        indexes: impl Iterator<Item = SearchIndex<'a>>,
-    ) -> Self {
+    pub fn new(tables: impl Iterator<Item = &'a TableStat>, indexes: impl Iterator<Item = SearchIndex<'a>>) -> Self {
         let tables = tables
             .map(|table| Table {
                 schema: &table.schema,
@@ -99,7 +94,7 @@ impl<'a> Catalog<'a> {
                 updates: table.updates,
                 deletes: table.deletes,
                 last_analyze: table.last_analyze.as_deref(),
-                options: table.storage.as_ref().map(&options).unwrap_or_default(),
+                options: table.storage.as_ref().map(TableStorage::parsed_options).unwrap_or_default(),
             })
             .collect();
         Self { tables, indexes: indexes.collect() }

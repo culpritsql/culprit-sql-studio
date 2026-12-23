@@ -14,16 +14,12 @@ use crate::{
     waits::PressureNative,
 };
 use culprit_model::error::Result;
-use culprit_mssql::catalog::{
-    index_operations::contention::IndexContention,
-    projection::{MssqlIndexExt, MssqlTableExt},
-};
+use culprit_mssql::catalog::{index_operations::contention::IndexContention, projection::MssqlIndexExt};
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_postgres_knowledge::timescale::HypertableStorage;
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
-use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
+use culprit_yugabyte_knowledge::catalog_scan::DocdbIndex;
 
-use super::{NativeSnapshotFacts, SnapshotDraft, native_facts::validate_native_facts};
+use super::{NativeSnapshotFacts, NativeTableFacts, SnapshotDraft, native_facts::validate_native_facts};
 use culprit_model::snapshot_options::RecordedScanRequest;
 
 mod acquisition;
@@ -54,9 +50,7 @@ pub struct SnapshotNative {
 pub struct TableNative {
     pub schema: String,
     pub name: String,
-    pub mssql: Option<MssqlTableExt>,
-    pub hypertable: Option<HypertableStorage>,
-    pub docdb: Option<DocdbTable>,
+    pub facts: NativeTableFacts,
 }
 
 #[derive(Clone, Debug, culprit_model::EngineOwners)]
@@ -131,11 +125,7 @@ impl Snapshot {
             || native.native_workload_selector.as_ref().is_some_and(|selector| !selector.is_valid())
             || (native.pressure.is_some() && fields.pressure.is_none())
             || native.tables.iter().any(|(i, facts)| {
-                fields.tables.get(*i).is_none_or(|row| {
-                    row.schema != facts.schema
-                        || row.name != facts.name
-                        || ((facts.hypertable.is_some() || facts.docdb.is_some()) && row.storage.is_none())
-                })
+                fields.tables.get(*i).is_none_or(|row| row.schema != facts.schema || row.name != facts.name)
             })
             || native.indexes.iter().any(|(i, facts)| {
                 fields

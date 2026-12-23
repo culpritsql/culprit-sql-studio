@@ -151,7 +151,7 @@ impl super::NativeCatalogPolicy for Yugabyte {
         primary_key: Option<&crate::IndexStat>,
     ) -> culprit_model::catalog::TableDdlSource {
         culprit_yugabyte_knowledge::schema::table_ddl_source(
-            table.storage.as_ref().and_then(|storage| storage.docdb.as_ref()),
+            table.docdb(),
             primary_key.map(|pk| (&pk.base, pk.docdb.as_ref())),
         )
     }

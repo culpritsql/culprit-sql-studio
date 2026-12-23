@@ -11,25 +11,25 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlTableExt {
     /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub full_text: Option<tables::MssqlTableFullText>,
     /// Original SQL Server table configuration; it establishes neither memory pressure nor observed data loss.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub storage_configuration: Option<tables::MssqlTableStorageConfiguration>,
     /// SQL Server's table enrollment at this catalog observation; NULL remains unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub tracked_by_cdc: Option<bool>,
     /// Same-row SQL Server temporal/history configuration, not observed cleanup or history completeness.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub temporal_configuration: Option<tables::MssqlTableTemporalConfiguration>,
     /// Original heap index-zero partition configuration; no whole-table compression is inferred.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub heap_configuration: Option<Box<indexes::MssqlIndexConfiguration>>,
-}
-
-impl MssqlTableExt {
-    pub fn is_empty(&self) -> bool {
-        self.full_text.is_none()
-            && self.storage_configuration.is_none()
-            && self.tracked_by_cdc.is_none()
-            && self.temporal_configuration.is_none()
-            && self.heap_configuration.is_none()
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]

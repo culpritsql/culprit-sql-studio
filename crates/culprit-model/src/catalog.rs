@@ -11,13 +11,9 @@ pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
 use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
 
-/// Rust callers use portable storage unless an engine has bound its native detail.
-/// Keeping the default on the alias lets a flattened export follow only the selected storage type.
-pub type TableStat<Storage = TableStorage> = TableMeasurements<Storage>;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct TableMeasurements<Storage> {
+pub struct TableStat {
     pub schema: String,
     pub name: String,
     pub rows: Option<f64>,
@@ -42,7 +38,7 @@ pub struct TableMeasurements<Storage> {
     /// (SQL Server).
     pub forwarded_fetches: Option<f64>,
     /// How updates land on its pages and how much is empty space (PostgreSQL).
-    pub storage: Option<Storage>,
+    pub storage: Option<TableStorage>,
     /// Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
     /// `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where
     /// the engine doesn't say.
@@ -135,50 +131,15 @@ pub fn select_tables_by<'a, T>(
 
 /// Resolve a user-supplied table selector against [`TableStat`] measurements.
 #[cfg(not(culprit_browser_catalog))]
-pub fn selected_tables<'a, Storage>(
-    tables: &'a [TableStat<Storage>],
+pub fn selected_tables<'a>(
+    tables: &'a [TableStat],
     wanted: &str,
     grammar: &crate::GrammarProfile,
-) -> Vec<&'a TableStat<Storage>> {
+) -> Vec<&'a TableStat> {
     select_tables_by(tables, wanted, grammar, |table| (&table.schema, &table.name))
 }
 
-impl<Storage> TableMeasurements<Storage> {
-    /// Rebind only the storage detail while keeping the observed columns and their original values.
-    pub fn map_storage<T>(self, project: impl FnOnce(Storage) -> T) -> TableStat<T> {
-        TableStat {
-            schema: self.schema,
-            name: self.name,
-            rows: self.rows,
-            total_bytes: self.total_bytes,
-            data_bytes: self.data_bytes,
-            index_bytes: self.index_bytes,
-            has_primary_key: self.has_primary_key,
-            is_heap: self.is_heap,
-            seq_scans: self.seq_scans,
-            seq_rows_read: self.seq_rows_read,
-            index_scans: self.index_scans,
-            inserts: self.inserts,
-            updates: self.updates,
-            deletes: self.deletes,
-            dead_rows: self.dead_rows,
-            modifications_since_analyze: self.modifications_since_analyze,
-            last_vacuum: self.last_vacuum,
-            last_analyze: self.last_analyze,
-            forwarded_records: self.forwarded_records,
-            xid_age: self.xid_age,
-            forwarded_fetches: self.forwarded_fetches,
-            storage: self.storage.map(project),
-            in_row_bytes: self.in_row_bytes,
-            lob_bytes: self.lob_bytes,
-            overflow_bytes: self.overflow_bytes,
-            partition_of: self.partition_of,
-            counters_since: self.counters_since,
-            kind: self.kind,
-            definition: self.definition,
-        }
-    }
-
+impl TableStat {
     pub fn qualified(&self) -> String {
         format!("{}.{}", self.schema, self.name)
     }
@@ -502,7 +463,6 @@ fn is_iso_date(value: &str) -> bool {
 /// Normalized table storage and update statistics.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-#[ts(rename = "PortableTableStorage")]
 pub struct TableStorage {
     /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
     pub hot_updates: Option<f64>,

@@ -996,32 +996,25 @@ fn updates_that_are_not_hot() {
     fk.name = "fk_events_products".into();
     fk.table = "events".into();
     s.foreign_keys.push(fk);
-    let plant = |s: &mut Snapshot, table: &str, updates: f64, storage: culprit_core::TableStorage| {
+    let plant = |s: &mut Snapshot, table: &str, updates: f64, storage: culprit_model::catalog::TableStorage| {
         let t = s.tables.iter_mut().find(|t| t.name == table).expect("a table");
         t.updates = Some(updates);
         t.storage = Some(storage);
     };
-    use culprit_core::TableStorage;
     plant(
         &mut s,
         "events",
         10_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage { hot_updates: Some(0.0), ..Default::default() },
-            ..Default::default()
-        },
+        culprit_model::catalog::TableStorage { hot_updates: Some(0.0), ..Default::default() },
     );
     plant(
         &mut s,
         "order_items",
         10_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                hot_updates: Some(3_000.0),
-                new_page_updates: Some(6_000.0),
-                counter_hours: Some(48.0),
-                ..Default::default()
-            },
+        culprit_model::catalog::TableStorage {
+            hot_updates: Some(3_000.0),
+            new_page_updates: Some(6_000.0),
+            counter_hours: Some(48.0),
             ..Default::default()
         },
     );
@@ -1029,14 +1022,11 @@ fn updates_that_are_not_hot() {
         &mut s,
         "orders",
         10_000_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                hot_updates: Some(2_000_000.0),
-                new_page_updates: Some(1_000_000.0),
-                fillfactor: Some(90.0),
-                counter_hours: Some(24.0),
-                ..Default::default()
-            },
+        culprit_model::catalog::TableStorage {
+            hot_updates: Some(2_000_000.0),
+            new_page_updates: Some(1_000_000.0),
+            fillfactor: Some(90.0),
+            counter_hours: Some(24.0),
             ..Default::default()
         },
     );
@@ -1044,13 +1034,10 @@ fn updates_that_are_not_hot() {
         &mut s,
         "products",
         20_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                hot_updates: Some(5_000.0),
-                new_page_updates: Some(7_500.0),
-                counter_hours: Some(2.0),
-                ..Default::default()
-            },
+        culprit_model::catalog::TableStorage {
+            hot_updates: Some(5_000.0),
+            new_page_updates: Some(7_500.0),
+            counter_hours: Some(2.0),
             ..Default::default()
         },
     );
@@ -3205,12 +3192,9 @@ verify: Re-scan: its share of the transaction log and the bytes per row should d
 
 // ── table-bloat ────────────────────────────────────────────────────────────────────────────────────
 
-fn storage(options: &[&str]) -> Option<culprit_core::TableStorage> {
-    Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: options.iter().map(|o| o.to_string()).collect(),
-            ..Default::default()
-        },
+fn storage(options: &[&str]) -> Option<culprit_model::catalog::TableStorage> {
+    Some(culprit_model::catalog::TableStorage {
+        options: options.iter().map(|o| o.to_string()).collect(),
         ..Default::default()
     })
 }
@@ -3230,16 +3214,10 @@ fn bloated_tables() {
     let mut s = fixture("postgres-demo");
     let events = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
     (events.data_bytes, events.dead_rows) = (Some(3.0 * GB), Some(0.0));
-    events.storage = Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage { bloat_bytes: Some(1.5 * GB), ..Default::default() },
-        ..Default::default()
-    });
+    events.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(1.5 * GB), ..Default::default() });
     let orders = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
     (orders.data_bytes, orders.rows, orders.dead_rows) = (Some(400.0 * MB), Some(1_000.0), Some(1_000.0));
-    orders.storage = Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage { bloat_bytes: Some(200.0 * MB), ..Default::default() },
-        ..Default::default()
-    });
+    orders.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(200.0 * MB), ..Default::default() });
     says(
         &run("table-bloat", &s),
         r#"id: table-bloat:public.events
