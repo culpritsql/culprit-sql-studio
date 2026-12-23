@@ -1,6 +1,8 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, deterministic_dedup_key, valid_queue_timestamp};
 use culprit_model::{
-    Environment, REDACTED_PLACEHOLDER, Roster, format, i18n, sql::redact_sql_for_grammar, t, without_secrets,
+    Environment, REDACTED_PLACEHOLDER, Roster, format, i18n,
+    sql::{redact_sql_for_grammar, scanner::one_line_template},
+    t, without_secrets,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -176,13 +178,9 @@ impl AlertFacts<'_> {
             if query == REDACTED_PLACEHOLDER {
                 return Some(query.to_owned());
             }
-            let redacted = redact_sql_for_grammar(query, grammar);
-            // Withhold the whole template when a preview would split a name or an escape.
-            if redacted.chars().any(char::is_control) || redacted.chars().count() > MAX_QUERY_CHARS {
-                Some(REDACTED_PLACEHOLDER.to_owned())
-            } else {
-                Some(redacted)
-            }
+            let shown = one_line_template(&redact_sql_for_grammar(query, grammar), grammar, MAX_QUERY_CHARS);
+            // A quoted name can hold a line break, and a message has one line for the statement.
+            Some(if shown.chars().any(char::is_control) { REDACTED_PLACEHOLDER.to_owned() } else { shown })
         });
         RedactedAlertEvent {
             category: self.category,

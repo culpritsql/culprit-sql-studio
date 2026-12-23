@@ -1305,6 +1305,34 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     assert!(loaded.requires_replacement, "engine=null journal event with unwithheld prose must be rejected");
 }
 
+/// Most statements have more than one line, and an alert has one for them.
+#[test]
+fn an_alert_shows_a_statement_of_several_lines_on_one() {
+    let at = "2026-11-25T12:00:00Z";
+    let shown = |statement: &str| {
+        let mut incident = sample_incident("1", "active", at, at);
+        incident.culprit_query = Some(statement.into());
+        let batch = AlertBatchInput { evaluated_at: at.into(), incidents: vec![incident], ..Default::default() };
+        let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+        let event = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap().remove(0);
+        // A waiting alert is read back only when its words are still what the facts give.
+        let saved = serde_json::to_string(&event).unwrap();
+        let again: RedactedAlertEvent = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            serde_json::to_string(&again.sanitized_in(&culprit_portable_roster::builtin_roster())).unwrap(),
+            saved
+        );
+        event.culprit_query.clone().unwrap()
+    };
+    assert_eq!(
+        shown("UPDATE dbo.Orders\n   SET Status = 'PAID'\n WHERE CustomerId = 99812"),
+        "UPDATE dbo.Orders SET Status = '?' WHERE CustomerId = ?"
+    );
+    let long = shown(&format!("SELECT Id\n  FROM dbo.Orders\n WHERE Id IN ({})", "99812,\n".repeat(2_000)));
+    assert!(long.starts_with("SELECT Id FROM dbo.Orders WHERE Id IN (?,") && long.ends_with('…'), "{long}");
+    assert!(long.chars().count() <= 2_048 && !long.contains("99812"), "{long}");
+}
+
 #[test]
 fn an_availability_alert_says_the_state_and_no_other_word_of_the_batch() {
     let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
