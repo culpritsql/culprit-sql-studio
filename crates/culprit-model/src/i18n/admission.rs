@@ -73,7 +73,7 @@ impl MessageValue {
     pub fn matches_rendering(&self, text: &str) -> bool {
         match self {
             Self::Message(message) => message.matches_rendering(text),
-            Self::Text(_) | Self::EngineError(_) | Self::Keyword(_) => false,
+            Self::Text(_) | Self::EngineError(_) | Self::Keyword(_) | Self::Word(_) => false,
             measured => {
                 let same = || measured.render_text() == text;
                 valid_scalar(measured) && (same() || languages().iter().any(|lang| super::scope(&lang.code, same)))
@@ -84,7 +84,7 @@ impl MessageValue {
 
 fn valid_scalar(value: &MessageValue) -> bool {
     match value {
-        MessageValue::Text(_) | MessageValue::EngineError(_) => true,
+        MessageValue::Text(_) | MessageValue::EngineError(_) | MessageValue::Word(_) => true,
         MessageValue::Digits(value) => is_valid_digits(value),
         MessageValue::Timestamp(value) => is_valid_timestamp(value),
         MessageValue::DateSpan { from, to } => is_valid_timestamp(from) && is_valid_timestamp(to),

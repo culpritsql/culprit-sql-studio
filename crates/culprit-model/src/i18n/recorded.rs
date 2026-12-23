@@ -57,6 +57,25 @@ impl MessageKeyword {
     }
 }
 
+/// A word that can't quote a value from a query: a fixed one, one from a closed list, or what a setting is set to. Only
+/// [`MessageValue::word`], [`MessageValue::one_of`] and a setting's own value make one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub struct MessageWord(String);
+
+impl MessageWord {
+    pub(crate) fn setting(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+
+    /// Take a password or a key out of it, which a setting can hold.
+    pub(crate) fn clean(&mut self) {
+        self.0 = crate::without_secrets(&self.0).into_owned();
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
@@ -66,6 +85,8 @@ pub enum MessageValue {
     Text(String),
     /// Closed select-branch keyword constructed from `&'static str` in product code.
     Keyword(#[ts(as = "String")] MessageKeyword),
+    /// A word that every shared copy shows, whatever its argument is called.
+    Word(#[ts(as = "String")] MessageWord),
     /// Private engine text, including error details and source identifiers. Keep the existing wire tag.
     EngineError(String),
     Number(f64),
@@ -278,6 +299,7 @@ impl Message {
                         MessageValue::Text(_)
                         | MessageValue::EngineError(_)
                         | MessageValue::Keyword(_)
+                        | MessageValue::Word(_)
                         | MessageValue::Timestamp(_)
                         | MessageValue::Number(_)
                         | MessageValue::Count(_)
@@ -349,6 +371,7 @@ impl Message {
                             }
                         }
                         MessageValue::Keyword(_)
+                        | MessageValue::Word(_)
                         | MessageValue::Text(_)
                         | MessageValue::EngineError(_)
                         | MessageValue::Timestamp(_)
@@ -406,6 +429,20 @@ impl MessageValue {
         }
     }
 
+    /// A fixed word, such as the name of a state.
+    pub fn word(word: &'static str) -> Self {
+        Self::Word(MessageWord(word.to_owned()))
+    }
+
+    /// What the engine calls something, when it's one of the `known` words. Any other text can quote a value, so sharing
+    /// hides it like an engine's message.
+    pub fn one_of(text: &str, known: &[&'static str]) -> Self {
+        known
+            .iter()
+            .find(|word| **word == text)
+            .map_or_else(|| Self::EngineError(text.to_owned()), |word| Self::word(word))
+    }
+
     /// Construct a closed select-branch keyword from a static string literal.
     pub fn keyword(value: &'static str) -> Self {
         Self::Keyword(MessageKeyword::new(value))
@@ -413,7 +450,7 @@ impl MessageValue {
 
     fn render(&self) -> Arg {
         match self {
-            Self::Text(value) | Self::EngineError(value) => value.into(),
+            Self::Text(value) | Self::EngineError(value) | Self::Word(MessageWord(value)) => value.into(),
             // Standalone keywords have no enclosing catalog template to declare branches; never echo raw input.
             Self::Keyword(_) => "other".into(),
             Self::Number(value) => (*value).into(),
@@ -431,7 +468,7 @@ impl MessageValue {
     /// Render a standalone recorded value into plain text in the active language.
     pub fn render_text(&self) -> String {
         match self {
-            Self::Text(value) | Self::EngineError(value) => value.clone(),
+            Self::Text(value) | Self::EngineError(value) | Self::Word(MessageWord(value)) => value.clone(),
             Self::Keyword(_) => "other".to_owned(),
             Self::Number(value) | Self::Count(value) => crate::format::count(*value),
             Self::Duration(value) => crate::format::duration(*value),

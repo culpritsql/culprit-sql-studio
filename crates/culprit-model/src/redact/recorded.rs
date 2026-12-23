@@ -167,6 +167,7 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
             }
         }
         MessageValue::Keyword(kw) => kw.clamp_to_other(),
+        MessageValue::Word(word) => word.clean(),
         MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
         MessageValue::Number(_)
         | MessageValue::Count(_)

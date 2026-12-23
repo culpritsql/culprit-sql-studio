@@ -1,8 +1,14 @@
 //! A retained WAL loss needs the actual slot name, native verdict and observation time.
 use culprit_model::{
-    MeasurementScope, NativeIdentity, ObservationBounds, i18n::Message, ids::valid_evidence_key as valid_key, message,
+    MeasurementScope, NativeIdentity, ObservationBounds,
+    i18n::{Message, MessageValue},
+    ids::valid_evidence_key as valid_key,
+    message,
     replication::NativeReplicationSample,
 };
+
+/// What PostgreSQL gives in `invalidation_reason`.
+const INVALIDATION_REASONS: &[&str] = &["idle_timeout", "rows_removed", "wal_level_insufficient", "wal_removed"];
 
 pub(super) fn recorded_name<'a>(
     source: &str,
@@ -75,7 +81,7 @@ impl PostgresSlotLoss {
     }
 
     pub fn title(&self) -> Message {
-        match self.reason.as_deref() {
+        match self.reason.as_deref().map(|reason| MessageValue::one_of(reason, INVALIDATION_REASONS)) {
             Some(reason) => message!("incident.native.slot.reason", slot = self.slot.as_str(), reason = reason),
             None => message!("incident.native.slot.lost", slot = self.slot.as_str()),
         }

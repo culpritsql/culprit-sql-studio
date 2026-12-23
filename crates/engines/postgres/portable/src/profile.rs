@@ -671,7 +671,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
     // ALTER SYSTEM writes postgresql.auto.conf, whose grammar rejects embedded line feeds.
     let text = value.display_text();
     let parts: Vec<_> = name.split('.').collect();
-    let sql = (!text.contains(['\0', '\n']) && !parts.contains(&"")).then(|| {
+    let sql = (!value.holds(&['\0', '\n']) && !parts.contains(&"")).then(|| {
         let mut sql = AdviceSql::builder();
         sql.fragment(frag::ALTER_SYSTEM_SET)
             .qualified_object(&parts, &frag::ADVICE_SYNTAX, AdviceIdentifierQuote::Engine)
@@ -692,7 +692,7 @@ fn database_setting(
 
     let name = USER_SETTINGS.iter().copied().find(|s| s.eq_ignore_ascii_case(name))?;
     let text = value.display_text();
-    let sql = (!text.contains('\0')).then(|| {
+    let sql = (!value.holds(&['\0'])).then(|| {
         let mut sql = frag::family::database_setting(server.database, name);
         if let culprit_model::SettingValue::UserDerived(text) = value {
             sql.shown_value(text.as_ref(), culprit_model::AdviceLiteralStyle::DatabaseSetting);

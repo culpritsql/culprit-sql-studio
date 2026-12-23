@@ -314,7 +314,10 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
         "NoParallelForMemoryOptimizedTables" => recipe(|| t!("insight.parallelism_blocked.title.memory_optimized")),
         "UpdatingWritebackVariable" => recipe(|| t!("insight.parallelism_blocked.title.writeback_variable")),
         "CLRUserDefinedFunctionRequiresDataAccess" => recipe(|| t!("insight.parallelism_blocked.title.clr_function")),
-        _ => recipe(|| t!("insight.parallelism_blocked.title.reported", reason = reason)),
+        _ => {
+            let reason = MessageValue::one_of(reason, crate::plan::redaction::NON_PARALLEL_REASONS);
+            message!("insight.parallelism_blocked.title.reported", reason = reason)
+        }
     };
     // The plan's estimated cost and the thresholds, as whole numbers.
     let whole = |v: f64| MessageValue::Digits(format!("{v:.0}"));

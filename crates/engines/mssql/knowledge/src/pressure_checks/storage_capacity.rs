@@ -171,7 +171,8 @@ fn words(full: &FullSpace) -> Words {
         Allocation::Configured | Allocation::Allocated => t!("check.storage_capacity.summary.can_grow"),
     });
     if let Some(reason) = &full.reuse {
-        summary.push(t!("check.storage_capacity.summary.reuse", reason = reason));
+        let reason = super::log_reuse::reuse_wait(reason);
+        summary.push(message!("check.storage_capacity.summary.reuse", reason = reason).render());
     }
     // Two spaces before the last sentence, as this summary has always read.
     f.summary = format!("{} {}", summary.join(" "), t!("check.storage_capacity.summary.not_measured"));

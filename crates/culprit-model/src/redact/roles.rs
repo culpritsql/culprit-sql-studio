@@ -9,6 +9,9 @@ use crate::{REDACTED_PLACEHOLDER, without_secrets};
 /// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
 /// A shared copy shows them, like the logins, hosts and sessions of [`identity_kind_for_key`]. Any other text argument
 /// is withheld, because it can hold a value from a query.
+///
+/// `error`, `reason` and `value` are no names: the next check could put an engine's message there. What a check may say
+/// under them is a number, a sentence of ours or a [`MessageValue::Word`].
 pub const NAMES: &[&str] = &[
     "brin",
     "by",
@@ -68,7 +71,6 @@ pub const NAMES: &[&str] = &[
     "plan",
     "product",
     "query",
-    "reason",
     "region",
     "rule",
     "server",
@@ -85,7 +87,6 @@ pub const NAMES: &[&str] = &[
     "tables",
     "target",
     "to",
-    "value",
     "version",
     "view",
     "wait",
@@ -211,6 +212,31 @@ mod tests {
         let quoted = Message::Text { text: "duplicate key (alice@example.com)".into() };
         let sentence = message!("evidence.schema_incomplete", reason = quoted);
         assert_eq!(sentence.shared(&TEST_GRAMMAR).unwrap().render(), shown);
+    }
+
+    /// What a shared copy shows of a reason.
+    fn shown_reason(reason: MessageValue) -> String {
+        let mut sentence = message!("evidence.schema_incomplete", reason = reason).shared(&TEST_GRAMMAR).unwrap();
+        sentence.as_catalog_mut().unwrap().1.remove("reason").unwrap().render_text()
+    }
+
+    /// Under these names a check can say a fixed word or a sentence of ours, but no text that somebody else wrote.
+    #[test]
+    fn a_plain_text_is_no_error_reason_or_value_that_a_shared_copy_shows() {
+        assert_eq!(shown_reason(MessageValue::word("LOG_BACKUP")), "LOG_BACKUP");
+        let sentence = shown_reason(message!("evidence.source_outcome_missing").into());
+        assert_eq!(sentence, crate::t!("evidence.source_outcome_missing"));
+        assert_eq!(shown_reason("duplicate key (alice)".into()), REDACTED_PLACEHOLDER);
+        for role in ["error", "reason", "value"] {
+            assert!(!shows_argument(role), "{role}");
+        }
+    }
+
+    #[test]
+    fn an_engines_word_is_shown_when_the_closed_list_has_it() {
+        const KNOWN: &[&str] = &["LOG_BACKUP"];
+        assert_eq!(shown_reason(MessageValue::one_of("LOG_BACKUP", KNOWN)), "LOG_BACKUP");
+        assert_eq!(shown_reason(MessageValue::one_of("duplicate key (alice)", KNOWN)), REDACTED_PLACEHOLDER);
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod reads;
-use culprit_model::{MeasurementScope, SharedResourceKind, i18n::Message, message};
+use culprit_model::{
+    MeasurementScope, SharedResourceKind,
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod hyperscale;
 pub mod recovery;
@@ -271,8 +275,21 @@ pub fn incident_measurement(
     Some(MeasurementScope::Database)
 }
 
+/// What `suspend_reason_desc` can give for a database that an availability group keeps.
+const SUSPEND_REASONS: &[&str] = &[
+    "SUSPEND_FROM_APPLY",
+    "SUSPEND_FROM_CAPTURE",
+    "SUSPEND_FROM_PARTNER",
+    "SUSPEND_FROM_REDO",
+    "SUSPEND_FROM_RESTART",
+    "SUSPEND_FROM_REVALIDATION",
+    "SUSPEND_FROM_UNDO",
+    "SUSPEND_FROM_USER",
+    "SUSPEND_FROM_XRF_UPDATE",
+];
+
 pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> Message {
-    match reason {
+    match reason.map(|reason| MessageValue::one_of(reason, SUSPEND_REASONS)) {
         Some(reason) => message!("incident.native.ag.reason", replica = replica, reason = reason),
         None => message!("incident.native.ag.suspended", replica = replica),
     }

@@ -10,7 +10,7 @@ use culprit_check_kit::{
     workload_finding::number,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
-use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, key, t};
 use culprit_model::{file_kind::FileKind, resources::FileScope};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -102,9 +102,32 @@ pub enum LogReuseBlocker {
     Other,
 }
 
-/// Whether `reason` is one of SQL Server's own that a finding explains.
+/// Whether `reason` is one of SQL Server's own.
 pub fn is_reuse_reason(reason: &str) -> bool {
-    LogReuseBlocker::from_native(reason).is_some_and(|blocker| blocker != LogReuseBlocker::Other)
+    REUSE_WAITS.contains(&reason)
+}
+
+/// What `sys.databases` can give in `log_reuse_wait_desc`.
+const REUSE_WAITS: &[&str] = &[
+    "ACTIVE_BACKUP_OR_RESTORE",
+    "ACTIVE_TRANSACTION",
+    "AVAILABILITY_REPLICA",
+    "CHECKPOINT",
+    "DATABASE_MIRRORING",
+    "DATABASE_SNAPSHOT_CREATION",
+    "LOG_BACKUP",
+    "LOG_SCAN",
+    "NOTHING",
+    "OLDEST_PAGE",
+    "OTHER_TRANSIENT",
+    "REPLICATION",
+    "SLOG_SCAN",
+    "XTP_CHECKPOINT",
+];
+
+/// The reason as SQL Server names it.
+pub(super) fn reuse_wait(reason: &str) -> MessageValue {
+    MessageValue::one_of(reason, REUSE_WAITS)
 }
 
 impl LogReuseBlocker {
@@ -175,18 +198,13 @@ fn words(case: &BlockedLog) -> Words {
         ..Words::default()
     };
 
-    let share = format::percent(case.share);
-    f.title = message!(
-        "check.log_reuse_blocked.title",
-        name = name,
-        share = MessageValue::Percent(case.share),
-        reason = &case.reason
-    )
-    .render();
+    let share = MessageValue::Percent(case.share);
+    let reason = &reuse_wait(&case.reason);
+    f.title = message!("check.log_reuse_blocked.title", name = name, share = &share, reason = reason).render();
     let summary_tail = if case.constrained {
         message!("check.log_reuse_blocked.summary.constrained")
     } else {
-        message!("check.log_reuse_blocked.summary.can_grow", reason = &case.reason)
+        message!("check.log_reuse_blocked.summary.can_grow", reason = reason)
     };
     f.summary = Message::paragraph(vec![
         message!(
@@ -195,18 +213,18 @@ fn words(case: &BlockedLog) -> Words {
             used = MessageValue::Bytes(case.used),
             capacity = MessageValue::Bytes(case.capacity),
             free = MessageValue::Bytes(case.free),
-            reason = &case.reason
+            reason = reason
         ),
         summary_tail,
     ])
     .render();
-    f.impact_label = t!("check.log_reuse_blocked.impact", share = &share, reason = &case.reason);
+    f.impact_label = message!("check.log_reuse_blocked.impact", share = &share, reason = reason).render();
     let fix_summary = match case.blocker {
         LogReuseBlocker::ActiveTransaction => t!("check.log_reuse_blocked.fix.active_transaction"),
         LogReuseBlocker::Replication => t!("check.log_reuse_blocked.fix.replication"),
         LogReuseBlocker::Replica => t!("check.log_reuse_blocked.fix.replica"),
         LogReuseBlocker::LogBackup => t!("check.log_reuse_blocked.fix.log_backup"),
-        LogReuseBlocker::Other => t!("check.log_reuse_blocked.fix.other", reason = &case.reason),
+        LogReuseBlocker::Other => message!("check.log_reuse_blocked.fix.other", reason = reason).render(),
     };
     f.fix = Some(Fix { summary: fix_summary, sql: None, cost: None });
     f.verify = vec![t!("check.log_reuse_blocked.verify")];

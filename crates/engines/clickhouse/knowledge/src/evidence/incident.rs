@@ -64,9 +64,9 @@ const REPLICA_DELAY_SECONDS: u64 = 300;
 impl ClickHouseFailure {
     pub(crate) fn summary_message(&self) -> Message {
         // Only a code recognized by this owner's incident vocabulary can outlive the private row.
-        let error = match ClickHouseIncident::from_exception_name(&self.exception_name) {
-            None | Some(ClickHouseIncident::RejectedQuery) => MessageValue::private_engine_text(&self.exception_name),
-            Some(_) => MessageValue::Text(self.exception_name.clone()),
+        let error = match ClickHouseIncident::explained(&self.exception_name) {
+            None => MessageValue::private_engine_text(&self.exception_name),
+            Some((name, _)) => MessageValue::word(name),
         };
         culprit_model::message!(
             "provider.clickhouse.query_summary",
@@ -316,23 +316,43 @@ impl ClickHouseObservation {
 }
 impl ClickHouseIncident {
     pub fn from_exception_name(name: &str) -> Option<Self> {
+        if matches!(name, "QUERY_WAS_CANCELLED" | "QUERY_WAS_CANCELLED_BY_CLIENT") {
+            return None;
+        }
+        Some(Self::explained(name).map_or(Self::RejectedQuery, |(_, incident)| incident))
+    }
+
+    /// The exception under the name that ClickHouse gives it, when it has an incident of its own.
+    fn explained(name: &str) -> Option<(&'static str, Self)> {
         use ClickHouseIncident::*;
-        Some(match name {
-            "TOO_MANY_ROWS" | "TOO_MANY_BYTES" | "QUOTA_EXCEEDED" | "TOO_SLOW" => QueryLimit,
-            "NO_ACTIVE_REPLICAS" | "TOO_FEW_LIVE_REPLICAS" | "ALL_REPLICAS_ARE_STALE" => ReplicaUnavailable,
-            "NETWORK_ERROR" | "ALL_CONNECTION_TRIES_FAILED" | "CANNOT_READ_FROM_SOCKET" => NetworkFailure,
-            "READONLY" | "TABLE_IS_READ_ONLY" => ReadOnlyWrite,
-            "MEMORY_LIMIT_EXCEEDED" | "MEMORY_LIMIT_EXCEEDED_FOR_USER" => MemoryLimit,
-            "TOO_MANY_PARTS" => PartsLimit,
-            "TOO_MANY_SIMULTANEOUS_QUERIES" | "TOO_MANY_SIMULTANEOUS_QUERIES_FOR_USER" => ConcurrencyLimit,
-            "CANNOT_SCHEDULE_TASK" => TaskSchedulingFailure,
-            "DEADLOCK_AVOIDED" => DeadlockAvoided,
-            "TIMEOUT_EXCEEDED" | "SOCKET_TIMEOUT" => Timeout,
-            "NOT_ENOUGH_SPACE" | "CANNOT_RESERVE" => DiskSpace,
-            "KEEPER_EXCEPTION" | "NO_ZOOKEEPER" => Keeper,
-            "QUERY_WAS_CANCELLED" | "QUERY_WAS_CANCELLED_BY_CLIENT" => return None,
-            _ => RejectedQuery,
-        })
+        const EXPLAINED: &[(&str, ClickHouseIncident)] = &[
+            ("TOO_MANY_ROWS", QueryLimit),
+            ("TOO_MANY_BYTES", QueryLimit),
+            ("QUOTA_EXCEEDED", QueryLimit),
+            ("TOO_SLOW", QueryLimit),
+            ("NO_ACTIVE_REPLICAS", ReplicaUnavailable),
+            ("TOO_FEW_LIVE_REPLICAS", ReplicaUnavailable),
+            ("ALL_REPLICAS_ARE_STALE", ReplicaUnavailable),
+            ("NETWORK_ERROR", NetworkFailure),
+            ("ALL_CONNECTION_TRIES_FAILED", NetworkFailure),
+            ("CANNOT_READ_FROM_SOCKET", NetworkFailure),
+            ("READONLY", ReadOnlyWrite),
+            ("TABLE_IS_READ_ONLY", ReadOnlyWrite),
+            ("MEMORY_LIMIT_EXCEEDED", MemoryLimit),
+            ("MEMORY_LIMIT_EXCEEDED_FOR_USER", MemoryLimit),
+            ("TOO_MANY_PARTS", PartsLimit),
+            ("TOO_MANY_SIMULTANEOUS_QUERIES", ConcurrencyLimit),
+            ("TOO_MANY_SIMULTANEOUS_QUERIES_FOR_USER", ConcurrencyLimit),
+            ("CANNOT_SCHEDULE_TASK", TaskSchedulingFailure),
+            ("DEADLOCK_AVOIDED", DeadlockAvoided),
+            ("TIMEOUT_EXCEEDED", Timeout),
+            ("SOCKET_TIMEOUT", Timeout),
+            ("NOT_ENOUGH_SPACE", DiskSpace),
+            ("CANNOT_RESERVE", DiskSpace),
+            ("KEEPER_EXCEPTION", Keeper),
+            ("NO_ZOOKEEPER", Keeper),
+        ];
+        EXPLAINED.iter().copied().find(|(known, _)| *known == name)
     }
     pub fn is_shared_node(self) -> bool {
         matches!(
