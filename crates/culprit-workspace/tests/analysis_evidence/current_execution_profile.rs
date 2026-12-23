@@ -67,7 +67,7 @@ fn absent_instrumentation_changed_actor_unknown_counters_and_worker_reuse_remain
 #[test]
 fn changed_answer_counts_or_original_native_bounds_cannot_supply_a_pure_success() {
     let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    fixture.answer.evidence.nodes[0].rows_returned.maximum = Some("12".into());
+    fixture.answer.evidence.nodes[0].rows_returned.maximum = Some(culprit_model::Counter::new(12));
     assert!(fixture.answer.explain(point(&fixture)).is_err());
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let mut changed = point(&fixture).clone();

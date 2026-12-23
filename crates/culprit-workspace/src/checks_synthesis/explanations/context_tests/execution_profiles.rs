@@ -213,7 +213,7 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
         .unwrap();
     let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
     let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = answer.as_mut() else { panic!() };
-    answer.evidence.nodes[0].rows_returned.maximum = Some("9007199254740992".into());
+    answer.evidence.nodes[0].rows_returned.maximum = Some(culprit_model::Counter::new(9_007_199_254_740_992));
     let originals = [
         basis.verified_original().unwrap(),
         work.verified_original().unwrap(),

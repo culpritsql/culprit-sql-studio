@@ -33,24 +33,20 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
                 lines.push(culprit_model::message!(
                     "view.execution_profile.input.output_so_far",
                     operator_id = digits(node.node_id),
-                    rows = digits(&output.returned),
-                    estimate = digits(&output.estimated)
+                    rows = digits(output.returned),
+                    estimate = digits(output.estimated)
                 ));
             }
         }
-        if node
-            .spill_write_pages
-            .maximum
-            .as_deref()
-            .and_then(|value| value.parse::<i64>().ok())
-            .is_some_and(|value| value > 0)
+        if let Some((minimum, maximum)) = node.spill_write_pages.minimum.zip(node.spill_write_pages.maximum)
+            && maximum.get() > 0
         {
             lines.push(culprit_model::message!(
                 "view.execution_profile.input.spill",
                 operator_id = digits(node.node_id),
                 threads = digits(node.spill_write_pages.interpreted),
-                minimum = digits(node.spill_write_pages.minimum.clone().unwrap()),
-                maximum = digits(node.spill_write_pages.maximum.clone().unwrap())
+                minimum = digits(minimum),
+                maximum = digits(maximum)
             ));
         }
     }

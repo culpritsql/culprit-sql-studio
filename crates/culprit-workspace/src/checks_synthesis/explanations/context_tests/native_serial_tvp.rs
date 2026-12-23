@@ -328,7 +328,7 @@ fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer
                 .is_some_and(|input| input.qualified_kind() == RelationalInputKind::TableValuedParameter)
         })
         .collect::<Vec<_>>();
-    if nodes.is_empty() || !nodes.iter().any(|node| matches!(&node.input_rows,Some(ExecutionInputRows::SerialScan{returned,..}) if returned==&INPUT_ROWS.to_string())) {
+    if nodes.is_empty() || !nodes.iter().any(|node| matches!(&node.input_rows,Some(ExecutionInputRows::SerialScan{returned,..}) if returned.get()==INPUT_ROWS)) {
         return Err(invalid());
     }
     Ok(())

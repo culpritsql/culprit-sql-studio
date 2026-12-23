@@ -80,8 +80,8 @@ fn actual_lightweight_native_512_keeps_unknown_kind_null_scans_zero_clocks_and_s
     assert_eq!(
         node.output_so_far,
         Some(OutputRowsSoFar {
-            returned: "512".into(),
-            estimated: "1".into(),
+            returned: culprit_model::Counter::new(512),
+            estimated: culprit_model::Counter::new(1),
             normalization_unavailable: ExecutionInputRowsUnavailable::RepeatedOrUnknownScans
         })
     );
@@ -106,7 +106,7 @@ fn known_repeated_traversals_and_exact_zero_or_large_counts_remain_cumulative_no
         let node = input(&evidence);
         assert!(matches!(node.input_rows, Some(ExecutionInputRows::Unavailable { .. })));
         let output = node.output_so_far.as_ref().unwrap();
-        assert_eq!((output.returned.as_str(), output.estimated.as_str()), (returned, estimate));
+        assert_eq!((output.returned.to_string(), output.estimated.to_string()), (returned.into(), estimate.into()));
     }
 }
 
@@ -147,13 +147,16 @@ fn saved_output_pair_cannot_replace_range_values_strict_normalization_or_partial
         let mut changed = original.clone();
         let node = changed.nodes.iter_mut().find(|node| node.node_id == 2).unwrap();
         match defect {
-            "value" => node.output_so_far.as_mut().unwrap().returned = "511".into(),
+            "value" => node.output_so_far.as_mut().unwrap().returned = culprit_model::Counter::new(511),
             "reason" => {
                 node.output_so_far.as_mut().unwrap().normalization_unavailable =
                     ExecutionInputRowsUnavailable::LimitedProfiles
             }
             "strict" => {
-                node.input_rows = Some(ExecutionInputRows::SerialScan { returned: "512".into(), estimated: "1".into() })
+                node.input_rows = Some(ExecutionInputRows::SerialScan {
+                    returned: culprit_model::Counter::new(512),
+                    estimated: culprit_model::Counter::new(1),
+                })
             }
             _ => changed.profiles_limited = true,
         }

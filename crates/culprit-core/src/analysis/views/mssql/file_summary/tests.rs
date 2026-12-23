@@ -63,8 +63,8 @@ fn original_file_totals_and_display_use_the_same_census_after_readback() {
         let census = read.file_census().unwrap();
         let totals = census.totals().unwrap();
         let displayed = explain(read).unwrap();
-        assert_eq!(displayed.log_catalog_allocated_bytes, totals.log_catalog_allocated_bytes);
-        assert_eq!(totals.log_catalog_allocated_bytes.as_deref(), Some("262144"));
+        assert_eq!(displayed.log_catalog_allocated_bytes, totals.log_catalog_allocated_bytes.map(String::from));
+        assert_eq!(totals.log_catalog_allocated_bytes, Some(culprit_model::Counter::new(262_144)));
         assert_eq!(displayed.observed_at.as_deref(), Some(totals.observed_at.as_str()));
     }
     let mut partial = restored;

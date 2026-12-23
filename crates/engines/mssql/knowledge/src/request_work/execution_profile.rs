@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use culprit_model::{
-    ActivityKey, NativeIdentity, Result,
+    ActivityKey, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{

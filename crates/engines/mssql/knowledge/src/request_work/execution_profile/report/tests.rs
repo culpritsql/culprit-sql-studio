@@ -63,8 +63,8 @@ fn uneven_output_requires_every_thread_counter_and_preserves_bigint_precision() 
         observed: 2,
         interpreted: 2,
         negative: 0,
-        minimum: Some("0".into()),
-        maximum: Some("9007199254740993".into()),
+        minimum: Some(culprit_model::Counter::new(0)),
+        maximum: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
     };
     let mut evidence = CurrentExecutionProfileEvidence {
         profile_rows: 2,
@@ -76,7 +76,7 @@ fn uneven_output_requires_every_thread_counter_and_preserves_bigint_precision() 
             rows_read: counter.clone(),
             elapsed_ms: counter.clone(),
             physical_reads: counter.clone(),
-            spill_write_pages: ExecutionThreadRange { maximum: Some("0".into()), ..counter },
+            spill_write_pages: ExecutionThreadRange { maximum: Some(culprit_model::Counter::new(0)), ..counter },
             threads: (0..2)
                 .map(|thread_id| ExecutionProfileThreadEvidence {
                     thread_id,
@@ -104,7 +104,7 @@ fn uneven_output_requires_every_thread_counter_and_preserves_bigint_precision() 
     );
     let output = &mut evidence.nodes[0].rows_returned;
     output.interpreted = 1;
-    output.minimum.clone_from(&output.maximum);
+    output.minimum = output.maximum;
     assert!(evidence.is_valid());
     assert_eq!(mechanisms(&evidence), [message!("view.execution_profile.no_pattern")]);
     assert!(

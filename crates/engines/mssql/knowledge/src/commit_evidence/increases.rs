@@ -114,7 +114,7 @@ impl<'a> LogCapture<'_, 'a> {
             return;
         }
         let Some(totals) = read.totals() else { return };
-        let Some(bytes) = totals.log_catalog_allocated_bytes.as_deref().and_then(Counter::from_native_decimal) else {
+        let Some(bytes) = totals.log_catalog_allocated_bytes else {
             return;
         };
         self.samples.allocations.push(Point {

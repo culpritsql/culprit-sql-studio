@@ -1,5 +1,6 @@
 //! Point-only association of native operator work and its checked task's independent final-endpoint wait.
 //! A task can serve several operators; no endpoint state identifies an exclusive active RelOp or data skew.
+use super::input_rows::nonnegative;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +38,7 @@ pub struct ParallelOperatorObservation {
     pub kind: ExecutionTaskWaitKind,
     pub native_wait: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub wait_ms: Option<String>,
+    pub wait_ms: Option<Counter>,
     pub task_observed_at: String,
     pub profile_observed_from: String,
     pub profile_observed_until: String,
@@ -47,18 +48,16 @@ pub struct ParallelOperatorObservation {
     pub checked_tasks_at_node: u32,
     pub operator: MssqlExecutionOperator,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub physical_reads: Option<String>,
+    pub physical_reads: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub rows_read: Option<String>,
+    pub rows_read: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub rows_returned: Option<String>,
+    pub rows_returned: Option<Counter>,
 }
 impl ParallelOperatorObservation {
     /// This is a difference between native counters at one operator, never a workload selectivity/health verdict.
     pub fn read_more_than_returned(&self) -> bool {
-        nonnegative(self.rows_read.as_deref())
-            .zip(nonnegative(self.rows_returned.as_deref()))
-            .is_some_and(|(read, returned)| read > returned)
+        self.rows_read.zip(self.rows_returned).is_some_and(|(read, returned)| read > returned)
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -143,10 +142,9 @@ impl ParallelOperatorContext {
             self.add_gap(ParallelOperatorContextGap::ExchangeCauseUnavailable);
             return;
         }
-        if kind == ExecutionTaskWaitKind::BufferRead
-            && !nonnegative(row.counters.physical_reads.as_deref()).is_some_and(|reads| reads > 0)
-        {
-            self.add_gap(if nonnegative(row.counters.physical_reads.as_deref()).is_none() {
+        let physical_reads = row.counters.physical_reads.as_deref().and_then(nonnegative);
+        if kind == ExecutionTaskWaitKind::BufferRead && !physical_reads.is_some_and(|reads| reads.get() > 0) {
+            self.add_gap(if physical_reads.is_none() {
                 ParallelOperatorContextGap::UnknownWorkCounters
             } else {
                 ParallelOperatorContextGap::NoObservedPhysicalReads
@@ -170,16 +168,16 @@ impl ParallelOperatorContext {
             thread_id: row.thread_id,
             kind,
             native_wait: wait.native_type.clone(),
-            wait_ms: wait.elapsed_ms.map(String::from),
+            wait_ms: wait.elapsed_ms,
             task_observed_at: after.observed_at.clone(),
             profile_observed_from: from.into(),
             profile_observed_until: until.into(),
             profiled_nodes_for_task: node_count,
             checked_tasks_at_node: checked_tasks,
             operator: operator.clone(),
-            physical_reads: available(&row.counters.physical_reads),
-            rows_read: available(&row.counters.rows_read),
-            rows_returned: available(&row.counters.rows_returned),
+            physical_reads,
+            rows_read: row.counters.rows_read.as_deref().and_then(nonnegative),
+            rows_returned: row.counters.rows_returned.as_deref().and_then(nonnegative),
         });
     }
     fn add_gap(&mut self, gap: ParallelOperatorContextGap) {
@@ -234,13 +232,6 @@ impl<'a> ProfileContext<'a> {
     fn checked_tasks_at_node(&self, node_id: u32) -> u32 {
         self.node_task_counts.get(&node_id).copied().unwrap_or(0)
     }
-}
-
-fn nonnegative(value: Option<&str>) -> Option<i64> {
-    value?.parse::<i64>().ok().filter(|value| *value >= 0)
-}
-fn available(value: &Option<String>) -> Option<String> {
-    value.as_ref().filter(|value| nonnegative(Some(value)).is_some()).cloned()
 }
 
 fn wait_kind(native: &str) -> Option<ExecutionTaskWaitKind> {

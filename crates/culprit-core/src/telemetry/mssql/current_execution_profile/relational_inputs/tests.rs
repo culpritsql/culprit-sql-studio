@@ -222,7 +222,10 @@ fn same_serial_scan_compares_native_output_not_input_size_and_keeps_exact_bigint
         let comparison = evidence.nodes[0].input_rows.as_ref().unwrap();
         assert_eq!(
             comparison,
-            &ExecutionInputRows::SerialScan { returned: returned.into(), estimated: estimated.into() }
+            &ExecutionInputRows::SerialScan {
+                returned: culprit_model::Counter::parse(returned).unwrap(),
+                estimated: culprit_model::Counter::parse(estimated).unwrap()
+            }
         );
         assert_eq!(comparison.exceeds_estimate(), exceeds);
         assert!(evidence.is_valid());

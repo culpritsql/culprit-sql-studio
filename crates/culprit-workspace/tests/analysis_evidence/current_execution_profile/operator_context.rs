@@ -10,10 +10,10 @@ fn checked_io_task_and_exact_operator_work_select_conditional_read_guidance_with
     let [context] = report.parallel_context.observations.as_slice() else { panic!() };
     assert_eq!(context.kind, ExecutionTaskWaitKind::BufferRead);
     assert_eq!((context.node_id, context.thread_id), (0, 12));
-    assert_eq!(context.physical_reads.as_deref(), Some("64"));
+    assert_eq!(context.physical_reads, Some(culprit_model::Counter::new(64)));
     assert_eq!(context.checked_tasks_at_node, 2);
-    assert_eq!(context.rows_read.as_deref(), Some("1000"));
-    assert_eq!(context.rows_returned.as_deref(), Some("10"));
+    assert_eq!(context.rows_read, Some(culprit_model::Counter::new(1000)));
+    assert_eq!(context.rows_returned, Some(culprit_model::Counter::new(10)));
     assert!(context.read_more_than_returned());
     assert_eq!(context.operator.object.as_deref(), Some("dbo.items"));
     assert!(context.operator.predicate.is_available());

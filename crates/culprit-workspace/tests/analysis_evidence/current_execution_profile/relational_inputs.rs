@@ -69,8 +69,10 @@ fn zero_unknown_kind_repeated_parallel_limited_and_missing_bodies_keep_distinct_
 #[test]
 fn selected_native_estimate_or_serial_denominator_tamper_cannot_override_the_authenticated_point() {
     let mut fixture = current_execution_profile_relational_fixture(Case::TableValuedParameter);
-    fixture.answer.evidence.nodes[0].input_rows =
-        Some(ExecutionInputRows::SerialScan { returned: "1".into(), estimated: "10000".into() });
+    fixture.answer.evidence.nodes[0].input_rows = Some(ExecutionInputRows::SerialScan {
+        returned: culprit_model::Counter::new(1),
+        estimated: culprit_model::Counter::new(10_000),
+    });
     assert!(fixture.answer.explain(point(&fixture)).is_err());
     let fixture = current_execution_profile_relational_fixture(Case::TableValuedParameter);
     let mut changed = point(&fixture).clone();
@@ -84,7 +86,7 @@ fn lightweight_output_stays_cumulative_and_keeps_native_type_unknown_kind_and_ex
     for case in [Case::Lightweight, Case::LightweightRepeated, Case::LightweightUnknownKind] {
         let fixture = current_execution_profile_relational_fixture(case);
         let report = fixture.answer.explain(point(&fixture)).unwrap();
-        assert_eq!(report.evidence.nodes[0].output_so_far.as_ref().unwrap().returned, "512");
+        assert_eq!(report.evidence.nodes[0].output_so_far.as_ref().unwrap().returned, culprit_model::Counter::new(512));
         assert!(matches!(
             report.evidence.nodes[0].input_rows,
             Some(ExecutionInputRows::Unavailable { reason: ExecutionInputRowsUnavailable::RepeatedOrUnknownScans })
@@ -111,7 +113,7 @@ fn partial_lightweight_output_and_foreign_or_tampered_answers_cannot_supply_pure
     let report = fixture.answer.explain(point(&fixture)).unwrap();
     assert!(report.evidence.nodes[0].output_so_far.is_none());
     let mut fixture = current_execution_profile_relational_fixture(Case::Lightweight);
-    fixture.answer.evidence.nodes[0].output_so_far.as_mut().unwrap().returned = "511".into();
+    fixture.answer.evidence.nodes[0].output_so_far.as_mut().unwrap().returned = culprit_model::Counter::new(511);
     assert!(fixture.answer.explain(point(&fixture)).is_err());
     let fixture = current_execution_profile_relational_fixture(Case::Lightweight);
     let mut foreign = point(&fixture).clone();

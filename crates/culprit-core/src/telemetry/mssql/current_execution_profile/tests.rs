@@ -134,7 +134,7 @@ fn exact_profile_counts_nullable_facts_and_observed_ranges_roundtrip_without_wor
     assert_eq!(read, point);
     let evidence = CurrentExecutionProfileEvidence::from_point(&read).unwrap();
     assert!(evidence.nodes[0].rows_returned.uneven());
-    assert_eq!(evidence.nodes[0].rows_returned.maximum.as_deref(), Some("9007199254740993"));
+    assert_eq!(evidence.nodes[0].rows_returned.maximum, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(evidence.nodes[0].physical_reads.interpreted, 0);
     assert_eq!(evidence.nodes[0].threads[0].task_context, ExecutionTaskContext::CheckedAtBounds);
     let MssqlExecutionProfiles::Observed { rows, .. } = &point.profiles else { panic!() };
@@ -151,7 +151,7 @@ fn native_negative_and_unknown_thread_counts_withhold_only_the_observed_comparis
         assert_eq!(evidence.profile_rows, 2);
         assert!(!evidence.nodes[0].rows_returned.uneven());
         assert_eq!(evidence.nodes[0].rows_returned.interpreted, 1);
-        assert_eq!(evidence.nodes[0].rows_returned.maximum.as_deref(), Some("9007199254740993"));
+        assert_eq!(evidence.nodes[0].rows_returned.maximum, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     }
     for malformed in ["01", "1.0", "9223372036854775808"] {
         let mut point = point();

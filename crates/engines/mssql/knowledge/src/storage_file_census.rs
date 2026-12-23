@@ -73,9 +73,9 @@ pub struct Totals<'a> {
     pub data_files: u32,
     pub log_files: u32,
     pub other_files: u32,
-    pub data_allocated_bytes: Option<String>,
-    pub data_used_bytes: Option<String>,
-    pub log_catalog_allocated_bytes: Option<String>,
+    pub data_allocated_bytes: Option<Counter>,
+    pub data_used_bytes: Option<Counter>,
+    pub log_catalog_allocated_bytes: Option<Counter>,
 }
 
 pub fn explain(read: &Read<'_>) -> Option<Box<StorageFileSummary>> {
@@ -121,9 +121,9 @@ pub fn explain(read: &Read<'_>) -> Option<Box<StorageFileSummary>> {
         result.data_file_count = Some(census.data_files);
         result.log_file_count = Some(census.log_files);
         result.other_file_count = Some(census.other_files);
-        result.data_allocated_bytes = census.data_allocated_bytes;
-        result.data_used_bytes = census.data_used_bytes;
-        result.log_catalog_allocated_bytes = census.log_catalog_allocated_bytes;
+        result.data_allocated_bytes = census.data_allocated_bytes.map(String::from);
+        result.data_used_bytes = census.data_used_bytes.map(String::from);
+        result.log_catalog_allocated_bytes = census.log_catalog_allocated_bytes.map(String::from);
         if result.data_allocated_bytes.is_none()
             || result.data_used_bytes.is_none()
             || result.log_catalog_allocated_bytes.is_none()
@@ -188,7 +188,7 @@ impl<'a> Read<'a> {
         })
     }
 }
-fn allocated_bytes(files: &[File<'_>]) -> Option<String> {
+fn allocated_bytes(files: &[File<'_>]) -> Option<Counter> {
     page_bytes(files.iter().map(|file| {
         if !file.allocated_size {
             return None;
@@ -196,17 +196,17 @@ fn allocated_bytes(files: &[File<'_>]) -> Option<String> {
         Some(file.size_pages.get()).filter(|pages| *pages > 0)
     }))
 }
-fn used_bytes(files: &[File<'_>]) -> Option<String> {
+fn used_bytes(files: &[File<'_>]) -> Option<Counter> {
     page_bytes(files.iter().map(|file| {
         let (used, allocated) = (file.used_pages?.get(), file.size_pages.get());
         (!file.allocated_size || allocated == 0 || used <= allocated).then_some(used)
     }))
 }
-fn page_bytes(mut pages: impl Iterator<Item = Option<u64>>) -> Option<String> {
+fn page_bytes(mut pages: impl Iterator<Item = Option<u64>>) -> Option<Counter> {
     pages
-        .try_fold(0u128, |total, pages| total.checked_add(u128::from(pages?)))?
-        .checked_mul(u128::from(MssqlDatabaseFile::PAGE_SIZE_BYTES))
-        .map(|bytes| bytes.to_string())
+        .try_fold(0u64, |total, pages| total.checked_add(pages?))?
+        .checked_mul(MssqlDatabaseFile::PAGE_SIZE_BYTES.into())
+        .map(Counter::new)
 }
 fn fields(summary: &StorageFileSummary) -> Vec<StorageField> {
     vec![
