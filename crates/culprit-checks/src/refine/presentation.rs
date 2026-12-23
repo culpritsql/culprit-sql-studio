@@ -157,7 +157,7 @@ fn cost_title<F, P: RefinePlan, C, V, W: ExaminedWait, Tb: RefineTable>(
     crate::heavy_query::title_with_cost(
         cost,
         query,
-        recipe(|| rules.query_handle_of(query).leading_words()),
+        recipe(|| rules.query_handle_of(query, cx.profile.grammar()).leading_words()),
         cx.profile,
         input,
         cx.host.history.wait_source(workload.kind()),

@@ -30,7 +30,11 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
     let three: f64 = top.iter().take(3).map(|c| c.share).sum();
     let five: f64 = top.iter().map(|c| c.share).sum();
     let takeaway = if first >= 0.3 {
-        t!("view.dashboard.top_queries.one", share = format::percent(first), query = query_handle(top[0].query))
+        t!(
+            "view.dashboard.top_queries.one",
+            share = format::percent(first),
+            query = query_handle(top[0].query, queries.grammar)
+        )
     } else if three >= 0.6 && top.len() >= 3 {
         t!("view.dashboard.top_queries.three", share = format::percent(three))
     } else if top.len() >= 5 {
@@ -88,11 +92,11 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
         .map(|c| {
             let q = c.query;
             let label = if ran_once(q) {
-                t!("view.dashboard.top_queries.ran_once", query = query_handle(q))
+                t!("view.dashboard.top_queries.ran_once", query = query_handle(q, queries.grammar))
             } else if c.is_history {
-                t!("view.dashboard.top_queries.stopped", query = query_handle(q))
+                t!("view.dashboard.top_queries.stopped", query = query_handle(q, queries.grammar))
             } else {
-                query_handle(q)
+                query_handle(q, queries.grammar)
             };
             let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label);
             item.value = Some(format::percent(c.share));

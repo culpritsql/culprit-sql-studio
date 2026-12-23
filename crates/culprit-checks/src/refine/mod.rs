@@ -511,9 +511,10 @@ impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, 
     }
 
     pub(crate) fn query_handle_of(&self, q: &QueryStat<P, C, V, W>) -> Handle {
+        let grammar = self.profile.grammar();
         self.host
             .statement_rules
-            .map_or_else(|| statement_handle_of(&q.text), |rules| rules.statement_handle_of(&q.text))
+            .map_or_else(|| statement_handle_of(&q.text, grammar), |rules| rules.statement_handle_of(&q.text, grammar))
     }
 
     pub(crate) fn query_handle(&self, q: &QueryStat<P, C, V, W>) -> String {

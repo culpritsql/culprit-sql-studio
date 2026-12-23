@@ -2,7 +2,9 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::engine_access::{CheckPlans, PlanView};
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire};
 use culprit_model::sql::{
-    is_session_statement, main_statement, references_table_for_grammar, statement_body, write_relation_for_grammar,
+    SqlCode, code_for_grammar, is_session_statement, main_statement, references_table_for_grammar,
+    scanner::{RawSpan, ScanOptions, scan_spanned},
+    statement_body, write_relation_for_grammar,
 };
 use culprit_model::workload::QueryStat;
 use culprit_model::{Profile, i18n::LabelPosition, t};
@@ -377,18 +379,19 @@ pub fn indexed_app_queries<'a, P, C, V, W>(
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
-pub fn query_handle<P, C, V, W>(q: &QueryStat<P, C, V, W>) -> String {
-    query_handle_of(q).words()
+pub fn query_handle<P, C, V, W>(q: &QueryStat<P, C, V, W>, grammar: &GrammarProfile) -> String {
+    query_handle_of(q, grammar).words()
 }
 
 /// What [`query_handle`] names statement `q` by.
-pub fn query_handle_of<P, C, V, W>(q: &QueryStat<P, C, V, W>) -> Handle {
-    query_handle_of_with(q, |_| None)
+pub fn query_handle_of<P, C, V, W>(q: &QueryStat<P, C, V, W>, grammar: &GrammarProfile) -> Handle {
+    query_handle_of_with(q, grammar, |_| None)
 }
 
 /// [`query_handle_of`] with an engine-supplied statistics-maintenance classifier.
 pub fn query_handle_of_with<P, C, V, W>(
     q: &QueryStat<P, C, V, W>,
+    grammar: &GrammarProfile,
     statistics_maintenance: impl Fn(&str) -> Option<String>,
 ) -> Handle {
     if let Some(object) = &q.object_name {
@@ -413,25 +416,33 @@ pub fn query_handle_of_with<P, C, V, W>(
             _ => {}
         }
     }
-    statement_handle_inner(&q.text, &statistics_maintenance)
+    statement_handle_inner(&q.text, grammar, &statistics_maintenance)
 }
 
 /// `query_handle` for bare statement text.
-pub fn statement_handle(text: &str) -> String {
-    statement_handle_of(text).words()
+pub fn statement_handle(text: &str, grammar: &GrammarProfile) -> String {
+    statement_handle_of(text, grammar).words()
 }
 
 /// What [`statement_handle`] names a statement by.
-pub fn statement_handle_of(text: &str) -> Handle {
-    statement_handle_inner(text, &|_| None)
+pub fn statement_handle_of(text: &str, grammar: &GrammarProfile) -> Handle {
+    statement_handle_inner(text, grammar, &|_| None)
 }
 
 /// [`statement_handle_of`] with an engine-supplied statistics-maintenance classifier.
-pub fn statement_handle_of_with(text: &str, statistics_maintenance: impl Fn(&str) -> Option<String>) -> Handle {
-    statement_handle_inner(text, &statistics_maintenance)
+pub fn statement_handle_of_with(
+    text: &str,
+    grammar: &GrammarProfile,
+    statistics_maintenance: impl Fn(&str) -> Option<String>,
+) -> Handle {
+    statement_handle_inner(text, grammar, &statistics_maintenance)
 }
 
-fn statement_handle_inner(text: &str, statistics_maintenance: &dyn Fn(&str) -> Option<String>) -> Handle {
+fn statement_handle_inner(
+    text: &str,
+    grammar: &GrammarProfile,
+    statistics_maintenance: &dyn Fn(&str) -> Option<String>,
+) -> Handle {
     if let Some(table) = statistics_maintenance(text) {
         return Handle::StatisticsRefresh(table);
     }
@@ -440,23 +451,16 @@ fn statement_handle_inner(text: &str, statistics_maintenance: &dyn Fn(&str) -> O
     // "a query" would hide what sends it.
     if is_session_statement(text)
         && text.len() <= 40
-        && let Some(line) = without_comments(text)
+        && let Some(line) = one_line(text, grammar)
     {
         return Handle::Session(line.trim_end_matches(';').trim_end().to_owned());
     }
     // A write behind a WITH list is named as the write.
     let main = main_statement(text);
     if main.len() != text.len() && !main.get(..6).is_some_and(|w| w.eq_ignore_ascii_case("select")) {
-        return statement_handle_inner(main, statistics_maintenance);
+        return statement_handle_inner(main, grammar, statistics_maintenance);
     }
-    let lower = text.to_ascii_lowercase();
-    let verb = ["select", "insert", "update", "delete", "merge", "with"]
-        .into_iter()
-        .find(|v| lower.starts_with(v))
-        .unwrap_or("");
-    // A read whose FROM is a subquery or a VALUES list names its first joined table instead.
-    let table = main_table(text, &lower, verb)
-        .or_else(|| matches!(verb, "select" | "with").then(|| joined_table(text, &lower)).flatten());
+    let (code, verb, table) = named_table(text, grammar);
     match (verb, table) {
         ("select" | "with", Some(t)) => Handle::Read(Some(t)),
         ("insert", Some(t)) => Handle::Insert(t),
@@ -464,130 +468,138 @@ fn statement_handle_inner(text: &str, statistics_maintenance: &dyn Fn(&str) -> O
         ("delete", Some(t)) => Handle::Delete(t),
         ("merge", Some(t)) => Handle::Merge(t),
         // A read from something else (a subquery, VALUES) is still a read, not a call to its first function.
-        ("select" | "with", None) if lower.contains(" from ") => Handle::Read(None),
+        ("select" | "with", None) if code.after_from().is_some() => Handle::Read(None),
         // Statements without a table still have a name people recognise: `SELECT SLEEP(?)`, `DO SLEEP(?)`, `CALL p(?)`.
-        _ => other_handle(text, &lower).map_or(Handle::Query, Handle::Call),
+        _ => other_handle(&code, grammar).map_or(Handle::Query, Handle::Call),
     }
 }
 
-/// A short statement on one line and without its comments, which can hold a customer's value. Nothing when engines
-/// disagree about where a comment or a quoted text in it ends.
-fn without_comments(text: &str) -> Option<String> {
-    let mut line = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let (length, kept) = if rest.starts_with("--") {
-            let length = rest.find('\n').unwrap_or(rest.len());
-            // A carriage return on its own ends the comment in some engines.
-            (!rest[..length].trim_end().contains('\r')).then_some((length, false))?
-        } else if let Some(comment) = rest.strip_prefix("/*") {
-            let end = comment.find("*/")?;
-            // MySQL runs what stands in `/*!`, and only some engines nest comments.
-            (!comment.starts_with('!') && !comment[..end].contains("/*")).then_some((end + 4, false))?
-        } else if matches!(first, '\'' | '"' | '`' | '[') {
-            let length = quoted_length(rest, if first == '[' { ']' } else { first })?;
-            (!rest[..length].contains(['\n', '\r'])).then_some((length, true))?
-        } else if first == '#' || (first == '$' && !rest[1..].starts_with(|c: char| c.is_ascii_digit())) {
-            // A comment in MySQL and a quote in PostgreSQL.
-            return None;
-        } else {
-            (first.len_utf8(), !first.is_whitespace())
-        };
-        if kept {
-            line.push_str(&rest[..length]);
-        } else if !line.is_empty() && !line.ends_with(' ') {
-            line.push(' ');
-        }
-        rest = &rest[length..];
-    }
-    let line = line.trim_end();
-    (!line.is_empty()).then(|| line.to_owned())
-}
-
-/// The bytes of the quoted text that `text` starts with. A closing quote after a backslash ends it only in some engines.
-fn quoted_length(text: &str, close: char) -> Option<usize> {
-    let mut at = 1;
+/// What a statement does and to which table. A word in a literal or in a comment is no table, and neither is one behind a
+/// literal that has no end.
+fn named_table(text: &str, grammar: &GrammarProfile) -> (SqlCode, &'static str, Option<String>) {
+    let mut length = 4_096;
     loop {
-        at += text[at..].find(close)?;
-        if text[..at].ends_with('\\') {
-            return None;
+        // A statement can be megabytes long, and nearly each names its table at the start. A part of it names the same
+        // table as the whole or none.
+        let part = start_of(text, length);
+        let code = code_for_grammar(part, grammar);
+        let verb = ["select", "insert", "update", "delete", "merge", "with"]
+            .into_iter()
+            .find(|v| code.keywords().starts_with(v))
+            .unwrap_or("");
+        // A read whose FROM is a subquery or a VALUES list names its first joined table instead.
+        let table = main_table(&code, grammar, verb)
+            .or_else(|| matches!(verb, "select" | "with").then(|| table_name(code.after("join")?, grammar)).flatten());
+        if table.is_some() || part.len() == text.len() {
+            return (code, verb, table);
         }
-        at += 1;
-        if !text[at..].starts_with(close) {
-            return Some(at);
-        }
-        at += 1;
+        length *= 4;
     }
+}
+
+/// At most `length` bytes of a statement, which end between two words and never inside a name such as `shop . orders`.
+fn start_of(text: &str, length: usize) -> &str {
+    if text.len() <= length {
+        return text;
+    }
+    let mut end = length;
+    while let Some(blank) = text.as_bytes()[..end].iter().rposition(u8::is_ascii_whitespace) {
+        let start = text[..blank].trim_end();
+        if !start.ends_with('.') && !text[blank..].trim_start().starts_with('.') {
+            return start;
+        }
+        end = start.len();
+    }
+    ""
+}
+
+/// A short statement on one line and without its comments, which can hold a customer's value. Nothing when a literal, a
+/// comment or a name in it doesn't end, or has a line break.
+fn one_line(text: &str, grammar: &GrammarProfile) -> Option<String> {
+    let mut line = String::with_capacity(text.len());
+    let mut whole = true;
+    scan_spanned(text, ScanOptions::for_fingerprint(grammar), |start, end, span| {
+        let raw = &text[start..end];
+        match span {
+            _ if !span.is_closed() => whole = false,
+            RawSpan::Whitespace(_)
+            | RawSpan::LineComment { .. }
+            | RawSpan::OpaqueText(_)
+            | RawSpan::BlockComment { .. } => {
+                if !line.is_empty() && !line.ends_with(' ') {
+                    line.push(' ');
+                }
+            }
+            _ if raw.contains(['\n', '\r']) => whole = false,
+            _ => line.push_str(raw),
+        }
+        whole
+    });
+    (whole && !line.is_empty()).then(|| line.trim_end().to_owned())
 }
 
 /// `CALL proc(…)`, `EXEC proc`, `DO f(…)`, `SELECT f(…)` without a table: the routine or function it calls. Names may
 /// be quoted the engine's way (MySQL's digest text writes ``DO `SLEEP` (?)``).
-fn other_handle(text: &str, lower: &str) -> Option<String> {
-    // The name at `from`, parts unquoted and joined by dots, and the text after it.
-    let name_at = |from: usize| -> Option<(String, &str)> {
-        let mut rest = text.get(from..)?.trim_start();
-        let mut parts = Vec::new();
-        loop {
-            let close = match rest.chars().next()? {
-                '`' => Some('`'),
-                '[' => Some(']'),
-                '"' => Some('"'),
-                _ => None,
-            };
-            if close.is_some() {
-                rest = &rest[1..];
-            }
-            let part: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            if part.is_empty() {
-                return None;
-            }
-            rest = &rest[part.len()..];
-            if let Some(c) = close {
-                rest = rest.strip_prefix(c)?;
-            }
-            parts.push(part);
-            match rest.strip_prefix('.') {
-                Some(next) => rest = next,
-                None => break,
-            }
-        }
-        Some((parts.join("."), rest))
+fn other_handle(code: &SqlCode, grammar: &GrammarProfile) -> Option<String> {
+    let first = code.keywords().split(|c: char| !c.is_ascii_alphabetic()).next()?;
+    let (parts, rest) = match first {
+        "call" | "exec" | "execute" | "do" | "select" => name_at(code.after(first)?, grammar)?,
+        _ => return None,
     };
-    for verb in ["call ", "exec ", "execute "] {
-        if lower.starts_with(verb) {
-            return name_at(verb.len()).map(|(n, _)| n);
-        }
-    }
-    for verb in ["do ", "select "] {
-        if lower.starts_with(verb)
-            && let Some((name, after)) = name_at(verb.len())
-            && after.trim_start().starts_with('(')
-        {
-            return Some(name);
-        }
-    }
-    None
+    (!matches!(first, "do" | "select") || rest.trim_start().starts_with('(')).then(|| parts.join("."))
 }
 
-/// The first table after a JOIN, as `main_table` reads names.
-fn joined_table(text: &str, lower: &str) -> Option<String> {
-    let at = lower.find(" join ")? + " join ".len();
-    let rest = text[at..].trim_start();
-    let token: String =
-        rest.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '"' | '`')).collect();
-    let name = token.rsplit('.').next()?.trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')).to_string();
-    (!name.is_empty()).then_some(name)
+/// The name that `text` starts with, its parts without their quotes, and the text after it.
+fn name_at<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<(Vec<String>, &'a str)> {
+    let mut rest = text;
+    let mut parts = Vec::new();
+    loop {
+        let close = match rest.chars().next()? {
+            '"' => Some('"'),
+            '`' if grammar.accept_backtick_identifiers => Some('`'),
+            '[' if grammar.accept_bracket_identifiers => Some(']'),
+            _ => None,
+        };
+        let mut part = String::new();
+        if let Some(close) = close {
+            rest = &rest[1..];
+            loop {
+                let end = rest.find(close)?;
+                part.push_str(&rest[..end]);
+                rest = &rest[end + 1..];
+                // A doubled quote is one in the name.
+                let Some(more) = rest.strip_prefix(close) else { break };
+                part.push(close);
+                rest = more;
+            }
+        } else if rest.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            let end = rest.find(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$' | '#')).unwrap_or(rest.len());
+            part.push_str(&rest[..end]);
+            rest = &rest[end..];
+        } else if parts.is_empty() || !rest.starts_with('.') {
+            // A number or a parameter is no name. Only SQL Server's `shop..orders` leaves out a part.
+            return None;
+        }
+        parts.push(part);
+        // MySQL writes a blank on both sides of the dot.
+        match rest.trim_start().strip_prefix('.') {
+            Some(next) => rest = next.trim_start(),
+            None => return Some((parts, rest)),
+        }
+    }
 }
 
-/// `lower` is `text` ASCII-lowercased, so byte offsets line up and the name keeps its original casing.
-fn main_table(text: &str, lower: &str, verb: &str) -> Option<String> {
-    let marker = match verb {
-        "insert" | "merge" => " into ",
-        "update" => "update ",
-        _ => " from ",
-    };
-    let at = lower.find(marker)? + marker.len();
-    let mut rest = text[at..].trim_start();
+/// The last part of the name that `text` starts with.
+fn table_name(text: &str, grammar: &GrammarProfile) -> Option<String> {
+    name_at(text, grammar)?.0.pop().filter(|name| !name.is_empty())
+}
+
+fn main_table(code: &SqlCode, grammar: &GrammarProfile, verb: &str) -> Option<String> {
+    let mut rest = match verb {
+        "insert" | "merge" => code.after("into"),
+        "update" => code.after("update"),
+        _ => code.after_from(),
+    }?;
     if verb == "update"
         && rest.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("top"))
         && rest[3..].starts_with(|c: char| c.is_whitespace() || c == '(')
@@ -608,15 +620,17 @@ fn main_table(text: &str, lower: &str, verb: &str) -> Option<String> {
             }
         }
     }
-    let token: String =
-        rest.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '"' | '`')).collect();
-    let name = token.rsplit('.').next()?.trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')).to_string();
-    (!name.is_empty() && name != "(").then_some(name)
+    table_name(rest, grammar)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::profile::sqlite_grammar;
+
+    fn statement_handle(text: &str) -> String {
+        super::statement_handle(text, &sqlite_grammar())
+    }
 
     #[test]
     fn word_matching() {
@@ -647,6 +661,18 @@ mod tests {
         assert_eq!(statement_handle("SELECT count(*) FROM (SELECT 1) s"), "a read");
     }
 
+    #[test]
+    fn a_long_statement_names_the_table_that_the_whole_of_it_names() {
+        for length in 4_070..4_100 {
+            let columns = format!("{}'from alice'", "a, ".repeat(length / 3));
+            for (from, name) in [("shop . orders o", "orders"), ("[Order Details]", "Order Details")] {
+                let read = format!("SELECT {columns}{} FROM {from} WHERE id = 1", " ".repeat(length % 3));
+                assert_eq!(statement_handle(&read), format!("a read from {name}"));
+            }
+        }
+        assert_eq!(statement_handle(&format!("SELECT '{}", "from alice ".repeat(2_000))), "a query");
+    }
+
     /// Statements and what a title names each by. A shared copy of the title shows neither "4217" nor "alice".
     const SESSION_STATEMENTS: [(&str, &str); 12] = [
         ("-- x\nSET app.tenant = 4217", "SET app.tenant = 4217"),
@@ -658,8 +684,8 @@ mod tests {
         ("SET app.tenant TO alice", "SET app.tenant TO alice"),
         ("SELECT 4217", "SELECT 4217"),
         ("SET x = 1 /* alice", "a query"),
-        ("SET x = 1 # alice", "a query"),
-        ("SET x = 'alice\\' -- 4217'", "a query"),
+        ("SET x = 1 # alice", "SET x = 1 # alice"),
+        ("SET x = 'alice\\' -- 4217'", "SET x = 'alice\\'"),
         ("SET x = 'alice\n4217'", "a query"),
     ];
 
@@ -676,7 +702,7 @@ mod tests {
     fn a_shared_title_shows_no_value_of_a_session_statement() {
         use culprit_model::{LocalizedText, i18n::recipe};
 
-        let grammar = crate::test_support::profile::engine().grammar();
+        let grammar = &sqlite_grammar();
         // The second title takes the handle as finished text, as one does whose recipe is lost.
         let shared = |statement: &str| {
             let handle = statement_handle(statement);

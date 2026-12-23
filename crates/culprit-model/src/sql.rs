@@ -12,6 +12,8 @@ pub use statement::{
     leading_keyword, main_statement, statement_body, statement_body_for_grammar, without_parameter_list,
 };
 
+mod code;
+pub use code::{SqlCode, code_for_grammar};
 pub mod fingerprint;
 mod inspect;
 pub mod lexer;

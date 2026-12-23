@@ -626,11 +626,19 @@ mod leak {
         }
     }
 
-    /// A finding names a statement that a driver sends by its own text, here behind a comment on a line of its own.
-    fn plant_session_statement(snapshot: &mut SnapshotDraft) {
+    /// Findings name a session statement by its own text, here behind a comment on a line of its own, and any other
+    /// statement by its table.
+    fn plant_titles(snapshot: &mut SnapshotDraft) {
+        plant_title(snapshot, 1, format!("-- x\n{}", session_statement()));
+        for (at, statement) in value_after_from().into_iter().enumerate() {
+            plant_title(snapshot, 2 + at, statement);
+        }
+    }
+
+    fn plant_title(snapshot: &mut SnapshotDraft, at: usize, statement: String) {
         let workload = snapshot.workload.as_mut().unwrap();
-        let query = &mut workload.queries[1];
-        query.text = format!("-- x\n{}", session_statement());
+        let query = &mut workload.queries[at];
+        query.text = statement;
         (query.object_name, query.resolved_write_target) = (None, None);
         (query.plan, query.trend) = (None, None);
         query.plans.clear();
@@ -642,6 +650,14 @@ mod leak {
 
     fn session_statement() -> String {
         format!("SET app.tenant = {VALUE}")
+    }
+
+    /// The value follows FROM in a literal and in a comment, where it reads like the name of a table.
+    fn value_after_from() -> [String; 2] {
+        [
+            format!("SELECT 'gift from {VALUE}' AS note\nFROM {TABLE}"),
+            format!("SELECT /* sent from {VALUE} */ {COLUMN} FROM {TABLE}"),
+        ]
     }
 
     fn plant(engine: &EngineId, sql: &str) -> SnapshotDraft {
@@ -662,7 +678,7 @@ mod leak {
             ..Default::default()
         });
         plant_clients(engine, &mut snapshot);
-        plant_session_statement(&mut snapshot);
+        plant_titles(&mut snapshot);
         snapshot
     }
 
@@ -1072,7 +1088,7 @@ mod leak {
     }
 
     #[test]
-    fn a_shared_title_names_a_session_statement_without_its_value() {
+    fn a_shared_title_names_a_statement_without_its_value() {
         let roster = crate::fixture_admission::fixture_roster();
         let mut found = Vec::new();
         for engine in engines() {
@@ -1080,15 +1096,22 @@ mod leak {
             let snapshot = plant(&engine, &planted_sql());
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
             let shared = disclosure::report(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap()).unwrap();
-            let title = |report: &culprit_core::Report| {
-                let finding = report.findings.iter().find(|finding| finding.check == "unstable-query")?;
-                Some(finding.title.clone())
+            let title = |report: &culprit_core::Report, at: usize| {
+                let query = &report.snapshot.workload.as_ref().unwrap().queries[at].id;
+                let mut found = report.findings.iter().filter(|finding| finding.check == "unstable-query");
+                Some(found.find(|finding| finding.subject.name == *query)?.title.clone())
             };
-            let Some(full) = title(&report) else { continue };
+            let Some(full) = title(&report, 1) else { continue };
             let safe = redact_sql_for_grammar(&session_statement(), owner.grammar());
             assert_eq!(violation(&safe), None);
             assert!(full.contains(&session_statement()), "{}: {full}", engine.as_str());
-            assert_eq!(title(&shared).unwrap(), full.replace(&session_statement(), &safe), "{}", engine.as_str());
+            let shared_title = title(&shared, 1).unwrap();
+            assert_eq!(shared_title, full.replace(&session_statement(), &safe), "{}", engine.as_str());
+            for at in [2, 3] {
+                let full = title(&report, at).unwrap();
+                assert!(full.contains(&format!("read from {TABLE}")), "{}: {full}", engine.as_str());
+                assert_eq!(title(&shared, at).unwrap(), full, "{}", engine.as_str());
+            }
             found.push(engine);
         }
         assert!(found.contains(&engine_ids::POSTGRES), "{found:?}");
@@ -1100,7 +1123,7 @@ mod leak {
         for engine in engines() {
             let grammar = crate::fixture_admission::fixture_engine(&engine).grammar();
             let shared = |statement| {
-                let name = culprit_check_kit::statement_handle::statement_handle(statement);
+                let name = culprit_check_kit::statement_handle::statement_handle(statement, grammar);
                 culprit_model::redact::shown_argument("statement", &name, grammar).unwrap()
             };
             for whole in ["BEGIN", "COMMIT", "END", "DISCARD ALL"] {

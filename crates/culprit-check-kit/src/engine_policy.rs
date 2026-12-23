@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use culprit_model::finding::BriefRules;
 use culprit_model::plan::{PlanRuleId, PortablePlan};
-use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
+use culprit_model::{Engine, EngineId, GrammarProfile, PlanPolicy, RosterBuildError};
 
 use crate::SharedCheck;
 use crate::connection_churn::ConnectionChurnRule;
@@ -93,12 +93,13 @@ impl PlanAnalysisPolicy {
     pub fn query_handle_of<P, C, V, W>(
         &self,
         query: &culprit_model::workload::QueryStat<P, C, V, W>,
+        grammar: &GrammarProfile,
     ) -> crate::statement_handle::Handle {
-        crate::statement_handle::query_handle_of_with(query, |text| self.maintenance_target(text))
+        crate::statement_handle::query_handle_of_with(query, grammar, |text| self.maintenance_target(text))
     }
 
-    pub fn statement_handle_of(&self, statement: &str) -> crate::statement_handle::Handle {
-        crate::statement_handle::statement_handle_of_with(statement, |text| self.maintenance_target(text))
+    pub fn statement_handle_of(&self, statement: &str, grammar: &GrammarProfile) -> crate::statement_handle::Handle {
+        crate::statement_handle::statement_handle_of_with(statement, grammar, |text| self.maintenance_target(text))
     }
 
     fn maintenance_target(&self, statement: &str) -> Option<String> {
@@ -422,12 +423,12 @@ mod tests {
         assert_eq!(plan.statistics_maintenance_operation("REFRESH STATS t"), Some("Refresh Stats"));
         assert_eq!(plan.statistics_maintenance_operation("SELECT 1"), None);
         assert_eq!(
-            plan.statement_handle_of("REFRESH STATS t"),
+            plan.statement_handle_of("REFRESH STATS t", admitted.grammar()),
             crate::statement_handle::Handle::StatisticsRefresh("t".into())
         );
         assert_ne!(
-            policies.plan_for_engine(base_engine).statement_handle_of("REFRESH STATS t"),
-            plan.statement_handle_of("REFRESH STATS t")
+            policies.plan_for_engine(base_engine).statement_handle_of("REFRESH STATS t", base_engine.grammar()),
+            plan.statement_handle_of("REFRESH STATS t", admitted.grammar())
         );
         assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
         assert_eq!(plan.preserved_table_kinds, &["time_shard"]);

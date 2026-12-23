@@ -14,7 +14,11 @@ pub use native::*;
 pub mod originals;
 
 pub(crate) fn handle(query: &culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle {
-    culprit_check_kit::statement_handle::query_handle_of_with(query, crate::statistics_maintenance_table)
+    culprit_check_kit::statement_handle::query_handle_of_with(
+        query,
+        culprit_mssql_portable::PROFILE.grammar(),
+        crate::statistics_maintenance_table,
+    )
 }
 
 fn declaration(

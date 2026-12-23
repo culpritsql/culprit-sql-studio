@@ -20,7 +20,7 @@ use crate::{
 /// Only the admitted owner can interpret locking clauses and the observed plan.
 pub fn row_versioning_candidate(text: &str, plan: Option<&PortablePlan>, profile: &Profile) -> bool {
     let work = profile.plan.query_work;
-    matches!(statement_handle_of(text), Handle::Read(_))
+    matches!(statement_handle_of(text, profile.grammar()), Handle::Read(_))
         && !plan.is_some_and(|plan| &plan.engine != profile.id || work.locks_rows(plan))
         && locking_syntax(text, profile.grammar(), work) == Some(false)
 }

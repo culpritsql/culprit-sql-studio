@@ -443,6 +443,17 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
 }
 
 impl RawSpan<'_> {
+    /// Whether the comment, the literal or the quoted name ends before the text does. Every other span does.
+    pub fn is_closed(self) -> bool {
+        match self {
+            Self::BlockComment { closed, .. }
+            | Self::StringLiteral { closed, .. }
+            | Self::QuotedIdentifier { closed, .. }
+            | Self::DollarString { closed, .. } => closed,
+            _ => true,
+        }
+    }
+
     fn byte_len(self) -> usize {
         match self {
             Self::Semicolon => 1,

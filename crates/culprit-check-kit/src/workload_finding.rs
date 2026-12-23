@@ -131,12 +131,14 @@ pub fn statement_evidence<P, C, V, W>(
 pub fn workload_export<P, C, V, W>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
     q: &culprit_model::workload::QueryStat<P, C, V, W>,
+    grammar: &culprit_model::GrammarProfile,
 ) -> bool {
-    let lower = q.text.to_ascii_lowercase();
-    if lower.contains("sql_no_cache") {
+    // MySQL's dump writes the word in a comment that the server runs.
+    if q.text.to_ascii_lowercase().contains("sql_no_cache") {
         return true;
     }
-    let unfiltered = !lower.contains(" where ") && !lower.contains(" limit ") && !lower.contains(" top ");
+    let code = culprit_model::sql::code_for_grammar(&q.text, grammar);
+    let unfiltered = code.complete && !["where", "limit", "top"].iter().any(|word| code.has(word));
     // A few a day at the pace it ran: a burst's own total, never spread over the window.
     let few_a_day = workload
         .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS))

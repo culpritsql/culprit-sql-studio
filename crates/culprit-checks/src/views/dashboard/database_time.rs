@@ -258,13 +258,13 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
     tile.detail = match changes.first() {
         Some(c) if changes.len() == 1 => Some(t!(
             "view.dashboard.db_time.plan_change",
-            query = query_handle_of(c.query).leading_words(),
+            query = query_handle_of(c.query, queries.grammar).leading_words(),
             share = format::percent(c.share)
         )),
         Some(c) => Some(t!(
             "view.dashboard.db_time.plan_changes",
             count = format::digits(changes.len().to_string()),
-            query = query_handle(c.query),
+            query = query_handle(c.query, queries.grammar),
             share = format::percent(c.share)
         )),
         None if !w.is_windowed() && w.timeline.as_ref().is_none_or(|t| t.starts.len() < 2) => {
@@ -276,7 +276,7 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
         .iter()
         .take(SHOWN_CHANGES)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::PlanChange, c.plan, query_handle(c.query));
+            let mut item = TileItem::new(ItemKind::PlanChange, c.plan, query_handle(c.query, queries.grammar));
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = Some(c.query.id.clone());
@@ -290,7 +290,7 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
 #[cfg(test)]
 mod tests {
     use super::{super::evidence::Statement, *};
-    use crate::{tests::queries::plan, views::database_time::tests::workload};
+    use crate::{test_grammar::DOUBLE_GRAMMAR, tests::queries::plan, views::database_time::tests::workload};
     use culprit_check_kit::test_support::ScanFixture;
 
     #[test]
@@ -316,7 +316,7 @@ mod tests {
         let comparison = trend(&w).unwrap();
         assert_eq!(comparison.ratio, 3.0);
         assert_eq!(comparison.recent_hours, 1.0);
-        let tile = db_time(&DashboardQueries { workload: Some(&w), rows: Vec::new() });
+        let tile = db_time(&DashboardQueries { workload: Some(&w), rows: Vec::new(), grammar: &DOUBLE_GRAMMAR });
         assert_eq!(tile.status, TileStatus::Bad);
         assert!(tile.takeaway.contains("the last 2 hours"), "{}", tile.takeaway);
         assert!(tile.takeaway.contains("only the measured intervals"), "{}", tile.takeaway);
@@ -333,7 +333,7 @@ mod tests {
         let workload = fixture.base().fields().workload.as_ref().unwrap();
         let named = |share: f64| {
             let rows = vec![Statement { query: &workload.queries[0], is_history: false, share }];
-            let queries = DashboardQueries { workload: Some(workload), rows };
+            let queries = DashboardQueries { workload: Some(workload), rows, grammar: &DOUBLE_GRAMMAR };
             let listed =
                 |tile: Tile| tile.items.into_iter().map(|item| (item.id, item.at.unwrap())).collect::<Vec<_>>();
             let flagged: Vec<_> = new_plans(&queries).into_iter().map(|new| (new.plan, new.at)).collect();
@@ -352,7 +352,7 @@ mod tests {
     }
 
     fn tile(w: &Workload) -> Tile {
-        db_time(&DashboardQueries { workload: Some(w), rows: Vec::new() })
+        db_time(&DashboardQueries { workload: Some(w), rows: Vec::new(), grammar: &DOUBLE_GRAMMAR })
     }
 
     /// Half as much again is a rise, three times as much a steep one, and a third less a fall.
@@ -414,8 +414,11 @@ mod tests {
                 .admit();
             let workload = fixture.base().fields().workload.as_ref().unwrap();
             let row = |is_history| vec![Statement { query: &workload.queries[0], is_history, share: 0.5 }];
-            [false, true]
-                .map(|history| db_time(&DashboardQueries { workload: Some(workload), rows: row(history) }).items.len())
+            [false, true].map(|history| {
+                db_time(&DashboardQueries { workload: Some(workload), rows: row(history), grammar: &DOUBLE_GRAMMAR })
+                    .items
+                    .len()
+            })
         };
         const BEFORE: &str = "2026-09-20T00:00:00Z";
         assert_eq!(flagged(BEFORE, ScanFixture::WINDOW_START), [1, 0]);

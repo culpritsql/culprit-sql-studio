@@ -19,7 +19,6 @@ use super::{PlanCommand, QueryStoreScope, decision, declaration, metric, verdict
 use crate::plan_replacement::replaced_plan;
 use culprit_check_kit::evidence::{complete_workload, query_stopped, severity_for_recent_time};
 use culprit_check_kit::index_findings::relation_target_in;
-use culprit_check_kit::statement_handle::query_handle_of_with;
 use culprit_check_kit::workload_finding::{burst_hours, severity_for_time_of};
 use culprit_model::plan::NodeKind;
 use culprit_model::reports::digest::PlanBaseline;
@@ -151,7 +150,7 @@ fn evaluate<'a>(
     }
     Some(Regression {
         query: &query.id,
-        handle: query_handle_of_with(query, crate::statistics_maintenance_table),
+        handle: super::handle(query),
         best,
         latest,
         share: workload.statement_share(query),

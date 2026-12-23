@@ -187,8 +187,10 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         })
         .collect();
     items.extend(activity.visible.into_iter().map(|s| {
-        let label =
-            s.sql.as_deref().map(statement_handle).unwrap_or_else(|| s.command.as_ref().unwrap_or(&s.state).clone());
+        let label = match &s.sql {
+            Some(sql) => statement_handle(sql, profile.grammar()),
+            None => s.command.as_ref().unwrap_or(&s.state).clone(),
+        };
         let mut item =
             TileItem::new(ItemKind::Session, &s.id, t!("view.dashboard.now.session", session = &s.id, label = label));
         item.value = s.elapsed_ms.map(format::duration);

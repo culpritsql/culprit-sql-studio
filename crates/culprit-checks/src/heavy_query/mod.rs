@@ -106,7 +106,7 @@ pub struct Context<'a> {
 
 impl Context<'_> {
     pub fn handle(&self, query: &QueryStat) -> culprit_check_kit::statement_handle::Handle {
-        self.support.rules().query_handle_of(query)
+        self.support.rules().query_handle_of(query, self.profile.grammar())
     }
 
     /// Resolve portable observations for one selected row, using only its admitted plan.

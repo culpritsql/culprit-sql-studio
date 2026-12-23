@@ -1084,6 +1084,15 @@ fn selects_into_a_table_or_variable_and_exports_are_not_big_results() {
     let f = of(&r, "big-result")[0];
     assert_eq!(f.severity, Severity::Low);
     assert!(f.summary.contains("an export, a dump or an ETL job"), "{}", f.summary);
+    // A filter behind a line break is one. The word in a comment or in a literal isn't.
+    for (text, export) in [
+        ("SELECT * FROM dbo.orders\nWHERE status = @P1", false),
+        ("SELECT * FROM dbo.orders -- where to\n", true),
+        ("SELECT 'no where near' AS note FROM dbo.orders", true),
+    ] {
+        let r = big_read(text, 30.0, 720.0);
+        assert_eq!(of(&r, "big-result")[0].severity == Severity::Low, export, "{text}");
+    }
     let r = big_read("SELECT * FROM dbo.orders", 30.0, 720.0);
     assert!(of(&r, "big-result")[0].summary.contains("about once a day"), "{}", of(&r, "big-result")[0].summary);
 }

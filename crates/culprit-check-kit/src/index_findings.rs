@@ -366,7 +366,9 @@ pub fn enforced_foreign_keys<'a>(
 /// FROM order_items)` uses no key. Utility statements (DDL, EXPLAIN, maintenance) never count, even when they mention
 /// them.
 pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, text: &str, fk: &ForeignKey) -> bool {
-    let lower = text.to_lowercase();
+    // A name in a comment or in a literal uses nothing.
+    let code = culprit_model::sql::code_for_grammar(text, grammar);
+    let lower = code.text.to_lowercase();
     let first = lower.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
     if matches!(first, "create" | "alter" | "drop" | "explain" | "vacuum" | "analyze" | "copy" | "truncate" | "reindex")
     {
@@ -374,9 +376,10 @@ pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, tex
     }
     // A read that only returns the key column doesn't search by it: look from FROM on (joins, filters, subqueries).
     let searched = match first {
-        "select" | "with" => lower.find(" from ").map_or(lower.as_str(), |at| &lower[at..]),
-        _ => lower.as_str(),
+        "select" | "with" => code.after_from().map(str::to_lowercase),
+        _ => None,
     };
+    let searched = searched.as_deref().unwrap_or(&lower);
     if fk.columns.iter().any(|c| has_word(searched, &c.to_lowercase())) {
         return true;
     }

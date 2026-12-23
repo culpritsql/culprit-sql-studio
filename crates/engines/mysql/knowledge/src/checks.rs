@@ -307,7 +307,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             if lock_time_ms > 0.0 {
                 queries.push(LockQuery {
                     id: query.id.clone(),
-                    handle: scan.plan_rules().query_handle_of(query),
+                    handle: scan.plan_rules().query_handle_of(query, scan.engine().grammar()),
                     total_time_ms: query.total_time_ms,
                     lock_time_ms,
                     eligible: true,

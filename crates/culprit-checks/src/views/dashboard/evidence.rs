@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::refine::PortableFacts;
 use culprit_check_kit::{evidence::query_is_history, statement_handle::app_queries_with_profile};
 use culprit_model::{
-    Severity, SuggestedSql,
+    GrammarProfile, Severity, SuggestedSql,
     finding::{DashboardSignalSlot, Finding, FindingCause},
     resources::FileReference,
     workload::{QueryStat, Workload},
@@ -125,6 +125,7 @@ impl<'a> DashboardFindings<'a> {
 pub struct DashboardQueries<'a, P, C, V, W> {
     pub(super) workload: Option<&'a Workload<P, C, V, W>>,
     pub(super) rows: Vec<Statement<'a, P, C, V, W>>,
+    pub(super) grammar: &'static GrammarProfile,
 }
 
 pub(super) struct Statement<'a, P, C, V, W> {
@@ -139,7 +140,8 @@ impl DashboardReadings<'_> {
         workload: Option<&'a Workload<P, C, V, W>>,
         complete: bool,
     ) -> DashboardQueries<'a, P, C, V, W> {
-        let Some(w) = workload else { return DashboardQueries { workload, rows: Vec::new() } };
+        let grammar = self.access.grammar();
+        let Some(w) = workload else { return DashboardQueries { workload, rows: Vec::new(), grammar } };
         let rows = app_queries_with_profile(&w.queries, self.access.profile())
             .map(|query| Statement {
                 query,
@@ -147,6 +149,6 @@ impl DashboardReadings<'_> {
                 share: w.statement_share(query),
             })
             .collect();
-        DashboardQueries { workload, rows }
+        DashboardQueries { workload, rows, grammar }
     }
 }

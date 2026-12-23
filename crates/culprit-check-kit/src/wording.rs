@@ -77,11 +77,11 @@ impl<'s> Wording<'s> {
         &self,
         query: &culprit_model::workload::QueryStat<P, C, V, W>,
     ) -> crate::statement_handle::Handle {
-        self.plan_rules.query_handle_of(query)
+        self.plan_rules.query_handle_of(query, self.engine.grammar())
     }
 
     pub fn statement_handle_of(&self, text: &str) -> crate::statement_handle::Handle {
-        self.plan_rules.statement_handle_of(text)
+        self.plan_rules.statement_handle_of(text, self.engine.grammar())
     }
 
     pub fn quote_identifier(&self, name: &str) -> String {

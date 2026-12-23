@@ -267,7 +267,7 @@ impl<P, C, V, W> DigestWorkload<'_, P, C, V, W> {
                 let q = c.display;
                 DigestTopQuery {
                     id: q.id.clone(),
-                    label: rules.query_handle_of(q).words(),
+                    label: rules.query_handle_of(q, grammar).words(),
                     statement: one_line(&q.text, grammar),
                     tables: sql::tables_in_for_grammar(&q.text, grammar),
                     object: q.object_name.clone(),

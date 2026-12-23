@@ -682,7 +682,7 @@ mod tests {
         let first = &d.top_queries[0];
         assert_eq!(first.id, heaviest.id);
         let rules = source.policies().plan_for_engine(source.snapshot().engine());
-        assert_eq!(first.label, rules.query_handle_of(heaviest).words());
+        assert_eq!(first.label, rules.query_handle_of(heaviest, source.snapshot().engine().grammar()).words());
         assert!(first.db_time_share.is_some_and(|s| s > 0.0 && s <= 1.0));
         assert!(!first.statement.contains('\n') && first.statement.chars().count() <= STATEMENT_CHARS);
         // Every finding about it, by subject or by the queries it names.

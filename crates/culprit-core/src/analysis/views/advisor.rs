@@ -162,6 +162,11 @@ mod tests {
         assert!(!uses("SELECT * FROM order_items WHERE product_id = $1"));
         assert!(!uses("SELECT suborder_id FROM order_items"));
         assert!(!uses("SELECT id, order_id FROM order_items WHERE sku = $1"));
+        // Neither a line break in front of FROM nor the key's name in a literal or a comment makes it a use.
+        assert!(!uses("SELECT id, order_id\nFROM order_items\nWHERE sku = $1"));
+        assert!(!uses("SELECT id FROM order_items WHERE note = 'order_id' /* order_id */"));
+        assert!(!uses("SELECT 'sent from', order_id FROM order_items"));
+        assert!(uses("SELECT id\nFROM order_items\nWHERE \"order_id\" = $1"));
         assert!(uses("SELECT i.id FROM orders o JOIN order_items i ON i.order_id = o.id"));
         assert!(uses("SELECT i.id FROM orders o JOIN order_items i ON o.id = i.parent"));
         assert!(!uses("CREATE INDEX culprit_tmp ON order_items (order_id)"));

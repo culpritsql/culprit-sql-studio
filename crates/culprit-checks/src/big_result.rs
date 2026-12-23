@@ -125,7 +125,7 @@ fn cases<'s>(
             .then_some((q, rows, width))
         })
         .map(|(q, rows, width)| {
-            let export = workload_export(Some(workload), q);
+            let export = workload_export(Some(workload), q, engine.spec().grammar());
             let severity = if export {
                 Severity::Low
             } else if rows >= 100_000.0

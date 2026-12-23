@@ -592,7 +592,7 @@ pub(super) fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
         .iter()
         .take(4)
         .map(|(q, unfinished, rate)| {
-            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), query_handle(q));
+            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), query_handle(q, input.queries.grammar));
             item.query_id = Some(q.id.clone());
             item.value = Some(if *unfinished < 5.0 {
                 t!(

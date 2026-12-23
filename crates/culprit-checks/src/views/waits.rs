@@ -135,7 +135,7 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
             };
             fill_queries(&mut category, contributors);
             category.detail = if category.mechanisms.is_empty() {
-                detail(pending_memory_grants, input.plan_rules, &category, contributors.first())
+                detail(pending_memory_grants, input.plan_rules, profile.grammar(), &category, contributors.first())
             } else {
                 Some(t!(
                     "view.waits.mechanisms",
@@ -277,6 +277,7 @@ pub fn mean_recorded_ms(recorded_ms: f64, executions: f64) -> Option<f64> {
 fn detail<P, C, V, W>(
     pending_memory_grants: Option<f64>,
     plan_rules: &PlanAnalysisPolicy,
+    grammar: &culprit_model::GrammarProfile,
     category: &WaitCategory,
     contributor: Option<&WaitContributor<'_, QueryStat<P, C, V, W>>>,
 ) -> Option<String> {
@@ -285,7 +286,7 @@ fn detail<P, C, V, W>(
     let query = |q: &WaitQuery| {
         contributor
             .and_then(|row| row.display)
-            .map(|display| plan_rules.query_handle_of(display).leading_words())
+            .map(|display| plan_rules.query_handle_of(display, grammar).leading_words())
             .unwrap_or_else(|| t!("view.waits.query", id = &q.id))
     };
     let time = |q: &WaitQuery| format::duration(q.wait_ms);
