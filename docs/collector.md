@@ -1816,11 +1816,11 @@ Diagnostics retain private scope bindings for every referenced episode, includin
 analytical projections expose only opaque scope keys. See [SQL Server replica coverage](providers/mssql.md#read-only-replicas)
 for the current native identity gates and remaining source restrictions.
 
-Baseline sources preserve stricter caller budgets and cap retained rows at 500, statement time at one second and
-total native time at five seconds. Their native phase ceilings are eight for SQL Server, six for PostgreSQL,
-twenty for MySQL/MariaDB and eight for YugabyteDB. Setup and prepared-statement phases count toward those limits;
-the counts are not a claim about server work per SQL statement. These hard bounds do not establish production
-overhead under representative load.
+Baseline sources preserve stricter caller budgets and cap retained rows at 500 and statement time at one second. The
+total native time is capped at 15 seconds for SQL Server and at five seconds for the other engines. Their native phase
+ceilings are eight for SQL Server, six for PostgreSQL, twenty for MySQL/MariaDB and eight for YugabyteDB. Setup and
+prepared-statement phases count toward those limits; the counts are not a claim about server work per SQL statement.
+These hard bounds do not establish production overhead under representative load.
 
 After the native source has settled and its capture is sealed, the same source-independent diagnostic worker runs
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
@@ -2197,6 +2197,10 @@ when the lost session sleeps or is gone, when its server process was restarted, 
 another one. A missing session counts only if the answer shows the second connection: a login without
 `VIEW DATABASE STATE` (Azure SQL Database) or `VIEW SERVER STATE` (elsewhere) doesn't see it.
 
+A database that was dropped during the lost read can't be asked, because the question goes to the same database. Its
+server or pool is then held until somebody acts, although the read is over. After an hour `/ready` answers 503 and names
+the command. Verify on the server that the session has ended, then acknowledge the observation as below.
+
 The log names the reason when the server can't tell, and the other engines can't be asked at all. Then somebody has to
 verify that the read has stopped, and acknowledge its observation with the command in the
 [guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
@@ -2287,10 +2291,10 @@ verify the connection and the exact archived capture before a follow-up. If the 
 recovery can restore the evidence, but it cannot grant permission to run that follow-up. The service
 reports unavailable evidence for that question and continues monitoring other databases.
 
-Incomplete captures do not advance native coverage. When a login or a recognized access check fails before
-collection, the outbox can retire the empty attempt after its exact failure receipt is archived. This requires
-confirmed settlement and proof that the attempt contains no native evidence. Partial captures and uncertain
-work remain local and count toward the quota. Inspect retained captures before restarting an exhausted source.
+Incomplete captures do not advance native coverage. The archive gets a record of each failed read, together with what
+the read had fetched until then. After that the attempt leaves the outbox and its slot is free. Two kinds of capture stay
+and count toward the quota: a read whose end nobody has confirmed, until its hold ends, and a quarantined capture, until
+you discard it.
 
 Inspect recorded client work for one local attempt with
 `culprit collect outbox overhead /path/to/outbox <observation-id>` (`--json` returns the same typed report).
@@ -2653,12 +2657,12 @@ record of a failed read, what that read had fetched goes too. A capture that a r
 diagnosis needs is refused. The next start of the collector logs what was discarded as `outbox-discarded`, with the ID,
 the rule and the time. The `outbox-full` event and `culprit collect outbox status` count the quarantined captures.
 
-After reopening, `culprit outbox status` shows the rule beside each quarantined capture on its page and counts across
-the whole Outbox. `culprit outbox recover` shows the counts and rules of captures it quarantined during recovery. Service
-startup reports the current Outbox, archive and delivery quarantines, including each capture quarantined during
-startup recovery in the Outbox report once. Startup shows up to 128 individual records per journal and gives the
-number omitted. Totals by rule cover every quarantined record, including omitted records. Individual details
-beyond the startup limit for archive and delivery are outside the current CLI status surface.
+After reopening, `culprit collect outbox status` shows the rule beside each quarantined capture on its page and counts
+across the whole Outbox. `culprit collect outbox recover` shows the counts and rules of captures it quarantined during
+recovery. Service startup reports the current Outbox, archive and delivery quarantines, including each capture
+quarantined during startup recovery in the Outbox report once. Startup shows up to 128 individual records per journal
+and gives the number omitted. Totals by rule cover every quarantined record, including omitted records. Individual
+details beyond the startup limit for archive and delivery are outside the current CLI status surface.
 
 Ranges that delivery has quarantined stay on the archive's list of unfinished ranges, each in a row of its own. To send
 them again, remove the cause that their rule names, stop the collector and run

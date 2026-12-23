@@ -325,10 +325,11 @@ culprit collect once shop-staging --collection deadlock-history \
   --outbox ./telemetry-outbox --json
 ```
 
-The capture contains `deadlocks.ndjson` and `manifest.json`. Events retain native session generation and event sequence, precise time,
-victims, redacted statements, participants, resource edges and a typed pattern. Login, host and application identities
-are omitted. The source is read under pressure and work budgets and rechecked before completion; changing membership
-or a result exceeding `--max-snapshot-rows` leaves the capture incomplete. Choose smaller windows for a busy source.
+The capture contains `deadlocks.ndjson` and `manifest.json`. Events retain native session generation and event
+sequence, precise time, victims, redacted statements, participants with their login, host and application, resource
+edges and a typed pattern. A password inside one of these names is hidden. The source is read under pressure and work
+budgets and rechecked before completion; changing membership or a result exceeding `--max-snapshot-rows` leaves the
+capture incomplete. Choose smaller windows for a busy source.
 
 `history_complete: false` and an unknown retained horizon describe a native limitation. Successful emptiness means
 that no matching event was visible in that read; it does not establish complete deadlock history. No diagnostic export,
@@ -367,9 +368,9 @@ shard and a physical admission group. A database and its shared pool/instance ca
 separate schedules and checkpoints. A shared native resource has one owner across the complete inventory, even
 when several member connections can read it. Databases sharing an instance or elastic pool must use the same
 admission group; a group cannot be split across shards. Only one process may own a shard's scheduling state and
-outbox. The workspace permits one native operation at a time, including interactive reads. Group names do not
-establish measurement scope. See [shared-subject discovery and collection](collector.md#database-and-shared-subjects)
-for the available native routes.
+outbox. The workspace permits one native operation at a time for each saved connection, including interactive reads.
+Group names do not establish measurement scope. See
+[shared-subject discovery and collection](collector.md#database-and-shared-subjects) for the available native routes.
 
 ```json
 {
@@ -406,9 +407,9 @@ culprit collect fleet --inventory ./inventory.json --shard alpha \
 
 Each schedule can supply a complete `budget` object with the same fields as `CollectionBudget`; omitting it uses the shared collection defaults. An activity schedule similarly defaults to the normal incident policy. Unknown configuration fields are rejected. Other collection kinds are `resource-history` and `deadlock-history` (each with `window_seconds` and `overlap_seconds`), and `snapshot` (with a `dataset` matching a point collection listed above). A capture window including overlap may span at most one day; interval metadata discovery can cover up to seven days. Provider support and coverage limits remain unchanged; scheduling does not enable missing native features.
 
-Schedules never run faster than once a minute. Positive jitter is added to the period after a completed attempt, and each physical group waits at least a minute between native operations. Pressure suppresses the whole group with increasing delays up to fifteen minutes; failed sources back off independently. Old backfill and recent Query Store reconciliation have separate durable turns, so a long backfill cannot monopolize history collection. Confirmed older captures outside the reconciliation horizon are skipped using the outbox receipts. Failed windows and unconsumed interval pages survive restart. Backfill is bounded to seven days; uncovered older windows and native-retention failures are recorded as durable gaps, rather than reported as successful collection.
+Schedules never run faster than once a minute. Positive jitter is added to the period after a completed attempt, and each physical group rests for two to 60 seconds after a read, depending on what the read cost. After a read with a time limit of more than 30 seconds it always rests for 60. Pressure suppresses the whole group with increasing delays up to fifteen minutes; failed sources back off independently. Old backfill and recent Query Store reconciliation have separate durable turns, so a long backfill cannot monopolize history collection. Confirmed older captures outside the reconciliation horizon are skipped using the outbox receipts. Failed windows and unconsumed interval pages survive restart. Backfill is bounded to seven days; uncovered older windows and native-retention failures are recorded as durable gaps, rather than reported as successful collection.
 
-Fleet authentication requires explicitly configured unattended Azure credentials for Entra connections, or `--password-env` credentials saved on a password connection. It never falls back to the Azure CLI or a keychain prompt. A changed inventory, ownership assignment or observed database identity requires draining and replacing the scheduling state; pending captures are not redirected. Ctrl+C and SIGTERM request cancellation and await the existing native shutdown path. Unconfirmed shutdown retains the workspace fence and stops the runner. `--max-work` limits work items, including interval discovery and local skips; a discovery success is not a successful data capture.
+Fleet authentication requires explicitly configured unattended Azure credentials for Entra connections, or `--password-env` credentials saved on a password connection. It never falls back to the Azure CLI or a keychain prompt. A changed inventory, ownership assignment or observed database identity requires draining and replacing the scheduling state; pending captures are not redirected. Ctrl+C and SIGTERM request cancellation and await the existing native shutdown path. If nobody can confirm that a read has stopped, its connection stays fenced and its physical group is held, while the runner goes on with the other groups. `--max-work` limits work items, including interval discovery and local skips; a discovery success is not a successful data capture.
 
 This command captures locally. Remote delivery, automatic eviction, deployment and production overhead qualification have separate acceptance gates; an outbox capacity limit pauses source work without proving any data reached a remote destination.
 

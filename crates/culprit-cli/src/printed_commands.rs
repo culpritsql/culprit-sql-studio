@@ -1,6 +1,7 @@
 //! Every command that Culprit tells a person to run is one that Culprit accepts. The commands are read out of the
 //! messages of every language, and out of the help and the text in the source, so a new one is checked without being
-//! listed here. The shell and the real argument parser decide, as they would for the person who pastes it.
+//! listed here. The shell and the real argument parser decide, as they would for the person who pastes it. The
+//! documents name commands that exist.
 
 use std::path::{Path, PathBuf};
 
@@ -90,6 +91,51 @@ fn refused(command: &str) -> Option<String> {
         }
     }
     Some(error.kind().to_string())
+}
+
+/// The commands in a document, inside a sentence or on a line of an example.
+fn documented(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().flat_map(|line| {
+        let example = line.starts_with("culprit ").then_some(line);
+        let quoted = line.split('`').skip(1).step_by(2).filter(|words| words.starts_with("culprit "));
+        example.into_iter().chain(quoted)
+    })
+}
+
+/// The first word that no command has. An example leaves arguments out, so only the names are checked.
+fn unknown_name(command: &str) -> Option<&str> {
+    let cli = Cli::command();
+    let mut named = &cli;
+    for word in command.split_whitespace().skip(1) {
+        let Some(next) = named.find_subcommand(word) else {
+            let is_name = word.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-') && !word.starts_with('-');
+            return (named.has_subcommands() && is_name).then_some(word);
+        };
+        named = next;
+    }
+    None
+}
+
+#[test]
+fn every_command_in_the_documents_exists() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (mut checked, mut wrong) = (0, Vec::new());
+    // The changelog also names commands that are gone.
+    let mut files = vec![root.join("README.md")];
+    for directory in ["docs", "docs/providers", "deploy/helm/culprit-collector"] {
+        let found = std::fs::read_dir(root.join(directory)).unwrap().map(|entry| entry.unwrap().path());
+        files.extend(found.filter(|file| file.extension().is_some_and(|extension| extension == "md")));
+    }
+    for file in files {
+        for command in documented(&std::fs::read_to_string(&file).unwrap()) {
+            checked += 1;
+            if let Some(word) = unknown_name(command) {
+                wrong.push(format!("{}: `{command}`: no command {word}", file.display()));
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} commands were found, so the documents are no longer read");
+    assert!(wrong.is_empty(), "{checked} commands checked; Culprit doesn't have:\n{}", wrong.join("\n"));
 }
 
 fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
