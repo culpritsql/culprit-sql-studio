@@ -2,7 +2,7 @@
 use super::AwsCli;
 use chrono::{DateTime, Utc};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_model::{Error, ErrorCode, Result, Secret, t};
+use culprit_model::{Error, ErrorCode, Result, Secret, parse_utc_instant, t};
 use serde::Deserialize;
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
@@ -43,7 +43,7 @@ impl AccessKeyProvider for AwsCli {
         credential.expires_at = exported
             .expiration
             .as_deref()
-            .map(|text| text.parse::<DateTime<Utc>>().ok().and_then(system_expiry).ok_or_else(invalid))
+            .map(|text| parse_utc_instant(text).ok().and_then(system_expiry).ok_or_else(invalid))
             .transpose()?;
         if credential.expires_at.is_some_and(|expiry| expiry <= now + EXPIRY_MARGIN) {
             return Err(invalid());
@@ -72,7 +72,7 @@ pub(super) fn system_expiry(expiration: DateTime<Utc>) -> Option<SystemTime> {
     let seconds = expiration.timestamp();
     let nanos = expiration.timestamp_subsec_nanos();
 
-    // Apply the Windows SystemTime range on every host so signed extended years have the same verdict.
+    // Apply the Windows SystemTime range on every host, so that a date before 1601 has the same verdict.
     let windows_seconds = seconds.checked_add(WINDOWS_EPOCH_OFFSET_SECONDS)?;
     if windows_seconds < 0 {
         return None;

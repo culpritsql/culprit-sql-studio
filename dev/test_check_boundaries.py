@@ -2633,7 +2633,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-workspace/tests/all.rs", read)
         BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
         for reader in (read, "use time::format_description::well_known::Rfc3339 as Format;",
-                       "fn read(text: &str) { humantime::parse_rfc3339_weak(text); }"):
+                       "fn read(text: &str) { humantime::parse_rfc3339_weak(text); }",
+                       "fn read(text: &str) { text.parse::<DateTime<Utc>>(); }",
+                       "fn read(text: &str) { text.parse::<chrono::DateTime<chrono::Utc>>(); }",
+                       "fn read(text: &str) { DateTime::<Utc>::from_str(text); }",
+                       "fn read(text: &str) { <DateTime<Utc> as FromStr>::from_str(text); }"):
             self.write("crates/culprit-workspace/src/lib.rs", reader)
             with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
                 BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))

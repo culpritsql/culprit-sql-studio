@@ -5,7 +5,7 @@ mod tests;
 
 use super::access_keys::{EXPIRY_MARGIN, checked_keys, system_expiry};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_model::{Error, ErrorCode, Result, Secret, t};
+use culprit_model::{Error, ErrorCode, Result, Secret, UtcInstant, parse_utc_instant, t};
 use http::{Endpoints, RemoteSource};
 use serde::Deserialize;
 use std::{
@@ -173,7 +173,7 @@ fn environment_keys(
         .map(|value| {
             value
                 .to_str()
-                .and_then(|value| value.parse::<chrono::DateTime<chrono::Utc>>().ok())
+                .and_then(|value| parse_utc_instant(value).ok())
                 .and_then(system_expiry)
                 .ok_or(ConfigurationError::Environment)
         })
@@ -237,13 +237,13 @@ struct TemporaryKeys {
     secret_access_key: Secret,
     #[serde(alias = "Token")]
     session_token: Secret,
-    expiration: chrono::DateTime<chrono::Utc>,
+    expiration: UtcInstant,
 }
 
 impl TemporaryKeys {
     fn into_credential(self) -> Option<AccessKeyCredential> {
         let mut keys = checked_keys(self.access_key_id, self.secret_access_key, Some(self.session_token))?;
-        keys.expires_at = Some(system_expiry(self.expiration)?);
+        keys.expires_at = Some(system_expiry(self.expiration.datetime())?);
         Some(keys)
     }
 }
