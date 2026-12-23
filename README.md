@@ -202,7 +202,7 @@ culprit collect once shop --collection activity --outbox ./outbox
 
 # Or generate warehouse table and helper-view DDL directly from the container image
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
-  collect schema --store clickhouse --format sql > clickhouse-schema.sql
+  collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
 ### 2. Deploy a hardened collector shard on Kubernetes

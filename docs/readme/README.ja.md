@@ -204,7 +204,7 @@ culprit collect once shop --collection activity --outbox ./outbox
 
 # またはコンテナイメージから直接ウェアハウスのテーブルおよびヘルパービューの DDL を生成
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
-  collect schema --store clickhouse --format sql > clickhouse-schema.sql
+  collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
 ### 2. 堅牢化されたコレクターシャードを Kubernetes にデプロイ

@@ -204,7 +204,7 @@ culprit collect once shop --collection activity --outbox ./outbox
 
 # Или сгенерировать DDL таблиц и вспомогательных представлений хранилища напрямую из контейнерного образа
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
-  collect schema --store clickhouse --format sql > clickhouse-schema.sql
+  collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
 ### 2. Развёртывание защищённого шарда коллектора в Kubernetes

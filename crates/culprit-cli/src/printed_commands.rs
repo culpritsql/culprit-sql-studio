@@ -102,6 +102,14 @@ fn documented(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The commands that a document runs in the published container, which are complete.
+fn in_a_container(text: &str) -> Vec<String> {
+    let text = text.replace("\\\n", " ");
+    let after_the_image = text.lines().filter_map(|line| Some(line.split_once("culpritsql/culprit-collector:")?.1));
+    let arguments = after_the_image.filter_map(|rest| Some(rest.split_once(' ')?.1.split(['|', '>']).next()?.trim()));
+    arguments.filter(|words| words.starts_with(char::is_alphabetic)).map(|words| format!("culprit {words}")).collect()
+}
+
 /// The first word that no command has. An example leaves arguments out, so only the names are checked.
 fn unknown_name(command: &str) -> Option<&str> {
     let cli = Cli::command();
@@ -119,22 +127,30 @@ fn unknown_name(command: &str) -> Option<&str> {
 #[test]
 fn every_command_in_the_documents_exists() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (mut checked, mut wrong) = (0, Vec::new());
+    let (mut checked, mut in_containers, mut wrong) = (0, 0, Vec::new());
     // The changelog also names commands that are gone.
     let mut files = vec![root.join("README.md")];
-    for directory in ["docs", "docs/providers", "deploy/helm/culprit-collector"] {
+    for directory in ["docs", "docs/providers", "docs/readme", "deploy/helm/culprit-collector"] {
         let found = std::fs::read_dir(root.join(directory)).unwrap().map(|entry| entry.unwrap().path());
         files.extend(found.filter(|file| file.extension().is_some_and(|extension| extension == "md")));
     }
     for file in files {
-        for command in documented(&std::fs::read_to_string(&file).unwrap()) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for command in documented(&text) {
             checked += 1;
             if let Some(word) = unknown_name(command) {
                 wrong.push(format!("{}: `{command}`: no command {word}", file.display()));
             }
         }
+        for command in in_a_container(&text) {
+            in_containers += 1;
+            if let Some(reason) = refused(&command) {
+                wrong.push(format!("{}: `{command}`: {reason}", file.display()));
+            }
+        }
     }
     assert!(checked > 100, "only {checked} commands were found, so the documents are no longer read");
+    assert!(in_containers > 8, "only {in_containers} container commands were found, so they are no longer read");
     assert!(wrong.is_empty(), "{checked} commands checked; Culprit doesn't have:\n{}", wrong.join("\n"));
 }
 

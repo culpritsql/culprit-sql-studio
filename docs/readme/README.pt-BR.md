@@ -204,7 +204,7 @@ culprit collect once shop --collection activity --outbox ./outbox
 
 # Ou gera o DDL de tabelas e views auxiliares do warehouse diretamente da imagem de contêiner
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
-  collect schema --store clickhouse --format sql > clickhouse-schema.sql
+  collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
 ### 2. Implantar um shard endurecido do coletor no Kubernetes
