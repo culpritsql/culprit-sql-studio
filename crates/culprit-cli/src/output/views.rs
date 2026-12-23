@@ -193,7 +193,11 @@ impl Out {
                 Severity::Medium => self.paint(YELLOW, &format!("{:<6}", t!("cli.severity.medium"))),
                 Severity::Low => self.paint(DIM, &format!("{:<6}", t!("cli.severity.low"))),
             };
-            let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
+            // What a rule says about the whole plan names no operator.
+            let operator = match i.nodes.first() {
+                Some(id) => format!(" · {}", t!("cli.plan.operator", id = id.to_string())),
+                None => String::new(),
+            };
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
             let share = match stated_share(index) {
@@ -204,7 +208,7 @@ impl Out {
                 text,
                 "\n{badge}  {}  {}",
                 self.paint(BOLD, &i.title),
-                self.paint(DIM, &format!("· {share}{} · {operator}", i.rule.as_str()))
+                self.paint(DIM, &format!("· {share}{}{operator}", i.rule.as_str()))
             );
             let _ = writeln!(text, "        {}", i.detail);
             let _ = writeln!(text, "        {} {}", self.paint(BOLD, &t!("cli.fix")), i.fix);
@@ -241,11 +245,12 @@ impl Out {
         time: Option<(&std::collections::HashMap<u32, f64>, f64)>,
         flagged: &[u32],
     ) {
-        let own_ms = time.and_then(|(t, _)| t.get(&node.id).copied());
+        // An operator the engine doesn't time (SQL Server's Compute Scalar) has no time of its own to state.
+        let own_ms = time.filter(|_| node.act_time_ms.is_some()).and_then(|(t, _)| t.get(&node.id).copied());
         // The share of the measured time, else of the estimated cost where the plan can state one (none beside a step it
         // puts no cost on, nor on rows that rest on a default guess).
         let pct = match time {
-            Some((t, total)) => Some(t.get(&node.id).copied().unwrap_or(0.0) / total),
+            Some((_, total)) => own_ms.map(|ms| ms / total),
             None => input.step_share(node),
         };
         // A plan without costs or times (SQLite) has no shares or estimates to print.
@@ -383,7 +388,6 @@ impl Out {
                         }
                         culprit_model::actual::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
                     };
-                    let fraction = p.fraction.unwrap_or(0.0);
                     let over = if let Some(ratio) = p.over_estimate {
                         let factor = t!("common.factor", n = format::count(ratio));
                         out.paint(YELLOW, &format!(" {}", t!("cli.progress.over_estimate", factor = factor)))
@@ -405,8 +409,8 @@ impl Out {
                     };
                     format!(
                         "{} {:>4}  {}{}  {rows}{}  {}",
-                        bar(fraction, 10),
-                        format::percent(fraction),
+                        bar(p.fraction.unwrap_or(0.0), 10),
+                        p.fraction.map_or_else(|| "—".to_owned(), format::percent),
                         "  ".repeat(depth),
                         label,
                         over,
@@ -670,6 +674,22 @@ impl Out {
 mod tests {
     use super::*;
     use culprit_model::plan::{InsightArea, InsightDraft, PlanInsights, PlanRuleId, SqlIdent};
+
+    #[test]
+    fn advice_on_the_whole_plan_names_no_operator() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::plan_io::read(r#"{"Plan":{"Node Type":"Result","Total Cost":1.0}}"#, &roster);
+        let plan = source.unwrap().portable().clone();
+        let owner = roster.require(&plan.engine).unwrap().plan_policy();
+        let advice = |nodes| {
+            let rule = PlanRuleId::from_static("no-parallelism");
+            let item = InsightDraft::new(rule, InsightArea::Parallelism, 0.5, nodes).finish(&plan, &owner);
+            let found = PlanInsights { items: vec![item], ..Default::default() };
+            Out::plain(Format::Text, None).plan_insights_text(&found, SqlDisclosure::redacted(owner), |_| None).unwrap()
+        };
+        assert!(advice(vec![7]).contains("· no-parallelism · operator 7"), "{}", advice(vec![7]));
+        assert!(!advice(vec![]).contains("operator"), "{}", advice(vec![]));
+    }
 
     #[test]
     fn cli_plan_json_keeps_names_and_presents_typed_sql() {

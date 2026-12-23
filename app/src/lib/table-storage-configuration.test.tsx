@@ -55,6 +55,22 @@ test("native description is bounded escaped text including control characters", 
 });
 
 
+test("the header names an unmeasured size as unknown and draws no split for it", () => {
+  const report = fromRust<Report>(demo);
+  const selected = { ...report.snapshot.tables[0]!, total_bytes: null };
+  const header = (sizes: Partial<TableStat>) => renderToStaticMarkup(<Header report={report} table={{ ...selected, ...sizes }} findings={[]} />);
+  const both = header({ data_bytes: 3072, index_bytes: 1024 });
+  expect(both).toContain('<div class="v">4.0 KB</div>');
+  expect(both).toContain("3.0 KB data · 1.0 KB indexes");
+  expect(both).toContain("td-split-bar");
+  const one = header({ data_bytes: 3072, index_bytes: null });
+  expect(one).toContain('<div class="v">—</div>');
+  expect(one).toContain("3.0 KB data · — indexes");
+  expect(one).not.toContain("td-split-bar");
+  expect(header({ data_bytes: 3072, index_bytes: null, total_bytes: 4096 })).toContain('<div class="v">4.0 KB</div>');
+  expect(header({ data_bytes: null, index_bytes: null })).not.toContain("td-split");
+});
+
 test("the existing table header exposes its captured child and never borrows another table’s configuration", () => {
   const report = fromRust<Report>(demo);
   const selected = report.snapshot.tables[0]!;

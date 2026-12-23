@@ -22,7 +22,9 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   const tableSourceState = snapshot.sources?.find((source) => source.source === SOURCE_IDS.TABLES)?.state ?? null;
   const data = table.data_bytes ?? 0;
   const index = table.index_bytes ?? 0;
-  const total = Math.max(1, data + index);
+  // An unknown part is named as such, and leaves nothing to add up or to draw.
+  const total = table.data_bytes == null || table.index_bytes == null ? null : data + index;
+  const split = { data: bytes(table.data_bytes), indexes: bytes(table.index_bytes) };
   // How the rows' own data splits between the rows and the large values kept apart from them, where the engine says.
   const large = table.lob_bytes == null ? null : table.lob_bytes + (table.overflow_bytes ?? 0);
   const own = large == null || table.in_row_bytes == null ? null : table.in_row_bytes + large;
@@ -83,17 +85,17 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         {heading?.counts}
         <Fact
           label={t("common.metric.size")}
-          value={bytes(table.total_bytes ?? (data + index || null))}
+          value={bytes(table.total_bytes ?? (total || null))}
           detail={
             data + index > 0 ? (
-              <span className="td-split" title={t("ui.table_header.split", { data: bytes(data), indexes: bytes(index) })}>
-                <span className="td-split-bar">
-                  <span className="d" style={{ width: `${(data / total) * 100}%` }} />
-                  <span className="i" style={{ width: `${(index / total) * 100}%` }} />
-                </span>
-                <span>
-                  {t("ui.table_header.split", { data: bytes(data), indexes: bytes(index) })}
-                </span>
+              <span className="td-split" title={t("ui.table_header.split", split)}>
+                {total != null && (
+                  <span className="td-split-bar">
+                    <span className="d" style={{ width: `${(data / total) * 100}%` }} />
+                    <span className="i" style={{ width: `${(index / total) * 100}%` }} />
+                  </span>
+                )}
+                <span>{t("ui.table_header.split", split)}</span>
               </span>
             ) : null
           }

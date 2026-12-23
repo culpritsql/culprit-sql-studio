@@ -50,8 +50,12 @@ test("native table facts keep their positions relative to shared constraint stat
     expect(labels(markup)).toEqual(["HOT updates", "Empty space", "Not validated"]);
     expect(markup).toContain("fillfactor 100 · 0 moved to a new page");
   }
-  expect(labels(renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99 }} />)))
-    .toEqual(["Empty space", "Not validated"]);
+  const quiet = renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99 }} />);
+  expect(labels(quiet)).toEqual(["Empty space", "Not validated"]);
+  expect(quiet).toContain("25% of the table, estimated");
+  const unmeasured = renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99, data_bytes: null }} />);
+  expect(labels(unmeasured)).toEqual(["Empty space", "Not validated"]);
+  expect(unmeasured).not.toContain("of the table");
 
   const contention = renderToStaticMarkup(<TableSignalFacts report={reportFor("mssql")} table={table} />);
   expect(labels(contention)).toEqual(["Lock waits", "Page latch waits", "Untrusted"]);

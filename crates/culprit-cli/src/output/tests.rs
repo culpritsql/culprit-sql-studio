@@ -163,7 +163,7 @@ fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
         elapsed_ms: None,
         cpu_ms: None,
         logical_reads: None,
-        fraction: Some(fraction),
+        fraction,
         over_estimate,
     };
     let mut progress =
@@ -186,7 +186,7 @@ fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
     progress.estimate = Some(culprit_protocol::query_progress::StatementEstimate::Command { fraction: 0.5, basis });
     progress.hot_node = Some(steps[1].0);
     progress.nodes =
-        vec![step(0, NodeState::Running, 50.0, 0.5, None), step(1, NodeState::Done, 300.0, 1.0, Some(3.0))];
+        vec![step(0, NodeState::Running, 50.0, Some(0.5), None), step(1, NodeState::Done, 300.0, Some(1.0), Some(3.0))];
     progress.plan = Some(plan);
     let lines = progress_lines(&progress);
     assert_eq!(lines.len(), 5 + steps.len());
@@ -200,6 +200,27 @@ fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
     assert!(lines[5].contains("300 / 100 rows") && lines[5].contains("the estimate)"), "{}", lines[5]);
     assert!(lines[6].contains(&steps[2].1) && lines[6].ends_with("est."), "{}", lines[6]);
     assert_eq!(lines.last().unwrap(), "Counters come from the engine.");
+
+    progress.nodes =
+        vec![step(0, NodeState::Running, 50.0, None, None), step(1, NodeState::Running, 0.0, Some(0.0), None)];
+    let lines = progress_lines(&progress);
+    assert!(lines[4].starts_with(&format!("░░░░░░░░░░    —  {}", steps[0].1)), "nobody knows how far: {}", lines[4]);
+    assert!(lines[5].starts_with(&format!("░░░░░░░░░░   0%    {}", steps[1].1)), "measured: {}", lines[5]);
+}
+
+#[test]
+fn an_operator_without_a_measured_time_has_no_share() {
+    let samples: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../../fixtures/plan-view.sample.json")).unwrap();
+    let saved = samples.into_iter().find(|sample| sample["name"] == "batch-mode").unwrap()["plan"].take();
+    let plan: culprit_portable_roster::BuiltinPlan = serde_json::from_value(saved).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&plan.engine).unwrap().plan_policy();
+    let view = culprit_portable_roster::PlanView::open(&plan, owner).unwrap();
+    let said = lines(|out| out.plan_in(view).unwrap());
+    let step = |op: &str| said.iter().find(|line| line.contains(op)).unwrap();
+    assert!(step("Compute Scalar").starts_with("   —  "), "SQL Server doesn't time it: {said:?}");
+    assert!(step("Index Seek").contains('%'), "{said:?}");
 }
 
 #[test]

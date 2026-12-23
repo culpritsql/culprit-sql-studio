@@ -9,7 +9,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
   if (!storage) return null;
   const updates = table.updates ?? 0;
   const bloat = storage.bloat_bytes;
-  const size = table.data_bytes ?? table.total_bytes ?? 0;
+  const size = table.data_bytes ?? table.total_bytes;
   return <>
     {storage.hot_updates != null && updates >= 100 && (
       <TableFact
@@ -27,7 +27,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
         label={t("ui.beyond_time.bloat.label")}
         value={`≈ ${bytes(bloat)}`}
         warn={tableSignalWarning(report, table, (f) => f.facts?.refine_role === "table-bloat")}
-        detail={t("ui.beyond_time.bloat.share", { share: percent(size > 0 ? bloat / size : 0) })}
+        detail={size ? t("ui.beyond_time.bloat.share", { share: percent(bloat / size) }) : null}
         title={t("ui.beyond_time.bloat.hint")}
       />
     )}
