@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Capability, Coverage, Engine, Environment, Error, ErrorCode, RedactionStamps, Roster, SectionProvenance,
+    Capability, Coverage, Engine, Environment, Error, ErrorCode, Profile, RedactionStamps, Roster, SectionProvenance,
     ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     catalog_key,
@@ -15,13 +15,13 @@ use super::profile;
 use crate::{Contributed, Contributions, Scan, engine_policy::AnalysisPolicies};
 
 /// Where every table lives unless a test says otherwise.
-const SCHEMA: &str = "app";
+pub(super) const SCHEMA: &str = "app";
 const DATABASE: &str = "orders";
 
 /// Describe a scan, then [`admit`](Self::admit) it the way production does.
 #[derive(Clone)]
 pub struct ScanFixture {
-    engine: Engine,
+    pub(super) engine: Engine,
     fields: SnapshotBaseFields,
     outcomes: BTreeMap<&'static str, SourceState>,
 }
@@ -33,11 +33,12 @@ impl ScanFixture {
 
     /// An empty scan of an engine that supports every shared check.
     pub fn healthy() -> Self {
-        Self::on(profile::engine())
+        Self::of(&profile::PROFILE)
     }
 
     /// The same empty scan of an owner's own engine.
-    pub fn on(engine: Engine) -> Self {
+    pub fn of(profile: &'static Profile) -> Self {
+        let engine = Roster::new([profile], &[]).unwrap().require(profile.id).unwrap();
         let fields = SnapshotBaseFields {
             id: "00000000-0000-0000-0000-000000000001".into(),
             connection: "fixture".into(),

@@ -431,3 +431,6 @@ fn words(hot: &ContendedTable) -> Words {
     }
     f
 }
+
+#[cfg(test)]
+mod tests;

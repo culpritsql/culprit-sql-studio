@@ -4,8 +4,10 @@
 //! capability is there and the counters cover ten days. A test adds only the rows its rule reads.
 
 mod fixture;
+mod plans;
 pub mod profile;
 mod reports;
 
 pub use fixture::{FixtureScan, ScanFixture};
+pub use plans::step;
 pub use reports::{assert_reports, checks_without_a_scan, findings, severity};

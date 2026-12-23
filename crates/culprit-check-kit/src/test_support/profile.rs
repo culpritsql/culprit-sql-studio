@@ -68,7 +68,7 @@ static PRODUCT: ProductDescriptor = ProductDescriptor {
 
 static PRODUCTS: &[ProductDescriptor] = &[PRODUCT];
 
-static PROFILE: Profile = Profile {
+pub static PROFILE: Profile = Profile {
     id: &ID,
     debug_name: "Fixture",
     products: PRODUCTS,

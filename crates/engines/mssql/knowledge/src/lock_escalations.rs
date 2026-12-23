@@ -721,3 +721,6 @@ fn words(e: &EscalatedTable<'_>) -> Words {
     f.caveats.push(t!("check.lock_escalations.caveat.counted_since_loaded"));
     f
 }
+
+#[cfg(test)]
+mod tests;

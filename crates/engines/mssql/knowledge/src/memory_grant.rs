@@ -362,3 +362,6 @@ pub(crate) fn grant_words(row: &StatementGrantStatistics, usage: GrantUse) -> Gr
 }
 
 culprit_check_kit::diagnose!(MemoryGrantDiagnosis<'_>);
+
+#[cfg(test)]
+mod tests;
