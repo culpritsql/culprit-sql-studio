@@ -253,3 +253,26 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     assert!(row.refresh_language().is_err());
     assert_eq!(row, before);
 }
+
+#[test]
+fn a_stored_incident_keeps_its_session_and_slot_and_hides_the_value_the_engine_quoted() {
+    let mut row = recorded();
+    let victim = message!("view.metadata_queue.candidate.victim", session = "61");
+    let slot = message!("incident.native.slot.reason", slot = "slot_2", reason = "row 'customer-804512' was removed");
+    row.entry.title = victim.clone().into();
+    row.victim_summary = victim.render();
+    row.mechanism = Some(slot.render());
+    row.messages = DerivedIncidentMessages {
+        title: victim.clone(),
+        victim_summary: victim.clone(),
+        mechanism: Some(slot),
+        ..row.messages
+    };
+    assert!(row.is_valid());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    row.redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar()).unwrap();
+    assert_eq!(row.entry.title.as_str(), victim.render());
+    assert_eq!(row.victim_summary, victim.render());
+    let mechanism = row.mechanism.unwrap();
+    assert!(mechanism.contains("slot_2") && !mechanism.contains("804512"), "{mechanism}");
+}

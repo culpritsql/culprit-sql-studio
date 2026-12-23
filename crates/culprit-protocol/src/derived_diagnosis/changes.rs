@@ -96,7 +96,7 @@ impl<Identity> DerivedChange<Identity> {
 
 /// Keep the catalog receipt while redacting both arguments and rendered text.
 fn redact_event_message(message: &mut culprit_model::i18n::Message, grammar: &GrammarProfile, source: ProseSource) {
-    culprit_model::redact::redact_recorded_message(message, &|text| redact_prose_for_grammar(text, grammar, source));
+    culprit_model::redact::redact_message_values(message, &|text| redact_prose_for_grammar(text, grammar, source));
 }
 
 pub(super) fn valid_settings_window(

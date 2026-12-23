@@ -114,6 +114,23 @@ pub fn redact_text_with(
     Some(recipe)
 }
 
+/// Take the literals out of one text argument of a stored sentence. An argument that names something keeps its name, so a
+/// session ID or `slot_2` isn't taken for a value. Text in any other role goes through `hide`.
+pub fn redact_argument_values(role: &str, text: &str, hide: impl FnOnce(&str) -> String) -> String {
+    if identity_kind_for_key(role).is_some() { crate::without_secrets(text).into_owned() } else { hide(text) }
+}
+
+/// Take the literals out of a stored sentence: what names something stays, by [`redact_argument_values`]. Text without a
+/// recipe goes through `hide` too.
+pub fn redact_message_values(message: &mut Message, hide: &impl Fn(&str) -> String) {
+    use crate::i18n::MessageLeafMut;
+    message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
+        MessageLeafMut::Text(text) => *text = hide(text),
+        MessageLeafMut::Argument(role, MessageValue::Text(text)) => *text = redact_argument_values(role, text, hide),
+        MessageLeafMut::Argument(_, value) => redact_recorded_value(value, hide),
+    });
+}
+
 /// Redact a recorded catalog message by each argument's declared kind: unregistered catalog keys
 /// become `[redacted]`, arbitrary separators are replaced, keywords are clamped to declared select
 /// branches, engine error text is withheld, text arguments pass through `redact_text`, nested
@@ -180,6 +197,22 @@ mod tests {
         assert_eq!(mask("orders and literal-873156", Some(recipe)), ("orders and …".into(), Some(left.clone())));
         assert_eq!(mask("orders and …", Some(left.clone())), ("orders and …".into(), Some(left)));
         assert_eq!(mask("", None), (String::new(), None));
+    }
+
+    #[test]
+    fn a_stored_argument_is_hidden_by_its_role_and_not_by_its_look() {
+        let hide = |_: &str| "?".to_owned();
+        for (role, name) in [("session", "61"), ("slot", "slot_2"), ("table", "orders_2024"), ("user", "'app'@'10.0.0.7'")] {
+            assert_eq!(redact_argument_values(role, name, hide), name, "{role}");
+        }
+        assert_eq!(redact_argument_values("application", "billing;Pwd=pa55", hide), "billing;Pwd=…");
+        for role in ["statement", "reason", "value", "an unknown role"] {
+            assert_eq!(redact_argument_values(role, "61", hide), "?", "{role}");
+        }
+
+        let mut names = message!("common.list.pair", first = "orders", last = "61");
+        redact_message_values(&mut names, &hide);
+        assert_eq!(names, message!("common.list.pair", first = "?", last = "?"), "a list's place names nothing");
     }
 
     #[test]
