@@ -30,10 +30,14 @@ impl Watched {
     pub fn silence(&self) -> Option<ArchiveSilence> {
         *self.silence.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    async fn ask<T>(&self, answer: impl Future<Output = Result<T>>) -> Result<T> {
+    /// A store without the archive's root answers for nobody.
+    async fn ask<T>(&self, answer: impl Future<Output = Result<T>>, has_archive: impl Fn(&T) -> bool) -> Result<T> {
         let mut request = Request { silence: &self.silence, answered: false };
         let answer = answer.await;
-        request.answered = answer.as_ref().err().is_none_or(|error| !unreachable(error));
+        request.answered = match &answer {
+            Ok(object) => has_archive(object),
+            Err(error) => !unreachable(error),
+        };
         answer
     }
 }
@@ -44,17 +48,17 @@ impl ObjectReadTransport for Watched {
         self.transport.native_reads_settled()
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
-        self.ask(self.transport.get(key)).await
+        self.ask(self.transport.get(key), |object| key != ROOT_KEY || object.is_some()).await
     }
 }
 
 #[async_trait]
 impl ObjectTransport for Watched {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
-        self.ask(self.transport.put(key, bytes, condition)).await
+        self.ask(self.transport.put(key, bytes, condition), |_| true).await
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.ask(self.transport.put_file(key, path, bytes)).await
+        self.ask(self.transport.put_file(key, path, bytes), |_| true).await
     }
 }
 
@@ -116,5 +120,7 @@ mod tests {
         set(ANSWERS);
         watched.get("key").await.unwrap();
         assert!(watched.silence().is_none());
+        watched.get(ROOT_KEY).await.unwrap();
+        assert!(watched.silence().is_some(), "without its root there is no archive");
     }
 }

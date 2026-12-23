@@ -51,17 +51,36 @@ async fn reconcile_originals(
         check_archive_answers(store)?;
         let lookup = store.diagnostic_original_groups(&missing).await?;
         lookup.validate_for(&missing)?;
+        // The analysis leaves out a group that isn't listed, so the others are diagnosed without its evidence.
+        for group in lookup.lost() {
+            reconciled.remove(group);
+        }
         for pointers in lookup.captures()? {
-            let evidence = Box::pin(authenticate_original_capture(store, &pointers)).await?;
-            // Every pointer in this capture was checked against the same complete immutable body. Retain its
-            // original once; cache admission does not add or acknowledge a diagnostic input obligation.
-            for pointer in pointers {
-                reconciled.insert(pointer.group_key.clone(), Some(pointer.reference.clone()));
+            let held = match Box::pin(authenticate_original_capture(store, &pointers)).await {
+                Ok(evidence) => outbox.hold_original_history(input, *evidence).await,
+                Err(error) => Err(error),
+            };
+            match held {
+                // Every pointer in this capture was checked against the same complete immutable body. Its original is
+                // retained once; cache admission does not add or acknowledge a diagnostic input obligation.
+                Ok(()) => reconciled.extend(
+                    pointers.iter().map(|pointer| (pointer.group_key.clone(), Some(pointer.reference.clone()))),
+                ),
+                Err(error) if is_unusable(&error) || too_large(&error) => {
+                    for pointer in &pointers {
+                        reconciled.remove(&pointer.group_key);
+                    }
+                }
+                Err(error) => return Err(error),
             }
-            outbox.hold_original_history(input, *evidence).await?;
         }
     }
     outbox.complete_original_history(&input.parent.capture.observation_id, reconciled, witness).await
+}
+
+/// Evidence that doesn't fit into the queue once never does.
+fn too_large(error: &Error) -> bool {
+    error.detail == Some(ErrorDetail::Outbox(OutboxProblem::Capacity))
 }
 
 fn deferred(error: Error) -> Error {

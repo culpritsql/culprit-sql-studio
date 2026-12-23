@@ -174,6 +174,27 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             .is_some_and(|group| group.verdict == verdict && &group.observation == observation && group.peers == peers)
     }
 
+    /// Leave out the historical groups that `known` says nothing about. True when there are any.
+    pub fn leave_out_unknown(
+        &mut self,
+        scope: &DiagnosticScope<impl DiagnosticSource>,
+        known: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        let scope = scope.key()?;
+        let mut unknown = Vec::new();
+        for (key, group) in &self.groups {
+            if matches!(group.signal.original_span(), Some(OriginalSpan::Historical))
+                && !known(&group_key(&scope, key)?)
+            {
+                unknown.push(key.clone());
+            }
+        }
+        for key in &unknown {
+            self.groups.remove(key);
+        }
+        Ok(!unknown.is_empty())
+    }
+
     pub fn historical_keys(&self, scope: &DiagnosticScope<impl DiagnosticSource>) -> Result<Vec<String>> {
         let scope = scope.key()?;
         self.groups

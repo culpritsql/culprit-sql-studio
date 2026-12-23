@@ -1810,6 +1810,7 @@ keys = [
   "outbox.captures_full",
   "outbox.diagnosis_refused_clock",
   "outbox.diagnosis_refused_content",
+  "outbox.diagnosis_refused_history",
   "outbox.unconfirmed",
   "outbox.integrity",
   "outbox.invalid_limits",

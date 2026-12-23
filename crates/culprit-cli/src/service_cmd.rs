@@ -363,6 +363,9 @@ impl ServiceReporter for Reporter<'_> {
             DiagnosisRefusal::Content { .. } => {
                 culprit_model::t!("outbox.diagnosis_refused_content", connection = connection, rule = refusal.reason())
             }
+            DiagnosisRefusal::HistoryMissing => {
+                culprit_model::t!("outbox.diagnosis_refused_history", connection = connection)
+            }
         });
         Ok(())
     }
@@ -694,11 +697,17 @@ mod tests {
         use super::*;
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
-        Reporter::new(&out).diagnosis_refused("orders", &DiagnosisRefusal::ClockWentBack, 1).unwrap();
-        let expected = serde_json::json!({
-            "kind":"diagnosis-refused","connection":"orders","reason":"clock-went-back","samples":1
+        let reasons = [
+            (DiagnosisRefusal::ClockWentBack, "clock-went-back"),
+            (DiagnosisRefusal::HistoryMissing, "history-missing"),
+        ];
+        for (refusal, _) in &reasons {
+            Reporter::new(&out).diagnosis_refused("orders", refusal, 1).unwrap();
+        }
+        let expected = reasons.map(|(_, reason)| {
+            serde_json::json!({"kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":1})
         });
-        assert_eq!(read_events(output), [expected]);
+        assert_eq!(read_events(output), expected);
     }
 
     #[test]

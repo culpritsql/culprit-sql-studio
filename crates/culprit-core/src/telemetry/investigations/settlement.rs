@@ -5,7 +5,7 @@ use crate::telemetry::{
     DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome as Outcome, DiagnosticRevision, SourceReadStageState,
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus as Status, SourceWorkState,
+    DiagnosticAnalysisStatus as Status, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue as Issue, DiagnosticAttemptReceipt},
     diagnostic_revision::{primary_investigation_progress, record_investigation_attempt},
 };
@@ -84,24 +84,49 @@ impl DiagnosticEpisode {
     pub fn leave_unanswered(
         &self,
         intent: &DiagnosticInvestigationIntent,
+        result: &DiagnosticCaptureRef,
         at: &str,
     ) -> Result<Option<DiagnosticRevision>> {
-        let issue = Issue::EvidenceUnavailable;
-        let next = if let DiagnosticFocus::SourceRead { focus } = &intent.focus {
-            if !self.source_reads.get_focus(focus).is_some_and(|stage| stage.needs_work()) {
-                return Ok(None);
-            }
-            self.transition_source_read(focus, SourceReadStageState::Stopped { issue })?
-        } else {
-            if !self.source_reads.is_empty() || !self.analysis.needs_work() {
-                return Ok(None);
-            }
-            let mut next = self.clone();
-            next.analysis = Status::Unresolved;
-            next.issue = Some(issue);
-            next
-        };
+        let Some(next) = self.without_answer(intent)? else { return Ok(None) };
+        if matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
+            let attempt = DiagnosticAttemptReceipt {
+                capture: result.capture.clone(),
+                manifest_sha256: Some(result.manifest_sha256.clone()),
+            };
+            let outcome = Outcome::Stopped { issue: Issue::EvidenceUnavailable };
+            let event = intent.record_attempt(Some(attempt), SourceWorkState::Quiescent, outcome)?;
+            return DiagnosticRevision::with_investigation(self, next, event, at);
+        }
         let owner = intent.shared_owner.as_deref().map(|owner| [intent.focus.parent(), owner]);
         DiagnosticRevision::with_inputs(Some(self), next, at, owner.as_ref().map_or(&[], |inputs| &inputs[..]))
+    }
+
+    /// The archive lost what the question was asked about, so this names nothing that it can't show. An ongoing
+    /// incident is uncertain until the next sample.
+    pub fn lose_history(&self, intent: &DiagnosticInvestigationIntent, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let Some(mut next) = self.without_answer(intent)? else { return Ok(None) };
+        if next.lifecycle == DiagnosticLifecycle::Active {
+            next.lifecycle = DiagnosticLifecycle::Uncertain;
+        }
+        DiagnosticRevision::with_inputs(Some(self), next, at, &[])
+    }
+
+    /// None when the question has ended before.
+    fn without_answer(&self, intent: &DiagnosticInvestigationIntent) -> Result<Option<Self>> {
+        let issue = Issue::EvidenceUnavailable;
+        if let DiagnosticFocus::SourceRead { focus } = &intent.focus {
+            return self
+                .source_reads
+                .get_focus(focus)
+                .filter(|stage| stage.needs_work())
+                .map(|_| self.transition_source_read(focus, SourceReadStageState::Stopped { issue }))
+                .transpose();
+        }
+        if !self.source_reads.is_empty() || !self.analysis.needs_work() {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        (next.analysis, next.issue) = (Status::Unresolved, Some(issue));
+        Ok(Some(next))
     }
 }

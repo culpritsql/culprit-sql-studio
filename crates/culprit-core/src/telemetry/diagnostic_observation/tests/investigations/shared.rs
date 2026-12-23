@@ -678,7 +678,10 @@ fn admitted_and_failed_shared_events_pin_both_authorities_and_replay_without_dup
 fn a_shared_result_that_cannot_be_used_still_names_the_owner_that_allowed_the_read() {
     let shared = shared_scenario();
     let intent = shared.intent();
-    let revision = shared.scenario.episode.leave_unanswered(&intent, "2020-01-01T01:00:00Z").unwrap().unwrap();
+    let (episode, at) = (&shared.scenario.episode, "2020-01-01T01:00:00Z");
+    let revision = episode.leave_unanswered(&intent, &shared.owner.capture_ref(), at).unwrap().unwrap();
     assert!(revision.is_valid());
     assert!([intent.focus.parent(), &shared.owner].iter().all(|input| revision.inputs.contains(input)));
+    let lost = episode.lose_history(&intent, at).unwrap().unwrap();
+    assert!(lost.is_valid() && !lost.inputs.contains(&shared.owner), "nobody can show the lost owner");
 }

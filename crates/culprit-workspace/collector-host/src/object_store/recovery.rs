@@ -1,5 +1,5 @@
 use super::*;
-use culprit_collector::delivery::recovery::ArchiveSilence;
+use culprit_collector::delivery::recovery::{ArchiveSilence, is_lost};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::object_store::bridge::open_upload;
 use culprit_evidence::delivery::originals::OriginalGroupHeads;
@@ -41,27 +41,26 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         &self,
         keys: &[String],
     ) -> Result<culprit_evidence::delivery::originals::OriginalHistoryLookup> {
-        use culprit_evidence::delivery::originals::{
-            MAX_POINTER_BYTES, OriginalHistoryLookup, OriginalHistoryPointer, validate_original_group_keys,
-        };
+        use culprit_evidence::delivery::originals::{OriginalHistoryLookup, validate_original_group_keys};
         validate_original_group_keys(keys)?;
         let (root, _) = self.root().await?;
-        let mut entries = std::collections::BTreeMap::new();
+        let (mut entries, mut lost) = (std::collections::BTreeMap::new(), std::collections::BTreeSet::new());
         for (key, hash) in root.original_groups.selected(keys)? {
-            let pointer = if let Some(hash) = hash {
-                let object = self
-                    .transport
-                    .get(&format!("diagnostic-originals/{hash}.json"))
-                    .await?
-                    .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
-                let bytes = read_bytes(object, MAX_POINTER_BYTES).await?;
-                Some(OriginalHistoryPointer::from_bytes(&bytes, &hash)?)
-            } else {
-                None
+            let Some(hash) = hash else {
+                entries.insert(key, None);
+                continue;
             };
-            entries.insert(key, pointer);
+            match self.original_pointer(&hash).await {
+                Ok(pointer) => {
+                    entries.insert(key, Some(pointer));
+                }
+                Err(error) if is_lost(&error) => {
+                    lost.insert(key);
+                }
+                Err(error) => return Err(error),
+            }
         }
-        OriginalHistoryLookup::new(keys, entries)
+        OriginalHistoryLookup::new(keys, entries, lost)
     }
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         let (root, _) = self.root().await?;
@@ -79,8 +78,16 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         )?;
         let mut ranges = Vec::new();
         for id in ids {
-            let index = self.committed_index(&id, &root).await?.ok_or_else(|| locate_error!(integrity()))?;
-            ranges.push(self.manifest(&index).await?);
+            let committed = self.committed_index(&id, &root).await?.ok_or_else(|| locate_error!(integrity()));
+            let manifest = match committed {
+                Ok(index) => self.manifest(&index).await,
+                Err(error) => Err(error),
+            };
+            match manifest {
+                // Without its manifest nothing says whose sample this was. Its delivery reports the lost range.
+                Err(error) if is_lost(&error) => {}
+                manifest => ranges.push(manifest?),
+            }
         }
         Ok(RecoveryPage { ranges, next_cursor, high_sequence: root.high_sequence })
     }
@@ -309,6 +316,16 @@ fn append<P: RecoveryPolicy>(root: &mut Root, manifest: &RangeManifest<P::Domain
 }
 
 impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
+    async fn original_pointer(&self, hash: &str) -> Result<OriginalHistoryPointer> {
+        use culprit_evidence::delivery::originals::MAX_POINTER_BYTES;
+        let object = self
+            .transport
+            .get(&format!("diagnostic-originals/{hash}.json"))
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.original_pointer.missing"))?;
+        OriginalHistoryPointer::from_bytes(&read_bytes(object, MAX_POINTER_BYTES).await?, hash)
+    }
+
     async fn stage_originals(
         &self,
         mut originals: OriginalGroupHeads,

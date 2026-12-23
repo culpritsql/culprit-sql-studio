@@ -10,6 +10,7 @@ use std::time::Duration;
 mod archive_outage;
 mod collection;
 mod full_queue;
+mod lost_history;
 mod server_clock;
 mod shard;
 mod simulated_day;

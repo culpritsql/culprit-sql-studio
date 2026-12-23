@@ -24,6 +24,22 @@ pub fn unreachable(error: &culprit_model::Error) -> bool {
     error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
 }
 
+/// The archive answered, and the object isn't there (`NotReady`), or it isn't what the collector wrote. That stays so,
+/// so nobody waits for it. An archive that doesn't answer or refuses access is another error. One of another
+/// version isn't lost either. It is refused as a whole when it is opened.
+pub fn is_lost(error: &culprit_model::Error) -> bool {
+    use DeliveryProblem::{Integrity, InvalidContract, NotReady};
+    matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(Integrity | InvalidContract | NotReady)))
+}
+
+/// The rule under which a capture is quarantined whose copy in the archive is lost. The queue has the only one.
+pub const ONLY_COPY: &str = "delivery.archive.only_copy";
+
+/// The object is lost, or it is intact but more than its reader may take at once. A diagnosis has to do without either.
+pub fn is_unusable(error: &culprit_model::Error) -> bool {
+    is_lost(error) || error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
+}
+
 /// Every request since then failed.
 #[derive(Clone, Copy, Debug)]
 pub struct ArchiveSilence {
@@ -179,4 +195,21 @@ pub fn verify_reference<D: RangeDomain>(manifest: &RangeManifest<D>, reference: 
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_answer_about_the_object_itself_says_that_it_is_lost() {
+        use DeliveryProblem::*;
+        for problem in [NotReady, Integrity, InvalidContract] {
+            assert!(is_lost(&problem.error()) && is_unusable(&problem.error()), "{problem:?}");
+        }
+        assert!(is_unusable(&Capacity.error()) && !is_lost(&Capacity.error()));
+        for problem in [Transport, Storage, Conflict, Fenced, DestinationChanged, UnsupportedSchema] {
+            assert!(!is_unusable(&problem.error()), "{problem:?}");
+        }
+    }
 }

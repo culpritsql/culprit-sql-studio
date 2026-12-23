@@ -2,7 +2,7 @@ use super::super::tests::{contract, prepared, problem};
 pub(crate) use super::memory_fixture::MemoryBlobs;
 use super::memory_fixture::Pause;
 use super::*;
-use culprit_collector::delivery::recovery::stage_and_commit;
+use culprit_collector::delivery::recovery::{is_lost, stage_and_commit};
 use culprit_core::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
 use culprit_evidence::delivery::recovery::*;
 use culprit_evidence::delivery::{contract::Contract, coverage::coverage_key, mutations::*, object_store::state::*};
@@ -315,7 +315,20 @@ async fn namespace_creation_and_contract_identity_are_explicit() {
     ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap();
     assert_eq!(failure(ObjectRecoveryStore::create(blobs.clone(), contract()).await), DeliveryProblem::Conflict);
     let other = Contract::new("other".into(), "shard-0".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
-    assert_eq!(failure(ObjectRecoveryStore::open(blobs, other).await), DeliveryProblem::DestinationChanged);
+    assert_eq!(failure(ObjectRecoveryStore::open(blobs.clone(), other).await), DeliveryProblem::DestinationChanged);
+
+    let newer = |bytes: &[u8]| {
+        let mut root: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        root["contract"]["export_format"] = (culprit_protocol::EXPORT_FORMAT_VERSION + 1).into();
+        serde_json::to_vec(&root).unwrap()
+    };
+    let mut memory = blobs.0.lock().unwrap();
+    let root = memory.objects.get_mut(ROOT_KEY).unwrap();
+    root.bytes = newer(&root.bytes);
+    drop(memory);
+    let refused = ObjectRecoveryStore::open(blobs, contract()).await.err().unwrap();
+    assert!(!is_lost(&refused), "nobody starts a new history over the archive of a newer version");
+    assert_eq!(refused.detail, DeliveryProblem::UnsupportedSchema.error().detail);
 }
 
 #[tokio::test]

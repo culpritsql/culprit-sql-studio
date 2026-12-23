@@ -12,11 +12,20 @@ use culprit_model::{ErrorCode, coverage::StateSourceCoverage};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use culprit_protocol::{
     CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourceShutdown, StateSnapshotDescription,
     TelemetryStream, source_observation::SourceObservation,
 };
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64},
+    },
+};
+use tokio::time::Instant;
 
 /// A store in the same region.
 const ROUND_TRIP: Duration = Duration::from_millis(30);
@@ -27,12 +36,25 @@ const GIVEN_UP: Duration = Duration::from_secs(10);
 pub(super) struct Archive {
     blobs: Arc<MemoryBlobs>,
     silent: Arc<AtomicBool>,
+    without_container: Arc<AtomicBool>,
+    /// What it answers for an object that it lost, or that is damaged.
+    lost: Arc<Mutex<BTreeMap<String, Option<Vec<u8>>>>>,
     upload_ms: Arc<AtomicU64>,
 }
 
 impl Archive {
     pub(super) fn answers(&self, answers: bool) {
         self.silent.store(!answers, Ordering::SeqCst);
+    }
+    /// It answers that it knows no object, and it takes none.
+    pub(super) fn has_container(&self, exists: bool) {
+        self.without_container.store(!exists, Ordering::SeqCst);
+    }
+    pub(super) fn lose(&self, object: &str, damaged: bool) {
+        self.lost.lock().unwrap().insert(object.into(), damaged.then(|| b"{}\n".to_vec()));
+    }
+    pub(super) fn find_everything_again(&self) {
+        self.lost.lock().unwrap().clear();
     }
     pub(super) fn uploads_take(&self, longer: Duration) {
         self.upload_ms.store(longer.as_millis().try_into().unwrap(), Ordering::SeqCst);
@@ -45,24 +67,33 @@ impl Archive {
         tokio::time::sleep(ROUND_TRIP).await;
         Ok(())
     }
+    async fn take(&self) -> Result<()> {
+        self.answer().await?;
+        if self.without_container.load(Ordering::SeqCst) { Err(DeliveryProblem::Transport.error()) } else { Ok(()) }
+    }
 }
 
 #[async_trait::async_trait]
 impl ObjectReadTransport for Archive {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         self.answer().await?;
-        self.blobs.get(key).await
+        if self.without_container.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let Some(lost) = self.lost.lock().unwrap().get(key).cloned() else { return self.blobs.get(key).await };
+        let bytes = lost.map(|bytes| (bytes.len() as u64, std::io::Cursor::new(bytes)));
+        Ok(bytes.map(|(bytes, body)| ObjectRead { etag: "\"damaged\"".into(), bytes, body: Box::pin(body) }))
     }
 }
 
 #[async_trait::async_trait]
 impl ObjectTransport for Archive {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
-        self.answer().await?;
+        self.take().await?;
         self.blobs.put(key, bytes, condition).await
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.answer().await?;
+        self.take().await?;
         tokio::time::sleep(Duration::from_millis(self.upload_ms.load(Ordering::SeqCst))).await;
         self.blobs.put_file(key, path, bytes).await
     }
@@ -315,5 +346,71 @@ impl<Log: ServiceReporter + Default> Shard<Log> {
                 return ranges;
             }
         }
+    }
+}
+
+/// Every sample has to be complete.
+#[derive(Default)]
+pub(super) struct Samples {
+    pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
+    pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
+}
+
+impl ServiceReporter for Samples {
+    fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        assert_eq!(event.status, CollectionStatus::Complete, "{:?}", event.diagnostic);
+        let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
+        self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
+        Ok(())
+    }
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        panic!("collection has to wait: {notice:?}")
+    }
+    fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        self.refused.lock().unwrap().push((connection.into(), refusal.clone(), samples));
+        Ok(())
+    }
+    fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl Samples {
+    /// A poll is due every minute and may start this much later.
+    pub(super) const LONGEST_GAP: Duration = Duration::from_secs(75);
+
+    pub(super) fn assert_on_time(&self, database: &str, during: Range<Instant>) {
+        let taken = self.taken.lock().unwrap();
+        let times = taken[database].iter().map(|(at, _)| *at).filter(|at| during.contains(at));
+        let times = [during.start].into_iter().chain(times).chain([during.end]).collect::<Vec<_>>();
+        let longest = times.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
+        assert!(longest <= Self::LONGEST_GAP, "{database} had no sample for {longest:?}");
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Diagnosis {
+    pub(super) sampled: Instant,
+    pub(super) records: u64,
+    pub(super) refusal: Option<DiagnosisRefusal>,
+}
+
+impl Shard<Samples> {
+    /// The diagnosis of every sample that a database gave until then, from the archive.
+    pub(super) async fn diagnoses(&self, database: &str, until: Instant) -> Vec<Diagnosis> {
+        let mut diagnoses = BTreeMap::new();
+        for range in self.archived().await {
+            if let SourceObservation::Diagnostics(description) = range.source.observation {
+                let parent = description.parent.capture.observation_id.clone();
+                assert!(diagnoses.insert(parent, description).is_none(), "one diagnosis for each sample");
+            }
+        }
+        let taken = self.log.taken.lock().unwrap();
+        let taken = taken[database].iter().filter(|(at, _)| *at < until);
+        let diagnosed = taken.map(|(at, id)| {
+            let found = diagnoses.remove(id).unwrap_or_else(|| panic!("{database} has no diagnosis after {at:?}"));
+            Diagnosis { sampled: *at, records: found.records.into(), refusal: found.refusal }
+        });
+        diagnosed.collect()
     }
 }

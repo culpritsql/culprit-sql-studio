@@ -1,7 +1,7 @@
 //! Recovery selection is independent of warehouse selection. Native providers own configuration and authentication.
 use crate::collector::delivery::{
     diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
-    recovery::RecoveryStore,
+    recovery::{RecoveryStore, is_unusable},
 };
 use crate::collector::outbox::Outbox;
 use culprit_admission::recovery_config::{RecoveryConfig, valid_provider_name};
@@ -12,7 +12,7 @@ use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_evidence::delivery::heads::DiagnosticHead;
 use culprit_evidence::delivery::object_store::provider::{RecoveryProvider, RecoveryTarget};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
-use culprit_protocol::{DiagnosticCapturePolicy, DiagnosticRestore};
+use culprit_protocol::{DiagnosisRefusal, DiagnosticCapturePolicy, DiagnosticRestore};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
@@ -55,7 +55,15 @@ impl<'store> DiagnosticRestore<dyn RecoveryStore<NativeRange> + 'store, Diagnost
         store: &(dyn RecoveryStore<NativeRange> + 'store),
         head: &DiagnosticHead,
     ) -> Result<()> {
-        self.0.restore_diagnostics(load_diagnostic_checkpoint(store, head).await?).await
+        match load_diagnostic_checkpoint(store, head).await {
+            Ok(checkpoint) => self.0.restore_diagnostics(checkpoint).await,
+            // The next diagnosis of this database starts a new history, and every other database keeps its own.
+            Err(error) if is_unusable(&error) => {
+                self.0.refused_diagnosis(&head.controller_key, &head.target, DiagnosisRefusal::HistoryMissing);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn restore_original(
@@ -69,8 +77,16 @@ impl<'store> DiagnosticRestore<dyn RecoveryStore<NativeRange> + 'store, Diagnost
             &manifest.reference_coverage,
         )? {
             let connection = manifest.source.logical_source_id()?;
-            let input = load_diagnostic_input(store, &manifest.range_id).await?;
-            self.0.restore_diagnostic_input(&connection, input, store).await?;
+            let restored = match load_diagnostic_input(store, &manifest.range_id).await {
+                Ok(input) => self.0.restore_diagnostic_input(&connection, input, store).await,
+                Err(error) => Err(error),
+            };
+            match restored {
+                Err(error) if is_unusable(&error) => {
+                    self.0.refused_diagnosis(&connection, &manifest.source.target, DiagnosisRefusal::HistoryMissing);
+                }
+                restored => restored?,
+            }
         }
         Ok(())
     }

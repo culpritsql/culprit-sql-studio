@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const REMINDER: Duration = Duration::from_secs(600);
+const REFUSAL_REMINDER: Duration = Duration::from_secs(24 * 3_600);
 
 /// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers.
 #[derive(Default)]
@@ -39,7 +40,8 @@ impl ArchiveNotice {
     }
 }
 
-/// Tells the operator once per connection and reason, and again after ten minutes if there are more by then.
+/// Tells the operator once per connection and reason, and again a day later if there are more by then. Lost history
+/// can touch every sample of a database for as long as an incident lasts, and the metric counts them.
 #[derive(Default)]
 struct RefusalNotice {
     told: BTreeMap<(String, DiagnosisRefusal), (u64, tokio::time::Instant)>,
@@ -49,7 +51,7 @@ impl RefusalNotice {
         for (key, samples) in refused {
             let (connection, refusal) = &key;
             observed.health.refused_diagnosis(connection, refusal, samples)?;
-            if self.told.get(&key).is_none_or(|(told, at)| *told != samples && at.elapsed() >= REMINDER) {
+            if self.told.get(&key).is_none_or(|(told, at)| *told != samples && at.elapsed() >= REFUSAL_REMINDER) {
                 observed.delegate.diagnosis_refused(connection, refusal, samples)?;
                 self.told.insert(key, (samples, tokio::time::Instant::now()));
             }
@@ -147,3 +149,6 @@ impl HealthSources {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

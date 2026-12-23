@@ -101,7 +101,10 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
             );
             let response = request.call().map_err(|_| transport())?;
             match response.status().as_u16() {
-                404 => Ok(None),
+                404 => match names_missing_bucket(response) {
+                    true => Err(locate_error!(transport())),
+                    false => Ok(None),
+                },
                 200 => {
                     let (etag, bytes) = metadata(&response)?;
                     Ok(Some(bridge::Download { etag, bytes, body: Box::new(response.into_body().into_reader()) }))
@@ -111,6 +114,15 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
         })
         .await
     }
+}
+
+/// Without the bucket nothing can be said about one of its objects. Only the body of the answer tells the two apart.
+fn names_missing_bucket(response: ureq::http::Response<ureq::Body>) -> bool {
+    use std::io::Read;
+    const MAX_ERROR_BYTES: u64 = 8 * 1024;
+    let mut body = Vec::new();
+    let _ = response.into_body().into_reader().take(MAX_ERROR_BYTES).read_to_end(&mut body);
+    String::from_utf8_lossy(&body).contains("<Code>NoSuchBucket</Code>")
 }
 
 #[cfg(feature = "write")]
@@ -223,7 +235,7 @@ fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)
         .and_then(|v| v.parse::<u64>().ok())
         .ok_or_else(integrity)?;
     if bytes > MAX_RANGE_BYTES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(integrity());
     }
     Ok((etag, bytes))
 }

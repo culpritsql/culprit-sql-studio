@@ -22,7 +22,8 @@ use culprit_native_collector::collector::delivery::sink::PublishedRange;
 use culprit_native_collector::collector::outbox::{DiagnosticInputState, OutboxDelivery};
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
-    CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+    CapturedRange, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    NativeRecordIdentity,
 };
 use std::{
     pin::Pin,
@@ -40,11 +41,15 @@ struct ColdCapture {
     original: (CollectionDescription, ExportedRecord),
     checkpoint: DiagnosticCheckpoint,
     payload_object: String,
-    _owner: Fence,
-    _archive: tempfile::TempDir,
+    owner: Fence,
+    archive: tempfile::TempDir,
 }
 impl ColdCapture {
     async fn new() -> Self {
+        Self::with_question(false).await
+    }
+    /// The fleet always says which question a read is to answer.
+    async fn with_question(asked: bool) -> Self {
         let archive = tempfile::tempdir().unwrap();
         let contract = Contract::new(
             "pipeline".into(),
@@ -78,6 +83,15 @@ impl ColdCapture {
             .unwrap()
             .capture;
         archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &derived).await;
+        if asked {
+            let incident = hot.checkpoint().await.episodes.remove(0);
+            let mut question = crate::capture_fixtures::investigations::investigation_fixture().intent;
+            question.focus = focus.clone().into();
+            (question.episode_id, question.episode_revision) = (incident.id.clone(), incident.revision);
+            question.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(incident.scope.clone());
+            assert!(question.is_valid());
+            hot.question = Some(question);
+        }
         let input = hot.capture(missing(focus.clone(), 10)).await;
         let focused = archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &input).await;
         let pending = store.pending_diagnostic_inputs(None, 10).await.unwrap();
@@ -107,7 +121,7 @@ impl ColdCapture {
         harness.outbox.begin_diagnostic_epoch(&owner, pending.high_sequence).await.unwrap();
         assert_eq!(harness.checkpoint().await, checkpoint);
         assert_missing_parent(&harness.outbox, &focus.participant().parent).await;
-        Self { harness, store, focus, input, original, checkpoint, payload_object, _owner: owner, _archive: archive }
+        Self { harness, store, focus, input, original, checkpoint, payload_object, owner, archive }
     }
     async fn assert_untouched(&self) {
         assert_missing_parent(&self.harness.outbox, &self.focus.participant().parent).await;
@@ -368,6 +382,55 @@ async fn an_archived_already_analyzed_parent_is_hydrated_exactly_without_requeue
     assert_eq!(reopened.recover().await.unwrap().source_debts, 0);
     assert_eq!(reopened.diagnostic_evidence(&cold.focus.participant().parent).await.unwrap(), cold.original);
     assert!(reopened.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
+}
+
+/// The archive answers, but it has lost the sample that this read was about.
+#[tokio::test]
+async fn a_read_whose_original_sample_is_lost_ends_its_question_and_other_databases_go_on() {
+    for fault in ["deleted rows", "damaged rows", "deleted manifest"] {
+        let mut cold = ColdCapture::with_question(true).await;
+        let archive = cold.archive.path().join("recovery");
+        let original = cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap();
+        let object = match fault {
+            "deleted manifest" => archive.join(format!("manifests/{}.json", original.digest().unwrap())),
+            _ => archive.join(&cold.payload_object),
+        };
+        if fault.starts_with("deleted") { std::fs::remove_file(object) } else { std::fs::write(object, b"{}\n") }
+            .unwrap();
+        let sequence = cold.store.recover(None, 1).await.unwrap().high_sequence;
+        cold.harness.outbox.begin_remote_epoch(&cold.owner, sequence).await.unwrap();
+        let mut request = participant();
+        request.database = Some("other".into());
+        let mut other = baseline(20, vec![request]);
+        let CollectionTarget::Database(database) = &mut other.source.target else { panic!() };
+        database.database = "other".into();
+        let other = cold.harness.capture(other).await;
+
+        let (outbox, policies) = (&mut cold.harness.outbox, &cold.harness.policies);
+        let store = cold.store.as_ref();
+        assert_eq!(analyze_pending(outbox, policies, &CancellationToken::new(), 9, Some(store)).await.unwrap(), 2);
+        assert_eq!(cold.harness.revisions(&other).await.len(), 1, "{fault}");
+        let revision = cold.harness.revisions(&cold.input).await.remove(0);
+        assert!(revision.investigation.is_none() && !revision.episode.has_owed_question(), "{fault}");
+        let expected = (DiagnosticLifecycle::Uncertain, DiagnosticAnalysisStatus::Unresolved);
+        assert_eq!((revision.episode.lifecycle, revision.episode.analysis), expected, "{fault}");
+
+        let diagnosis = cold.harness.derived_capture(&cold.input).await;
+        let outbox = &cold.harness.outbox;
+        if fault == "deleted manifest" {
+            // Only its own earlier check allows the archive to take an incident whose first sample is gone.
+            let checked = cold.store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0).manifest_digest;
+            let (kept, away) = (archive.join(format!("manifests/{checked}.json")), archive.join("away"));
+            std::fs::rename(&kept, &away).unwrap();
+            let delivery = outbox.delivery();
+            let prepared = delivery.prepare(&diagnosis.observation_id, original.contract.clone(), vec![]);
+            let (prepared, head) = (prepared.await.unwrap(), store.checkpoint_head().await.unwrap());
+            assert!(stage_and_commit(store, &cold.owner, head.as_deref(), &prepared).await.is_err());
+            std::fs::rename(&away, &kept).unwrap();
+        }
+        let diagnosis = archive_capture(outbox, store, &cold.owner, &original.contract, &diagnosis).await;
+        assert_eq!(refusal(&diagnosis), Some(&DiagnosisRefusal::HistoryMissing), "{fault}");
+    }
 }
 
 #[tokio::test]

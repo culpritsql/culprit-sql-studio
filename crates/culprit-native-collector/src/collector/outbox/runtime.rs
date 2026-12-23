@@ -143,8 +143,15 @@ impl Outbox {
             (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
         }));
     }
-    pub(crate) fn refused_diagnosis(&self, connection: String, refusal: culprit_protocol::DiagnosisRefusal) {
-        self.refused_diagnoses.send_modify(|refused| *refused.entry((connection, refusal)).or_default() += 1);
+    /// An input that came back from the archive has a digest in place of the connection, which tells nobody anything.
+    pub(crate) fn refused_diagnosis(
+        &self,
+        connection: &str,
+        target: &culprit_protocol::CollectionTarget,
+        refusal: culprit_protocol::DiagnosisRefusal,
+    ) {
+        let name = if culprit_model::valid_digest(connection) { target.name() } else { connection };
+        self.refused_diagnoses.send_modify(|refused| *refused.entry((name.to_owned(), refusal)).or_default() += 1);
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()

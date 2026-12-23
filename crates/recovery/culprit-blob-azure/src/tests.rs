@@ -199,3 +199,18 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_missing_container_is_an_outage_and_says_nothing_about_the_object() {
+    for (code, missing_object) in [("BlobNotFound", true), ("ContainerNotFound", false)] {
+        let answer = format!(
+            "HTTP/1.1 404 Not Found\r\nx-ms-error-code: {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let (port, task) = server(answer.into_bytes());
+        match fixture_transport(port, "/test").get("missing").await {
+            Ok(object) => assert!(object.is_none() && missing_object, "{code}"),
+            Err(error) => assert!(typed(error) == DeliveryProblem::Transport && !missing_object, "{code}"),
+        }
+        task.join().unwrap();
+    }
+}

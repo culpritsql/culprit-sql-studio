@@ -810,10 +810,16 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
 fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
     let intent = scenario.intent();
-    let unanswered = scenario.episode.leave_unanswered(&intent, at).unwrap().unwrap().episode;
+    let result = scenario.episode.latest.capture_ref();
+    let unanswered = scenario.episode.leave_unanswered(&intent, &result, at).unwrap().unwrap().episode;
     assert_eq!(unanswered.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(unanswered.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
     assert_eq!((&unanswered.lifecycle, &unanswered.latest), (&scenario.episode.lifecycle, &scenario.episode.latest));
     assert!(!unanswered.has_owed_question());
-    assert!(unanswered.leave_unanswered(&intent, at).unwrap().is_none());
+    assert!(unanswered.leave_unanswered(&intent, &result, at).unwrap().is_none());
+
+    let lost = scenario.episode.lose_history(&intent, at).unwrap().unwrap().episode;
+    assert_eq!((lost.analysis, &lost.issue), (unanswered.analysis, &unanswered.issue));
+    assert_eq!(lost.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert!(lost.lose_history(&intent, at).unwrap().is_none());
 }

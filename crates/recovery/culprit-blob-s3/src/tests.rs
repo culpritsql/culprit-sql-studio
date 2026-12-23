@@ -209,3 +209,20 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_missing_bucket_is_an_outage_and_says_nothing_about_the_object() {
+    for (code, missing_object) in [("NoSuchKey", true), ("NoSuchBucket", false)] {
+        let body = format!("<?xml version=\"1.0\"?><Error><Code>{code}</Code><Message>private</Message></Error>");
+        let head = format!("HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let (port, task) = server((head + &body).into_bytes());
+        match transport_at(port).get("state.json").await {
+            Ok(object) => assert!(object.is_none() && missing_object, "{code}"),
+            Err(error) => {
+                let outage = culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport);
+                assert!(error.detail == Some(outage) && !missing_object, "{code}");
+            }
+        }
+        task.join().unwrap();
+    }
+}

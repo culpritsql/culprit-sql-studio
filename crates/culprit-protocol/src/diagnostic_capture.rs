@@ -207,7 +207,7 @@ pub trait DiagnosticScopeKey: PartialEq {
     fn scope_key(&self) -> Result<String>;
 }
 
-/// Why the diagnosis of a sample ended without findings. The sample itself stays in the archive.
+/// Why the diagnosis of a sample has no findings, or not all of them. The sample itself stays in the archive.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -215,6 +215,8 @@ pub trait DiagnosticScopeKey: PartialEq {
 pub enum DiagnosisRefusal {
     /// The server's clock was behind the last sighting of an ongoing incident.
     ClockWentBack,
+    /// The archive has lost earlier evidence that this sample continues, so the sample can't be compared with it.
+    HistoryMissing,
     /// The content broke a rule of the analysis.
     Content { rule: Option<String> },
 }
@@ -224,6 +226,7 @@ impl DiagnosisRefusal {
     pub fn reason(&self) -> &str {
         match self {
             Self::ClockWentBack => "clock-went-back",
+            Self::HistoryMissing => "history-missing",
             Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
         }
     }

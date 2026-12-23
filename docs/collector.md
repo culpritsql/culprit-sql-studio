@@ -2441,7 +2441,7 @@ service reports the event `archive-unreachable` with the seconds so far, again e
 `culprit_collector_archive_silent_seconds` is 0 while the archive answers. At a start without the archive the collector
 reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
 every five seconds, reports the event with `collecting` set to `false`, and `/ready` answers
-`not ready: waiting for the archive`.
+`not ready: waiting for the archive`. An archive whose container doesn't exist counts as one that doesn't answer.
 
 A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
 in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at
@@ -2451,6 +2451,10 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   extends no incident. Ongoing blocking and long-running sessions still end as soon as a complete sample no longer shows
   them. Other incidents go on once the clock has caught up. An incident that such a sample shows for the first time
   isn't recorded; if a later sample still shows it, it starts there.
+- `history-missing`: the archive answers, but an object that the diagnosis needs is gone or doesn't match its digest.
+  Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question about
+  it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost object
+  before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - Any other reason is the rule that the sample broke.
 
 An uncertain incident from before a server restart or a failover never ends by itself. When the saved state of a

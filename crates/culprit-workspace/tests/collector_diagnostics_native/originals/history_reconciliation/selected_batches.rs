@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::object_store::state::ROOT_KEY;
-use culprit_evidence::delivery::originals::OriginalHistoryLookup;
+use culprit_evidence::delivery::originals::{OriginalHistoryLookup, OriginalHistoryPointer};
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
@@ -104,15 +104,15 @@ async fn selected_lookup_rejects_omitted_duplicate_foreign_and_cross_group_membe
     let lookup = fixture.store.diagnostic_original_groups(&keys).await.unwrap();
     let first = lookup.entries()[&keys[0]].clone().unwrap();
     let other = lookup.entries()[&keys[1]].clone().unwrap();
-    assert!(OriginalHistoryLookup::new(&keys, BTreeMap::from([(keys[0].clone(), Some(first.clone()))])).is_err());
-    assert!(
-        OriginalHistoryLookup::new(&[keys[0].clone()], BTreeMap::from([(keys[1].clone(), Some(other.clone()))]))
-            .is_err()
-    );
-    assert!(
-        OriginalHistoryLookup::new(&[keys[0].clone()], BTreeMap::from([(keys[0].clone(), Some(other.clone()))]))
-            .is_err()
-    );
+    let answer = |keys: &[String], key: &str, pointer: &OriginalHistoryPointer, lost: &[&String]| {
+        let lost = lost.iter().map(|key| key.to_string()).collect();
+        OriginalHistoryLookup::new(keys, BTreeMap::from([(key.to_owned(), Some(pointer.clone()))]), lost)
+    };
+    assert!(answer(&keys, &keys[0], &first, &[]).is_err());
+    assert!(answer(&keys, &keys[0], &first, &[&keys[0]]).is_err());
+    assert!(answer(&keys, &keys[0], &first, &[&keys[1]]).is_ok());
+    assert!(answer(&keys[..1], &keys[1], &other, &[]).is_err());
+    assert!(answer(&keys[..1], &keys[0], &other, &[]).is_err());
     let mut wrong_position = first.clone();
     wrong_position.reference.row_ordinal = other.reference.row_ordinal;
     assert!(authenticate_original_capture(&fixture.store, &[&wrong_position]).await.is_err());
@@ -121,6 +121,7 @@ async fn selected_lookup_rejects_omitted_duplicate_foreign_and_cross_group_membe
     let lookup = OriginalHistoryLookup::new(
         &keys,
         BTreeMap::from([(keys[0].clone(), Some(first)), (keys[1].clone(), Some(conflicting))]),
+        Default::default(),
     )
     .unwrap();
     assert!(lookup.captures().is_err());
@@ -159,7 +160,8 @@ async fn a_missing_or_tampered_selected_pointer_and_late_body_failure_never_beco
             }
             _ => unreachable!(),
         }
-        assert!(fixture.store.diagnostic_original_groups(&keys).await.is_err(), "{fault}");
+        let lookup = fixture.store.diagnostic_original_groups(&keys).await.unwrap();
+        assert!(lookup.lost().contains(&keys[0]) && !lookup.entries().contains_key(&keys[0]), "{fault}");
         assert!(fixture.harness.checkpoint().await.episodes.is_empty());
         assert_eq!(fixture.harness.calls.counts(), [1, 1, 1, 1]);
     }
@@ -218,7 +220,8 @@ async fn object_selected_lookup_uses_one_authoritative_root_and_keeps_genuine_po
     }
     let pointer = lookup.entries()[&keys[0]].as_ref().unwrap();
     blobs.corrupt_original_pointer(&digest(&pointer.bytes().unwrap()));
-    assert!(store.diagnostic_original_groups(&keys).await.is_err());
+    let lookup = store.diagnostic_original_groups(&keys).await.unwrap();
+    assert!(lookup.lost().contains(&keys[0]) && lookup.entries().len() == keys.len() - 1);
 }
 
 #[tokio::test]

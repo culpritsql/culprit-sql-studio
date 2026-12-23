@@ -275,7 +275,7 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
         episodes: vec![episode],
     };
     let references = ObservationReferences::default();
-    let mut available = StagedDiagnostics::new(&fixture.store, &fixture.native);
+    let mut available = StagedDiagnostics::new(&fixture.store, &fixture.native, None);
     assert_rule(
         available.authenticate_recovery_proofs(&references, &checkpoint).await.unwrap_err(),
         "delivery.staged_diagnostics.recovery_proof_matches_source",
@@ -287,7 +287,7 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
             .unwrap();
     let expected = missing.load(&fixture.native.range_id).await.err().unwrap();
     assert_eq!(expected.detail, DeliveryProblem::NotReady.error().detail);
-    let mut unavailable = StagedDiagnostics::new(&missing, &fixture.native);
+    let mut unavailable = StagedDiagnostics::new(&missing, &fixture.native, None);
     let error = unavailable.authenticate_recovery_proofs(&references, &checkpoint).await.unwrap_err();
     assert_eq!(error.detail, expected.detail);
     assert_eq!(error.diagnostic(), expected.diagnostic());

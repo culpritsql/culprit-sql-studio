@@ -54,10 +54,11 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
         root.validate(&contract)?;
         Ok(Self { id: root.store_id, contract, transport, domain: std::marker::PhantomData })
     }
+    /// Every other object hangs on this one. Without it the archive as a whole isn't there, so a caller waits for it.
     pub async fn root(&self) -> Result<(Root, String)> {
         let (root, etag) = read_json::<Root>(&*self.transport, ROOT_KEY, MAX_ROOT_BYTES)
             .await?
-            .ok_or_else(|| locate_error!(integrity(), "evidence.committed_root.missing"))?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::Transport.error(), "evidence.committed_root.missing"))?;
         root.validate(&self.contract)?;
         if root.store_id != self.id {
             return Err(locate_error!(integrity(), "evidence.committed_root.store_identity"));
@@ -204,7 +205,8 @@ pub async fn read_json<T: DeserializeOwned>(
 }
 pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> {
     if value.bytes > limit as u64 {
-        return Err(locate_error!(DeliveryProblem::Capacity.error()));
+        // The collector writes nothing of this kind that is larger.
+        return Err(locate_error!(integrity(), "evidence.recovery_object.size"));
     }
     let mut bytes = Vec::new();
     (&mut value.body)

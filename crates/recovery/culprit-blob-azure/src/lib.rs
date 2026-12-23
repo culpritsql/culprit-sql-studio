@@ -187,7 +187,7 @@ fn response_metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(Str
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or_else(transport_error)?;
     if bytes > MAX_RANGE_BYTES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(DeliveryProblem::Integrity.error());
     }
     Ok((etag, bytes))
 }

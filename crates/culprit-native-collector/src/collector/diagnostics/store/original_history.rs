@@ -47,9 +47,8 @@ impl CaptureStore {
         archived: Option<&BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
     ) -> Result<OriginalHistorySelection> {
         culprit_evidence::delivery::originals::validate_original_group_keys(keys)?;
-        if archived
-            .is_some_and(|entries| entries.len() != keys.len() || keys.iter().any(|key| !entries.contains_key(key)))
-        {
+        let own = keys.iter().collect::<BTreeSet<_>>();
+        if archived.is_some_and(|entries| entries.keys().any(|key| !own.contains(key))) {
             return Err(locate_error!(integrity()));
         }
         let mut captures = BTreeMap::<String, OriginalCaptureRequests>::new();
@@ -101,8 +100,12 @@ impl CaptureStore {
                 select_original(&mut selected, &key, &reference, &row.row)?;
             }
         }
-        let references =
-            keys.iter().map(|key| (key.clone(), selected.get(key).map(|(reference, _)| reference.clone()))).collect();
+        // A group that the caller doesn't list has lost its history in the archive. It isn't a new one.
+        let references = keys
+            .iter()
+            .filter(|key| selected.contains_key(*key) || archived.is_none_or(|entries| entries.contains_key(*key)))
+            .map(|key| (key.clone(), selected.get(key).map(|(reference, _)| reference.clone())))
+            .collect();
         let episodes = selected.into_values().map(|(_, episode)| episode).collect();
         Ok(OriginalHistorySelection { references, episodes })
     }
@@ -150,25 +153,22 @@ impl CaptureStore {
         let OriginalHistorySelection { references, episodes: historical } =
             self.original_history_selection(&keys, Some(&reconciled))?;
         reconciled = references;
-        if historical.iter().any(|episode| {
-            episode.retained_in_checkpoint()
-                && !input
-                    .checkpoint
-                    .as_ref()
-                    .is_some_and(|checkpoint| checkpoint.episodes.iter().any(|active| active.id == episode.id))
-        }) {
-            return Err(locate_error!(DeliveryProblem::NotReady.error()));
+        let open = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+        let open = open.map(|episode| episode.id.as_str()).collect::<BTreeSet<_>>();
+        let mut closed = Vec::new();
+        for episode in historical {
+            if open.contains(episode.id.as_str()) {
+                continue;
+            }
+            // The checkpoint that owes this incident an answer is lost, so the incident can't go on from here.
+            if episode.retained_in_checkpoint() {
+                reconciled.remove(&episode.original_group_key()?.ok_or_else(|| locate_error!(integrity()))?);
+            } else {
+                closed.push(episode);
+            }
         }
         input.original_history = Some(reconciled.clone());
-        input.historical_episodes = historical
-            .into_iter()
-            .filter(|episode| {
-                !input
-                    .checkpoint
-                    .as_ref()
-                    .is_some_and(|checkpoint| checkpoint.episodes.iter().any(|active| active.id == episode.id))
-            })
-            .collect();
+        input.historical_episodes = closed;
         let json = encode(&reconciled)?;
         if json.len() > MAX_RESTORED_INPUT_BYTES {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));

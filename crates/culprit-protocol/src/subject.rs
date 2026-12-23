@@ -111,6 +111,15 @@ impl CollectionTarget {
         }
     }
 
+    /// What an operator calls it. This isn't unique, so it never identifies the target.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Database(database) => &database.database,
+            Self::Shared(resource) => &resource.native.id,
+            Self::ConfiguredConnection(connection) => &connection.name,
+        }
+    }
+
     pub fn database(&self) -> Option<&DatabaseIdentity> {
         match self {
             Self::Database(database) => Some(database),

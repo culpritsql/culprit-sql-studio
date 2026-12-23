@@ -102,7 +102,7 @@ async fn archive(
     let previous = store.checkpoint_head().await.unwrap();
     stage_and_commit(store, fence, previous.as_deref(), &prepared).await.unwrap()
 }
-fn inventory() -> FleetInventory {
+pub(super) fn inventory() -> FleetInventory {
     FleetInventory {
         targets: vec![FleetTarget {
             id: "configured-target".into(),

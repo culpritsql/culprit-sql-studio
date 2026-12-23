@@ -1,10 +1,11 @@
-//! Optional native questions wait for absent sealed evidence; they never repair corrupt evidence or acknowledge it.
+//! Optional native questions wait for sealed evidence that is absent or that the archive lost. They never repair it or
+//! acknowledge it, and a damaged local file still stops the run.
 
-use crate::collector::delivery::recovery::RecoveryStore;
+use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
 use crate::collector::diagnostics::resolve_evidence;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
-use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
+use culprit_model::error_detail::OutboxProblem;
 use culprit_model::{Error, ErrorDetail, Result};
 use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 use tokio_util::sync::CancellationToken;
@@ -23,11 +24,7 @@ pub(super) async fn resolve_optional_evidence(
 }
 
 pub(super) fn evidence_unavailable(error: &Error) -> bool {
-    matches!(
-        error.detail,
-        Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture))
-            | Some(ErrorDetail::Delivery(DeliveryProblem::NotReady | DeliveryProblem::Transport))
-    )
+    error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) || unreachable(error) || is_unusable(error)
 }
 
 /// One outcome owner keeps unconfirmed/missing evidence distinct from an actual verifier refusal.

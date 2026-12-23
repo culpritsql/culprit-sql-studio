@@ -1,6 +1,7 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::*;
+use crate::collector::delivery::recovery::is_unusable;
 use crate::collector::diagnostics::{check_archive_answers, read_recovery, resolve_evidence};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
@@ -446,6 +447,8 @@ impl Investigations {
             recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
         };
         match read_recovery(read, cancellation).await {
+            // Without the archived result nothing can tell whether it was used, and nobody can use it any more.
+            Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => Ok(true),
             Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),
             recovered => Ok(recovered?.unwrap_or(false)),
         }

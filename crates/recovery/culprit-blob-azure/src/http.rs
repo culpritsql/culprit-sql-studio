@@ -49,7 +49,9 @@ impl BlobRequest {
             .header("Accept-Encoding", "identity")
             .call()
             .map_err(|_| transport_error())?;
-        if response.status().as_u16() == 404 {
+        // Without the container nothing can be said about one of its objects.
+        let no_container = response.headers().get("x-ms-error-code").is_some_and(|code| code == "ContainerNotFound");
+        if response.status().as_u16() == 404 && !no_container {
             return Ok(None);
         }
         if response.status().as_u16() != 200 {

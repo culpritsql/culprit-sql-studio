@@ -4,10 +4,11 @@ use super::*;
 use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_model::{error_detail::DeliveryProblem, locate_error, plan::digest};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticAncestryReference, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream,
-    diagnostic_revision::RevisionEvidence,
+    CollectionTarget, DiagnosisRefusal, DiagnosticAncestryReference, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES,
+    TelemetryStream, diagnostic_revision::RevisionEvidence,
 };
 
+use crate::collector::delivery::recovery::{is_lost, is_unusable};
 use culprit_core::telemetry::ObservationReferences;
 
 /// Validates staged evidence before the authoritative commit can release a native input.
@@ -21,14 +22,61 @@ pub(in crate::collector::delivery) async fn validate_staged(
     let rows = read_rows(store, manifest, None).await?;
     let references = rows.iter().map(|row| &row.record).collect::<ObservationReferences>();
     let checkpoint = validate_checkpoint(&references, description, &manifest.source)?;
-    let mut validation = StagedDiagnostics::new(store, manifest);
-    validation.authenticate_investigations(&references).await?;
-    validation.authenticate_episode_reports(&references, &checkpoint).await?;
-    validation.authenticate_recovery_proofs(&references, &checkpoint).await?;
-    validation.authenticate_exact_references(&references, &checkpoint).await?;
-    validation.authenticate_parent(description).await?;
-    validate_original_history(store, manifest, &rows).await
+    let mut validation = StagedDiagnostics::new(store, manifest, None);
+    match Box::pin(validation.authenticate(&references, &checkpoint, description, &rows)).await {
+        Err(error) if is_lost(&error) => {}
+        checked => return checked,
+    }
+    // An incident can outlive its first sample here. Refusing every later diagnosis would fill the queue, so what the
+    // archive verified with the previous diagnosis of this database counts. Everything new is still checked.
+    let accepted = AcceptedIncidents::load(store, &checkpoint.key()?).await?;
+    let mut validation = StagedDiagnostics::new(store, manifest, Some(accepted));
+    Box::pin(validation.authenticate(&references, &checkpoint, description, &rows)).await
 }
+
+/// The incidents of the last diagnosis that this archive accepted for the same database.
+#[derive(Default)]
+struct AcceptedIncidents(BTreeMap<String, (DiagnosticEpisode, BTreeSet<String>)>);
+
+impl AcceptedIncidents {
+    async fn load(store: &dyn RecoveryStore<NativeRange>, controller_key: &str) -> Result<Self> {
+        let mut cursor = None;
+        loop {
+            let page = store.diagnostic_heads(cursor.as_deref(), MAX_HEADS_PAGE).await?;
+            if let Some(head) = page.heads.iter().find(|head| head.controller_key == controller_key) {
+                return match load_diagnostic_checkpoint(store, head).await {
+                    Ok(accepted) => Self::new(accepted.checkpoint),
+                    Err(error) if is_lost(&error) => Ok(Self::default()),
+                    Err(error) => Err(error),
+                };
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return Ok(Self::default());
+            }
+        }
+    }
+
+    fn new(checkpoint: DiagnosticCheckpoint) -> Result<Self> {
+        let known = |episode: DiagnosticEpisode| {
+            let links = RevisionEvidence::episode_links(&episode)?;
+            let references = links.into_iter().filter_map(|link| link.record()).map(DiagnosticEvidenceRef::key);
+            let references = references.collect::<Result<_>>()?;
+            Ok((episode.id.clone(), (episode, references)))
+        };
+        checkpoint.episodes.into_iter().map(known).collect::<Result<_>>().map(Self)
+    }
+
+    fn incident(&self, next: &DiagnosticEpisode) -> Option<&DiagnosticEpisode> {
+        self.0.get(&next.id).map(|(episode, _)| episode).filter(|episode| episode.check_origin(next).is_ok())
+    }
+
+    fn knows(&self, episode: &str, reference: &str) -> bool {
+        self.0.get(episode).is_some_and(|(_, references)| references.contains(reference))
+    }
+}
+
+const MAX_HEADS_PAGE: u32 = 128;
 
 fn validate_checkpoint(
     references: &ObservationReferences,
@@ -62,6 +110,7 @@ struct StagedDiagnostics<'a> {
     authenticated_reports: BTreeSet<String>,
     original_sources: BTreeMap<String, DiagnosticOriginalEvidence>,
     shared_references: BTreeMap<String, BTreeSet<String>>,
+    accepted: Option<AcceptedIncidents>,
 }
 
 // A range can be shared by different evidence. Keep one capacity policy and distinguish the failed use.
@@ -111,7 +160,11 @@ impl ManifestUse {
 }
 
 impl<'a> StagedDiagnostics<'a> {
-    fn new(store: &'a dyn RecoveryStore<NativeRange>, manifest: &'a RangeManifest) -> Self {
+    fn new(
+        store: &'a dyn RecoveryStore<NativeRange>,
+        manifest: &'a RangeManifest,
+        accepted: Option<AcceptedIncidents>,
+    ) -> Self {
         Self {
             store,
             manifest,
@@ -120,7 +173,23 @@ impl<'a> StagedDiagnostics<'a> {
             authenticated_reports: BTreeSet::new(),
             original_sources: BTreeMap::new(),
             shared_references: BTreeMap::new(),
+            accepted,
         }
+    }
+
+    async fn authenticate(
+        &mut self,
+        references: &ObservationReferences,
+        checkpoint: &DiagnosticCheckpoint,
+        description: &DiagnosticCaptureDescription,
+        rows: &[ExportedRecord],
+    ) -> Result<Vec<OriginalHistoryPointer>> {
+        self.authenticate_investigations(references).await?;
+        self.authenticate_episode_reports(references, checkpoint).await?;
+        self.authenticate_recovery_proofs(references, checkpoint).await?;
+        self.authenticate_exact_references(references, checkpoint).await?;
+        self.authenticate_parent(description).await?;
+        validate_original_history(self.store, self.manifest, rows, self.accepted.is_some()).await
     }
 
     async fn authenticate_investigations(&mut self, references: &ObservationReferences) -> Result<()> {
@@ -160,14 +229,22 @@ impl<'a> StagedDiagnostics<'a> {
         let authenticated_reports = &mut self.authenticated_reports;
         let original_sources = &mut self.original_sources;
         let shared_references = &mut self.shared_references;
+        let accepted = self.accepted.as_ref();
         let mut authenticated_tasks = BTreeSet::new();
         for episode in
             references.diagnostic_revisions.iter().map(|revision| &revision.episode).chain(&checkpoint.episodes)
         {
-            if episode.signal.task_point().is_some() && authenticated_tasks.insert(episode.id.clone()) {
+            let accepted = accepted.and_then(|accepted| accepted.incident(episode));
+            if accepted.is_none()
+                && episode.signal.task_point().is_some()
+                && authenticated_tasks.insert(episode.id.clone())
+            {
                 task_holders::authenticate_episode(store, &manifest.contract, episode).await?;
             }
             for capture in episode.source_read_captures() {
+                if accepted.is_some_and(|before| before.source_read_captures().any(|known| known == capture)) {
+                    continue;
+                }
                 let native = culprit_evidence::delivery::recovery::reopen(
                     store,
                     &range_id_for(&manifest.contract, &capture.capture)?,
@@ -186,6 +263,9 @@ impl<'a> StagedDiagnostics<'a> {
                 source_reads::authenticate(store, intent).await?;
             }
             let Some(report) = &episode.report else { continue };
+            if accepted.is_some_and(|before| before.report.as_ref() == Some(report)) {
+                continue;
+            }
             let range_id = range_id_for(&manifest.contract, &report.evidence().capture)?;
             if !manifests.contains_key(&range_id) {
                 ManifestUse::Report.check_capacity(manifests.len())?;
@@ -220,6 +300,7 @@ impl<'a> StagedDiagnostics<'a> {
         let authenticated = &mut self.authenticated_intents;
         let original_sources = &mut self.original_sources;
         let shared_references = &mut self.shared_references;
+        let accepted = self.accepted.as_ref();
         let mut activity = BTreeMap::<String, Vec<(&DiagnosticEpisode, &DiagnosticRecoveryProof)>>::new();
         for episode in
             references.diagnostic_revisions.iter().map(|revision| &revision.episode).chain(&checkpoint.episodes)
@@ -227,6 +308,12 @@ impl<'a> StagedDiagnostics<'a> {
             let Some(proof) = &episode.recovery else {
                 continue;
             };
+            if accepted
+                .and_then(|accepted| accepted.incident(episode))
+                .is_some_and(|before| before.recovery.as_ref() == Some(proof))
+            {
+                continue;
+            }
             let key = range_id_for(&manifest.contract, &proof.capture().capture)?;
             if !manifests.contains_key(&key) {
                 ManifestUse::Recovery.check_capacity(manifests.len())?;
@@ -295,6 +382,13 @@ impl<'a> StagedDiagnostics<'a> {
         let manifests = &mut self.manifests;
         let shared_references = &self.shared_references;
         for (reference_key, ReferencedRow { reference, episodes }) in exact_references(references, checkpoint)? {
+            if self
+                .accepted
+                .as_ref()
+                .is_some_and(|accepted| episodes.iter().all(|episode| accepted.knows(episode, &reference_key)))
+            {
+                continue;
+            }
             let range_id = range_id_for(&manifest.contract, &reference.capture)?;
             if !manifests.contains_key(&range_id) {
                 ManifestUse::Reference.check_capacity(manifests.len())?;
@@ -323,13 +417,17 @@ impl<'a> StagedDiagnostics<'a> {
             return Err(locate_error!(invalid(), "delivery.staged_diagnostics.parent_receipt_matches"));
         }
         if parent.source.target != manifest.source.target {
+            let intent = native_intent(&parent)?
+                .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_intent_present"))?;
+            validate_foreign_parent_intent(intent, &manifest.source)?;
+            // This diagnosis says that it couldn't find what the read was about, so it draws nothing from the read.
+            if description.refusal == Some(DiagnosisRefusal::HistoryMissing) {
+                return Ok(());
+            }
             let recovered = load_diagnostic_input(store, &parent.range_id).await?;
             if recovered.range().manifest_digest() != parent.digest()? {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.parent_manifest_digest_matches"));
             }
-            let intent = native_intent(&parent)?
-                .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_intent_present"))?;
-            validate_foreign_parent_intent(intent, &manifest.source)?;
             authenticate_investigation_intent(store, &parent.contract, intent, authenticated).await?;
         }
         Ok(())
@@ -340,6 +438,7 @@ async fn validate_original_history(
     store: &dyn RecoveryStore<NativeRange>,
     manifest: &RangeManifest,
     rows: &[ExportedRecord],
+    history_missing: bool,
 ) -> Result<Vec<OriginalHistoryPointer>> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&manifest.source.target.engine())?;
@@ -363,8 +462,15 @@ async fn validate_original_history(
         let keys = current_originals.keys().cloned().collect::<Vec<_>>();
         let lookup = store.diagnostic_original_groups(&keys).await?;
         lookup.validate_for(&keys)?;
+        if !history_missing && !lookup.lost().is_empty() {
+            return Err(locate_error!(invalid(), "delivery.staged_diagnostics.prior_original_pointer_present"));
+        }
         for pointers in lookup.captures()? {
-            let prior = Box::pin(authenticate_original_capture(store, &pointers)).await?;
+            let prior = match Box::pin(authenticate_original_capture(store, &pointers)).await {
+                // Nothing is left to compare with. The new record takes the place of the lost one.
+                Err(error) if history_missing && is_unusable(&error) => continue,
+                prior => prior?,
+            };
             for pointer in pointers {
                 let before = prior_original_episode(&prior.record(&pointer.reference)?.record)?;
                 let current = current_original_for_prior_group(&current_originals, &pointer.group_key)?;

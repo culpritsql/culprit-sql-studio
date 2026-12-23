@@ -284,11 +284,11 @@ impl Outbox {
         input: Box<DiagnosticInput>,
         diagnosis: Diagnosis,
     ) -> Result<HistoryStep<()>> {
-        let connection = input.connection.clone();
+        let (connection, target) = (input.connection.clone(), input.source.target.clone());
         Ok(match self.files.run(|| move |files| files.commit_or_refuse(&input, diagnosis)).await? {
             HistoryStep::Saved(refusal) => {
                 if let Some(refusal) = refusal {
-                    self.refused_diagnosis(connection, refusal);
+                    self.refused_diagnosis(&connection, &target, refusal);
                 }
                 HistoryStep::Saved(())
             }

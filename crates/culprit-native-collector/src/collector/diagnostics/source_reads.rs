@@ -107,8 +107,8 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
             checkpoint.episodes[index] = revision.episode.clone();
             revisions.push(revision);
         }
-        // A missing earlier immutable admission/history head can arrive after the result range. It cannot be
-        // reconstructed from a current same-ID actor or promoted from the captured data rows.
+        // The read starts only after its admission is saved in the queue, and a start restores every diagnosis before
+        // the answers. So an admission that is missing here was lost with its queue. No later sample brings it back.
         SourceReadStageState::Pending | SourceReadStageState::Deferred { .. } => return Ok(None),
         SourceReadStageState::Captured { .. } | SourceReadStageState::Answered { .. } => {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));

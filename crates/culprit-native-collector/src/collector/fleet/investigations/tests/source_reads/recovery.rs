@@ -17,7 +17,10 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState};
+use culprit_protocol::{
+    DiagnosisRefusal, OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+};
+use std::path::Path;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -300,22 +303,8 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let before = runtime.native_calls();
     let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
     let result_range = &archived[&capture.capture.observation_id].manifest().range_id;
-    let heads = store.diagnostic_heads(None, 10).await.unwrap();
-    assert_eq!(heads.heads.len(), 1);
     let directory = tempfile::tempdir().unwrap();
-    let mut cold = Outbox::create_remote(
-        crate::collector::capture::test_capture_admission(),
-        &directory.path().join("outbox"),
-        OutboxLimits::default(),
-        store.id(),
-    )
-    .unwrap();
-    cold.recover().await.unwrap();
-    cold.restore_diagnostics(load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap()).await.unwrap();
-    let recovered = load_diagnostic_input(&store, result_range).await.unwrap();
-    cold.restore_diagnostic_input("saved-source", recovered, &store).await.unwrap();
-    let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
-    cold.begin_diagnostic_epoch(&owner, high_sequence).await.unwrap();
+    let mut cold = cold_start(directory.path(), &store, &owner, result_range).await;
     let policies = runtime.policies();
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
@@ -329,6 +318,69 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
         Some(&capture)
     );
     assert_eq!(runtime.native_calls(), before);
+}
+
+/// A new queue after the old one was lost. As at every start, the last diagnosis comes back before the waiting answer.
+async fn cold_start(directory: &Path, store: &ObjectRecoveryStore, owner: &Fence, answer: &str) -> Outbox {
+    let heads = store.diagnostic_heads(None, 10).await.unwrap().heads;
+    let [head] = heads.as_slice() else { panic!("one database") };
+    let mut cold = Outbox::create_remote(
+        crate::collector::capture::test_capture_admission(),
+        &directory.join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
+    cold.recover().await.unwrap();
+    cold.restore_diagnostics(load_diagnostic_checkpoint(store, head).await.unwrap()).await.unwrap();
+    let answer = load_diagnostic_input(store, answer).await.unwrap();
+    cold.restore_diagnostic_input("saved-source", answer, store).await.unwrap();
+    let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
+    cold.begin_diagnostic_epoch(owner, high_sequence).await.unwrap();
+    cold
+}
+
+#[tokio::test]
+async fn an_answer_whose_admission_was_lost_with_the_queue_ends_the_question() {
+    let archive = tempfile::tempdir().unwrap();
+    let contract =
+        Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
+            .unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
+    let original = gateway_answer(&mut runtime).await;
+    // The queue still has its own copies, which the planner needs without an archive.
+    commit_ready(&runtime, &store, &owner, &contract).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let Outcome::FocusedComplete { result: capture } = runtime.execute(&job).await.outcome else { panic!() };
+    let delivery = runtime.fixture.outbox.delivery();
+    let answer = delivery.prepare(&capture.capture.observation_id, contract.clone(), vec![]).await.unwrap();
+    let previous = store.checkpoint_head().await.unwrap();
+    let answer = stage_and_commit(&store, &owner, previous.as_deref(), &answer).await.unwrap();
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut cold = cold_start(directory.path(), &store, &owner, &answer.manifest().range_id).await;
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
+    let incident = async |outbox: &Outbox| {
+        let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap();
+        page.checkpoints[0].episodes.iter().find(|episode| episode.id == original.id).unwrap().clone()
+    };
+    assert!(incident(&cold).await.source_reads.get(question).unwrap().needs_admission());
+
+    let policies = runtime.policies();
+    assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
+    let ended = incident(&cold).await;
+    assert_eq!(
+        ended.source_reads.get(question).unwrap().state,
+        SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable }
+    );
+    assert_eq!(ended.report, original.report);
+    let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
+    assert_eq!(cold.delivery().refused_diagnoses(), [refused].into());
+    assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 0);
 }
 
 pub(in crate::collector::fleet::investigations::tests) async fn archive_ready(

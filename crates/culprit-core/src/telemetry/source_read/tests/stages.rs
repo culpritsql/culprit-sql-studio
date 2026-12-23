@@ -158,10 +158,16 @@ fn exact_question_key_matches_actual_intent_and_keeps_changed_focus_from_replaci
     );
     let collecting = enrolled.transition_source_read(&compiler.focus, SourceReadStageState::Collecting).unwrap();
     assert!(collecting.has_owed_question());
-    let unanswered = collecting.leave_unanswered(&intent, "2020-01-01T01:00:00Z").unwrap().unwrap().episode;
-    assert!(!unanswered.has_owed_question());
-    let stopped = &unanswered.source_reads.get(compiler.focus.question).unwrap().state;
-    assert!(matches!(stopped, SourceReadStageState::Stopped { .. }), "{stopped:?}");
+    let (result, at) = (enrolled.latest.capture_ref(), "2020-01-01T01:00:00Z");
+    let lost = collecting.lose_history(&intent, at).unwrap().unwrap();
+    assert!(lost.is_valid() && lost.investigation.is_none());
+    let unanswered = collecting.leave_unanswered(&intent, &result, at).unwrap().unwrap();
+    assert!(unanswered.is_valid() && unanswered.investigation.is_some());
+    for ended in [lost.episode, unanswered.episode] {
+        assert!(!ended.needs_question(&intent.focus));
+        let stopped = &ended.source_reads.get(compiler.focus.question).unwrap().state;
+        assert!(matches!(stopped, SourceReadStageState::Stopped { .. }), "{stopped:?}");
+    }
     assert!(matches!(
         collecting
             .plan_source_read_for_execution(

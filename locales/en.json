@@ -6156,6 +6156,7 @@
   "outbox.cli.verify": "Verify a committed capture and quarantine it if integrity checks fail.",
   "outbox.diagnosis_refused_clock": "The server clock of {connection} went back. This sample stays in the archive but changes no incident. Ongoing incidents continue once the clock has caught up.",
   "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",
+  "outbox.diagnosis_refused_history": "Earlier history of {connection} is missing or damaged in the archive. Incidents that need it become uncertain, and later samples are diagnosed without it.",
   "outbox.integrity": "The telemetry outbox failed integrity checks. Inspect its retained files before collecting again.",
   "outbox.invalid_limits": "Outbox limits must allow 1 MiB to 1 TiB and between 1 and 10,000 captures.",
   "outbox.journal.unsupported_format": "This Outbox journal uses an unsupported format.",

@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 pub type DiagnosticUpdate =
     culprit_protocol::collector_diagnostics::DiagnosticUpdate<DiagnosticEpisode, DiagnosticInvestigationIntent>;
 
-/// The update to commit, and why it has no findings when the sample couldn't be used.
+/// The update to commit, and why it has no findings, or not all of them, when the sample couldn't be used in full.
 pub struct Diagnosis {
     pub update: DiagnosticUpdate,
     pub refusal: Option<DiagnosisRefusal>,
@@ -37,6 +37,8 @@ pub struct DiagnosticAnalysisInput<'a> {
     pub investigation: Option<&'a DiagnosticInvestigationLineage>,
     pub rows: &'a [DiagnosticOriginalRow<'a>],
     pub checkpoint: Option<&'a DiagnosticCheckpoint>,
+    /// The last evidence of every closed group in this sample, or None for a new one. A group that isn't listed is known
+    /// to the archive, but its evidence is lost.
     pub original_history: Option<&'a BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
     pub historical_episodes: &'a [DiagnosticEpisode],
     pub counter_predecessors: &'a [CounterIncidentFrame],
@@ -74,6 +76,7 @@ impl DiagnosticAnalysisInput<'_> {
         let route = diagnostic_route(self.source, self.investigation)?
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         let step_id = self.step_id(policy, &route)?;
+        let mut history_missing = false;
         let update = match route {
             DiagnosticRoute::Activity => {
                 let rows = DiagnosticActivityRow::from_originals(self.rows)?;
@@ -96,11 +99,17 @@ impl DiagnosticAnalysisInput<'_> {
                 DiagnosticCheckpoint::check_observation(Some(previous), &self.source.target, self.parent, analyzed_at)?;
                 DiagnosticFocusUpdate::publish(&previous.target, self.parent, previous.episodes.clone(), Vec::new())?
             }
-            DiagnosticRoute::Original(_) => DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?
-                .with_replication_history(self.checkpoint, self.replication_predecessors)?
-                .with_counter_predecessors(self.counter_predecessors)?
-                .observe(self.checkpoint, self.historical_episodes, analyzed_at)?
-                .into_commit(),
+            DiagnosticRoute::Original(_) => {
+                let mut original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?;
+                if let Some(history) = self.original_history {
+                    history_missing = original.leave_out_unknown(|group| history.contains_key(group))?;
+                }
+                original
+                    .with_replication_history(self.checkpoint, self.replication_predecessors)?
+                    .with_counter_predecessors(self.counter_predecessors)?
+                    .observe(self.checkpoint, self.historical_episodes, analyzed_at)?
+                    .into_commit()
+            }
             // The result needs its original basis, which only the source-read path can supply.
             DiagnosticRoute::SourceRead => return Err(locate_error!(CollectionStop::InvalidPage.error())),
         };
@@ -108,7 +117,7 @@ impl DiagnosticAnalysisInput<'_> {
         let continued =
             |episode: &&DiagnosticEpisode| update.revisions.iter().any(|revision| revision.episode.id == episode.id);
         Ok(Diagnosis {
-            refusal: update.refusal,
+            refusal: update.refusal.or(history_missing.then_some(DiagnosisRefusal::HistoryMissing)),
             update: DiagnosticUpdate {
                 step_id,
                 analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)

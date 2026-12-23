@@ -193,7 +193,7 @@ impl Files {
             Err(error) => return Ok(Commit::Refused(error)),
             Ok(sized) => sized,
         };
-        let originals = self.validate_diagnostic_update(current, input, update)?;
+        let originals = self.validate_diagnostic_update(current, input, diagnosis)?;
         let controller_target = input.controller_target()?.clone();
         let binding = self
             .inherited_binding(originals)?
@@ -280,8 +280,9 @@ impl Files {
         &mut self,
         current: DiagnosticInput,
         input: &DiagnosticInput,
-        update: &DiagnosticUpdate,
+        diagnosis: &Diagnosis,
     ) -> Result<BTreeSet<String>> {
+        let update = &diagnosis.update;
         let mut originals = CommitOriginals::new(current)?;
         let current = originals.current();
         let acknowledged = self.journal.with_conn(|conn| {
@@ -310,7 +311,9 @@ impl Files {
             return Err(locate_error!(integrity()));
         }
         let transition = super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
-        let intent = current.investigation_intent()?;
+        // Without the evidence behind the question there is nothing to verify it against. It only ends.
+        let history_missing = diagnosis.refusal == Some(DiagnosisRefusal::HistoryMissing);
+        let intent = current.investigation_intent()?.filter(|_| !history_missing);
         if let Some(intent) = intent {
             self.verify_investigation_intent(intent)?;
         }
@@ -337,7 +340,7 @@ impl Files {
             let source_read_result = revision
                 .investigation
                 .as_deref()
-                .map(|event| self.validate_investigation_event(event, &current))
+                .map(|event| self.validate_investigation_event(event, &current, history_missing))
                 .transpose()?
                 .flatten();
             if revision.previous_revision.is_none() {
@@ -387,7 +390,13 @@ impl Files {
                     }
                 }
             }
-            self.validate_source_read_revision(prior, revision, source_read_result.as_ref(), &current)?;
+            self.validate_source_read_revision(
+                prior,
+                revision,
+                source_read_result.as_ref(),
+                &current,
+                history_missing,
+            )?;
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
@@ -510,11 +519,14 @@ impl Files {
         &mut self,
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
+        history_missing: bool,
     ) -> Result<Option<CollectionDescription>> {
         if !event.is_valid() {
             return Err(locate_error!(integrity()));
         }
-        self.verify_investigation_intent(&event.intent)?;
+        if !history_missing {
+            self.verify_investigation_intent(&event.intent)?;
+        }
         if matches!(event.intent.focus, DiagnosticFocus::SourceRead { .. })
             && matches!(event.outcome, DiagnosticInvestigationOutcome::Captured { .. })
         {

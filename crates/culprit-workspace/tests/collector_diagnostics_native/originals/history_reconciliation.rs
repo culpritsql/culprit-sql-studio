@@ -17,8 +17,8 @@ use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
-    TelemetryStream, collector_fleet::ActivityPolicy,
+    CollectionBudget, CollectionSubject, DiagnosisRefusal, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    MAX_DIAGNOSTIC_EPISODES, TelemetryStream, collector_fleet::ActivityPolicy,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
@@ -198,7 +198,8 @@ impl History {
         );
         assert_eq!(before, self.harness.calls.counts());
         let revisions = self.harness.revisions(&native).await;
-        assert!(self.harness.checkpoint().await.episodes.is_empty());
+        let saved = self.harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+        assert!(saved.checkpoints.iter().all(|checkpoint| checkpoint.episodes.is_empty()));
         let capture = self.harness.outbox.status(20,None).await.unwrap().entries.into_iter().find(|entry|
             matches!(&entry.request.selection,CollectionSelection::Diagnostics{parent,..} if parent.capture==native)
         ).unwrap().capture;
@@ -282,67 +283,50 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     assert_eq!(fixture.harness.calls.counts(), [66, 66, 66, 66]);
 }
 #[tokio::test]
-async fn unavailable_missing_tampered_or_partial_history_defers_without_new_episode_or_native_reopen() {
-    for fault in ["unavailable", "missing-hint", "tampered-hint", "partial-body"] {
+async fn history_that_no_archive_can_be_asked_for_defers_its_input() {
+    let mut fixture = History::new().await;
+    fixture.process(frame(0, 1)).await;
+    let input = fixture.seen_again(0..1).await;
+    let captures = fixture.harness.outbox.status(20, None).await.unwrap().captures;
+    let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
+    assert!(analyze_pending(outbox, policies, &CancellationToken::new(), 1, None).await.is_err());
+    assert_eq!(outbox.status(20, None).await.unwrap().captures, captures);
+    let pending = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    assert_eq!(pending.parent.capture, input);
+}
+
+/// The archive answers, but it has lost what it knew about the first of two incidents, or about both.
+#[tokio::test]
+async fn a_sample_is_diagnosed_without_the_history_that_the_archive_lost_and_other_databases_go_on() {
+    for (fault, found) in
+        [("deleted pointer", 1), ("damaged pointer", 1), ("deleted diagnosis", 0), ("damaged diagnosis", 0)]
+    {
         let mut fixture = History::new().await;
-        let (_, original, revisions) = fixture.process(frame(0, 1)).await;
-        let key = revisions[0].episode.original_group_key().unwrap().unwrap();
-        let pointer = fixture.store.diagnostic_original_group(&key).await.unwrap().unwrap();
-        let hash = digest(&pointer.bytes().unwrap());
-        let path = fixture.archive.path().join("recovery/diagnostic-originals").join(format!("{hash}.json"));
-        match fault {
-            "missing-hint" => std::fs::remove_file(path).unwrap(),
-            "tampered-hint" => std::fs::write(path, b"{}").unwrap(),
-            "partial-body" => {
-                let body = original
-                    .manifest()
-                    .batches
-                    .iter()
-                    .find(|batch| batch.stream == TelemetryStream::OperationalSamples)
-                    .unwrap();
-                std::fs::write(fixture.archive.path().join("recovery").join(&body.object), b"{\n").unwrap();
-            }
-            _ => (),
-        }
-        let mut repeated = frame(0, 1);
-        source_at(&mut repeated.source, 6);
-        let input = fixture.harness.capture_with_budget(repeated, budget()).await;
-        let before = fixture.harness.calls.counts();
-        let status = fixture.harness.outbox.status(20, None).await.unwrap();
-        let recovery = if fault == "unavailable" {
-            None
+        let (_, original, revisions) = fixture.process(frame(0, 2)).await;
+        let object = if fault.ends_with("pointer") {
+            let key = revisions[0].episode.original_group_key().unwrap().unwrap();
+            let pointer = fixture.store.diagnostic_original_group(&key).await.unwrap().unwrap();
+            format!("diagnostic-originals/{}.json", digest(&pointer.bytes().unwrap()))
         } else {
-            Some(&fixture.store as &dyn RecoveryStore<culprit_core::evidence::NativeRange>)
+            let mut batches = original.manifest().batches.iter();
+            batches.find(|batch| batch.stream == TelemetryStream::OperationalSamples).unwrap().object.clone()
         };
-        assert!(
-            analyze_pending(
-                &mut fixture.harness.outbox,
-                &fixture.harness.policies,
-                &CancellationToken::new(),
-                1,
-                recovery
-            )
-            .await
-            .is_err(),
-            "{fault}"
-        );
-        assert_eq!(fixture.harness.calls.counts(), before);
-        let after = fixture.harness.outbox.status(20, None).await.unwrap();
-        assert_eq!(after.captures, status.captures);
-        assert!(!after.entries.iter().any(|entry| matches!(&entry.request.selection,
-            CollectionSelection::Diagnostics{parent,..} if parent.capture==input)));
-        assert_eq!(
-            fixture
-                .harness
-                .outbox
-                .next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION)
-                .await
-                .unwrap()
-                .unwrap()
-                .parent
-                .capture,
-            input
-        );
+        let object = fixture.archive.path().join("recovery").join(object);
+        if fault.starts_with("deleted") { std::fs::remove_file(object) } else { std::fs::write(object, b"{}") }
+            .unwrap();
+
+        for second in [6, 12] {
+            let mut repeated = frame(0, 2);
+            source_at(&mut repeated.source, second);
+            let (_, diagnosis, seen_again) = fixture.process(repeated).await;
+            assert_eq!(refusal(&diagnosis), Some(&DiagnosisRefusal::HistoryMissing), "{fault}");
+            assert_eq!(seen_again.len(), found, "{fault}: a lost incident is neither changed nor opened again");
+            assert!(seen_again.iter().all(|revision| revision.episode.id == revisions[1].episode.id), "{fault}");
+
+            let other = format!("other-{second}");
+            let (_, diagnosis, opened) = fixture.process(frame_of(Some(&other), 0, 0..1)).await;
+            assert_eq!((refusal(&diagnosis), opened.len()), (None, 1), "{fault}");
+        }
     }
 }
 #[test]

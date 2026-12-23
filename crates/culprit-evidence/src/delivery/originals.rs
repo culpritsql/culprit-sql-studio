@@ -27,10 +27,16 @@ pub fn validate_original_group_keys(keys: &[String]) -> Result<()> {
 /// Exact selected membership from one committed root. Missing entries cannot masquerade as proven absence.
 pub struct OriginalHistoryLookup {
     entries: BTreeMap<String, Option<OriginalHistoryPointer>>,
+    lost: BTreeSet<String>,
 }
 impl OriginalHistoryLookup {
-    pub fn new(keys: &[String], entries: BTreeMap<String, Option<OriginalHistoryPointer>>) -> Result<Self> {
-        let lookup = Self { entries };
+    /// `lost` groups are in the root, but the object that names their evidence is gone or damaged.
+    pub fn new(
+        keys: &[String],
+        entries: BTreeMap<String, Option<OriginalHistoryPointer>>,
+        lost: BTreeSet<String>,
+    ) -> Result<Self> {
+        let lookup = Self { entries, lost };
         lookup.validate_for(keys)?;
         for (key, pointer) in &lookup.entries {
             if let Some(pointer) = pointer {
@@ -44,7 +50,9 @@ impl OriginalHistoryLookup {
     }
     pub fn validate_for(&self, keys: &[String]) -> Result<()> {
         validate_original_group_keys(keys)?;
-        if self.entries.len() != keys.len() || keys.iter().any(|key| !self.entries.contains_key(key)) {
+        if self.entries.len() + self.lost.len() != keys.len()
+            || keys.iter().any(|key| !self.entries.contains_key(key) && !self.lost.contains(key))
+        {
             return Err(locate_error!(invalid(), "evidence.original_lookup.group_roster"));
         }
         Ok(())
@@ -54,6 +62,9 @@ impl OriginalHistoryLookup {
             return Err(locate_error!(invalid()));
         }
         self.entries.remove(key).ok_or_else(|| locate_error!(invalid()))
+    }
+    pub fn lost(&self) -> &BTreeSet<String> {
+        &self.lost
     }
     pub fn entries(&self) -> &BTreeMap<String, Option<OriginalHistoryPointer>> {
         &self.entries

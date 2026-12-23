@@ -69,6 +69,7 @@ struct Frame {
 struct Factory {
     frame: Frame,
     calls: Arc<NativeCalls>,
+    question: Option<DiagnosticInvestigationIntent>,
 }
 struct Reader {
     frame: Frame,
@@ -83,6 +84,9 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
         capture_admission()
+    }
+    fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
+        self.question.as_ref()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -124,6 +128,8 @@ struct Harness {
     gate: SourceGate,
     calls: Arc<NativeCalls>,
     policies: DiagnosticPolicies,
+    /// What the next capture is to answer.
+    question: Option<DiagnosticInvestigationIntent>,
 }
 impl Harness {
     async fn new() -> Self {
@@ -161,6 +167,7 @@ impl Harness {
             gate: SourceGate::default(),
             calls: Arc::new(NativeCalls::default()),
             policies: DiagnosticPolicies::from_inventory(&inventory, "shard").unwrap(),
+            question: None,
         }
     }
     async fn capture(&mut self, frame: Frame) -> CaptureIdentity {
@@ -250,9 +257,9 @@ impl Harness {
                 CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
             },
             selection,
-            budget,
+            budget: self.question.as_ref().map_or(budget, |question| question.qualification.budget().clone()),
         };
-        let factory = Factory { frame, calls: self.calls.clone() };
+        let factory = Factory { frame, calls: self.calls.clone(), question: self.question.take() };
         let mut lease = self.outbox.reserve("fixture", &request).await.unwrap();
         let identity = lease.identity().clone();
         let directory = lease.directory().to_owned();
@@ -412,6 +419,10 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
         },
         records: vec![],
     }
+}
+fn refusal(diagnosis: &culprit_core::evidence::CommittedRange) -> Option<&culprit_protocol::DiagnosisRefusal> {
+    let SourceObservation::Diagnostics(description) = &diagnosis.manifest().source.observation else { panic!() };
+    description.refusal.as_ref()
 }
 async fn replay(path: &Path, capture: &CaptureIdentity, directory: &Path) -> Vec<ExportedRecord> {
     let receipt = Outbox::replay(capture_admission(), path, &capture.observation_id, directory).await.unwrap();

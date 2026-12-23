@@ -15,7 +15,7 @@ pub(crate) use transition::{defer_question, record_investigation, set_source_rea
 #[doc(hidden)]
 pub mod test_support;
 use crate::collector::delivery::diagnostic_recovery;
-use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
+use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
@@ -237,7 +237,6 @@ async fn analyze_input(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
 ) -> Result<DiagnosticTurn> {
-    let now = || culprit_collector::clock::now().to_rfc3339();
     let groups = match original_history::groups(&input) {
         Ok(groups) => groups,
         Err(error) => return save(outbox, input, Err(error)).await,
@@ -247,43 +246,65 @@ async fn analyze_input(
         Some(HistoryStep::Stale(moved)) => return Ok(DiagnosticTurn::Stale(moved)),
         None => return Ok(DiagnosticTurn::Waiting),
     };
+    let analyzed = match Box::pin(analyze_known(outbox, &input, policies, recovery, cancellation)).await {
+        Ok(Some(analyzed)) => analyzed,
+        Ok(None) => return Ok(DiagnosticTurn::Waiting),
+        Err(error) if recovery.is_some() && is_unusable(&error) => {
+            Ok(refuse(&input, DiagnosisRefusal::HistoryMissing, &culprit_collector::clock::now().to_rfc3339())?)
+        }
+        Err(error) => return Err(error),
+    };
+    save(outbox, input, analyzed).await
+}
+
+/// The outer error is about what the input builds on, the inner one about its own content. None after a cancellation.
+async fn analyze_known(
+    outbox: &mut Outbox,
+    input: &DiagnosticInput,
+    policies: &DiagnosticPolicies,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<Option<Result<Diagnosis>>> {
+    let now = || culprit_collector::clock::now().to_rfc3339();
     if input.source.observation.is_source_read_result() {
-        let Some(original) = source_reads::parents(outbox, &input, recovery, cancellation).await? else {
-            return Ok(DiagnosticTurn::Waiting);
+        let Some(original) = source_reads::parents(outbox, input, recovery, cancellation).await? else {
+            return Ok(None);
         };
-        let Some(update) = source_reads::analyze(&input, &original, &now()).transpose() else {
-            return Ok(DiagnosticTurn::Waiting);
-        };
-        return save(outbox, input, update.map(Diagnosis::from)).await;
+        let at = now();
+        return Ok(Some(match source_reads::analyze(input, &original, &at) {
+            Ok(Some(update)) => Ok(update.into()),
+            // The incident or its question was in a diagnosis that never reached the archive.
+            Ok(None) => refuse(input, DiagnosisRefusal::HistoryMissing, &at),
+            Err(error) => Err(error),
+        }));
     }
     if let Some(focus) = input.source.focus()
         && !verify_focus_parent(outbox, &input.connection, focus, recovery, cancellation).await?
     {
-        return Ok(DiagnosticTurn::Waiting);
+        return Ok(None);
     }
     if let Some(intent) = input.investigation_intent()?
         && let Some(owner) = &intent.shared_owner
     {
         let Some((source, row)) = resolve_evidence(outbox, &input.connection, owner, recovery, cancellation).await?
         else {
-            return Ok(DiagnosticTurn::Waiting);
+            return Ok(None);
         };
         if !intent.matches_shared_owner(&source, &row) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
     }
-    let analyzed = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
-        FollowUp::WaitingForParent => return Ok(DiagnosticTurn::Waiting),
+    let analyzed = match native_follow_up(outbox, input, policies, recovery, cancellation).await? {
+        FollowUp::WaitingForParent => return Ok(None),
         FollowUp::Analyzed(analyzed) => *analyzed,
-        FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &now(), None),
+        FollowUp::Standard => analyze(input, &policies.for_input(input)?, &now(), None),
     };
-    let assignment = policies.assignment(&input)?;
-    let planned = analyzed.and_then(|mut diagnosis| {
-        planning::qualify_questions(&input, assignment, &mut diagnosis.update)?;
-        planning::settle_original_observations(&input, &mut diagnosis.update)?;
+    let assignment = policies.assignment(input)?;
+    Ok(Some(analyzed.and_then(|mut diagnosis| {
+        planning::qualify_questions(input, assignment, &mut diagnosis.update)?;
+        planning::settle_original_observations(input, &mut diagnosis.update)?;
         Ok(diagnosis)
-    });
-    save(outbox, input, planned).await
+    })))
 }
 
 /// Analysis can wait on recovery reads, so it holds no lock and its input may be out of date by now. It reads nothing
@@ -316,7 +337,10 @@ fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Resul
     let mut revisions = Vec::new();
     if let Some(intent) = input.investigation_intent()?
         && let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == intent.episode_id)
-        && let Some(revision) = episode.leave_unanswered(intent, at)?
+        && let Some(revision) = match refusal {
+            DiagnosisRefusal::HistoryMissing => episode.lose_history(intent, at)?,
+            _ => episode.leave_unanswered(intent, &input.parent, at)?,
+        }
     {
         *episode = revision.episode.clone();
         revisions.push(revision);
