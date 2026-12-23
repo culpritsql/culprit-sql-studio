@@ -124,9 +124,7 @@ impl SnapshotShare<'_, '_> {
         }
         redact_catalog_settings(settings);
 
-        for wait in waits {
-            self.waits.redact_stat(wait);
-        }
+        public(waits);
         self.redaction.snapshot_facts(native, grammar, self.lookup);
         for QueryFamily { key, sample, variants, executions, total_time_ms, cached_bytes, query_ids } in query_families
         {
@@ -204,7 +202,18 @@ impl SnapshotShare<'_, '_> {
             capabilities,
             missing,
         } = server;
-        public((engine, product, version, edition, cloud, platform, database_size_bytes, started_at, read_only_session, capabilities));
+        public((
+            engine,
+            product,
+            version,
+            edition,
+            cloud,
+            platform,
+            database_size_bytes,
+            started_at,
+            read_only_session,
+            capabilities,
+        ));
         *database = self.lookup.mask(SensitiveKind::DatabaseName, database);
         let grammar = self.profile.grammar();
         for MissingCapability { capability, reason, fix, action } in missing {

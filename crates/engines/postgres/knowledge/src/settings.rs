@@ -86,7 +86,6 @@ pub const SCAN: SettingsRead = SettingsRead::new(&[SCAN_NAMES]);
 pub const ADVICE: SettingsRead = SettingsRead::new(&[ADVICE_NAMES]);
 pub const SELECTED: SettingsRead = SettingsRead::new(&[SCAN_NAMES, ADVICE_NAMES, COLLECTION_NAMES]);
 
-/// A selected session setting can carry a client-supplied application name.
 const PRIMARY_MAINTENANCE_SETTINGS: &[&str] = &[
     "autovacuum",
     "autovacuum_vacuum_scale_factor",

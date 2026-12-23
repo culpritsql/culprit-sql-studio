@@ -4,8 +4,8 @@ use super::mask::{
 };
 use culprit_core::Report;
 use culprit_model::reports::dashboard::{Dashboard, ItemKind, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::{error::Result, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{error::Result, t};
 use std::collections::BTreeMap;
 
 /// Only typed measurements can explain a tile publicly. A status is still useful when

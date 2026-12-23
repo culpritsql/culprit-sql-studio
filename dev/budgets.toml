@@ -23,7 +23,7 @@ name-lookups = 37
 one-engine-code = 369
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
-one-engine-settings = 158
+one-engine-settings = 155
 
 [loosened]
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

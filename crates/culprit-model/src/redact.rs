@@ -226,6 +226,7 @@ pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKi
             MessageValue::Text(_)
             | MessageValue::EngineError(_)
             | MessageValue::Keyword(_)
+            | MessageValue::Word(_)
             | MessageValue::Number(_)
             | MessageValue::Count(_)
             | MessageValue::Duration(_)
@@ -786,7 +787,7 @@ pub fn visit_space_usage(space: &crate::resources::SpaceUsage, visit: &mut dyn F
 }
 
 pub fn redact_deadlock_report(report: &mut crate::deadlock::DeadlockReport, profile: &crate::Profile) {
-    report.source = crate::plan::deadlock::disclosure::source(&report.source).to_owned();
+    report.source = crate::without_secrets(&report.source).into_owned();
     report.counted_since = report.counted_since.take().filter(|at| is_valid_timestamp(at));
     for deadlock in &mut report.deadlocks {
         crate::deadlock::redact_in(deadlock, profile);
