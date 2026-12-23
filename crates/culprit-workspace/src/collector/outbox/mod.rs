@@ -152,12 +152,11 @@ fn reserve_capture(
         },
         |tx, identity| {
             if let Some(control) = control {
-                repository::Journal::set_connection_enrollment(
+                records::connection_control::enroll(
                     tx,
                     &identity.observation_id,
                     &connection_control::enrolled(control)?,
                 )?;
-                connection_control::pin(tx, &identity.observation_id)?;
             }
             connection_control::allocated_output(tx, request, identity)?;
             repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(request))?;
@@ -760,7 +759,7 @@ impl Files {
         completion: Option<connection_control::Completion>,
     ) -> Result<()> {
         if let Some(completion) = completion {
-            connection_control::complete_attempt(&self.journal, &reservation.entry, &completion)?;
+            connection_control::complete_attempt(&mut self.journal, &reservation.entry, &completion)?;
         }
         let Reservation { entry, directory, .. } = reservation;
         let capture = self.journal.capture(&entry.identity.observation_id)?;

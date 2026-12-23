@@ -1,5 +1,7 @@
 //! Durable records belonging to the workflows that participate in the capture journal.
+pub mod connection_control;
 pub mod diagnostics;
+pub mod file_feeds;
 pub mod heads;
 pub mod outputs;
 pub mod qualifications;
@@ -26,10 +28,14 @@ fn capacity() -> culprit_model::Error {
 
 /// Schema and charge ownership are inseparable. Every journal, including an inspection,
 /// accounts for all durable participants regardless of the native adapter installed.
-pub(super) const SCHEMAS: &[&str] = &[diagnostics::SCHEMA, qualifications::SCHEMA, outputs::SCHEMA, queue::SCHEMA];
+/// Connection control keeps its columns in the capture's own row.
+pub(super) const SCHEMAS: &[&str] =
+    &[file_feeds::SCHEMA, diagnostics::SCHEMA, qualifications::SCHEMA, outputs::SCHEMA, queue::SCHEMA];
 
 pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     [
+        file_feeds::charged_bytes(conn)?,
+        connection_control::charged_bytes(conn)?,
         diagnostics::charged_bytes(conn)?,
         qualifications::charged_bytes(conn)?,
         outputs::charged_bytes(conn)?,

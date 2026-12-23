@@ -2,6 +2,7 @@
 
 use super::repository::{CaptureTx, Journal, JournalRead};
 use super::*;
+use culprit_collector_host::outbox::records::connection_control as record;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -116,29 +117,24 @@ fn decode_pending(id: &str, encoded: Option<String>) -> Result<Option<Pending>> 
         })
         .transpose()
 }
-fn read_pending(journal: &Journal, id: &str) -> Result<Option<Pending>> {
-    decode_pending(id, journal.pending_connection_control(id)?)
+fn read_pending(conn: &JournalRead<'_>, id: &str) -> Result<Option<Pending>> {
+    decode_pending(id, record::pending(conn, id)?)
 }
-fn read_pending_tx(tx: &JournalRead<'_>, id: &str) -> Result<Option<Pending>> {
-    decode_pending(id, Journal::pending_connection_control_tx(tx, id)?)
-}
-fn save_pending(journal: &Journal, id: &str, pending: &Pending) -> Result<()> {
-    journal.save_pending_connection_control(id, &encode(pending)?)
-}
-fn save_pending_tx(tx: &CaptureTx<'_>, id: &str, pending: &Pending) -> Result<()> {
-    Journal::save_pending_connection_control_tx(tx, id, &encode(pending)?)
+fn save_pending(tx: &CaptureTx<'_>, id: &str, pending: &Pending) -> Result<()> {
+    record::save_pending(tx, id, &encode(pending)?)
 }
 pub(super) fn complete_attempt(
-    journal: &Journal,
+    journal: &mut Journal,
     capture: &repository::Capture,
     completion: &Completion,
 ) -> Result<()> {
-    let Some(mut pending) = read_pending(journal, &capture.identity.observation_id)? else { return Ok(()) };
+    let id = &capture.identity.observation_id;
+    let Some(mut pending) = journal.with_conn(|conn| read_pending(conn, id))? else { return Ok(()) };
     if capture.state != OutboxCaptureState::Capturing || pending.snapshot.is_some() || pending.completion.is_some() {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
     pending.completion = Some(completion.clone());
-    save_pending(journal, &capture.identity.observation_id, &pending)
+    journal.with_tx(|tx| save_pending(tx, id, &pending))
 }
 /// Called by the SAME terminal transaction. Subsequent retries cannot regenerate its body or clocks.
 pub(super) fn seal(
@@ -147,7 +143,7 @@ pub(super) fn seal(
     state: OutboxCaptureState,
     original: Option<Original<'_>>,
 ) -> Result<()> {
-    let Some(mut pending) = read_pending_tx(tx, &capture.identity.observation_id)? else { return Ok(()) };
+    let Some(mut pending) = read_pending(tx, &capture.identity.observation_id)? else { return Ok(()) };
     if let Some(snapshot) = &pending.snapshot {
         return if snapshot.original.capture == capture.identity { Ok(()) } else { Err(locate_error!(integrity())) };
     }
@@ -195,10 +191,10 @@ pub(super) fn seal(
     if snapshot.original_evidence == CollectorConnectionOriginalEvidence::NoNativeEvidence
         && matches!(snapshot.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
     {
-        Journal::mark_empty_connection_original(tx, &capture.identity.observation_id)?;
+        record::mark_empty(tx, &capture.identity.observation_id)?;
     }
     pending.snapshot = Some(snapshot);
-    save_pending_tx(tx, &capture.identity.observation_id, &pending)
+    save_pending(tx, &capture.identity.observation_id, &pending)
 }
 
 pub(super) fn reserve_allowance(
@@ -210,9 +206,9 @@ pub(super) fn reserve_allowance(
     charge: u64,
     limits: &OutboxLimits,
 ) -> Result<()> {
-    let mut pending = Journal::pending_connection_controls(tx)?;
+    let mut pending = record::pending_count(tx)?;
     if let CollectionSelection::CollectorConnection { attempt } = &request.selection {
-        let control = read_pending_tx(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
+        let control = read_pending(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
         if control.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
             || *request != writer::request(&control)?
             || registration.is_some()
@@ -236,9 +232,6 @@ pub(super) fn reserve_allowance(
     }
     Ok(())
 }
-pub(super) fn pin(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-    Journal::pin_connection_control(tx, id)
-}
 fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
 }
@@ -249,16 +242,16 @@ pub(super) fn allocated_output(
     output: &CaptureIdentity,
 ) -> Result<()> {
     let CollectionSelection::CollectorConnection { attempt } = &request.selection else { return Ok(()) };
-    let mut pending = read_pending_tx(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
+    let mut pending = read_pending(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
     if pending.output.is_some()
         || pending.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
     {
         return Err(locate_error!(integrity()));
     }
     pending.output = Some(output.clone());
-    save_pending_tx(tx, &attempt.observation_id, &pending)
+    save_pending(tx, &attempt.observation_id, &pending)
 }
 
 pub(super) fn is_observed(journal: &Journal, id: &str) -> Result<bool> {
-    read_pending(journal, id).map(|pending| pending.is_some())
+    journal.with_conn(|conn| read_pending(conn, id)).map(|pending| pending.is_some())
 }

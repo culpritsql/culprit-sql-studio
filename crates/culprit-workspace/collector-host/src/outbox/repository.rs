@@ -1,4 +1,5 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
+use super::records::{connection_control, file_feeds};
 use super::{
     CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, storage, valid_id,
     validate_limits,
@@ -16,8 +17,8 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_protocol::{
-    CapturedRange, CollectionStop, DiagnosticCaptureRef, FileFeedPosition, FileFeedRange, OutboxCaptureState,
-    OutboxLimits, RecoveredQuarantine, SourceWorkState, TelemetryCollection,
+    CapturedRange, DiagnosticCaptureRef, OutboxCaptureState, OutboxLimits, RecoveredQuarantine, SourceWorkState,
+    TelemetryCollection,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::marker::PhantomData;
@@ -26,6 +27,8 @@ use std::{collections::BTreeSet, path::Path};
 pub mod pins;
 pub mod retention;
 pub mod selection;
+#[cfg(test)]
+mod tests;
 pub use pins::{is_pinned, pin, unpin_owner};
 
 /// Host authenticates revisions and commits the inventory. Only the installed source owner
@@ -89,12 +92,6 @@ CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DE
 CREATE TABLE capture_discard(
   slot INTEGER PRIMARY KEY CHECK(slot=1),
   observation_id TEXT NOT NULL REFERENCES captures(observation_id)
-);
-CREATE TABLE file_feed_heads(
-  feed_id TEXT PRIMARY KEY CHECK(length(feed_id)=64),
-  position TEXT CHECK(length(CAST(position AS BLOB))<=1024),
-  pending_capture TEXT UNIQUE REFERENCES captures(observation_id),
-  CHECK(position IS NOT NULL OR pending_capture IS NOT NULL)
 );";
 
 pub struct PreparedCommit<'a>(Transaction<'a>);
@@ -237,6 +234,14 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     pub fn with_snapshot<T>(&mut self, read: impl FnOnce(&JournalRead<'_>) -> Result<T>) -> Result<T> {
         let tx = self.conn.transaction().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
         let value = read(&JournalRead(&tx))?;
+        tx.commit().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        Ok(value)
+    }
+
+    /// For a mutation that adds no charge, or refuses its own.
+    pub fn with_tx<T>(&mut self, write: impl FnOnce(&CaptureTx<'_>) -> Result<T>) -> Result<T> {
+        let tx = self.conn.transaction().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        let value = write(&CaptureTx::new(&tx))?;
         tx.commit().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
         Ok(value)
     }
@@ -420,13 +425,6 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             epoch,
         ))
     }
-    pub fn set_connection_enrollment(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        tx.db()
-            .execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2", params![encoded, id])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(())
-    }
-
     pub fn capture_owner(&self, observation_id: &str, id: &str, revision: Option<&str>) -> Result<()> {
         let matches: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1 AND saved_id=?2 AND (?3 IS NULL OR saved_generation=?3))",
@@ -604,7 +602,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     }
 
     fn check_commit_capacity(tx: &Transaction<'_>, max_bytes: u64) -> Result<()> {
-        if capture_bytes(tx)?.checked_add(metadata_bytes(tx)?).is_none_or(|bytes| bytes > max_bytes) {
+        if used_bytes(&JournalRead(tx))? > max_bytes {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         Ok(())
@@ -851,11 +849,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 )
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
             unfinished,
-            connection_controls_pending: tx
-                .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| {
-                    row.get(0)
-                })
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
+            connection_controls_pending: connection_control::pending_count(&JournalRead(&tx))?,
             charged_bytes,
             entries,
             next_cursor: if has_more { last.map(|cursor| encode(&cursor)).transpose()? } else { None },
@@ -972,40 +966,32 @@ pub fn pin_focus(tx: &CaptureTx<'_>, capture: &str, prerequisites: impl IntoIter
     Ok(())
 }
 
-impl<D: CaptureDomain> CaptureJournal<D> {
-    fn settle_file_capture(tx: &Transaction<'_>, id: &str) -> Result<bool> {
-        let updated = tx
-            .execute(
-                "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3 AND source_work=?4",
-                params![
-                    encode(&SourceWorkState::Quiescent)?,
-                    id,
-                    encode(&OutboxCaptureState::Capturing)?,
-                    encode(&SourceWorkState::NotStarted)?
-                ],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(updated == 1)
-    }
+/// The reader closed its file handles before the page reached this worker, so the source has nothing left to stop.
+pub fn settle_file_capture(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
+    let updated = tx
+        .db()
+        .execute(
+            "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3 AND source_work=?4",
+            params![
+                encode(&SourceWorkState::Quiescent)?,
+                id,
+                encode(&OutboxCaptureState::Capturing)?,
+                encode(&SourceWorkState::NotStarted)?
+            ],
+        )
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    Ok(updated == 1)
 }
 
-fn connection_control_bytes(conn: &Connection) -> Result<u64> {
-    let bytes: i64 = conn
-            .query_row(
-                "SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    bytes_from_sql(bytes)
+/// What the journal's limits count: every capture and every record store's rows.
+pub fn used_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+    capture_bytes(conn.db())?
+        .checked_add(metadata_bytes(conn.db())?)
+        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
 fn metadata_bytes(conn: &Connection) -> Result<u64> {
-    let extension_bytes = super::records::charged_bytes(&JournalRead(conn))?;
-    file_feed_charged_bytes(conn)?
-        .checked_add(connection_control_bytes(conn)?)
-        .and_then(|bytes| bytes.checked_add(extension_bytes))
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
+    super::records::charged_bytes(&JournalRead(conn))
 }
 
 impl<D: CaptureDomain> CaptureJournal<D> {
@@ -1073,7 +1059,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted | OutboxCaptureState::Quarantined
         ) {
             Self::release_terminal_focus(&tx, &capture.identity.observation_id)?;
-            abandon_file_feed(&tx, &capture.identity.observation_id)?;
+            file_feeds::abandon(&capture_tx, &capture.identity.observation_id)?;
         }
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
@@ -1245,7 +1231,6 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             .conn
             .query_row(
                 "SELECT archive_range IS NOT NULL OR archive_digest IS NOT NULL
-                 OR connection_pending_json IS NOT NULL OR connection_result_json IS NOT NULL
                  OR EXISTS(SELECT 1 FROM batches WHERE observation_id=?1)
                  OR EXISTS(SELECT 1 FROM range_heads WHERE observation_id=?1)
                  OR EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)
@@ -1257,6 +1242,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if !matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
             || D::collection(&capture.request).is_local_output()
             || referenced
+            || connection_control::is_enrolled(&JournalRead(&self.conn), id)?
         {
             return Err(locate_error!(
                 problem(OutboxProblem::Integrity),
@@ -1293,73 +1279,8 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    // --- Connection-control capture-table access ---
-    pub fn pending_connection_control(&self, id: &str) -> Result<Option<String>> {
-        Self::pending_connection_control_in(&self.conn, id)
-    }
-
-    pub fn pending_connection_control_tx(tx: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
-        Self::pending_connection_control_in(tx.db(), id)
-    }
-
-    fn pending_connection_control_in(conn: &Connection, id: &str) -> Result<Option<String>> {
-        conn.query_row("SELECT connection_pending_json FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    pub fn save_pending_connection_control(&self, id: &str, encoded: &str) -> Result<()> {
-        Self::save_pending_connection_control_in(&self.conn, id, encoded)
-    }
-
-    pub fn save_pending_connection_control_tx(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        Self::save_pending_connection_control_in(tx.db(), id, encoded)
-    }
-
-    fn save_pending_connection_control_in(conn: &Connection, id: &str, encoded: &str) -> Result<()> {
-        if conn
-            .execute(
-                "UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2 AND connection_result_json IS NULL AND connection_pending_json IS NOT NULL",
-                params![encoded, id],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            != 1
-        {
-            return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Conflict.error()));
-        }
-        Ok(())
-    }
-
-    pub fn mark_empty_connection_original(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-        tx.db()
-            .execute("UPDATE captures SET connection_empty_original=1 WHERE observation_id=?1", [id])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(())
-    }
-
-    pub fn pending_connection_controls(tx: &JournalRead<'_>) -> Result<u32> {
-        tx.db()
-            .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn connection_control_charged_bytes(&self) -> Result<u64> {
-        connection_control_bytes(&self.conn)
-    }
-
-    pub fn next_connection_control(&self) -> Result<Option<String>> {
-        self.conn
-            .query_row(
-                "SELECT observation_id FROM captures WHERE connection_pending_json IS NOT NULL AND state<>?1 ORDER BY epoch,sequence LIMIT 1",
-                [encode(&OutboxCaptureState::Capturing)?],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    pub fn commit_retry_connection_control(
+    /// A local output that was never Ready starts again in its own allocation, at the charge of a new reservation.
+    pub fn commit_retry(
         &mut self,
         id: &str,
         state: OutboxCaptureState,
@@ -1401,57 +1322,18 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
-    pub fn complete_connection_control(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        if tx.db()
-            .execute(
-                "UPDATE captures SET connection_result_json=?1,connection_pending_json=NULL WHERE observation_id=?2 AND connection_pending_json IS NOT NULL AND connection_result_json IS NULL",
-                params![encoded, id],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            != 1
-        {
-            return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Conflict.error()));
-        }
-        pins::unpin_pair(tx, &format!("connection-control:{id}"), id)
-    }
-
-    pub fn pin_connection_control(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-        let owner = format!("connection-control:{id}");
-        pins::pin_new(tx, &owner, id)
-    }
-
-    pub fn connection_control_state(tx: &CaptureTx<'_>, id: &str) -> Result<Option<(Option<String>, String, String)>> {
-        tx.db()
-            .query_row(
-                "SELECT connection_result_json,state,source_work FROM captures WHERE observation_id=?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    pub fn save_connection_control_receipt(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
-        tx.db()
-            .execute("UPDATE captures SET connection_result_json=?1 WHERE observation_id=?2", params![encoded, id])
+    pub fn lifecycle(tx: &CaptureTx<'_>, id: &str) -> Result<(OutboxCaptureState, SourceWorkState)> {
+        let (state, work): (String, String) = tx
+            .db()
+            .query_row("SELECT state,source_work FROM captures WHERE observation_id=?1", [id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(())
+        Ok((decode(&state)?, decode(&work)?))
     }
 
-    pub fn is_frozen_empty_original(&self, id: &str) -> Result<bool> {
-        Self::is_frozen_empty_original_in(&self.conn, id)
-    }
-
-    pub fn is_frozen_empty_original_tx(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
-        Self::is_frozen_empty_original_in(tx.db(), id)
-    }
-
-    fn is_frozen_empty_original_in(conn: &Connection, id: &str) -> Result<bool> {
-        conn.query_row("SELECT connection_empty_original FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    pub fn retire_empty_connection_original(tx: &CaptureTx<'_>, id: &str, state: OutboxCaptureState) -> Result<()> {
+    /// An original without evidence has no archive of its own to wait for.
+    pub fn retire_unarchived(tx: &CaptureTx<'_>, id: &str, state: OutboxCaptureState) -> Result<()> {
         tx.db()
             .execute(
                 "UPDATE captures SET state=?1 WHERE observation_id=?2 AND state=?3",
@@ -1461,146 +1343,9 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok(())
     }
 
-    pub fn empty_connection_original_receipt(&self, id: &str) -> Result<(bool, Option<String>)> {
-        self.conn
-            .query_row(
-                "SELECT connection_empty_original,connection_result_json FROM captures WHERE observation_id=?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
     pub fn is_capture_pinned(&self, observation_id: &str) -> Result<bool> {
         is_pinned(&JournalRead(&self.conn), observation_id)
     }
-
-    pub fn is_capture_pinned_tx(tx: &CaptureTx<'_>, observation_id: &str) -> Result<bool> {
-        is_pinned(tx, observation_id)
-    }
-
-    // --- File-feed head mutations ---
-    pub fn file_feed_position(&self, feed_id: &str) -> Result<Option<FileFeedPosition>> {
-        file_feed_position_in(&self.conn, feed_id)
-    }
-
-    pub fn restore_file_feed_position(&mut self, id: &str, archived: FileFeedPosition) -> Result<()> {
-        let max_bytes = self.limits.max_bytes;
-        let tx = self
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if let Some(local) = file_feed_position_in(&tx, id)? {
-            if local.segment > archived.segment
-                || local.segment == archived.segment
-                    && local.file_id == archived.file_id
-                    && (local.offset > archived.offset && !archived.sealed
-                        || local.offset == archived.offset
-                            && local.anchor == archived.anchor
-                            && (!archived.sealed || local.sealed))
-            {
-                return Ok(());
-            }
-            // A divergent, nonempty volume needs reconciliation. Its pending originals still own their offsets.
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
-        tx.execute("INSERT INTO file_feed_heads(feed_id,position) VALUES(?1,?2)", params![id, encode(&archived)?])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if capture_bytes(&tx)?.checked_add(metadata_bytes(&tx)?).is_none_or(|bytes| bytes > max_bytes) {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    pub fn reserve_file_feed_capture(
-        &mut self,
-        feed_id: &str,
-        expected_previous: Option<&FileFeedPosition>,
-        observation_id: &str,
-    ) -> Result<()> {
-        let tx = self
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if file_feed_position_in(&tx, feed_id)?.as_ref() != expected_previous {
-            return Err(locate_error!(CollectionStop::SourceChanged.error()));
-        }
-        let registered = tx
-            .execute(
-                "INSERT INTO file_feed_heads(feed_id,pending_capture) VALUES(?1,?2)
-                 ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture WHERE pending_capture IS NULL",
-                params![feed_id, observation_id],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if registered != 1 {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
-        // All file handles were closed by the reader before the page reached this worker.
-        if !Self::settle_file_capture(&tx, observation_id)? {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
-    pub fn accept_file_feed(tx: &CaptureTx<'_>, capture_id: &str, range: Option<&FileFeedRange>) -> Result<()> {
-        accept_file_feed_in(tx.db(), capture_id, range)
-    }
-}
-
-fn file_feed_position_in(conn: &Connection, feed_id: &str) -> Result<Option<FileFeedPosition>> {
-    let encoded: Option<Option<String>> = conn
-        .query_row("SELECT position FROM file_feed_heads WHERE feed_id=?1", [feed_id], |row| row.get(0))
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let position: Option<FileFeedPosition> = encoded.flatten().map(|value| decode(&value)).transpose()?;
-    if position.as_ref().is_some_and(|position| !position.is_valid()) {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
-    }
-    Ok(position)
-}
-
-fn accept_file_feed_in(tx: &Connection, capture_id: &str, range: Option<&FileFeedRange>) -> Result<()> {
-    let reserved_feed: Option<String> = tx
-        .query_row("SELECT feed_id FROM file_feed_heads WHERE pending_capture=?1", [capture_id], |row| row.get(0))
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let range = match (reserved_feed, range) {
-        (None, None) => return Ok(()),
-        (Some(id), Some(range)) if id == range.feed_id => range,
-        _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),
-    };
-    if range.bytes_read().is_none() || file_feed_position_in(tx, &range.feed_id)? != range.previous {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
-    }
-    let updated = tx
-        .execute(
-            "UPDATE file_feed_heads SET position=?1,pending_capture=NULL WHERE feed_id=?2 AND pending_capture=?3",
-            params![encode(&range.end)?, range.feed_id, capture_id],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if updated != 1 {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
-    Ok(())
-}
-
-fn abandon_file_feed(tx: &Transaction<'_>, capture_id: &str) -> Result<()> {
-    tx.execute("DELETE FROM file_feed_heads WHERE position IS NULL AND pending_capture=?1", [capture_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("UPDATE file_feed_heads SET pending_capture=NULL WHERE pending_capture=?1", [capture_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
-}
-
-fn file_feed_charged_bytes(conn: &Connection) -> Result<u64> {
-    let bytes = conn
-        .query_row(
-            "SELECT coalesce(sum(length(feed_id)+length(coalesce(position,''))+length(coalesce(pending_capture,''))+128),0) FROM file_feed_heads",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    bytes_from_sql(bytes)
 }
 
 fn read_quarantines(conn: &Connection, detail_limit: usize) -> Result<OutboxQuarantines> {

@@ -1,0 +1,104 @@
+use super::super::fixture::{REQUEST, journal, reserve};
+use super::super::records::{connection_control, file_feeds};
+use super::*;
+use culprit_model::ErrorDetail;
+use culprit_protocol::{FileFeedPosition, FileFeedRange};
+
+const PENDING: &str = r#"{"attempt":"owed"}"#;
+#[test]
+fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
+    let charge = u64::from(REQUEST) + CAPTURE_ALLOWANCE + REQUEST.to_string().len() as u64;
+    let total = charge + PENDING.len() as u64;
+    for admitted in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = journal(root.path(), total - u64::from(!admitted));
+        let result = journal.commit_reservation(
+            "fixture",
+            &REQUEST,
+            None,
+            None,
+            |_, space, _| {
+                assert_eq!((space.used, space.count, space.charge), (0, 0, charge));
+                Ok(())
+            },
+            |tx, identity| connection_control::enroll(tx, &identity.observation_id, PENDING),
+        );
+        let pins: u32 = journal.conn.query_row("SELECT count(*) FROM diagnostic_pins", [], |row| row.get(0)).unwrap();
+        match result {
+            Ok((capture, epoch)) => {
+                assert!(admitted);
+                assert_eq!((epoch, pins), (1, 1));
+                assert_eq!(journal.status(10, None).unwrap().charged_bytes, total);
+                let id = &capture.identity.observation_id;
+                assert_eq!(journal.capture(id).unwrap().request, REQUEST);
+                let pending = journal.with_conn(|conn| connection_control::pending(conn, id)).unwrap();
+                assert_eq!(pending.as_deref(), Some(PENDING));
+            }
+            Err(error) => {
+                assert!(!admitted);
+                assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Capacity)));
+                let allocated: (u32, i64, i64) = journal
+                    .conn
+                    .query_row("SELECT (SELECT count(*) FROM captures),owner_epoch,sequence FROM metadata", [], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .unwrap();
+                assert_eq!((allocated, pins), ((0, 0, 0), 0));
+            }
+        }
+    }
+}
+
+fn read_to(offset: u64, previous: Option<FileFeedPosition>) -> FileFeedRange {
+    let anchor = digest(&offset.to_le_bytes());
+    let end = FileFeedPosition { segment: 0, file_id: digest(b"file"), offset, anchor, sealed: false };
+    FileFeedRange { feed_id: digest(b"feed"), previous, end }
+}
+
+#[test]
+fn a_file_feed_moves_only_with_the_capture_that_holds_its_page() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let first = read_to(3, None);
+    let position =
+        |journal: &CaptureJournal<_>| journal.with_conn(|conn| file_feeds::position(conn, &first.feed_id)).unwrap();
+    let lost = reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let id = &lost.identity.observation_id;
+    journal.with_tx(|tx| file_feeds::reserve(tx, &first.feed_id, None, id)).unwrap();
+    // The page's handles are closed, so a crash from here on leaves no source work to confirm.
+    assert_eq!(journal.capture(id).unwrap().source_work, SourceWorkState::Quiescent);
+    let other = "b".repeat(32);
+    assert!(journal.with_tx(|tx| file_feeds::reserve(tx, &first.feed_id, None, &other)).is_err());
+    let lost = journal.capture(id).unwrap();
+    journal.commit_terminal(&lost, OutboxCaptureState::Interrupted, None, 0, None, None, |_| Ok(())).unwrap();
+    assert_eq!(position(&journal), None);
+
+    let kept = reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let id = &kept.identity.observation_id;
+    journal.with_tx(|tx| file_feeds::reserve(tx, &first.feed_id, None, id)).unwrap();
+    let elsewhere = FileFeedRange { feed_id: digest(b"other feed"), ..first.clone() };
+    for wrong in [None, Some(&elsewhere), Some(&read_to(9, Some(first.end.clone())))] {
+        assert!(journal.with_tx(|tx| file_feeds::accept(tx, id, wrong)).is_err());
+    }
+    assert_eq!(position(&journal), None);
+    journal.with_tx(|tx| file_feeds::accept(tx, id, Some(&first))).unwrap();
+    assert_eq!(position(&journal), Some(first.end.clone()));
+}
+
+#[test]
+fn an_archived_position_restores_an_empty_feed_and_never_moves_a_local_one_back() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let [early, late] = [3, 9].map(|offset| read_to(offset, None));
+    let feed = &early.feed_id;
+    let full = journal.with_tx(|tx| file_feeds::restore(tx, feed, &late.end, 0)).unwrap_err();
+    assert_eq!(full.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(journal.with_conn(|conn| file_feeds::position(conn, feed)).unwrap(), None);
+    for archived in [&late.end, &early.end, &late.end] {
+        journal.with_tx(|tx| file_feeds::restore(tx, feed, archived, 1 << 30)).unwrap();
+        assert_eq!(journal.with_conn(|conn| file_feeds::position(conn, feed)).unwrap().as_ref(), Some(&late.end));
+    }
+    let ahead = read_to(12, None).end;
+    let diverged = journal.with_tx(|tx| file_feeds::restore(tx, feed, &ahead, 1 << 30)).unwrap_err();
+    assert_eq!(diverged.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+}

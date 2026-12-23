@@ -4,6 +4,7 @@ use super::{
     artifacts::ValidatedCapture,
     repository::{self, CaptureDomain, VerifiedArtifact},
 };
+use culprit_collector_host::outbox::records::file_feeds;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_protocol::CapturedRange;
@@ -44,7 +45,7 @@ impl VerifiedArtifact for ValidatedCapture {
 
 pub(super) fn accept_file_feed(tx: &repository::CaptureTx<'_>, manifest: &CollectionManifest) -> Result<()> {
     let range = manifest.description.as_ref().and_then(|source| source.observation.file_feed_range());
-    repository::Journal::accept_file_feed(tx, &manifest.capture.observation_id, range)
+    file_feeds::accept(tx, &manifest.capture.observation_id, range)
 }
 
 pub(super) fn status(inventory: repository::Inventory<NativeCaptures>) -> OutboxStatus {

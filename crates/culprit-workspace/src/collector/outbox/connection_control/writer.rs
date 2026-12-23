@@ -33,9 +33,10 @@ impl Files {
         if !self.local_output_mutation_ready()? {
             return Ok(None);
         }
-        let id = self.journal.next_connection_control()?;
+        let id = self.journal.with_conn(record::next)?;
         let Some(id) = id else { return Ok(None) };
-        let pending = read_pending(&self.journal, &id)?.ok_or_else(|| locate_error!(integrity()))?;
+        let pending =
+            self.journal.with_conn(|conn| read_pending(conn, &id))?.ok_or_else(|| locate_error!(integrity()))?;
         let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?.clone();
         let request = request(&pending)?;
         let binding = self.connection_output_binding(&snapshot.original)?;
@@ -109,12 +110,7 @@ impl Files {
         // This exact local-only allocation was never Ready/published. Reuse it rather than accumulate failed retry rows.
         self.remove_capture_files(&identity.observation_id)?;
         let charge = capture.reservation_charge()?;
-        self.store.journal.commit_retry_connection_control(
-            &identity.observation_id,
-            capture.state,
-            capture.charged_bytes,
-            charge,
-        )?;
+        self.store.journal.commit_retry(&identity.observation_id, capture.state, capture.charged_bytes, charge)?;
         let entry = self.journal.capture(&identity.observation_id)?;
         let directory = self.directory(&identity.observation_id)?;
         Ok(Reservation { entry, directory })
@@ -128,7 +124,7 @@ pub(in crate::collector::outbox) fn complete_output(
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let SourceObservation::CollectorConnection(header) = &source.observation else { return Ok(()) };
     let id = &header.attempt.observation_id;
-    let pending = read_pending_tx(tx, id)?.ok_or_else(|| locate_error!(integrity()))?;
+    let pending = read_pending(tx, id)?.ok_or_else(|| locate_error!(integrity()))?;
     let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     if pending.output.as_ref() != Some(&validated.manifest.capture)
         || source.target != CollectionTarget::ConfiguredConnection(pending.registration.target.clone())
@@ -144,7 +140,7 @@ pub(in crate::collector::outbox) fn complete_output(
         snapshot_sha256: header.snapshot_sha256.clone(),
         archive: None,
     };
-    Journal::complete_connection_control(tx, id, &encode(&receipt)?)
+    record::complete(tx, id, &encode(&receipt)?)
 }
 
 /// Acknowledging a control output never authorizes deleting partial native evidence or clearing native debt.
@@ -156,27 +152,25 @@ pub(in crate::collector::outbox) fn archived(
 ) -> Result<Option<String>> {
     let SourceObservation::CollectorConnection(header) = &manifest.source.observation else { return Ok(None) };
     let id = &header.attempt.observation_id;
-    let row = Journal::connection_control_state(tx, id)?;
-    let Some((Some(encoded), state, work)) = row else { return Ok(None) };
+    let Some(encoded) = record::receipt(tx, id)? else { return Ok(None) };
     let mut receipt: Receipt = repository::decode(&encoded)?;
     if receipt.output != manifest.capture || receipt.snapshot_sha256 != header.snapshot_sha256 {
         return Err(locate_error!(integrity()));
     }
     receipt.archive = Some(ArchiveReceipt { range_id: manifest.range_id.clone(), manifest_sha256: digest.into() });
-    Journal::save_connection_control_receipt(tx, id, &encode(&receipt)?)?;
+    record::save_receipt(tx, id, &encode(&receipt)?)?;
     // Only an original positively proven empty at freeze can retire. No manifest/unknown/partial is never eligible.
-    let eligible = Journal::is_frozen_empty_original_tx(tx, id)?;
-    let state: OutboxCaptureState = repository::decode(&state)?;
-    let work: SourceWorkState = repository::decode(&work)?;
+    let eligible = record::is_empty(tx, id)?;
+    let (state, work) = Journal::lifecycle(tx, id)?;
     if empty_candidate != Some(id.as_str())
         || !eligible
         || !matches!(state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
         || !matches!(work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-        || Journal::is_capture_pinned_tx(tx, id)?
+        || repository::is_pinned(tx, id)?
     {
         return Ok(None);
     }
-    Journal::retire_empty_connection_original(tx, id, state)?;
+    Journal::retire_unarchived(tx, id, state)?;
     Ok(Some(id.clone()))
 }
 
@@ -189,10 +183,10 @@ pub(in crate::collector::outbox) fn preidentity_expiry(
     {
         return Ok(false);
     }
-    let row = journal.empty_connection_original_receipt(&capture.identity.observation_id)?;
-    let Some(encoded) = row.1 else { return Ok(false) };
+    let id = &capture.identity.observation_id;
+    let Some(encoded) = journal.with_conn(|conn| record::receipt(conn, id))? else { return Ok(false) };
     let receipt: Receipt = repository::decode(&encoded)?;
-    Ok(row.0
+    Ok(journal.with_conn(|conn| record::is_empty(conn, id))?
         && receipt.output.is_valid()
         && valid_digest(&receipt.snapshot_sha256)
         && receipt
@@ -224,7 +218,7 @@ impl Files {
         Ok(Some(original.identity.observation_id))
     }
     pub(in crate::collector::outbox) fn connection_original_is_empty(&self, id: &str) -> Result<bool> {
-        let frozen = self.journal.is_frozen_empty_original(id)?;
+        let frozen = self.journal.with_conn(|conn| record::is_empty(conn, id))?;
         if !frozen {
             return Ok(false);
         }

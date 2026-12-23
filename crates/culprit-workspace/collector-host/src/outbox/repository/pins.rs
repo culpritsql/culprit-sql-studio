@@ -45,7 +45,7 @@ pub fn unpin_owner(tx: &CaptureTx<'_>, owner: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn unpin_pair(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
+pub(in crate::outbox) fn unpin_pair(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2", params![owner, observation_id])
         .map_err(|error| journal_failure(locate_error!(storage()), &error))?;

@@ -31,7 +31,7 @@ const START: &str = "2024-01-01T10:00:00Z";
 const END: &str = "2024-01-01T10:00:01Z";
 const STREAM: TelemetryStream = TelemetryStream::ResourceSamples;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FixtureDomain;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, culprit_model::EngineOwners)]

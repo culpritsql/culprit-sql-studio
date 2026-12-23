@@ -3775,6 +3775,9 @@ COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
 COLLECTOR_CAPTURE_TABLES = frozenset({
     "metadata", "captures", "batches", "range_heads", "diagnostic_pins", "capture_discard", "file_feed_heads",
 })
+# What each outbox owner's SQL may name. The repository declares the connection columns in the capture's row.
+COLLECTOR_CAPTURE_OWNERS = {"repository": r"(?!file_feed_|connection_)\w+", "file_feeds": r"captures|file_feed_heads",
+                            "connection_control": r"captures|connection_\w+"}
 COLLECTOR_TABLE_REFERENCE = re.compile(
     r"\b(?:FROM|JOIN|INTO|REFERENCES|UPDATE(?:\s+OR\s+\w+)?|TABLE(?:\s+IF\s+(?:NOT\s+)?EXISTS)?"
     r"|CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?\w+\s+ON"
@@ -4829,11 +4832,11 @@ def strongly_connected_cycles(edges):
 
 
 def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False):
-    """Only outbox::repository and its children issue SQL against the shared capture tables."""
-    for path, code, module in loaded:
-        # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
-        if module.offset or (not workspace_bindings and module.name[:2] == ("outbox", "repository")):
-            continue
+    """Only the owners in COLLECTOR_CAPTURE_OWNERS issue SQL against the shared capture tables."""
+    # A file's body already contains its inline modules. Unit-test-only fault injection was stripped by the loader.
+    for path, code, module in (source for source in loaded if not source[2].offset):
+        parts = module.name[1:3] if module.name[:1] == ("outbox",) and not workspace_bindings else ()
+        owned = "|".join(COLLECTOR_CAPTURE_OWNERS[part] for part in parts if part in COLLECTOR_CAPTURE_OWNERS)
         for offset, sql in rust_string_literals(without_doc_attributes(code)):
             sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
             sql = re.sub(r"/\*.*?\*/|--[^\n]*|'(?:''|[^'])*'", lambda match: (
@@ -4843,9 +4846,12 @@ def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False
                              r"|^\s*(?:FROM|JOIN|LEFT JOIN)\b", sql, re.I):
                 continue
             sql = re.sub(r"""["'`\[\]]""", "", sql)
-            for match in COLLECTOR_TABLE_REFERENCE.finditer(sql):
-                yield location(path.resolve().relative_to(root.resolve()), code, offset,
-                               f"{match[1].lower()} belongs to outbox::repository")
+            names = [match[1].lower() for match in COLLECTOR_TABLE_REFERENCE.finditer(sql)]
+            if "CREATE TABLE captures" not in sql:
+                names += re.findall(r"\bconnection_(?:pending_json|empty_original|result_json)\b", sql)
+            yield from (location(path.resolve().relative_to(root.resolve()), code, offset,
+                                 f"{name} belongs to another owner in COLLECTOR_CAPTURE_OWNERS")
+                        for name in names if not re.fullmatch(owned, name))
 
 
 def collector_host_ceilings(root, rust):
@@ -4853,21 +4859,15 @@ def collector_host_ceilings(root, rust):
         loaded = _load_collector_host_modules(_collector_root(root, bindings))
         edges = collector_host_module_edges(root, rust, loaded, workspace_bindings=bindings)
         yield "module cycle", scope, COLLECTOR_HOST_MODULE_CYCLE_CEILING, _collector_cycle_sites(edges)
-        yield "capture table outside repository", scope, 0, list(
-            collector_host_capture_table_sites(root, loaded, workspace_bindings=bindings)
-        )
+        tables = list(collector_host_capture_table_sites(root, loaded, workspace_bindings=bindings))
+        yield "capture table outside repository", scope, 0, tables
 
 
 def _collector_cycle_sites(edges):
     sites = []
     for component in strongly_connected_cycles(edges):
-        members = set(component)
-        witnesses = [
-            edges[source][target]
-            for source in component
-            for target in sorted(edges.get(source, ()))
-            if target in members
-        ]
+        witnesses = [edge for source in component for target, edge in sorted(edges.get(source, {}).items())
+                     if target in component]
         sites.append(f"{' <-> '.join(component)} ({'; '.join(witnesses)})")
     return sites
 

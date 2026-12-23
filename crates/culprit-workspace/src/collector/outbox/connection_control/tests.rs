@@ -289,12 +289,12 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
         .files
         .run(|| {
             move |files| {
-                let mut pending = read_pending(&files.journal, &id)?.unwrap();
+                let mut pending = files.journal.with_conn(|conn| read_pending(conn, &id))?.unwrap();
                 let snapshot = pending.snapshot.as_ref().unwrap().clone();
                 let request = super::writer::request(&pending)?;
                 let reservation = files.reserve(&pending.registration.target.name, &request)?;
                 pending.output = Some(reservation.entry.identity.clone());
-                assert_eq!(read_pending(&files.journal, &id)?.unwrap().output, pending.output);
+                assert_eq!(files.journal.with_conn(|conn| read_pending(conn, &id))?.unwrap().output, pending.output);
                 Ok((snapshot, reservation.entry.identity))
             }
         })
@@ -446,8 +446,8 @@ async fn output_headroom_refuses_before_native_open_and_pending_metadata_remains
         .files
         .run(|| {
             move |files| {
-                assert!(read_pending(&files.journal, &id)?.unwrap().snapshot.is_some());
-                files.journal.connection_control_charged_bytes()
+                assert!(files.journal.with_conn(|conn| read_pending(conn, &id))?.unwrap().snapshot.is_some());
+                files.journal.with_conn(record::charged_bytes)
             }
         })
         .await
@@ -577,7 +577,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     let id = original.observation_id.clone();
     let frozen = outbox
         .files
-        .run(|| move |files| Ok(read_pending(&files.journal, &id)?.unwrap().snapshot.unwrap()))
+        .run(|| move |files| Ok(files.journal.with_conn(|conn| read_pending(conn, &id))?.unwrap().snapshot.unwrap()))
         .await
         .unwrap();
     drop(outbox);

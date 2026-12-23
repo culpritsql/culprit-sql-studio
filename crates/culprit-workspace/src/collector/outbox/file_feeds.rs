@@ -1,6 +1,7 @@
 //! A file reader advances only with its validated original, including during crash recovery.
 
 use super::{Files, Outbox, Reservation, repository};
+use culprit_collector_host::outbox::records::file_feeds;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -32,7 +33,10 @@ impl Outbox {
         self.files
             .run(|| {
                 let id = feed_id.to_owned();
-                move |files| files.journal.restore_file_feed_position(&id, archived)
+                move |files| {
+                    let max_bytes = files.journal.limits().max_bytes;
+                    files.journal.with_tx(|tx| file_feeds::restore(tx, &id, &archived, max_bytes))
+                }
             })
             .await
     }
@@ -44,7 +48,7 @@ impl Outbox {
         self.files
             .run(|| {
                 let feed_id = feed_id.to_owned();
-                move |files| files.journal.file_feed_position(&feed_id)
+                move |files| files.journal.with_conn(|conn| file_feeds::position(conn, &feed_id))
             })
             .await
     }
@@ -75,11 +79,9 @@ impl Files {
         if capture.request.collection().streams().len() != 1 {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        self.journal.reserve_file_feed_capture(
-            &range.feed_id,
-            range.previous.as_ref(),
-            &capture.identity.observation_id,
-        )?;
+        self.journal.with_tx(|tx| {
+            file_feeds::reserve(tx, &range.feed_id, range.previous.as_ref(), &capture.identity.observation_id)
+        })?;
         let mut files = crate::collector::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -289,16 +291,22 @@ mod tests {
                 .with_accounted_tx(|tx| crate::collector::outbox::domain::accept_file_feed(tx, &detached))
                 .is_err()
         );
-        assert!(files.journal.file_feed_position(&range.feed_id).unwrap().is_none());
+        assert!(files.journal.with_conn(|conn| file_feeds::position(conn, &range.feed_id)).unwrap().is_none());
         drop(files);
         let mut files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
         files.recover().unwrap();
-        assert_eq!(files.journal.file_feed_position(&range.feed_id).unwrap(), Some(range.end.clone()));
+        assert_eq!(
+            files.journal.with_conn(|conn| file_feeds::position(conn, &range.feed_id)).unwrap(),
+            Some(range.end.clone())
+        );
         let committed = files.journal.capture(&manifest.capture.observation_id).unwrap();
         assert_eq!(committed.state, OutboxCaptureState::Ready);
         let retry = files.reserve("route", &request).unwrap();
         assert!(files.write_file_page(retry, source, Vec::new()).is_err());
-        assert_eq!(files.journal.file_feed_position(&range.feed_id).unwrap(), Some(range.end));
+        assert_eq!(
+            files.journal.with_conn(|conn| file_feeds::position(conn, &range.feed_id)).unwrap(),
+            Some(range.end)
+        );
     }
     #[tokio::test]
     async fn fenced_archive_restores_a_lost_volume_and_refuses_a_checkpoint_detached_from_its_original() {

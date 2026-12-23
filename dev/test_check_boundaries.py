@@ -2430,8 +2430,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
         base = "crates/culprit-workspace/collector-host"
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         self.write(f"{base}/src/lib.rs", 'mod outbox; mod diagnostics; #[path = "../external.rs"] mod outside;')
-        self.write(f"{base}/src/outbox.rs", "pub mod repository;")
-        self.write(f"{base}/src/outbox/repository.rs", 'mod retention; const OWNED: &str = "SELECT * FROM captures";')
+        self.write(f"{base}/src/outbox.rs", "pub mod repository; pub mod records;")
+        repository = self.write(f"{base}/src/outbox/repository.rs",
+                                'mod retention; const OWNED: &str = "SELECT * FROM captures";')
+        self.write(f"{base}/src/outbox/records.rs", "pub mod connection_control; pub mod file_feeds;")
+        control = self.write(f"{base}/src/outbox/records/connection_control.rs",
+                             'const OWNED: &str = "SELECT connection_pending_json FROM captures";')
+        self.write(f"{base}/src/outbox/records/file_feeds.rs",
+                   'const OWNED: &str = "CREATE TABLE file_feed_heads(id TEXT REFERENCES captures(observation_id))";')
         self.write(f"{base}/src/outbox/repository/retention.rs", 'const OWNED: &str = "DELETE FROM diagnostic_pins";')
         outside = self.write(f"{base}/external.rs", "")
         diagnostics = self.write(f"{base}/src/diagnostics.rs", r'''
@@ -2463,14 +2469,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         sites = self.measured("culprit-collector-host", "capture table outside repository")
         self.assertEqual(len(sites), len(BOUNDARIES.COLLECTOR_CAPTURE_TABLES))
         for table in BOUNDARIES.COLLECTOR_CAPTURE_TABLES:
-            self.assertTrue(any(f"{table} belongs to outbox::repository" in site for site in sites), table)
+            self.assertTrue(any(f" {table} belongs to another owner" in site for site in sites), table)
         self.assertTrue(any("external.rs:" in site for site in sites))
         with self.assertRaisesRegex(RuntimeError, r"7 capture table outside repository \(ratchet ceiling 0\)"):
             BOUNDARIES.verify_ceilings(self.root)
+        repository.write_text(
+            'mod retention; const FEED: &str = "DELETE FROM file_feed_heads";'
+            'const CONTROL: &str = "UPDATE captures SET connection_result_json=NULL";'
+        )
+        control.write_text('const PIN: &str = "DELETE FROM diagnostic_pins";')
+        strayed = set(self.measured("culprit-collector-host", "capture table outside repository")) - set(sites)
+        self.assertEqual(sorted(site.split()[1] for site in strayed),
+                         ["connection_result_json", "diagnostic_pins", "file_feed_heads"])
 
     def test_collector_host_boundary_covers_the_entire_capture_schema(self):
-        path = BOUNDARIES.ROOT / "crates/culprit-workspace/collector-host/src/outbox/repository.rs"
-        schema = path.read_text().split('const CORE_SCHEMA: &str = "', 1)[1].split('";', 1)[0]
+        outbox = BOUNDARIES.ROOT / "crates/culprit-workspace/collector-host/src/outbox"
+        schema = "\n".join((outbox / file).read_text().split(f'const {name}: &str = "', 1)[1].split('";', 1)[0]
+                           for file, name in (("repository.rs", "CORE_SCHEMA"), ("records/file_feeds.rs", "SCHEMA")))
         tables = {line.split()[2].split("(")[0] for line in schema.splitlines() if line.startswith("CREATE TABLE ")}
         self.assertEqual(tables, BOUNDARIES.COLLECTOR_CAPTURE_TABLES)
 

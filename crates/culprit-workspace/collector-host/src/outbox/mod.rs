@@ -1,4 +1,6 @@
 //! Capture identity, private transaction scopes and durable lifecycle.
+#[cfg(test)]
+mod fixture;
 mod lifecycle;
 pub mod records;
 pub mod repository;

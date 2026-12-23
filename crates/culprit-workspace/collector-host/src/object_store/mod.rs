@@ -3,6 +3,8 @@
 #[doc(hidden)]
 pub mod files;
 mod recovery;
+#[cfg(test)]
+mod tests;
 use async_trait::async_trait;
 use culprit_collector::delivery::recovery::{RangeManifest, RecoveryStore};
 use culprit_evidence::delivery::contract::*;
