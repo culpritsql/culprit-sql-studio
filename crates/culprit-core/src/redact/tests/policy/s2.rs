@@ -81,7 +81,7 @@ fn s2_multi_mode_double_quotes_and_native_identifiers() {
         let out = redact_sql_for_grammar(r#"SELECT "orders"."id" FROM "public"."orders""#, grammar_of(&engine));
         assert!(out.contains(r#""orders""#) && out.contains(r#""id""#), "{engine:?}: {out}");
     }
-    // Policy S2: "x" is masked to "?" on MySQL, SQL Server, and SQLite.
+    // Policy S2: where "x" can be a name or a text, it is masked to "?" on MySQL, SQL Server, and SQLite.
     for engine in [
         culprit_portable_roster::engine_ids::MYSQL,
         culprit_portable_roster::engine_ids::MSSQL,
@@ -89,7 +89,33 @@ fn s2_multi_mode_double_quotes_and_native_identifiers() {
     ] {
         let out = assert_sql_clean(&engine, r#"SELECT "secret_val" FROM t"#, &["secret_val"]);
         assert_eq!(out, r#"SELECT "?" FROM t"#, "{engine:?}");
+        for (sql, expected) in [
+            (r#"SELECT "o"."id" AS "n" FROM "orders" "o""#, r#"SELECT "o"."id" AS "n" FROM "orders" "?""#),
+            (r#"SELECT 1 FROM "a" JOIN "b" ON "a"."x" = "v""#, r#"SELECT ? FROM "a" JOIN "b" ON "a"."x" = "?""#),
+            (r#"INSERT INTO "t" ("a", "b") VALUES ("v", "w")"#, r#"INSERT INTO "t" ("a", "b") VALUES ("?", "?")"#),
+            (r#"INSERT INTO t VALUES ("v")"#, r#"INSERT INTO t VALUES ("?")"#),
+            (r#"SELECT TRIM("v" FROM "w") FROM t"#, r#"SELECT TRIM("?" FROM "?") FROM t"#),
+            (r#"SELECT a FROM t WHERE a IS DISTINCT FROM "v""#, r#"SELECT a FROM t WHERE a IS DISTINCT FROM "?""#),
+            (r#"INSERT INTO t (SELECT a, "v" FROM s)"#, r#"INSERT INTO t (SELECT a, "?" FROM s)"#),
+            (r#"SELECT CAST("v" AS "w") FROM t"#, r#"SELECT CAST("?" AS "?") FROM t"#),
+            (r#"UPDATE "t" SET a = "v""#, r#"UPDATE "t" SET a = "?""#),
+        ] {
+            assert_eq!(assert_sql_clean(&engine, sql, &[]), expected, "{engine:?}");
+        }
+        let listed = |word: &str| word == "status";
+        let statement = r#"SELECT 1 FROM t WHERE "status" = "paid""#;
+        let expected = r#"SELECT ? FROM t WHERE "status" = "?""#;
+        assert_eq!(culprit_model::sql::redact_scanned_sql(statement, grammar_of(&engine), &listed), expected);
     }
+    // Only the first words of these are shown, and the name after them when the scan lists it.
+    let shown = |sql: &str| {
+        let grammar = grammar_of(&culprit_portable_roster::engine_ids::CLICKHOUSE);
+        culprit_model::sql::redact_scanned_sql(sql, grammar, &|word| word == "shop")
+    };
+    assert_eq!(shown("CREATE DATABASE shop"), "CREATE DATABASE shop");
+    assert_eq!(shown("CREATE DATABASE `shop` COMMENT 'paid'"), "CREATE DATABASE `shop` …");
+    assert_eq!(shown("CREATE DATABASE other"), "CREATE DATABASE …");
+    assert_eq!(shown("shop 'paid'"), "…");
     for engine in [
         culprit_portable_roster::engine_ids::MYSQL,
         culprit_portable_roster::engine_ids::SQLITE,

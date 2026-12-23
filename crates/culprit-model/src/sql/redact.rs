@@ -56,9 +56,15 @@ pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_checked(text, grammar).unwrap_or_else(|_| "…".to_owned())
 }
 
+/// As [`redact_sql_for_grammar`], for a statement of a scan. A double-quoted word that can be a name or a text stays when
+/// the scan lists it as a name.
+pub fn redact_scanned_sql(text: &str, grammar: &GrammarProfile, is_name: &dyn Fn(&str) -> bool) -> String {
+    run_statements_checked(text, grammar, is_name).map_or_else(|_| "…".to_owned(), |run| run.out)
+}
+
 /// Redact SQL statements under the grammar, returning a typed limit error when a resource cap is exceeded.
 pub fn redact_sql_checked(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
-    redact_statements_checked(text, grammar)
+    Ok(run_statements_checked(text, grammar, &|_| false)?.out)
 }
 
 /// Redact SQL statements under the grammar; all modeled modes in `grammar.modes` are scanned in lock-step (S8).
@@ -122,7 +128,7 @@ enum TokenKind<'a> {
     LineComment(LineCommentKind),
     BlockComment,
     StringLiteral { pattern_mask: &'static str },
-    AmbiguousDoubleQuote,
+    AmbiguousDoubleQuote(&'a str),
     QuotedIdentifier(&'a str),
     Marker(&'a str),
     MaskedValue,
@@ -335,7 +341,7 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
                         _ => unreachable!(),
                     };
                     if raw.starts_with('"') {
-                        TokenKind::AmbiguousDoubleQuote
+                        TokenKind::AmbiguousDoubleQuote(raw)
                     } else {
                         TokenKind::StringLiteral { pattern_mask: "'?'" }
                     }
@@ -499,7 +505,8 @@ enum StmtItem<'a> {
     Ellipsis,
     Word(&'a str),
     QuotedIdent(&'a str),
-    AmbiguousDq,
+    /// A name or a text, as the engine decides when it runs the statement.
+    AmbiguousDq(&'a str),
 }
 
 impl<'a> StmtItem<'a> {
@@ -507,16 +514,94 @@ impl<'a> StmtItem<'a> {
         match self {
             Self::Trivia(s) | Self::Raw(s) | Self::Dot(s) | Self::Word(s) | Self::QuotedIdent(s) => s,
             Self::Ellipsis => "…",
-            Self::AmbiguousDq => "\"?\"",
+            Self::AmbiguousDq(_) => "\"?\"",
         }
     }
 }
 
+fn is_word(item: Option<StmtItem<'_>>, words: &[&str]) -> bool {
+    matches!(item, Some(StmtItem::Word(word)) if words.iter().any(|one| word.eq_ignore_ascii_case(one)))
+}
+
+/// Where a double-quoted word can only be a name: beside a dot, after a word such as JOIN, after the FROM or AS of a
+/// SELECT, and in the column list of an INSERT.
+#[derive(Default)]
+struct NamePlace<'a> {
+    previous: Option<StmtItem<'a>>,
+    before_previous: Option<StmtItem<'a>>,
+    /// For each open parenthesis and the statement itself: whether it holds a SELECT or DELETE.
+    selects: Vec<bool>,
+    outer_selects: bool,
+    /// The target of an INTO, up to its column list, and the depth of that list.
+    into_target: bool,
+    column_list: Option<usize>,
+}
+
+impl<'a> NamePlace<'a> {
+    fn holds_a_name(&self, rest: &[StmtItem<'a>]) -> bool {
+        let next = rest.iter().find(|item| !matches!(item, StmtItem::Trivia(_)));
+        if matches!(next, Some(StmtItem::Dot(_))) {
+            return true;
+        }
+        let selects = self.selects.last().copied().unwrap_or(self.outer_selects);
+        match self.previous {
+            Some(StmtItem::Dot(_)) => true,
+            Some(StmtItem::Raw("(" | ",")) => self.column_list == Some(self.selects.len()),
+            // `x IS DISTINCT FROM "value"`, `TRIM('a' FROM "value")` and `IDENTIFIED WITH x AS "hash"` hold a text.
+            word if is_word(word, &["FROM"]) => selects && !is_word(self.before_previous, &["DISTINCT"]),
+            word if is_word(word, &["AS"]) => selects,
+            word => is_word(word, &["JOIN", "INTO", "UPDATE", "TABLE"]),
+        }
+    }
+
+    fn pass(&mut self, item: StmtItem<'a>) {
+        match item {
+            StmtItem::Trivia(_) => return,
+            StmtItem::Raw("(") => {
+                self.selects.push(false);
+                if std::mem::take(&mut self.into_target) {
+                    self.column_list = Some(self.selects.len());
+                }
+            }
+            StmtItem::Raw(")") => {
+                self.column_list.take_if(|depth| *depth == self.selects.len());
+                self.selects.pop();
+            }
+            StmtItem::Word(word) => {
+                let after_a_name = match self.previous {
+                    Some(StmtItem::Word(before)) => !before.eq_ignore_ascii_case("INTO"),
+                    previous => matches!(previous, Some(StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq(_))),
+                };
+                self.into_target = word.eq_ignore_ascii_case("INTO") || self.into_target && !after_a_name;
+                if word.eq_ignore_ascii_case("SELECT") || word.eq_ignore_ascii_case("DELETE") {
+                    *self.selects.last_mut().unwrap_or(&mut self.outer_selects) = true;
+                    // `INSERT INTO t (SELECT a, "value" FROM s)` has no column list.
+                    self.column_list = None;
+                }
+            }
+            StmtItem::Dot(_) | StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq(_) => {}
+            StmtItem::Raw(_) | StmtItem::Ellipsis => self.into_target = false,
+        }
+        self.before_previous = self.previous.replace(item);
+    }
+}
+
 /// Join the tokens that the multimode scanner admitted, and mask the parts of names that can hold a value.
-fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile) -> Option<String> {
+fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, is_name: &dyn Fn(&str) -> bool) -> Option<String> {
     let mut text = String::new();
     let mut tokens = Vec::with_capacity(items.len());
-    for &item in items {
+    let mut place = NamePlace::default();
+    for (at, &item) in items.iter().enumerate() {
+        let item = match item {
+            StmtItem::AmbiguousDq(raw)
+                if grammar.is_valid_quoted_identifier_token(raw)
+                    && (place.holds_a_name(&items[at + 1..]) || is_name(&unquote_identifier(raw, grammar))) =>
+            {
+                StmtItem::QuotedIdent(raw)
+            }
+            item => item,
+        };
+        place.pass(item);
         let start = text.len();
         text.push_str(item.text());
         let end = text.len();
@@ -525,7 +610,7 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile) -> Option<Stri
             StmtItem::Word(w) if !crate::dialect::is_valid_quoted_identifier_content(w) => TokKind::InvalidQuotedIdent,
             StmtItem::Word(w) => TokKind::Word(w),
             StmtItem::QuotedIdent(raw) if !grammar.is_valid_quoted_identifier_token(raw) => TokKind::InvalidQuotedIdent,
-            StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq | StmtItem::Raw("?") => TokKind::ChainPart,
+            StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq(_) | StmtItem::Raw("?") => TokKind::ChainPart,
             StmtItem::Ellipsis => TokKind::EllipsisPart,
             StmtItem::Dot(dots) => {
                 for offset in 0..dots.len() {
@@ -541,8 +626,8 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile) -> Option<Stri
     if masked.is_empty() { Some(text) } else { mask_parts(&text, &masked) }
 }
 
-fn flush_statement(items: &[StmtItem<'_>], grammar: &GrammarProfile, out: &mut String) {
-    out.push_str(render_items(items, grammar).as_deref().unwrap_or("…"));
+fn flush_statement(items: &[StmtItem<'_>], grammar: &GrammarProfile, is_name: &dyn Fn(&str) -> bool, out: &mut String) {
+    out.push_str(render_items(items, grammar, is_name).as_deref().unwrap_or("…"));
 }
 
 fn unquote_identifier(raw: &str, grammar: &GrammarProfile) -> String {
@@ -655,11 +740,11 @@ struct StatementRun {
     scanner_steps: usize,
 }
 
-fn redact_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
-    Ok(run_statements_checked(text, grammar)?.out)
-}
-
-fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<StatementRun, RedactLimit> {
+fn run_statements_checked(
+    text: &str,
+    grammar: &GrammarProfile,
+    is_name: &dyn Fn(&str) -> bool,
+) -> Result<StatementRun, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {
         return Err(RedactLimit::InputTooLarge);
     }
@@ -714,7 +799,7 @@ fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<Statem
                 if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
                     items.push(StmtItem::Ellipsis);
                 }
-                flush_statement(&items, grammar, &mut out);
+                flush_statement(&items, grammar, is_name, &mut out);
                 break;
             }
             StmtClass::Cut { prefix, mode } => {
@@ -755,35 +840,35 @@ fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<Statem
                 }
                 match outcome {
                     TemplateOutcome::Eof => {
-                        flush_statement(&items, grammar, &mut out);
+                        flush_statement(&items, grammar, is_name, &mut out);
                         break;
                     }
                     TemplateOutcome::Withhold => {
                         if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
                             items.push(StmtItem::Ellipsis);
                         }
-                        flush_statement(&items, grammar, &mut out);
+                        flush_statement(&items, grammar, is_name, &mut out);
                         break;
                     }
                     TemplateOutcome::Semicolon => {
-                        flush_statement(&items, grammar, &mut out);
+                        flush_statement(&items, grammar, is_name, &mut out);
                         out.push(';');
                         prev_was_line_start = false;
                     }
                     TemplateOutcome::BatchTerminator(word) => {
-                        flush_statement(&items, grammar, &mut out);
+                        flush_statement(&items, grammar, is_name, &mut out);
                         out.push_str(word);
                         prev_was_line_start = false;
                     }
                     TemplateOutcome::ImplicitBoundary => {
-                        flush_statement(&items, grammar, &mut out);
+                        flush_statement(&items, grammar, is_name, &mut out);
                         // Next loop iteration classifies the new statement starting at the peeked boundary word.
                     }
                     TemplateOutcome::CutClause(mode) => {
                         if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
                             items.push(StmtItem::Ellipsis);
                         }
-                        flush_statement(&items, grammar, &mut out);
+                        flush_statement(&items, grammar, is_name, &mut out);
                         match mode {
                             CutMode::ToEof => break,
                             CutMode::ToTerminator => {
@@ -1565,7 +1650,7 @@ fn push_value_token<'a>(kind: TokenKind<'a>, allow_null: bool, allow_wildcard: b
         TokenKind::StringLiteral { pattern_mask } => {
             items.push(StmtItem::Raw(if allow_wildcard { pattern_mask } else { "'?'" }));
         }
-        TokenKind::AmbiguousDoubleQuote => items.push(StmtItem::AmbiguousDq),
+        TokenKind::AmbiguousDoubleQuote(raw) => items.push(StmtItem::AmbiguousDq(raw)),
         TokenKind::QuotedIdentifier(raw) => items.push(StmtItem::QuotedIdent(raw)),
         TokenKind::Marker(raw) => items.push(StmtItem::Raw(raw)),
         TokenKind::MaskedValue => items.push(StmtItem::Raw("?")),
@@ -1970,7 +2055,7 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
     if withheld && !matches!(items.last(), Some(StmtItem::Ellipsis)) {
         items.push(StmtItem::Ellipsis);
     }
-    Ok(render_items(&items, grammar).unwrap_or_else(|| "…".into()))
+    Ok(render_items(&items, grammar, &|_| false).unwrap_or_else(|| "…".into()))
 }
 
 /// `SETTINGS name =` — a relation named `settings` is not this clause. The value is still a secret
@@ -2197,7 +2282,7 @@ pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile)
         }
         items.push(part);
     }
-    render_items(&items, grammar).filter(|out| !out.is_empty() && out.len() <= 256)
+    render_items(&items, grammar, &|_| false).filter(|out| !out.is_empty() && out.len() <= 256)
 }
 
 /// Redact literals, comments, and markers in an identifier or fragment without statement classification or N2 stripping.
@@ -2229,7 +2314,7 @@ pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> Strin
                     prev_was_dot = false;
                     prev_was_pattern_op = false;
                 }
-                TokenKind::AmbiguousDoubleQuote => {
+                TokenKind::AmbiguousDoubleQuote(_) => {
                     out.push_str("\"?\"");
                     prev_was_dot = false;
                     prev_was_pattern_op = false;
@@ -3194,7 +3279,7 @@ mod tests {
             wide.push_str(", ");
         }
         wide.push_str("'a\\' CANARY'");
-        let run = run_statements_checked(&wide, &grammar).unwrap();
+        let run = run_statements_checked(&wide, &grammar, &|_| false).unwrap();
         assert!(!run.out.contains("CANARY"));
         assert!(run.out.ends_with('…'));
         assert!(run.max_paren_depth <= MAX_REDACT_PAREN_DEPTH);

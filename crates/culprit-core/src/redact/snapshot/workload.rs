@@ -2,13 +2,14 @@ use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
 use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{is_valid_timestamp, public, redact_baseline_with, redact_native_identity, redact_scope};
+use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{
     SensitiveKind,
     workload::{CounterSet, RuntimePopulationCatalog},
 };
 
 impl SnapshotShare<'_, '_> {
-    pub(super) fn workload<E>(
+    pub(super) fn workload<E: From<culprit_model::Error>>(
         &self,
         shared: &mut Snapshot,
         redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
@@ -111,7 +112,7 @@ impl SnapshotShare<'_, '_> {
         valid
     }
 
-    fn query_details<E>(
+    fn query_details<E: From<culprit_model::Error>>(
         &self,
         query: &mut QueryStat,
         redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
@@ -170,14 +171,33 @@ impl SnapshotShare<'_, '_> {
         *resolved_write_target = resolved_write_target.as_deref().and_then(redact_object);
         // Declarations such as `@P1 nvarchar(4000)`. A default in one is a value of the application.
         *parameters = parameters.as_deref().map(|declared| self.statement(declared));
-        *plan = plan.as_ref().map(redact_nested_plan).transpose()?;
+        *plan = plan.as_ref().map(|plan| self.plan(plan, redact_nested_plan)).transpose()?;
         if let Some(PlanHistory { source, kind, note, captured_plan_id, captured_plan }) = plan_history {
             public((kind, captured_plan_id));
             source.share(grammar);
             note.share(grammar);
-            *captured_plan = captured_plan.as_ref().map(redact_nested_plan).transpose()?;
+            *captured_plan = captured_plan.as_ref().map(|plan| self.plan(plan, redact_nested_plan)).transpose()?;
         }
         Ok(())
+    }
+
+    /// A plan's statement is masked with the names of the scan too.
+    fn plan<E: From<culprit_model::Error>>(
+        &self,
+        plan: &BuiltinPlan,
+        redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
+    ) -> Result<BuiltinPlan, E> {
+        let mut shared = redact_nested_plan(plan)?;
+        if let Some(statement) = plan.statement.as_deref()
+            && plan.engine == *self.profile.id
+            && shared.statement.as_deref() == Some(&redact_sql_for_grammar(statement, self.profile.grammar()))
+        {
+            shared.edit_portable(|plan| {
+                plan.statement = Some(self.statement(statement));
+                Ok(())
+            })?;
+        }
+        Ok(shared)
     }
 
     fn query_costs(&self, costs: &mut QueryCosts) {

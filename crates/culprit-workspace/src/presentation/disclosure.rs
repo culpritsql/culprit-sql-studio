@@ -531,20 +531,6 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
     *snapshot = culprit_core::redact::redact_snapshot_in(source.snapshot())?;
     masker.mask_scan_id(&mut snapshot.id);
-    if let Some(workload) = &mut snapshot.workload {
-        for query in &mut workload.queries {
-            query.text = policy.sql(&query.text).into_owned();
-            for plan in &mut query.plans {
-                plan.compiled = None;
-            }
-        }
-    }
-    for column in &mut snapshot.columns {
-        column.default = column.default.as_deref().map(|sql| policy.expression(sql).into_owned());
-    }
-    for index in &mut snapshot.indexes {
-        index.filter = index.filter.as_deref().map(|sql| policy.expression(sql).into_owned());
-    }
 
     let mut finding_ids = BTreeMap::new();
     for finding in findings.iter_mut() {

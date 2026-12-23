@@ -647,7 +647,7 @@ fn mysql_literals_go_names_and_markers_stay() {
             mysql_grammar,
             true
         ),
-        "SELECT \"?\".\"?\" FROM \"?\" WHERE status = '?'"
+        "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = '?'"
     );
     assert_eq!(
         redact_sql_for_grammar(

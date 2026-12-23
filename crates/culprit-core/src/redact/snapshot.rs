@@ -1,9 +1,11 @@
 //! A single projection keeps source ordinals, coverage and native policy consistent across the snapshot.
 
+use std::collections::HashSet;
+
 use super::{Snapshot, SourceLabels};
 use crate::{NativeSnapshotRedaction, NativeSourceVocabulary};
 use culprit_check_kit::partition_tail::PartitionPolicy;
-use culprit_model::sql::redact_sql_for_grammar;
+use culprit_model::sql::redact_scanned_sql;
 use culprit_model::{Engine, RedactionStamps, StampLookup};
 use culprit_portable_roster::BuiltinPlan;
 
@@ -12,7 +14,7 @@ mod observations;
 mod pressure;
 mod workload;
 
-pub(super) fn redact_snapshot_with<E>(
+pub(super) fn redact_snapshot_with<E: From<culprit_model::Error>>(
     snapshot: &Snapshot,
     owner: Engine,
     redact_nested_plan: impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
@@ -32,8 +34,17 @@ struct SnapshotShare<'a, 's> {
     vocabulary: &'static dyn NativeSourceVocabulary,
     wait_rules: &'static culprit_protocol::wait_semantics::WaitRules,
     partition: Option<PartitionPolicy>,
+    /// The database, schemas, tables, columns and indexes of the scan.
+    names: HashSet<&'a str>,
     lookup: &'a StampLookup<'s>,
     labels: SourceLabels<'a, 's>,
+}
+
+fn names(scan: &Snapshot) -> HashSet<&str> {
+    let tables = scan.tables.iter().flat_map(|table| [&table.schema, &table.name]);
+    let columns = scan.columns.iter().map(|column| &column.name);
+    let indexes = scan.indexes.iter().map(|index| &index.name);
+    tables.chain(columns).chain(indexes).chain([&scan.server.database]).map(String::as_str).collect()
 }
 
 impl<'a, 's> SnapshotShare<'a, 's> {
@@ -48,12 +59,13 @@ impl<'a, 's> SnapshotShare<'a, 's> {
             vocabulary,
             wait_rules: native.wait_rules(),
             partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
+            names: names(original),
             lookup,
             labels: SourceLabels::new(profile, vocabulary, native.samples(), native.record_profile(), lookup),
         }
     }
 
-    fn project<E>(
+    fn project<E: From<culprit_model::Error>>(
         &mut self,
         shared: &mut Snapshot,
         redact_nested_plan: impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
@@ -74,7 +86,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
 
     // A snapshot's sql_mode cannot disable double-quote redaction. Other sessions may run without ANSI_QUOTES.
     fn statement(&self, text: &str) -> String {
-        redact_sql_for_grammar(text, self.profile.grammar())
+        redact_scanned_sql(text, self.profile.grammar(), &|word| self.names.contains(word))
     }
 
     fn coverage(&mut self, shared: &mut Snapshot) {
