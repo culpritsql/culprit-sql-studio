@@ -1,5 +1,6 @@
 //! Native OBJECT lock identity and transaction-owned queue evidence. SQL labels establish no lock or cause.
 use super::{ActivityKey, BTreeSet, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS};
+use crate::row::{is_address, is_bigint};
 use culprit_protocol::activity::{NativeBlockingOwnerContext, NativeRelationLockEdge};
 use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES};
 mod modes;
@@ -64,8 +65,8 @@ pub struct MssqlObjectLockWaitEdge {
 }
 impl MssqlObjectLockWaitEdge {
     fn is_valid(&self) -> bool {
-        address(&self.task_address)
-            && address(&self.owner_address)
+        is_address(&self.task_address)
+            && is_address(&self.owner_address)
             && count(&self.waiter_execution_context_id, false)
             && count(&self.blocking_session_id, true)
             && self.blocker_execution_context_id.as_deref().is_none_or(|id| count(id, false))
@@ -93,7 +94,7 @@ impl MssqlObjectLockBlocker {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
             && self.owner_type.as_deref().is_none_or(|owner| text(owner, 60, false))
-            && self.owner_id.as_deref().is_none_or(signed_id)
+            && self.owner_id.as_deref().is_none_or(is_bigint)
             && self.owner_guid.as_deref().is_none_or(|guid| text(guid, 36, false))
             && self.transaction.as_ref().is_none_or(MssqlLockTransaction::is_valid)
             && self.granted_modes.len() <= MAX_NATIVE_RELATION_LOCK_MODES
@@ -235,10 +236,10 @@ impl MssqlObjectLockPoint {
             && self.requested_mode.as_ref().is_none_or(MssqlObjectLockMode::is_valid)
             && (self.requested_mode.is_none() || self.resource.is_some())
             && self.owner_type.as_deref().is_none_or(|owner| text(owner, 60, false))
-            && self.owner_id.as_deref().is_none_or(signed_id)
+            && self.owner_id.as_deref().is_none_or(is_bigint)
             && self.owner_guid.as_deref().is_none_or(|guid| text(guid, 36, false))
             && self.requested_status.as_deref().is_none_or(|status| text(status, 60, false))
-            && self.lock_owner_address.as_deref().is_none_or(address)
+            && self.lock_owner_address.as_deref().is_none_or(is_address)
             && self.lock_request_id.as_deref().is_none_or(|id| count(id, false))
             && self.lock_execution_context_id.as_deref().is_none_or(|id| count(id, false))
             && self.snapshot_limit > 0
@@ -316,13 +317,5 @@ fn text(value: &str, max: usize, empty: bool) -> bool {
     (empty || !value.is_empty()) && value.len() <= max && !value.chars().any(char::is_control)
 }
 
-fn address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|ch| ch.is_ascii_hexdigit())
-}
-
 #[cfg(test)]
 mod tests;
-
-fn signed_id(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|id| id.to_string() == value)
-}

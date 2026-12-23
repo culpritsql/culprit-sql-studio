@@ -2,6 +2,7 @@
 //! continuous latch ownership nor measures a statement's contribution to contention.
 use super::writers::PageWriterTargetState;
 use super::*;
+use crate::row::is_nonzero_address;
 use culprit_model::valid_digest;
 
 pub struct HolderLookup {
@@ -94,7 +95,7 @@ pub trait PageTaskIdentity: Sized {
 
 impl PageTaskIdentity for MssqlPageTaskIdentity {
     fn is_valid(&self) -> bool {
-        nonzero_address(&self.task_address)
+        is_nonzero_address(&self.task_address)
             && self.session_id.is_none_or(|id| id > 0 && id <= i16::MAX as u32)
             && self.request_id.is_none_or(|id| id <= i32::MAX as u32)
             && self.execution_context_id <= i32::MAX as u32
@@ -190,7 +191,7 @@ impl<Request: RequestObservation> MssqlPageTaskHolder<Request> {
                 task.is_consistent_with_reported_holder(waiter) && task.task_address != waiter.task_address
             }),
             PageTaskHolderRelation::NotReported => {
-                waiter.blocking_task_address.as_deref().is_none_or(|address| !nonzero_address(address))
+                waiter.blocking_task_address.as_deref().is_none_or(|address| !is_nonzero_address(address))
             }
             PageTaskHolderRelation::Sentinel => waiter.blocking_session_id.is_some_and(|id| id < 0),
             PageTaskHolderRelation::SelfReference => {
@@ -349,10 +350,6 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
         self.before.holder.redact_for_grammar(grammar);
         self.after.holder.redact_for_grammar(grammar);
     }
-}
-
-fn nonzero_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) && value.bytes().any(|byte| byte != b'0')
 }
 
 #[cfg(test)]

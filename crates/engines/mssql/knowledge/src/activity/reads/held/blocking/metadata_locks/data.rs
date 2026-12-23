@@ -3,6 +3,7 @@ use super::*;
 use crate::activity::reads::held::participants::Check;
 use crate::row::NativeRow;
 use crate::row::{boolean, optional_count, optional_counter, optional_text, signed_integer, text};
+use crate::row::{is_address, is_bigint};
 use culprit_model::{Counter, time::canonical_time};
 use serde::{Deserialize, Serialize};
 
@@ -193,9 +194,9 @@ impl NativeEntry {
                     && [&lock.mode, &lock.status, &lock.owner_type]
                         .iter()
                         .all(|value| value.as_deref().is_none_or(|value| bounded_text(value, 60)))
-                    && lock.owner_id.as_deref().is_none_or(native_signed_id)
+                    && lock.owner_id.as_deref().is_none_or(is_bigint)
                     && lock.owner_guid.as_deref().is_none_or(|guid| bounded_text(guid, 36))
-                    && lock.owner_address.as_deref().is_none_or(native_address)
+                    && lock.owner_address.as_deref().is_none_or(is_address)
                     && lock.request_id.is_none_or(|id| id >= 0)
                     && lock.execution_context_id.is_none_or(|id| id >= 0)
                     && lock.transaction.as_ref().is_none_or(MssqlLockTransaction::is_valid)
@@ -204,8 +205,8 @@ impl NativeEntry {
                 task.session_id > 0
                     && task.session_id <= i16::MAX as i32
                     && task.execution_context_id >= 0
-                    && native_address(&task.task_address)
-                    && task.owner_address.as_deref().is_none_or(native_address)
+                    && is_address(&task.task_address)
+                    && task.owner_address.as_deref().is_none_or(is_address)
                     && task.blocker_execution_context_id.is_none_or(|id| id >= 0)
             }
         }
@@ -213,12 +214,6 @@ impl NativeEntry {
 }
 fn bounded_text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-fn native_signed_id(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|id| id.to_string() == value)
-}
-fn native_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|ch| ch.is_ascii_hexdigit())
 }
 
 impl NativeLock {

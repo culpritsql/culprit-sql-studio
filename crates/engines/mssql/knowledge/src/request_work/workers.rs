@@ -4,6 +4,7 @@ use super::{
     participant::RequestObservation,
     task_space::{TaskRequestCheck, TaskRequestContext},
 };
+use crate::row::{is_address, is_bigint, is_nonzero_address};
 use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
@@ -130,10 +131,10 @@ pub struct MssqlWorkerBinding {
 }
 impl MssqlWorkerBinding {
     pub fn is_valid(&self) -> bool {
-        address(&self.address)
-            && self.task_address.as_deref().is_none_or(native_address)
-            && self.created_ms_ticks.as_deref().is_none_or(native_ticks)
-            && self.task_bound_ms_ticks.as_deref().is_none_or(native_ticks)
+        is_nonzero_address(&self.address)
+            && self.task_address.as_deref().is_none_or(is_address)
+            && self.created_ms_ticks.as_deref().is_none_or(is_bigint)
+            && self.task_bound_ms_ticks.as_deref().is_none_or(is_bigint)
             && self.state.as_deref().is_none_or(|state| !state.is_empty() && state.len() <= 60)
     }
     pub fn is_assigned_to(&self, task: &MssqlWorkerTask) -> bool {
@@ -176,10 +177,10 @@ pub struct MssqlWorkerWait {
 }
 impl MssqlWorkerWait {
     pub fn is_valid(&self) -> bool {
-        address(&self.task_address)
+        is_nonzero_address(&self.task_address)
             && !self.native_type.is_empty()
             && self.native_type.len() <= 60
-            && self.blocking_task_address.as_deref().is_none_or(native_address)
+            && self.blocking_task_address.as_deref().is_none_or(is_address)
             && self.request.as_ref().is_none_or(|request| {
                 request.is_valid()
                     && self.session_id.and_then(|id| u32::try_from(id).ok()).map(|id| id.to_string()).as_deref()
@@ -219,7 +220,7 @@ pub struct MssqlWorkerTask {
 }
 impl MssqlWorkerTask {
     pub fn is_valid(&self) -> bool {
-        address(&self.address)
+        is_nonzero_address(&self.address)
             && !self.state.is_empty()
             && self.state.len() <= 60
             && self.worker.as_ref().is_none_or(MssqlWorkerBinding::is_valid)
@@ -389,16 +390,6 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
         }
         worker_point_key(&self.context, &self.observed_at)
     }
-}
-
-fn native_ticks(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
-}
-fn native_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-fn address(value: &str) -> bool {
-    native_address(value) && !value.bytes().all(|byte| byte == b'0')
 }
 
 /// Native SQL Server lock-wait grammar shared by Activity and task diagnosis.

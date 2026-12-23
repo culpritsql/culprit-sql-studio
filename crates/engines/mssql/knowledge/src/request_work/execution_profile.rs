@@ -1,5 +1,6 @@
 //! One selected, still-current request's operator/thread point. Native bigint counters stay exact.
 //! Task/worker associations are checked at their own endpoints; a partial profile is never a whole query.
+use crate::row::{is_address, is_bigint};
 use crate::{
     plan_cache::{
         definitions::{MssqlModuleParameters, MssqlRelationalInputBinding, MssqlRelationalInputProof},
@@ -221,7 +222,7 @@ impl MssqlOperatorThreadCounters {
         ]
         .into_iter()
         .flatten()
-        .all(|value| native_integer(value))
+        .all(|value| is_bigint(value))
     }
 }
 
@@ -253,12 +254,12 @@ impl MssqlOperatorThreadProfile {
     pub fn is_valid(&self) -> bool {
         self.node_id <= i32::MAX as u32
             && self.thread_id <= i32::MAX as u32
-            && self.task_address.as_deref().is_none_or(native_address)
+            && self.task_address.as_deref().is_none_or(is_address)
             && !self.physical_operator.is_empty()
             && self.physical_operator.encode_utf16().count() <= 256
             && !self.physical_operator.chars().any(char::is_control)
             && self.counters.is_valid()
-            && [&self.open_ticks, &self.close_ticks].into_iter().flatten().all(|value| native_integer(value))
+            && [&self.open_ticks, &self.close_ticks].into_iter().flatten().all(|value| is_bigint(value))
     }
 }
 
@@ -546,12 +547,6 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
             }
         }
     }
-}
-fn native_integer(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
-}
-fn native_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 fn redact_sql(payload: &mut DefinitionPayload) {
     payload.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());

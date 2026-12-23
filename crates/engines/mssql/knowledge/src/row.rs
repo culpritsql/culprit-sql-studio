@@ -214,6 +214,18 @@ pub(crate) fn optional_text_count(row: &NativeRow, name: &str) -> Result<Option<
         .ok_or_else(|| RowError::Count { column: name.into(), optional: true })
 }
 
+/// A `bigint` as SQL Server writes it: no plus sign, no leading zero.
+pub(crate) fn is_bigint(value: &str) -> bool {
+    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
+}
+/// An address of a task, worker or lock owner: eight bytes in hexadecimal, without `0x`.
+pub(crate) fn is_address(value: &str) -> bool {
+    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+/// An address other than zero.
+pub(crate) fn is_nonzero_address(value: &str) -> bool {
+    is_address(value) && value.bytes().any(|byte| byte != b'0')
+}
 /// Whether a native reading is a count. A provider may pad it with zeros, which [`culprit_model::Counter`]'s wire doesn't.
 pub(crate) fn valid_counter(value: &str) -> bool {
     culprit_model::Counter::from_native_decimal(value).is_some()
