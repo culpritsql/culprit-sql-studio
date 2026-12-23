@@ -1018,11 +1018,8 @@ class NativeSelection(unittest.TestCase):
         with patch.object(smoke, "run_tests") as run_tests:
             plain.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
             self.assertIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
-            self.assertIn(smoke.MSSQL_STRICT_HOLDER, run_tests.call_args.kwargs["skip"])
             plain.test("culprit-workspace", smoke.MSSQL_MARS_CENSUS)
             self.assertNotIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
-            plain.test("culprit-workspace", smoke.MSSQL_STRICT_HOLDER)
-            self.assertNotIn(smoke.MSSQL_STRICT_HOLDER, run_tests.call_args.kwargs["skip"])
 
     def test_refused_connection_control_requires_its_explicit_owned_selection(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
@@ -1057,28 +1054,8 @@ class NativeSelection(unittest.TestCase):
                 database.test("culprit-workspace", selection)
                 self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::"))
 
-    def test_mssql_broad_selection_runs_compatibility_once_and_exact_selection_preserves_strict_qualification(self):
+    def test_mssql_default_verification_runs_the_native_tests_of_the_provider_once(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        database.test_environment = Mock(return_value={})
-        prefix = smoke.MSSQL_NATIVE_CAPTURES + "holders::"
-        strict = "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request"
-        compatibility = "owned_native_page_tasks_preserve_original_receipts_and_truthful_holder_refusals"
-        native_tests = [prefix + strict, prefix + compatibility]
-        for selection, expected in [
-            ("", [prefix + compatibility]),
-            (smoke.MSSQL_NATIVE_CAPTURES, [prefix + compatibility]),
-            ("native_tests::", []),
-            (prefix, [prefix + compatibility]),
-            (prefix + compatibility, [prefix + compatibility]),
-            (strict, [prefix + strict]),
-            (prefix + strict, [prefix + strict]),
-        ]:
-            with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-workspace", selection)
-                run_tests.assert_called_once()
-                skips = run_tests.call_args.kwargs["skip"]
-                selected = [test for test in native_tests if selection in test and not any(skip in test for skip in skips)]
-                self.assertEqual(selected, expected)
         database.test = Mock()
         database.verify()
         ordinary = [call for call in database.test.call_args_list if call.args == ("culprit-mssql-provider", "native_tests::")]

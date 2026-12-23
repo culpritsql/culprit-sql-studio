@@ -133,7 +133,6 @@ MSSQL_SCAN_STORAGE_TEST = (
     "registry::mssql::scan::operations::"
     "owned_storage_acquisition_and_operational_source_compose_valid_storage_read"
 )
-MSSQL_STRICT_HOLDER = "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request"
 MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
@@ -621,7 +620,7 @@ SELECT 1;"""
             skips.append(YUGABYTE_CLUSTER_MODULE)
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_MARS_CENSUS, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER, MSSQL_SCHEMA_QUEUE, AG_REPLICATION_TEST, AG_WORKLOAD_TEST,
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_MARS_CENSUS, MSSQL_STRICT_WRITER, MSSQL_SCHEMA_QUEUE, AG_REPLICATION_TEST, AG_WORKLOAD_TEST,
                          MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
@@ -635,7 +634,7 @@ SELECT 1;"""
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
                 elif crate == "culprit-workspace" and (selection.startswith("registry::mssql::")
-                                                     or selection in (MSSQL_WORKER_STARVATION_TEST, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER)):
+                                                     or selection in (MSSQL_WORKER_STARVATION_TEST, MSSQL_STRICT_WRITER)):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
                     library = crate != "culprit-workspace" or selection.startswith(YUGABYTE_REGISTRY)

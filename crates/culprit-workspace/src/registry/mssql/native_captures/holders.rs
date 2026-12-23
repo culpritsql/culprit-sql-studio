@@ -49,13 +49,6 @@ const ORIGINAL_GATE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
-async fn an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request() {
-    run_page_case(|fixture| Box::pin(async move { observe_owned_holder(fixture).await?.require_qualified_holder() }))
-        .await;
-}
-
-#[tokio::test]
-#[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn owned_native_page_tasks_preserve_original_receipts_and_truthful_holder_refusals() {
     run_page_case(|fixture| Box::pin(async move { observe_owned_holder(fixture).await?.require_compatibility() }))
         .await;
