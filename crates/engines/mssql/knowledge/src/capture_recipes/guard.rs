@@ -10,10 +10,7 @@ pub enum GuardedRead {
     QueryHistory,
     ResourceHistory,
     PoolResourceHistory,
-    PoolOperational,
     DeadlockHistory,
-    Cleanup,
-    Operational,
     Blocking,
     CacheEntryMemory,
     CurrentExecutionProfile,
@@ -23,5 +20,4 @@ pub enum GuardedRead {
     RetainedPlans,
     QueryCompilation,
     SystemHealthDeadlocks,
-    SharedOperational,
 }

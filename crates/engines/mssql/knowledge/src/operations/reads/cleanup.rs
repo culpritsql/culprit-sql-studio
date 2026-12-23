@@ -7,6 +7,8 @@ use crate::operations::reads::{open_transactions, version_store};
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
 use crate::row::invalid_data;
 use crate::session::FrozenDeclaration;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::SqlServerSession;
 use crate::sources;
 use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage};
@@ -165,9 +167,15 @@ pub struct Capture {
     profile: Option<ActivityBinding>,
     observed: Option<(Context, String)>,
 }
-impl Capture {
-    pub fn new(host: String, port: u16, max_rows: u32, profile: Option<ActivityBinding>) -> Self {
-        Self { host, port, max_rows, profile, observed: None }
+
+/// What holds back version cleanup in the selected database.
+#[derive(Clone, Copy)]
+pub struct CleanupRequest;
+
+impl FrozenRequest for CleanupRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, approval, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { host, port, max_rows: budget.max_snapshot_rows, profile: approval, observed: None })
     }
 }
 

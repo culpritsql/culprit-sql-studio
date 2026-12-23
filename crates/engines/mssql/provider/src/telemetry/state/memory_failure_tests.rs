@@ -114,7 +114,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let subject = subject();
     let caller = budget();
-    assert!(pool_operational::is_pool(&subject));
+    assert!(culprit_mssql_knowledge::operations::reads::current::pool::is_pool(&subject));
     let limits = native_budget(&subject, &caller);
     assert_eq!(limits.max_queries, 22, "shared tempdb retains its own admission and native point");
     assert_eq!(limits.max_snapshot_rows, caller.max_snapshot_rows);
@@ -123,9 +123,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     assert_eq!(limits.statement_timeout_ms, 1000);
     assert_eq!(limits.total_timeout_ms, 15000);
     assert_eq!(crate::capture_budgets::bounded(RECIPE, &caller).max_queries, 9, "the OOM ledger remains independent");
-    let mut source =
-        NativeOperational::with_io(FakeRead::new(vec![]), &subject, &caller, "route".into(), 1433).unwrap();
-    assert_eq!(source.budget, limits);
+    let mut source = operational(FakeRead::new(vec![]), &subject, &caller).unwrap();
     assert!(source.trace.calls().is_empty(), "constructing a pool profile never acquires its native owner");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let stricter = CollectionBudget {
@@ -208,8 +206,8 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
         assert!(scripted(RECIPE, FakeRead::new(vec![]), MemoryFailures, &invalid, &budget(), None).is_err(), "{fault}");
     }
     let subject = subject();
-    assert!(pool_operational::is_pool(&subject));
-    let source = NativeOperational::with_io(FakeRead::new(vec![]), &subject, &budget(), "route".into(), 1433).unwrap();
-    assert_eq!(source.budget.max_queries, 22);
+    assert!(culprit_mssql_knowledge::operations::reads::current::pool::is_pool(&subject));
+    let source = operational(FakeRead::new(vec![]), &subject, &budget()).unwrap();
+    assert_eq!(native_budget(&subject, &budget()).max_queries, 22);
     assert!(source.trace.calls().is_empty());
 }

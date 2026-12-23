@@ -1,6 +1,6 @@
 use super::*;
 
-fn configured_identity() -> Rec {
+pub(super) fn configured_identity() -> Rec {
     let original = identity();
     let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([

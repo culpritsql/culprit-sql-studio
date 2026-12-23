@@ -456,7 +456,10 @@ fn cleanup_recipe_keeps_its_local_three_family_envelope_separate_from_azure_oper
     assert_eq!(cleanup.purpose, RecipePurpose::Baseline);
     assert!(matches!(cleanup.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(cleanup.subjects, vec![RecipeSubject::Database]);
-    assert_eq!(cleanup.budget.max_queries, budgets::cleanup(&CollectionBudget::upper_limits()).max_queries);
+    assert_eq!(
+        cleanup.budget.max_queries,
+        budgets::bounded("mssql.cleanup", &CollectionBudget::upper_limits()).max_queries
+    );
     assert_eq!(cleanup.budget.max_snapshot_rows, 3);
     assert_eq!(cleanup.budget.page_rows, 3);
     assert_eq!(cleanup.budget.page_bytes, 32 * 1024);
@@ -847,7 +850,7 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
     let descriptor = registration.descriptor();
     assert_eq!(descriptor.purpose, RecipePurpose::Baseline);
     assert!(matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(descriptor.budget, budgets::operational(&CollectionBudget::upper_limits()));
+    assert_eq!(descriptor.budget, budgets::bounded("mssql.operational", &CollectionBudget::upper_limits()));
     assert_eq!(descriptor.version, 13);
     for max_queries in [1, 7, 21, 22, 64] {
         let request = CollectionRequest {

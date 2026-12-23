@@ -1,12 +1,10 @@
 //! Compose one native operational capture and validate the pool's original rows against its membership.
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::{CaptureBinding, require_snapshot};
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::time::SourceContinuity;
 use culprit_model::{StateSourceCoverage, error::Result};
-use culprit_mssql::operations::current::OperationalFrame;
+use culprit_mssql::operations::{current::OperationalFrame, reads::current::OperationalRequest};
 use culprit_protocol::NativeReadContext;
 
 /// Live rows use the same source and key rules as their replayed native facts.
@@ -39,14 +37,21 @@ pub(super) fn scoped_snapshot(
     })
 }
 
-pub fn prepare_operational_capture(request: &CollectionRequest) -> Result<FrozenBinding<OperationalFrame>> {
-    request.validate()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Operational) {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for OperationalRequest {
+    type Frame = OperationalFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        require_snapshot(request, SnapshotDataset::Operational)?;
+        Ok(Self)
     }
-    Ok(FrozenBinding::with_envelope_bytes(request.clone(), super::STATE_RECORD_ENVELOPE_BYTES, bind_frame))
+
+    fn bind(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame)
+    }
 }
-fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+
+fn bind_frame(frame: OperationalFrame) -> Result<FrozenObservation> {
     let source = frame.capture_source();
     let mut observations = Vec::new();
     for batch in frame.batches {

@@ -91,16 +91,6 @@ impl MssqlBinding {
         Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
     }
 
-    fn operational_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_operational_capture(request)?;
-        let approval = activity_approval(request, admission)?;
-        let native = self.0.open_operational(&request.subject, &request.budget, approval)?;
-        Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-    }
     fn query_history_source(
         &self,
         request: &CollectionRequest,
@@ -139,15 +129,6 @@ impl MssqlBinding {
         Ok(Box::new(HistorySource::new(native, culprit_core::facts::mssql::DeadlockHistoryBinding::new(request))))
     }
 
-    fn cleanup_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_cleanup_capture(request)?;
-        let reader = self.0.open_cleanup(&request.budget, activity_approval(request, admission)?)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-    }
     fn cache_entry_source(
         &self,
         request: &CollectionRequest,
@@ -375,7 +356,6 @@ impl MssqlBinding {
             Constructor::Frozen(MssqlFrozenKind::Replication) => self.replication_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Census) => self.census_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Blocking) => self.blocking_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Cleanup) => self.cleanup_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery) => {
                 self.readable_secondary_source(request, admission)
             }
@@ -383,7 +363,6 @@ impl MssqlBinding {
                 self.execution_profile_source(request, admission)
             }
             Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork) => self.current_work_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Operational) => self.operational_source(request, admission),
             // The readers below can't check a guard, so a profile never reaches them.
             _ if admission.is_some() => Err(culprit_protocol::CollectionStop::SourceChanged.error()),
             Constructor::ManagedInstance => {

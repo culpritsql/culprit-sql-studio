@@ -4,15 +4,16 @@ use crate::resources::test_support::refusal;
 use crate::{
     operations::native,
     resources::test_support::{FakeRead, latest_row, replace},
-    telemetry::frozen::tests::{Scripted, scripted},
+    telemetry::frozen::tests::{Scripted, opening, scripted},
     value::{Rec, Val},
 };
 use culprit_model::Counter;
 use culprit_mssql_knowledge::{
     catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
-    operations::{queues::QueueKind, storage::OperationalRows},
+    operations::{queues::QueueKind, reads::current::OperationalRequest, storage::OperationalRows},
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
     resources::counter_capture::{CounterRead, CounterRows},
+    session::FrozenRequest,
 };
 
 fn identity() -> Rec {
@@ -105,13 +106,13 @@ fn source_initial(metadata: bool, fail_files: bool, initial_identity: Rec, final
         property_clock(metadata, "2020-01-01T06:02:00Z"),
     )
 }
-fn source_with_properties(
+fn replies_with_properties(
     metadata: bool,
     fail_files: bool,
     initial_identity: Rec,
     final_identity: Rec,
     properties: Rec,
-) -> NativeOperational {
+) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let has_configured_log_rates = initial_identity.columns().any(|(name, _)| name == "configured_log_database_id");
     let mut replies = vec![
         Ok(vec![Rec::of(&[
@@ -156,14 +157,23 @@ fn source_with_properties(
         Ok(vec![Rec::of(&[("adr", Val::Int(0))])]),
     ]);
     replies.extend([Ok(vec![clock(metadata, "2020-01-01T06:02:01Z")]), Ok(vec![final_identity])]);
-    NativeOperational::with_io(
-        FakeRead::new(replies),
-        &CollectionSubject::Database,
-        &budget(),
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+    replies
+}
+fn source_with_properties(
+    metadata: bool,
+    fail_files: bool,
+    initial_identity: Rec,
+    final_identity: Rec,
+    properties: Rec,
+) -> NativeOperational {
+    let replies = replies_with_properties(metadata, fail_files, initial_identity, final_identity, properties);
+    operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap()
+}
+/// An Azure database that has the column of configured log rates, and one that lacks it.
+pub(in crate::telemetry) fn operational_replies() -> [Vec<crate::read::ReadResult<Vec<Rec>>>; 2] {
+    [configured_log_rates::configured_identity(), identity()].map(|initial| {
+        replies_with_properties(true, false, initial, identity(), property_clock(true, "2020-01-01T06:02:00Z"))
+    })
 }
 fn record_count(frame: &OperationalFrame) -> usize {
     frame.batches.iter().map(|batch| batch.population.record_count()).sum()
@@ -262,14 +272,7 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
             Ok(vec![property_clock(true, "2020-01-01T06:02:00Z")]),
             Ok(vec![sample]),
         ];
-        let mut source = NativeOperational::with_io(
-            FakeRead::new(replies),
-            &CollectionSubject::Database,
-            &budget(),
-            "fixture.invalid".into(),
-            1433,
-        )
-        .unwrap();
+        let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), reason);
 
         assert!(source.verify().await.is_err());
@@ -282,14 +285,7 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
 async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_verification() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);
     let replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![readonly.clone()])];
-    let mut initial = NativeOperational::with_io(
-        FakeRead::new(replies),
-        &CollectionSubject::Database,
-        &budget(),
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap();
+    let mut initial = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
     assert_eq!(initial.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(initial.query_count(), 2);
     let mut changed = source(true, false, readonly);
@@ -327,14 +323,8 @@ fn wait_point_source(reply: crate::read::ReadResult<Vec<Rec>>) -> Scripted<Count
 
 #[tokio::test]
 async fn retiring_observation_does_not_verify_and_closes_the_held_reader_once() {
-    let mut source = NativeOperational::with_io(
-        FakeRead::new(vec![]).pause_on_query(1),
-        &CollectionSubject::Database,
-        &budget(),
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        operational(FakeRead::new(vec![]).pause_on_query(1), &CollectionSubject::Database, &budget()).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 1);
     assert!(source.verify().await.is_err());
@@ -387,7 +377,7 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     );
     let budget = budget();
     let mut reader = FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]);
-    let declaration = Capture::new(CollectionSubject::Database, budget, "fixture.invalid".into(), 1433, None);
+    let declaration = OperationalRequest.capture(opening(CollectionSubject::Database, budget)).unwrap();
     let (coverage, mut batches) = declaration
         .read_one_family(&mut reader, &database_context(), point::Family::Queue(QueueKind::WorkerTasks), true)
         .await
@@ -589,7 +579,7 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
         },
     };
     for error in terminal_failures() {
-        let mut source = NativeOperational::with_io(
+        let mut source = operational(
             FakeRead::new(vec![
                 Ok(vec![metadata()]),
                 Ok(vec![epoch(100)]),
@@ -599,8 +589,6 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
             ]),
             &subject,
             &budget(),
-            "unused-member-route.invalid".into(),
-            1433,
         )
         .unwrap();
         let actual = source.observe().await.err().unwrap();
@@ -659,7 +647,7 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
 #[tokio::test]
 async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_final_clock() {
     let budget = CollectionBudget { max_snapshot_rows: 1, ..budget() };
-    let mut source = NativeOperational::with_io(
+    let mut source = operational(
         FakeRead::new(vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
@@ -669,8 +657,6 @@ async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_fin
         ]),
         &CollectionSubject::Database,
         &budget,
-        "fixture.invalid".into(),
-        1433,
     )
     .unwrap();
     assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::RowLimit);

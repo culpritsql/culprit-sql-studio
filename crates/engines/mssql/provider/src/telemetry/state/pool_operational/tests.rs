@@ -1,26 +1,20 @@
 //! Exercise the bound pool reader with scripted native observations.
 use super::{archive_fixture::*, *};
+use crate::capture_budgets::bounded;
 use crate::resources::test_support::refusal;
+use crate::telemetry::frozen::tests::scripted;
 use crate::{
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::operations::reads::current::OperationalRequest;
 
 fn budget(total: u32) -> CollectionBudget {
-    bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() })
+    bounded("mssql.pool-operational", &CollectionBudget { max_queries: total, ..Default::default() })
 }
 fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeOperational {
-    let budget = budget(total);
-    let queries = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
-    NativeOperational::with_io(
-        FakeRead::new(rows).with_generation(1).with_query_limit(queries),
-        &pool_subject(),
-        &budget,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+    operational(FakeRead::new(rows).with_generation(1), &pool_subject(), &budget(total)).unwrap()
 }
 
 #[tokio::test]
@@ -37,14 +31,14 @@ async fn builtin_pool_admission_binds_the_original_anchor_before_reading_any_pop
             None,
             || true,
         );
-        let (reader, trace) = FakeRead::new(replies()).with_generation(1).traced();
-        let acquisition =
-            Capture::new(pool_subject(), budget(22), "fixture.invalid".into(), 1433, Some(profile.binding()));
-        let mut source = FrozenReader::bind(reader, acquisition);
+        let io = FakeRead::new(replies()).with_generation(1);
+        let (pool, caller) = (pool_subject(), budget(22));
+        let mut source =
+            scripted("mssql.pool-operational", io, OperationalRequest, &pool, &caller, Some(profile)).unwrap();
         let frame = source.observe().await;
         if changed {
             assert!(frame.is_err());
-            assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_os_memory_clerks")));
+            assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.dm_os_memory_clerks")));
         } else {
             assert!(frame.unwrap().pool.is_some());
             assert!(source.verify().await.unwrap());
@@ -111,13 +105,13 @@ async fn twenty_and_twenty_one_cannot_pay_for_set_and_every_final_scope_check_an
         total_timeout_ms: 750,
         ..Default::default()
     };
-    let bounded = bounded_budget(&requested);
-    assert_eq!((bounded.max_queries, bounded.max_snapshot_rows, bounded.page_rows), (4, 3, 2));
+    let limited = bounded("mssql.pool-operational", &requested);
+    assert_eq!((limited.max_queries, limited.max_snapshot_rows, limited.page_rows), (4, 3, 2));
     assert_eq!(
         (limited.page_bytes, limited.total_bytes, limited.statement_timeout_ms, limited.total_timeout_ms),
         (1024, 2048, 250, 750)
     );
-    let maximum = bounded_budget(&CollectionBudget::upper_limits());
+    let maximum = bounded("mssql.pool-operational", &CollectionBudget::upper_limits());
     assert_eq!(maximum.max_queries, 22);
     assert_eq!(maximum.max_snapshot_rows, 10_000);
     assert_eq!((maximum.page_bytes, maximum.total_bytes), (512 * 1024, 8 * 1024 * 1024));

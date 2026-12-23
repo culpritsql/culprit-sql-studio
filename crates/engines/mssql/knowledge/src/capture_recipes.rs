@@ -121,10 +121,6 @@ pub const CURRENT_REQUEST_WORK: NativeRecipe = NativeRecipe::new("mssql.current-
 pub const CACHE_ENTRY_MEMORY: NativeRecipe = NativeRecipe::new("mssql.cache-entry-memory", 3)
     .bounded(limits::CACHE_ENTRY_MEMORY)
     .guarded(GuardedRead::CacheEntryMemory);
-pub const CLEANUP: NativeRecipe = NativeRecipe::new("mssql.cleanup", 5)
-    .on_editions(platform::CATALOG_EDITIONS)
-    .bounded(limits::CLEANUP)
-    .guarded(GuardedRead::Cleanup);
 pub const TABLE_MEMORY: NativeRecipe = NativeRecipe::new("mssql.table-memory", 2).bounded(limits::TABLE_MEMORY);
 pub const COLUMNSTORE_ROWGROUPS: NativeRecipe =
     NativeRecipe::new("mssql.columnstore-rowgroups", 3).bounded(limits::COLUMNSTORE_ROWGROUPS);
@@ -135,17 +131,6 @@ pub const CHANGE_FEED: NativeRecipe = NativeRecipe::new("mssql.change-feed", 2).
 pub const BACKUP_HISTORY: NativeRecipe = NativeRecipe::new("mssql.backup-history", 3)
     .on_editions(platform::CATALOG_EDITIONS)
     .bounded(limits::BACKUP_HISTORY);
-pub const OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.operational", 13)
-    .on_editions(platform::CATALOG_EDITIONS)
-    .bounded(limits::OPERATIONAL)
-    .guarded(GuardedRead::Operational);
-pub const POOL_OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.pool-operational", 2)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::POOL_OPERATIONAL)
-    .guarded(GuardedRead::PoolOperational);
-pub const SHARED_OPERATIONAL: NativeRecipe = NativeRecipe::new("mssql.shared-operational", 13)
-    .bounded(limits::OPERATIONAL)
-    .guarded(GuardedRead::SharedOperational);
 pub const NATIVE_FAILURES: NativeRecipe = NativeRecipe::new("mssql.native-failures", 1)
     .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
     .bounded(limits::EXTENDED_EVENTS);
@@ -208,7 +193,7 @@ mod tests {
         let pool_settings = declared("mssql.resource-pool-settings");
         for code in [1, 2, 3, 4, 5, 6, 8, 11, 99] {
             let edition = EngineEdition::from_native(code).unwrap();
-            for recipe in [TABLES, INDEX_OPERATIONS, workers, CLEANUP, CURRENT_EXECUTION_PROFILE] {
+            for recipe in [TABLES, INDEX_OPERATIONS, workers, declared("mssql.cleanup"), CURRENT_EXECUTION_PROFILE] {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
             assert_eq!(declared("mssql.database-performance-counters").advertised_on(code), edition.is_boxed());

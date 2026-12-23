@@ -111,6 +111,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader {
+        Reader::Cleanup => frozen::cleanup(read).await,
         Reader::CompilerAdmission => {
             held(read, async |server| {
                 let answers: Vec<Answer> = vec![
@@ -127,6 +128,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Counters => frozen::counters(read).await,
         Reader::LocalPoint => frozen::local_point(read).await,
         Reader::MissingIndexes => frozen::missing_indexes(read).await,
+        Reader::Operational => frozen::operational::operational(read).await,
         Reader::PageHolders => {
             held(read, async |server| vec![page_waits::script::page_holders(read, server).await]).await
         }

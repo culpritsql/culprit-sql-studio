@@ -317,23 +317,19 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
         } else {
             (ErrorCode::Unsupported, 1)
         };
-        let (reader, trace) = FakeRead::new(replies)
-            .with_generation(1)
-            .with_query_limit(native_budget(&CollectionSubject::Database, &budget).max_queries)
-            .traced();
-        if operational {
-            let mut source =
-                fixtures::open_reader(reader, &CollectionSubject::Database, &budget, "fixture.invalid".into(), 1433)
-                    .unwrap();
+        let io = FakeRead::new(replies).with_generation(1);
+        let trace = if operational {
+            let mut source = super::super::operational(io, &CollectionSubject::Database, &budget).unwrap();
             assert_eq!(source.observe().await.err().unwrap().code, expected);
             assert_eq!(source.query_count(), queries);
             assert!(source.verify().await.is_err(), "no failed owner can verify a Settings or file census");
             assert_eq!(source.query_count(), queries, "failed ownership adds no population or final dispatch");
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            source.trace
         } else {
             let mut source = crate::telemetry::frozen::tests::scripted(
                 "mssql.plan-cache-summary",
-                reader,
+                io,
                 crate::QueryPlanPoint::CacheSummary,
                 &CollectionSubject::Database,
                 &budget,
@@ -345,7 +341,8 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
             assert!(source.verify().await.is_err(), "no failed owner can verify a Settings or file census");
             assert_eq!(source.query_count(), queries, "failed ownership adds no population or final dispatch");
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        }
+            source.trace
+        };
         assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("culprit_settings_frame")));
     }
 }

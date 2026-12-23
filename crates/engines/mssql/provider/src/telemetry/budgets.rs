@@ -86,7 +86,6 @@ mod tests {
             (native::COLUMNS, 30),
             (native::STATISTICS, 30),
             (native::HYPERSCALE_LOG_COMPONENTS, 10),
-            (native::POOL_OPERATIONAL, 21),
         ] {
             let advertised = declared_budget(&recipe);
             assert_eq!(

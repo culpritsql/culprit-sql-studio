@@ -8,6 +8,7 @@ use crate::{
 use culprit_mssql_knowledge::{
     catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
     local_point::LocalPoint,
+    operations::reads::cleanup::CleanupRequest,
     query_store::snapshot::QueryPlanPoint,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
     resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
@@ -15,6 +16,8 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
+mod cleanup;
+pub(in crate::telemetry) mod operational;
 mod pool_settings;
 mod tuning;
 
@@ -74,7 +77,20 @@ async fn captured<D: FrozenRequest + Clone>(
     for owner in owners {
         let (subject, servers) = script(*owner);
         for replies in servers {
-            let io = FakeRead::new(replies).with_generation(1);
+            captured.push(capture(read, request.clone(), &subject, (format!("{owner:?}"), replies), sources).await);
+        }
+    }
+    captured
+}
+
+async fn capture<D: FrozenRequest>(
+    read: &CaptureRead,
+    request: D,
+    subject: &CollectionSubject,
+    (server, replies): (String, Replies),
+    sources: fn(&Frame<D>) -> Vec<String>,
+) -> Captured {
+    let io = FakeRead::new(replies).with_generation(1);
     capture_from(read, request, subject, (server, io), sources).await
 }
 
@@ -85,15 +101,12 @@ async fn capture_from<D: FrozenRequest>(
     (server, io): (String, FakeRead),
     sources: fn(&Frame<D>) -> Vec<String>,
 ) -> Captured {
-            let mut capture = scripted(read.id, io, request.clone(), &subject, &Default::default(), None).unwrap();
-            let frame = capture.observe().await.unwrap();
-            assert!(capture.verify().await.unwrap());
-            assert_eq!(capture.close().await, culprit_protocol::SourceShutdown::Quiescent);
-            let statements = capture.trace.calls().into_iter().map(|call| call.sql).collect();
-            captured.push(Captured { server: format!("{owner:?}"), statements, sources: sources(&frame) });
-        }
-    }
-    captured
+    let mut capture = scripted(read.id, io, request, subject, &Default::default(), None).unwrap();
+    let frame = capture.observe().await.unwrap();
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, culprit_protocol::SourceShutdown::Quiescent);
+    let statements = capture.trace.calls().into_iter().map(|call| call.sql).collect();
+    Captured { server, statements, sources: sources(&frame) }
 }
 
 pub(in crate::telemetry) async fn settings(read: &CaptureRead) -> Vec<Captured> {
@@ -175,4 +188,14 @@ pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured
         (CollectionSubject::Database, servers.collect())
     };
     captured(read, QueryPlanPoint::Tuning, script, sources).await
+}
+
+pub(in crate::telemetry) async fn cleanup(read: &CaptureRead) -> Vec<Captured> {
+    let sources = |frame: &Frame<CleanupRequest>| frame.sources.iter().map(|row| row.source.clone()).collect();
+    let mut captures = Vec::new();
+    for (server, replies) in [("a server", cleanup::replies(true)), ("Azure SQL Database", cleanup::azure_replies())] {
+        let script = (server.to_owned(), replies);
+        captures.push(capture(read, CleanupRequest, &CollectionSubject::Database, script, sources).await);
+    }
+    captures
 }

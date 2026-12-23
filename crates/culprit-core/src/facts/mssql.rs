@@ -14,10 +14,7 @@ pub use backup_history::{bind_backup_history, prepare_backup_history_capture};
 mod blocking;
 pub use blocking::{blocking_lookup, blocking_request, prepare_blocking_capture};
 mod cleanup_capture;
-pub use cleanup_capture::{
-    bind_cleanup_horizon, bind_cleanup_row, bind_persistent_versions, bind_version_store, prepare_cleanup_capture,
-    require_cleanup_selection,
-};
+pub use cleanup_capture::{bind_cleanup_horizon, bind_cleanup_row, bind_persistent_versions, bind_version_store};
 mod agent_capture;
 pub use agent_capture::{bind_agent_inventory, prepare_agent_capture, require_agent_selection};
 mod page_capture;
@@ -43,7 +40,6 @@ pub use query_store_source::QueryStoreHistoryBinding;
 const STATE_RECORD_ENVELOPE_BYTES: usize = culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 mod counter_capture;
 mod operational_capture;
-pub use operational_capture::prepare_operational_capture;
 mod processor_capture;
 mod resource_observations;
 pub use resource_observations::{bind_file_io, bind_operational_batch, bind_processor_topology, bind_queue};

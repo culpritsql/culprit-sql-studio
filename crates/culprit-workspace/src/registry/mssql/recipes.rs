@@ -30,12 +30,10 @@ pub(super) enum Constructor {
 
 #[derive(Clone, Copy)]
 pub(super) enum MssqlFrozenKind {
-    Operational,
     ColumnstoreRowgroups,
     FullTextPopulations,
     TableMemory,
     CacheEntryMemory,
-    Cleanup,
     BackupHistory,
     ExtendedEvents,
     ChangeCapture(MssqlChangeCaptureFamily),
@@ -244,12 +242,6 @@ const REGISTRATIONS: &[Registration] = &[
         Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory),
     ),
     Registration::new(
-        native::CLEANUP,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)),
-        Constructor::Frozen(MssqlFrozenKind::Cleanup),
-    )
-    .baseline(),
-    Registration::new(
         native::TABLE_MEMORY,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
         Constructor::Frozen(MssqlFrozenKind::TableMemory),
@@ -285,26 +277,6 @@ const REGISTRATIONS: &[Registration] = &[
         )))),
         Constructor::Frozen(MssqlFrozenKind::BackupHistory),
     ),
-    Registration::new(
-        native::OPERATIONAL,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        Constructor::Frozen(MssqlFrozenKind::Operational),
-    )
-    .baseline(),
-    Registration::new(
-        native::POOL_OPERATIONAL,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        Constructor::Frozen(MssqlFrozenKind::Operational),
-    )
-    .baseline()
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)]),
-    Registration::new(
-        native::SHARED_OPERATIONAL,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        Constructor::Frozen(MssqlFrozenKind::Operational),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .baseline(),
     Registration::new(
         native::NATIVE_FAILURES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),

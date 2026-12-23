@@ -80,18 +80,14 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority(edition, FINAL, writable)]),
     ]
 }
+pub(in crate::telemetry) fn replies_of_every_family() -> Vec<ReadResult<Vec<Rec>>> {
+    families::full_replies(3, true)
+}
 fn unsupported_family() -> ReadResult<Vec<Rec>> {
     Err(refusal(ErrorCode::Unsupported, 40515))
 }
 fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> NativeOperational {
-    NativeOperational::with_io(
-        FakeRead::new(rows).with_generation(1).with_query_limit(budget.max_queries.saturating_sub(1)),
-        &CollectionSubject::Database,
-        budget,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+    operational(FakeRead::new(rows).with_generation(1), &CollectionSubject::Database, budget).unwrap()
 }
 fn coverage(frame: &OperationalFrame) -> &StateSourceCoverage {
     frame.sources.iter().find(|source| source.source == crate::sources::FILE_CAPACITY.name).unwrap()
@@ -374,7 +370,7 @@ async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_
             native: NativeIdentity::new("foreign-instance"),
         },
     };
-    let result = NativeOperational::with_io(FakeRead::new(vec![]), &foreign, &budget(), "fixture.invalid".into(), 1433);
+    let result = operational(FakeRead::new(vec![]), &foreign, &budget());
     assert!(result.is_err(), "foreign-engine ownership is refused before any native dispatch");
 }
 

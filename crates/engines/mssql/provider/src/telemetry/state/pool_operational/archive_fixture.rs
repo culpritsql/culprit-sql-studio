@@ -1,10 +1,13 @@
 //! Native-shaped replies shared by pool state decoding and the sealed Workspace original.
-use super::*;
 use crate::{
     read::ReadResult,
     resources::{pool::test_support::settings_member, test_support::replace},
     value::{Rec, Val},
 };
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::CollectionSubject;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+use {crate::read::ReadSession, culprit_model::Result, culprit_protocol::CollectionBudget};
 pub(super) const BEFORE: &str = "2020-01-01T06:00:00Z";
 const AT: &str = "2020-01-01T06:00:01Z";
 pub(super) const UNTIL: &str = "2020-01-01T06:00:02Z";
@@ -125,7 +128,7 @@ pub(super) fn pool_pressure() -> Rec {
     crate::resources::pool::test_support::pressure(AT)
 }
 
-pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![member(BEFORE)]),
@@ -150,7 +153,7 @@ pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(roster()),
     ]
 }
-pub(super) fn pool_subject() -> CollectionSubject {
+pub(in crate::telemetry) fn pool_subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,
@@ -168,7 +171,10 @@ pub fn pool_operational_fixture(
     shutdown: culprit_protocol::SourceShutdown,
 ) -> Result<(CollectionSubject, CollectionBudget, crate::MssqlProvider)> {
     let subject = pool_subject();
-    let budget = bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() });
+    let budget = crate::capture_budgets::bounded(
+        "mssql.pool-operational",
+        &CollectionBudget { max_queries: total, ..Default::default() },
+    );
     let queries = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
     let mut reader =
         crate::resources::test_support::FakeRead::new(replies()).with_generation(1).with_query_limit(queries);

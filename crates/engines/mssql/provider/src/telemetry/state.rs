@@ -1,37 +1,50 @@
-//! Bind operational frames to the pooled SQL Server session and original read approval.
+//! What a server, a database or a pool reports about its current state, read from scripted servers.
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(super) mod pool_operational;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub use pool_operational::pool_operational_fixture;
+
 #[cfg(test)]
-use super::point;
-use super::subject;
+use super::{point, subject};
 #[cfg(test)]
-use crate::read::NativeRead;
 use crate::{
     SourceReadMetrics,
-    activity::ActivityApproval,
-    conn::Pool,
-    read::{FrozenReader, ReadSession},
+    read::{ReadError, ReadSession},
 };
-use culprit_model::Result;
 #[cfg(test)]
-use culprit_model::{Error, ErrorCode, StateSourceCoverage, time::canonical_time};
-use culprit_mssql_knowledge::operations::{current::OperationalFrame, reads::current::Capture};
+use culprit_model::{
+    DatabaseIdentity, EngineId, Error, ErrorCode, FileKind, MeasurementScope, NativeIdentity, ResetMarker, Result,
+    SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage, resources::FileScope,
+    time::canonical_time, wire_leaves::valid_digest,
+};
 #[cfg(test)]
 use culprit_mssql_knowledge::{
-    catalog::database_properties::DATABASE_PROPERTIES_SOURCE, operations::current::OperationalPopulation,
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+    operations::current::{OperationalFrame, OperationalPopulation},
     resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
 };
-use culprit_protocol::{CollectionBudget, CollectionSubject};
 #[cfg(test)]
-use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition,
+    SourceShutdown,
+};
+#[cfg(test)]
 use culprit_read::NativeFrozenCapture;
+#[cfg(test)]
 use std::sync::Arc;
+
 #[cfg(test)]
 pub(super) mod database_counters;
 #[cfg(test)]
-mod local_operational;
-pub(crate) mod pool_operational;
-pub use pool_operational::bounded_budget as pool_operational_budget;
-#[cfg(all(feature = "native-test-support", debug_assertions))]
-pub use pool_operational::pool_operational_fixture;
+mod fixtures;
+#[cfg(test)]
+use fixtures::{NativeOperational, native_budget, operational};
+#[cfg(test)]
+pub(super) mod local_operational;
+#[cfg(test)]
+pub(super) mod memory_failure_tests;
+#[cfg(test)]
+pub(super) mod numa_node_tests;
 #[cfg(test)]
 pub(super) mod pool_current;
 #[cfg(test)]
@@ -39,52 +52,10 @@ pub(super) mod process_cpu;
 #[cfg(test)]
 pub(super) mod settings;
 #[cfg(test)]
+pub(super) mod shared_tests;
+#[cfg(test)]
 pub(super) mod suspect_pages;
 #[cfg(test)]
-pub(super) mod wait_counters;
-
-#[cfg(test)]
-pub(super) mod memory_failure_tests;
-#[cfg(test)]
-mod shared_tests;
-#[cfg(test)]
 pub(super) mod tests;
-
 #[cfg(test)]
-pub(super) mod numa_node_tests;
-pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::OPERATIONAL, requested)
-}
-
-#[cfg(test)]
-mod fixtures;
-#[cfg(test)]
-use crate::read::ReadError;
-#[cfg(test)]
-use culprit_model::{
-    DatabaseIdentity, EngineId, FileKind, MeasurementScope, NativeIdentity, ResetMarker, SharedResourceIdentity,
-    SharedResourceKind, SourceState, resources::FileScope, wire_leaves::valid_digest,
-};
-#[cfg(test)]
-use culprit_protocol::{CollectionTarget, SourcePartition};
-#[cfg(test)]
-use fixtures::{NativeOperational, native_budget};
-pub type OperationalCapture = Box<dyn NativeFrozenCapture<Frame = OperationalFrame, Work = SourceReadMetrics>>;
-
-pub(crate) fn open(
-    pool: Arc<Pool>,
-    subject: &CollectionSubject,
-    caller: &CollectionBudget,
-    host: String,
-    port: u16,
-    profile: Option<ActivityApproval>,
-) -> Result<OperationalCapture> {
-    subject::is_shared(subject)?;
-    let budget =
-        if pool_operational::is_pool(subject) { pool_operational_budget(caller) } else { operational_budget(caller) };
-    let guard = profile.as_ref().map(|approval| approval.guard().clone());
-    let io = ReadSession::bounded_collection(pool, caller, budget.clone(), guard)?;
-    let declaration =
-        Capture::new(subject.clone(), budget, host, port, profile.as_ref().map(ActivityApproval::binding));
-    Ok(Box::new(FrozenReader::bind(io, declaration)))
-}
+pub(super) mod wait_counters;

@@ -21,7 +21,6 @@ impl crate::catalog::capture::CatalogRead {
     }
 }
 pub const CHANGE_CAPTURE: CaptureLimit = CaptureLimit::Source(crate::operations::reads::change_capture::bounded_budget);
-pub const CLEANUP: CaptureLimit = CaptureLimit::Source(cleanup);
 pub const COLUMNSTORE_ROWGROUPS: CaptureLimit =
     CaptureLimit::Source(crate::catalog::reads::columnstore_rowgroups::capture::bounded_budget);
 pub const COMPILATION: CaptureLimit = CaptureLimit::Inclusive(crate::query_store::reads::compilation::bounded_budget);
@@ -36,8 +35,6 @@ pub const FULL_TEXT_POPULATIONS: CaptureLimit =
 pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
     CaptureLimit::Source(crate::resources::hyperscale_log_components::bounded_budget);
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
-pub const OPERATIONAL: CaptureLimit = CaptureLimit::Inclusive(operational);
-pub const POOL_OPERATIONAL: CaptureLimit = CaptureLimit::Source(pool_operational);
 pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::recovery::bounded_budget);
 pub const REPLICATION: CaptureLimit = CaptureLimit::Source(crate::replication::reads::capture::bounded_budget);
@@ -66,7 +63,7 @@ fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};
     const MAX_PAGE_BYTES: u32 = 32 * 1024;
     CollectionBudget {
@@ -131,7 +128,7 @@ pub(super) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn pool_operational(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn pool_operational(caller: &CollectionBudget) -> CollectionBudget {
     // Azure profile1 + three native anchor/process/roster observations3x3 + five pressure admissions5
     // + clerks1/scheduler-layout+rows2/counters1/files1/tempdb1 = 21.
     const MAX_READER_QUERIES: u32 = 21;
@@ -152,7 +149,7 @@ fn pool_operational(caller: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn operational(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn operational(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(36),
         max_snapshot_rows: requested.max_snapshot_rows.min(512),

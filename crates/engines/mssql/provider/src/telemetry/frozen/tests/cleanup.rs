@@ -1,24 +1,28 @@
-use super::*;
+use super::{Scripted, scripted};
+use crate::activity::ActivityApproval;
+use crate::capture_budgets::bounded;
+use crate::resources::test_support::refusal;
 use crate::{
     instance::test_support::{epoch, metadata},
-    read::{Parameter, ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
+    read::{ReadError, ReadResult, ReadSession},
+    resources::test_support::{FakeRead, replace, traced::ReadTrace},
     value::{Rec, Val},
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::read_sources;
-use culprit_mssql_knowledge::session::{SqlServerSession, scripted::refusal};
-use culprit_mssql_knowledge::{local_source::Context, operations::reads::cleanup::cleanup_read_context};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU32, Ordering},
+use culprit_mssql_knowledge::{
+    local_source::Context,
+    operations::reads::cleanup::{CleanupRequest, cleanup_read_context},
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourcePartition, SourceShutdown};
+use std::sync::{Arc, atomic::Ordering};
+
+const RECIPE: &str = "mssql.cleanup";
 
 fn authority() -> Rec {
     crate::activity::database_context::tests::row(3)
 }
-fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
+pub(super) fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
     let mut replies = vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -42,60 +46,57 @@ fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
     ]);
     replies
 }
-#[derive(Default)]
-struct Trace {
-    sql: Mutex<Vec<String>>,
-    closed: AtomicU32,
+fn azure_platform() -> Rec {
+    replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
 }
-struct Reader {
-    inner: FakeRead,
-    trace: Arc<Trace>,
+pub(super) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
+    azure_replies_from(&crate::activity::database_context::tests::row(5))
 }
-#[async_trait::async_trait]
-impl SqlServerSession for Reader {
-    fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
-    }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.trace.sql.lock().unwrap().push(sql.into());
-        self.inner.query(sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        self.inner.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.inner.connection_generation()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.trace.closed.fetch_add(1, Ordering::SeqCst);
-        self.inner.close().await
-    }
+fn azure_replies_from(primary: &Rec) -> Vec<ReadResult<Vec<Rec>>> {
+    let after = replace(primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
+    vec![
+        Ok(vec![azure_platform()]),
+        Ok(vec![primary.clone()]),
+        Ok(vec![crate::open_transactions::tests::row()]),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(5, 12, 1, 1)]),
+        Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row()]),
+        Ok(vec![Rec::of(&[
+            ("observed_at", Val::Text("2020-01-01T06:00:01Z".into())),
+            ("metadata_visibility", Val::Int(1)),
+        ])]),
+        Ok(vec![after]),
+    ]
 }
-
-impl NativeRead for Reader {}
 
 fn capture_from_io(
-    inner: FakeRead,
-    budget: &CollectionBudget,
+    mut io: FakeRead,
+    caller: &CollectionBudget,
     generation: Option<u64>,
     change_at: Option<u32>,
     approval: Option<ActivityApproval>,
-) -> (CleanupCapture, Arc<Trace>) {
-    let bounded = bounded_budget(budget);
-    let trace = Arc::new(Trace::default());
-    let mut inner = inner.with_query_limit(bounded.max_queries);
-    inner = match generation {
-        Some(generation) => inner.with_generation(generation),
-        None => inner.without_generation(),
+) -> (Scripted<CleanupRequest>, Arc<ReadTrace>) {
+    io = match generation {
+        Some(generation) => io.with_generation(generation),
+        None => io.without_generation(),
     };
-    if let Some(query) = change_at {
-        inner = inner.change_generation_at(query);
+    if let Some(at) = change_at {
+        io = io.change_generation_at(at);
     }
-    let io = Reader { inner, trace: trace.clone() };
-    (from_reader(io, "fixture.invalid".into(), 1433, bounded.max_snapshot_rows, approval), trace)
+    let capture = scripted(RECIPE, io, CleanupRequest, &CollectionSubject::Database, caller, approval).unwrap();
+    let trace = capture.trace.clone();
+    (capture, trace)
 }
 
-fn capture(replies: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> (CleanupCapture, Arc<Trace>) {
+fn sent(trace: &ReadTrace) -> Vec<String> {
+    trace.calls().into_iter().map(|call| call.sql).collect()
+}
+
+fn capture(
+    replies: Vec<ReadResult<Vec<Rec>>>,
+    budget: &CollectionBudget,
+) -> (Scripted<CleanupRequest>, Arc<ReadTrace>) {
     capture_from_io(FakeRead::new(replies), budget, Some(1), None, None)
 }
 
@@ -114,7 +115,7 @@ async fn original_cleanup_reader_keeps_local_authority_and_exact_adr_off_on_disp
         assert_eq!(capture.query_count(), if adr { 12 } else { 11 });
         assert_eq!(capture.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-        let sql = trace.sql.lock().unwrap();
+        let sql = sent(&trace);
         assert_eq!(sql.iter().filter(|sql| sql.contains("sys.dm_tran_version_store_space_usage")).count(), 1);
         assert_eq!(sql.iter().filter(|sql| sql.contains("sys.dm_tran_database_transactions")).count(), 1);
         assert!(sql.iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
@@ -154,7 +155,7 @@ async fn a_completed_family_error_keeps_independent_facts_and_a_fence_stops_foll
         let (mut capture, trace) = capture_from_io(io, &budget, Some(1), None, None);
         assert_eq!(CollectionStop::from_error(&capture.observe().await.err().unwrap()), stop);
         assert_eq!(capture.query_count(), 4);
-        assert_eq!(trace.sql.lock().unwrap().len(), 4);
+        assert_eq!(sent(&trace).len(), 4);
         assert_eq!(capture.close().await, shutdown);
     }
 }
@@ -171,7 +172,7 @@ async fn missing_native_owner_or_role_cannot_dispatch_cleanup_inventory() {
         assert!(capture.observe().await.is_err(), "{field}");
         assert_eq!(capture.query_count(), 3);
         assert_eq!(capture.close().await, SourceShutdown::Quiescent);
-        assert_eq!(trace.sql.lock().unwrap().len(), 3);
+        assert_eq!(sent(&trace).len(), 3);
     }
     for generation in [None, Some(0)] {
         let (mut capture, _) = capture_from_io(FakeRead::new(replies(false)), &budget, generation, None, None);
@@ -246,12 +247,12 @@ async fn caller_query_row_and_page_limits_are_not_replaced_by_the_native_envelop
         total_timeout_ms: 2000,
         ..Default::default()
     };
-    assert_eq!(bounded_budget(&requested), requested);
+    assert_eq!(bounded(RECIPE, &requested), requested);
     assert_eq!(
-        bounded_budget(&CollectionBudget::upper_limits()).max_queries,
+        bounded(RECIPE, &CollectionBudget::upper_limits()).max_queries,
         culprit_mssql_knowledge::operations::reads::cleanup::MAX_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES
     );
-    let limited = CollectionBudget { max_queries: 10, ..Default::default() };
+    let limited = CollectionBudget { max_queries: 10 + ReadSession::SESSION_SETUP_QUERIES, ..Default::default() };
     let (mut capture, _) = capture(replies(false), &limited);
     capture.observe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&capture.verify().await.err().unwrap()), CollectionStop::QueryLimit);
@@ -294,32 +295,15 @@ async fn limited_session_visibility_keeps_positive_facts_partial_and_final_visib
 #[tokio::test]
 async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_builtin_safety_while_refusing_unqualified_replicas()
  {
-    let platform =
-        replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
-    let bounded = bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
+    let platform = azure_platform();
+    let bounded = bounded(RECIPE, &CollectionBudget { page_rows: 1, ..Default::default() });
     for hyperscale in [true, false] {
         let azure_primary = if hyperscale {
             crate::activity::database_context::tests::row(5)
         } else {
             replace(&crate::activity::database_context::tests::row(5), &[("replica_id", Val::Null)])
         };
-        let azure_final = replace(&azure_primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
-        let rows = vec![
-            Ok(vec![platform.clone()]),
-            Ok(vec![azure_primary.clone()]),
-            Ok(vec![crate::open_transactions::tests::row()]),
-            Err(refusal(ErrorCode::PermissionDenied, 300)),
-            Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(
-                5, 12, 1, 1,
-            )]),
-            Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
-            Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row()]),
-            Ok(vec![Rec::of(&[
-                ("observed_at", Val::Text("2020-01-01T06:00:01Z".into())),
-                ("metadata_visibility", Val::Int(1)),
-            ])]),
-            Ok(vec![azure_final]),
-        ];
+        let rows = azure_replies_from(&azure_primary);
         let mut original = FakeRead::new(vec![Ok(vec![platform.clone()]), Ok(vec![azure_primary])]).with_generation(1);
         let owner = Context::read(&mut original, "fixture.invalid", 1433).await.unwrap();
         let context = cleanup_read_context(&owner, &owner.activity.at).unwrap();
@@ -355,7 +339,7 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
     assert_eq!(refused.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(refused.query_count(), 2);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
-    assert!(trace.sql.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_tran_database_transactions")));
+    assert!(sent(&trace).iter().all(|sql| !sql.contains("sys.dm_tran_database_transactions")));
 }
 
 #[tokio::test]

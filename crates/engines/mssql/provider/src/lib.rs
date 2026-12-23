@@ -57,9 +57,7 @@ mod jobs;
 mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, OperationalCapture, RecoveryCapture,
-};
+pub use telemetry::{CacheEntryCapture, CurrentWorkCapture, ExecutionProfileCapture, RecoveryCapture};
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -139,6 +137,7 @@ pub use culprit_mssql_knowledge::{
         reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
     },
     local_point::LocalPoint,
+    operations::reads::{cleanup::CleanupRequest, current::OperationalRequest},
     plan_capture::cache::{CacheFocus, CacheRead},
     request_work,
     resources::{
@@ -338,14 +337,6 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_cleanup(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<CleanupCapture> {
-        telemetry::open_cleanup(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
-    }
-
     pub fn open_agent_jobs(
         &self,
         subject: &culprit_protocol::CollectionSubject,
@@ -487,21 +478,6 @@ impl MssqlProvider {
             self.endpoint_host.clone(),
             self.endpoint_port,
             guard,
-        )
-    }
-    pub fn open_operational(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<OperationalCapture> {
-        telemetry::open_operational(
-            self.pool.clone(),
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
         )
     }
     pub fn open_columnstore(

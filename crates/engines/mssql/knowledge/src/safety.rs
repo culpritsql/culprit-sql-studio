@@ -23,7 +23,8 @@ pub struct DeclaredSql {
 pub enum Admission {
     Endpoint(Detail),
     EndpointOrAzure(Detail),
-    /// A read of current state: one of these owners proves itself, between two clocks and under a check of its load.
+    /// A read of current state: one of these owners proves itself, mostly between two clocks and under a check of its
+    /// load.
     State(&'static [Owner]),
 }
 
@@ -33,10 +34,15 @@ pub enum Owner {
     AzureDatabase,
     /// A database of a server or of a managed instance.
     LocalDatabase,
+    /// Either database, when the platform and the identity also answer for the configured log rates.
+    AzureDatabaseAndLogRates,
+    LocalDatabaseAndLogRates,
     Instance,
     Pool,
     /// An elastic pool whose own counters are read, so the database that reaches it has to stay in it.
     CurrentPool,
+    /// An elastic pool with the process that serves it and every database in it. The proof has its own time.
+    PoolProcess,
     /// A database in an elastic pool, whose membership is the proof.
     PoolMember,
 }
@@ -44,12 +50,20 @@ pub enum Owner {
 impl Owner {
     fn statements(self) -> Vec<String> {
         let platform = catalog_sql::edition(GovernanceProjection::Identity);
-        match self {
+        let log_rates = || catalog_sql::edition(GovernanceProjection::ConfiguredLogRates);
+        let mut statements = match self {
             Self::AzureDatabase => {
                 vec![platform, azure_query_detail(GovernanceProjection::Identity), sql::DATABASE.latest()]
             }
-            Self::LocalDatabase => vec![
-                platform,
+            // A server that has no such column is asked for its identity alone.
+            Self::AzureDatabaseAndLogRates => vec![
+                log_rates(),
+                azure_query_detail(GovernanceProjection::Identity),
+                azure_query_detail(GovernanceProjection::ConfiguredLogRates),
+                sql::DATABASE.latest(),
+            ],
+            Self::LocalDatabase | Self::LocalDatabaseAndLogRates => vec![
+                if matches!(self, Self::LocalDatabase) { platform } else { log_rates() },
                 crate::instance::IDENTITY.to_owned(),
                 crate::instance::EPOCH.to_owned(),
                 local_source::query(IdentityDetail::Endpoint, Detail::Authority),
@@ -58,8 +72,19 @@ impl Owner {
             Self::Instance => vec![crate::instance::IDENTITY.to_owned(), crate::instance::EPOCH.to_owned()],
             Self::Pool => vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
             Self::CurrentPool => vec![platform, pool::current_pool_identity_query(), sql::POOL.latest()],
+            Self::PoolProcess => {
+                return vec![
+                    platform,
+                    pool::current_pool_identity_query(),
+                    local_source::process::azure_query(),
+                    crate::resources::reads::history::pool::native::MEMBERS.to_owned(),
+                    sql::POOL.latest(),
+                ];
+            }
             Self::PoolMember => vec![platform, pool::pool_settings_membership_query(), sql::DATABASE.latest()],
-        }
+        };
+        statements.push(crate::session::CLOCK.to_owned());
+        statements
     }
 }
 
@@ -68,7 +93,7 @@ impl Admission {
         let detail = match self {
             Self::Endpoint(detail) | Self::EndpointOrAzure(detail) => detail,
             Self::State(owners) => {
-                let mut statements = vec![crate::session::CLOCK.to_owned()];
+                let mut statements = Vec::new();
                 for statement in owners.iter().flat_map(|owner| owner.statements()) {
                     if !statements.contains(&statement) {
                         statements.push(statement);
@@ -103,12 +128,8 @@ impl GuardedRead {
             QueryHistory => query_history::templates(),
             ResourceHistory => snapshot::resource_history(),
             PoolResourceHistory => snapshot::pool_resource_history(),
-            PoolOperational => snapshot::pool_operational(),
             DeadlockHistory => snapshot::deadlock_history(),
             SystemHealthDeadlocks => snapshot::system_health(),
-            Cleanup => snapshot::cleanup(),
-            Operational => snapshot::operational(),
-            SharedOperational => snapshot::shared_operational(),
             Blocking => activity::blocking(),
             CacheEntryMemory => snapshot::cache_entry_memory(),
             CurrentExecutionProfile => activity::execution_profile(budget),
@@ -138,14 +159,9 @@ impl GuardedRead {
         ];
         if !matches!(self, SystemHealthDeadlocks | ReadableSecondaryRecovery) {
             statements.push(local_source::query(IdentityDetail::AzureDatabase, detail));
-            let projection = if matches!(self, Operational) {
-                GovernanceProjection::ConfiguredLogRates
-            } else {
-                GovernanceProjection::Identity
-            };
             statements.extend([
-                catalog_sql::edition(projection),
-                azure_query_detail(projection),
+                catalog_sql::edition(GovernanceProjection::Identity),
+                azure_query_detail(GovernanceProjection::Identity),
                 sql::DATABASE.latest(),
             ]);
         }

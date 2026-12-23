@@ -17,14 +17,13 @@ mod cached_definitions;
 mod change_capture;
 pub use change_capture::ChangeCapture;
 pub(crate) use change_capture::open as open_change_capture;
+#[cfg(feature = "native-test-support")]
 mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
+mod columnstore_rowgroups;
 #[cfg(test)]
 mod scripted_profile;
-pub use cleanup::CleanupCapture;
-pub(crate) use cleanup::open as open_cleanup;
-mod columnstore_rowgroups;
 pub use columnstore_rowgroups::ColumnstoreCapture;
 pub(crate) use columnstore_rowgroups::open as open_columnstore;
 mod current_execution_profile;
@@ -90,11 +89,10 @@ pub use resources::{
     ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
 };
 pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod state;
 #[cfg(test)]
 use culprit_mssql_knowledge::subject;
-pub use state::OperationalCapture;
-pub(crate) use state::open as open_operational;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use state::pool_operational_fixture;
 

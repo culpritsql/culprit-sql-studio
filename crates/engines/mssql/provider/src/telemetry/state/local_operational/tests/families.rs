@@ -37,7 +37,7 @@ fn version_row() -> Rec {
         ("reserved_space_kb", Val::Int(9_007_199_254_740_993)),
     ])
 }
-fn full_replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
+pub(super) fn full_replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = replies(edition, writable);
     rows[LOG_READ] = Ok(vec![log_row()]);
     rows[IO_READ] = Ok(io_rows(edition));

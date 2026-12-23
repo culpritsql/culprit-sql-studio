@@ -4,7 +4,7 @@ use crate::catalog::reads::settings;
 use crate::deadlock_history::reads::{database, native, system_health};
 use crate::memory_failures;
 use crate::operations::reads::{
-    Kind, open_transactions, queues,
+    Kind, log, open_transactions, queues,
     version_store::{self, persistent},
 };
 use crate::plan_cache::reads::{actual, cache_entry_memory, retained_definitions};
@@ -34,7 +34,13 @@ pub(crate) fn pool_settings() -> Vec<String> {
     vec![pool::SETTINGS_LAYOUT_SQL.to_owned(), pool::pool_current_settings_query()]
 }
 
-pub(super) fn cleanup() -> Vec<String> {
+pub(crate) fn cleanup() -> Vec<String> {
+    let mut statements = version_cleanup();
+    statements.push(crate::session::CLOCK.to_owned());
+    statements
+}
+
+fn version_cleanup() -> Vec<String> {
     vec![
         open_transactions::OLDEST.to_owned(),
         version_store::SQL.to_owned(),
@@ -54,10 +60,6 @@ pub(super) fn deadlock_history() -> Vec<String> {
 
 pub(super) fn system_health() -> Vec<String> {
     vec![system_health::CONFIGURATION.to_owned(), native::read_sql(false)]
-}
-
-fn pool_authority() -> [String; 3] {
-    [pool::pool_identity_query(), pool::current_pool_identity_query(), sql::POOL.latest()]
 }
 
 pub(super) fn resource_history() -> Vec<String> {
@@ -99,10 +101,13 @@ pub(super) fn query_compilation() -> Vec<String> {
     vec![catalog_sql::options(), costs::compilation_sql(), costs::compilation_snapshot_sql()]
 }
 
-pub(super) fn operational() -> Vec<String> {
-    let mut statements = cleanup();
-    statements.extend(Kind::SCAN.into_iter().filter(|kind| *kind != Kind::Temp).map(Kind::sql));
+pub(crate) fn operational() -> Vec<String> {
+    let mut statements = version_cleanup();
     statements.extend([
+        crate::catalog::reads::database_properties::query(),
+        Kind::Log.sql(),
+        Kind::Filegroups.sql(),
+        Kind::Sequences.sql(),
         storage_io::sql::statement(storage_io::Selection::Database),
         queues::MEMORY.to_owned(),
         queues::WORKERS.to_owned(),
@@ -111,12 +116,8 @@ pub(super) fn operational() -> Vec<String> {
     statements
 }
 
-pub(super) fn pool_operational() -> Vec<String> {
+pub(crate) fn pool_operational() -> Vec<String> {
     let mut statements = vec![
-        pool::current_pool_identity_query(),
-        crate::local_source::process::azure_query(),
-        crate::resources::reads::history::pool::native::MEMBERS.to_owned(),
-        sql::POOL.latest(),
         memory_clerks::query(),
         counter_query(CounterRead::Pool),
         storage_io::sql::statement(storage_io::Selection::Pool),
@@ -126,24 +127,20 @@ pub(super) fn pool_operational() -> Vec<String> {
     statements
 }
 
-pub(super) fn shared_operational() -> Vec<String> {
+pub(crate) fn shared_operational() -> Vec<String> {
     let mut statements = vec![
+        crate::resources::instance::pressure::instance_pressure_sql(),
         Kind::Temp.sql(),
+        log::TEMPDB_LAYOUT.to_owned(),
         Kind::TempLog.sql(),
         memory_clerks::query(),
         tempdb::in_tempdb(tempdb::LAYOUT),
         tempdb::consumers_sql(),
-        processors::topology_sql(false),
         processors::topology_sql(true),
-        cpu::native::pool_sql(),
-        cpu::native::history_sql(),
         crate::request_work::compiler::GATEWAY_SQL.to_owned(),
         counter_query(CounterRead::Instance),
-        counter_query(CounterRead::Pool),
-        storage_io::sql::statement(storage_io::Selection::Pool),
     ];
     statements.extend(schedulers::templates());
-    statements.extend(pool_authority());
     statements
 }
 
