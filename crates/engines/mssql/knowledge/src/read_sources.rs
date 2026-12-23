@@ -27,18 +27,6 @@ macro_rules! source {
     };
 }
 
-#[derive(Clone, Copy)]
-pub struct Recipe {
-    pub id: &'static str,
-    pub version: u32,
-}
-
-impl Recipe {
-    pub const fn new(id: &'static str, version: u32) -> Self {
-        Self { id, version }
-    }
-}
-
 pub mod catalog {
     pub const FORWARDED_FETCHES: super::SourceDeclaration =
         source!("forwarded_fetches", culprit_model::catalog_key!("provider.mssql.source.forwarded_fetches"));
@@ -60,17 +48,6 @@ pub mod catalog {
     );
     pub const COLUMNSTORE_ROWGROUPS: super::SourceDeclaration =
         source!("columnstore rowgroups", culprit_model::catalog_key!("provider.mssql.source.columnstore_rowgroups"));
-
-    pub const TABLES_RECIPE: super::Recipe = super::Recipe::new("mssql.tables", 9);
-    pub const FOREIGN_KEYS_RECIPE: super::Recipe = super::Recipe::new("mssql.foreign-keys", 3);
-    pub const COLUMNS_RECIPE: super::Recipe = super::Recipe::new("mssql.columns", 3);
-    pub const STATISTICS_RECIPE: super::Recipe = super::Recipe::new("mssql.statistics", 3);
-    pub const INDEXES_RECIPE: super::Recipe = super::Recipe::new("mssql.indexes", 6);
-    pub const CHECK_CONSTRAINTS_RECIPE: super::Recipe = super::Recipe::new("mssql.check-constraints", 3);
-    pub const OBJECTS_RECIPE: super::Recipe = super::Recipe::new("mssql.objects", 3);
-    pub const TRIGGERS_RECIPE: super::Recipe = super::Recipe::new("mssql.triggers", 3);
-    pub const PARTITIONS_RECIPE: super::Recipe = super::Recipe::new("mssql.partitions", 3);
-    pub const MISSING_INDEXES_RECIPE: super::Recipe = super::Recipe::new("mssql.missing-indexes", 3);
 
     pub const TABLES: super::SourceDeclaration =
         source!(culprit_model::coverage::sources::TABLES, culprit_model::catalog_key!("provider.mssql.source.tables"));
@@ -125,12 +102,6 @@ pub mod query_store {
         culprit_model::coverage::sources::QUERY_COSTS,
         culprit_model::catalog_key!("provider.mssql.source.query_costs")
     );
-    pub const QUERY_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.query-history", 8);
-    pub const QUERY_COMPILATION_RECIPE: super::Recipe = super::Recipe::new("mssql.query-compilation", 6);
-    pub const CACHED_RUNTIME_RECIPE: super::Recipe = super::Recipe::new("mssql.cached-runtime", 4);
-    pub const PLAN_CACHE_SUMMARY_RECIPE: super::Recipe = super::Recipe::new("mssql.plan-cache-summary", 2);
-    pub const RETAINED_PLANS_RECIPE: super::Recipe = super::Recipe::new("mssql.retained-plans", 9);
-    pub const CACHED_DEFINITIONS_RECIPE: super::Recipe = super::Recipe::new("mssql.cached-definitions", 7);
 
     pub const QUERY_STORE: super::SourceDeclaration =
         source!("query_store", culprit_model::catalog_key!("provider.mssql.source.query_store"));
@@ -170,12 +141,8 @@ pub mod activity {
     pub const WORKER_QUEUE: super::SourceDeclaration =
         source!("worker queue", culprit_model::catalog_key!("provider.mssql.source.worker_queue"));
 
-    pub const ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.activity", 8);
-    pub const INSTANCE_ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.instance-activity", 1);
-    pub const BLOCKING_RECIPE: super::Recipe = super::Recipe::new("mssql.blocking", 4);
     pub const STATEMENT_GRANTS: super::SourceDeclaration =
         source!("memory grants per query", culprit_model::catalog_key!("provider.mssql.source.grants"));
-    pub const STATEMENT_GRANTS_RECIPE: super::Recipe = super::Recipe::new("mssql.statement-grants", 3);
 
     pub const WAITS: super::SourceDeclaration =
         source!(culprit_model::coverage::sources::WAITS, culprit_model::catalog_key!("provider.mssql.source.waits"));
@@ -251,11 +218,6 @@ pub mod resources {
     pub const BACKUP_HISTORY: super::SourceDeclaration =
         source!("database backup history", culprit_model::catalog_key!("view.backup_history.source"));
 
-    pub const RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.resource-history", 4);
-    pub const MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE: super::Recipe =
-        super::Recipe::new("mssql.managed-instance-resource-history", 2);
-    pub const POOL_RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.pool-resource-history", 2);
-
     pub const RESOURCES: super::SourceDeclaration =
         source!("resources", culprit_model::catalog_key!("provider.mssql.source.resources"));
     pub const MANAGED_INSTANCE_RESOURCES: super::SourceDeclaration = source!(
@@ -275,9 +237,6 @@ pub mod resources {
 }
 
 pub mod replication {
-    pub const REPLICATION_RECIPE: super::Recipe = super::Recipe::new("mssql.replication", 4);
-    pub const READABLE_SECONDARY_RECOVERY_RECIPE: super::Recipe =
-        super::Recipe::new("mssql.readable-secondary-recovery", 1);
 
     pub const REPLICATION: super::SourceDeclaration = source!(
         culprit_model::coverage::sources::REPLICATION,
