@@ -801,22 +801,4 @@ fn summarize(items: &[DriftItem]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn integer_display_widths_compare_equal_while_tinyint_width_is_preserved() {
-        assert!(same_type("int", "int(11)"));
-        assert!(same_type("bigint unsigned", "bigint(20) unsigned"));
-        assert!(!same_type("tinyint(1)", "tinyint(4)"));
-        assert!(!same_type("int", "bigint"));
-        assert!(same_type("VARCHAR(20)", "varchar(20)"));
-    }
-
-    #[test]
-    fn server_label_avoids_repeating_product_version() {
-        assert_eq!(server_label("Engine 18.6", "18.6 (Linux)"), "Engine 18.6 (Linux)");
-        assert_eq!(server_label("Engine 8.4.3", "8.4.3"), "Engine 8.4.3");
-        assert_eq!(server_label("Engine 2022", "16.0.4295.3"), "Engine 2022 16.0.4295.3");
-    }
-}
+mod tests;

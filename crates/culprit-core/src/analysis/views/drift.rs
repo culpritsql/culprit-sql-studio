@@ -2,8 +2,6 @@
 
 use crate::analysis::indexes::IndexCatalogRows;
 use crate::{IndexStat, Report, SnapshotDraft as Snapshot};
-#[cfg(test)]
-use culprit_checks::views::drift::same_type;
 use culprit_checks::views::drift::{DriftInput, DriftSideId, DriftSnapshot};
 use culprit_model::reports::drift::Drift;
 
@@ -93,7 +91,7 @@ impl<'a> IndexTarget<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{IndexTarget, Report, Snapshot, same_type};
+    use super::{IndexTarget, Report, Snapshot};
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
 
     #[test]
@@ -153,130 +151,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn integer_display_widths_are_not_drift() {
-        assert!(same_type("int", "int(11)"));
-        assert!(same_type("bigint unsigned", "bigint(20) unsigned"));
-        assert!(!same_type("tinyint(1)", "tinyint(4)"));
-        assert!(!same_type("int", "bigint"));
-        assert!(same_type("VARCHAR(20)", "varchar(20)"));
-    }
-
     fn report(name: &str) -> Report {
         let text = include_str!("../../../../../fixtures/mssql-demo.report.json");
         let mut r: Report = serde_json::from_str(text).unwrap();
         r.snapshot.connection = name.into();
         r
-    }
-
-    #[test]
-    fn identical_reports_have_no_drift() {
-        let d = {
-            let previous: &crate::Report = &report("alpha");
-            let current: &crate::Report = &report("prod");
-            let previous_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
-                    .unwrap();
-            let current_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
-            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
-            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-            crate::analysis::drift_in(
-                previous,
-                current,
-                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
-                culprit_model::engine_access::EngineAccess::admitted(current_owner),
-            )
-        };
-        assert!(d.items.is_empty(), "{:?}", d.items);
-        assert_eq!(d.summary, "No differences in tables, columns, indexes or settings.");
-    }
-
-    #[test]
-    fn finds_missing_renamed_and_changed_indexes_columns_and_settings() {
-        let a = report("alpha");
-        let mut b = report("prod");
-        let s = &mut b.snapshot;
-        let gone = s.tables.pop().unwrap();
-        let kept = |schema: &str, table: &str| !(schema == gone.schema && table == gone.name);
-        let dropped = s
-            .indexes
-            .iter()
-            .position(|i| kept(&i.schema, &i.table) && !i.is_primary_key && !i.is_clustered && !i.is_unique)
-            .unwrap();
-        let dropped = s.indexes.remove(dropped);
-        let renamed = s.indexes.iter_mut().find(|i| kept(&i.schema, &i.table) && !i.is_primary_key).unwrap();
-        let old_name = renamed.name.clone();
-        renamed.name = format!("{old_name}_v2");
-        s.columns.iter_mut().find(|c| kept(&c.schema, &c.table)).unwrap().data_type = "bigint".into();
-        let setting = &mut s.settings[0];
-        setting.value = format!("{}-changed", setting.value);
-
-        let d = {
-            let previous: &crate::Report = &a;
-            let current: &crate::Report = &b;
-            let previous_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
-                    .unwrap();
-            let current_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
-            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
-            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-            crate::analysis::drift_in(
-                previous,
-                current,
-                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
-                culprit_model::engine_access::EngineAccess::admitted(current_owner),
-            )
-        };
-        let missing =
-            d.items.iter().find(|i| i.kind == DriftKind::Index && i.presence == DriftPresence::OnlyA).unwrap();
-        assert!(missing.subject.ends_with(&dropped.name), "{missing:?}");
-        assert_eq!(missing.sql_for.as_deref(), Some("prod"));
-        assert!(
-            crate::test_support::granted_suggested(
-                crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &b.snapshot.server.engine)
-                    .spec(),
-                missing.sql.as_ref()
-            )
-            .as_deref()
-            .unwrap()
-            .contains(&dropped.name)
-        );
-        assert!(missing.title.contains("in alpha that prod lacks"));
-        assert!(d.items.iter().any(|i| i.presence == DriftPresence::Renamed && i.title.contains(&old_name)));
-        assert!(d.items.iter().any(|i| i.kind == DriftKind::Column && i.title.contains("bigint")));
-        assert!(d.items.iter().any(|i| i.kind == DriftKind::Setting));
-        assert!(d.items.iter().any(|i| i.kind == DriftKind::Table && i.presence == DriftPresence::OnlyA));
-        assert!(d.summary.starts_with(&format!("{} differences", d.items.len() - 1)), "{}", d.summary);
-        assert!(d.summary.ends_with("One index only differs by name."), "{}", d.summary);
-        assert_eq!(d.items[0].kind, DriftKind::Index, "indexes lead");
-    }
-
-    #[test]
-    fn different_engines_are_not_compared() {
-        let a = report("alpha");
-        let mut b = report("prod");
-        b.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-        let d = {
-            let previous: &crate::Report = &a;
-            let current: &crate::Report = &b;
-            let previous_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
-                    .unwrap();
-            let current_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
-            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
-            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-            crate::analysis::drift_in(
-                previous,
-                current,
-                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
-                culprit_model::engine_access::EngineAccess::admitted(current_owner),
-            )
-        };
-        assert_eq!(d.items.len(), 1);
-        assert!(d.summary.contains("same engine"));
     }
 
     fn comparisons(a: &Report, b: &Report) -> (super::Drift, Vec<crate::ChangeEvent>) {
@@ -285,6 +164,23 @@ mod tests {
         let drift = super::drift_in(a, b, engine, engine);
         let changes = crate::analysis::history_diff::diff_in(Some(&a.snapshot), &b.snapshot, Vec::new(), engine);
         (drift, changes)
+    }
+
+    #[test]
+    fn a_missing_index_is_written_for_the_side_that_lacks_it() {
+        let full = report("alpha");
+        let mut lacking = report("prod");
+        lacking.snapshot.indexes.retain(|index| index.name != "ix_orders_channel");
+        assert_eq!(lacking.snapshot.indexes.len() + 1, full.snapshot.indexes.len());
+        let owner =
+            crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &full.snapshot.server.engine);
+        for (a, b, presence) in [(&full, &lacking, DriftPresence::OnlyA), (&lacking, &full, DriftPresence::OnlyB)] {
+            let (drift, _) = comparisons(a, b);
+            let [missing] = drift.items.as_slice() else { panic!("{:?}", drift.items) };
+            assert_eq!((missing.presence, missing.sql_for.as_deref()), (presence, Some("prod")));
+            let sql = crate::test_support::granted_suggested(owner.spec(), missing.sql.as_ref()).unwrap();
+            assert!(sql.contains("ix_orders_channel"), "{sql}");
+        }
     }
 
     #[test]
@@ -387,51 +283,5 @@ mod tests {
                 "{name} in history"
             );
         }
-    }
-
-    #[test]
-    fn finds_foreign_key_constraint_and_trigger_drift() {
-        let mut a = report("staging");
-        let mut b = report("prod");
-        a.snapshot.foreign_keys[0].delete_rule = Some("CASCADE".into());
-        b.snapshot.foreign_keys[0].delete_rule = Some("NO_ACTION".into());
-        let removed_fk = b.snapshot.foreign_keys.pop().unwrap();
-        let tbl_schema = a.snapshot.tables[0].schema.clone();
-        let tbl_name = a.snapshot.tables[0].name.clone();
-        a.snapshot.tables[0].storage.get_or_insert_with(Default::default).options.push("trigger=trg_sync:IU".into());
-        b.snapshot.constraints.push(culprit_model::catalog::ConstraintIssue {
-            schema: tbl_schema,
-            table: tbl_name,
-            name: "ck_valid_amount".into(),
-            kind: culprit_model::catalog::ConstraintKind::Check,
-            disabled: false,
-            inheritance_child: false,
-        });
-
-        let d = {
-            let previous: &crate::Report = &a;
-            let current: &crate::Report = &b;
-            let previous_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
-                    .unwrap();
-            let current_roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
-            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
-            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-            crate::analysis::drift_in(
-                previous,
-                current,
-                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
-                culprit_model::engine_access::EngineAccess::admitted(current_owner),
-            )
-        };
-        assert!(
-            d.items
-                .iter()
-                .any(|i| i.title.contains("uses ON DELETE CASCADE in staging and ON DELETE NO_ACTION in prod"))
-        );
-        assert!(d.items.iter().any(|i| i.title.contains(&removed_fk.name) && i.presence == DriftPresence::OnlyA));
-        assert!(d.items.iter().any(|i| i.title.contains("trg_sync") && i.presence == DriftPresence::OnlyA));
-        assert!(d.items.iter().any(|i| i.title.contains("ck_valid_amount") && i.presence == DriftPresence::Different));
     }
 }
