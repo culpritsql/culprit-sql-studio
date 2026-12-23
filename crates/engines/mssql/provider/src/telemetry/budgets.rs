@@ -40,7 +40,7 @@ pub fn catalog(
     caller: &CollectionBudget,
 ) -> CollectionBudget {
     use culprit_mssql_knowledge::capture_recipes::{DECLARED, Reader};
-    let row = DECLARED.iter().find(|row| matches!(row.reader, Reader::Catalog(kind) if kind == read)).unwrap();
+    let row = DECLARED.iter().find(|row| matches!(row.reader(), Reader::Catalog(kind) if kind == read)).unwrap();
     bind(row.limit, caller)
 }
 

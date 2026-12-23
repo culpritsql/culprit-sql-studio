@@ -118,7 +118,7 @@ async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>)
 async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
-    match read.reader {
+    match read.reader() {
         Reader::AgentJobs => frozen::agent_jobs(read).await,
         Reader::BackupHistory => frozen::backup_history(read).await,
         Reader::ChangeCapture => frozen::change_capture(read).await,

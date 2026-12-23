@@ -35,7 +35,7 @@ impl MssqlBinding {
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<TelemetrySource>> {
         let approval = approval(read, request, admission)?;
-        match read.reader {
+        match read.reader() {
             Reader::AgentJobs => self.frozen_source::<AgentJobsRequest>(read, request, approval),
             Reader::BackupHistory => self.frozen_source::<BackupHistoryRequest>(read, request, approval),
             Reader::Blocking => self.held_source::<BlockingRequest>(read, request, approval),

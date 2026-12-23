@@ -52,7 +52,8 @@ use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::scan_sources::same_id;
 
-/// Every column is required. A recipe that has no value for one says so in its row.
+/// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
+/// file can write a row, and nothing opens a capture without one.
 pub struct CaptureRead {
     pub id: &'static str,
     pub version: u32,
@@ -72,7 +73,7 @@ pub struct CaptureRead {
     /// Every statement the read can send. A scripted server refuses a read that sends another one, and a row with one
     /// that is never sent.
     pub sql: DeclaredSql,
-    pub reader: Reader,
+    reader: Reader,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -137,6 +138,10 @@ pub enum Reader {
 }
 
 impl CaptureRead {
+    pub const fn reader(&self) -> Reader {
+        self.reader
+    }
+
     /// Discovery already has a native platform. A collection still needs admission
     /// on the actual source before any of its evidence can be published.
     pub fn advertised_on(&self, edition: i64) -> bool {
