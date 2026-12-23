@@ -116,6 +116,8 @@ pub enum TableMeasure {
     /// Rows read in full scans, over a period long enough to give a daily rate.
     Scans,
     Writes,
+    /// Rows changed since the table's statistics were updated.
+    Changes,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -217,7 +219,6 @@ pub trait ScanEvidenceSource {
     /// Without interpreted indexes a source can only ask it of every table with a key.
     fn unindexed_foreign_keys_are_sized(&self) -> bool;
     fn has_settings(&self) -> bool;
-    fn has_statistics_evidence(&self) -> bool;
     fn has_histograms(&self) -> bool;
     /// Whether the database's waits were read, each with its time.
     fn has_waits(&self) -> bool;
@@ -291,6 +292,7 @@ pub struct TableMeasureFacts {
     /// Its rows without the large values kept apart, or all of its data.
     pub row_bytes: Option<f64>,
     pub seq_rows_read: Option<f64>,
+    pub modifications_since_analyze: Option<f64>,
     pub has_storage: bool,
 }
 
@@ -307,6 +309,7 @@ impl From<&TableStat> for TableMeasureFacts {
             lob_bytes: table.lob_bytes,
             row_bytes: table.in_row_bytes.or(table.data_bytes),
             seq_rows_read: table.seq_rows_read,
+            modifications_since_analyze: table.modifications_since_analyze,
             has_storage: table.storage.is_some(),
         }
     }
@@ -327,6 +330,7 @@ pub fn table_is_measured(
         TableMeasure::RowSize => table.rows.is_some() && table.lob_bytes.is_some() && table.row_bytes.is_some(),
         TableMeasure::Scans => table.rows.is_some() && table.seq_rows_read.is_some(),
         TableMeasure::Writes => has_measured_writes(),
+        TableMeasure::Changes => table.rows.is_some() && table.modifications_since_analyze.is_some(),
     }
 }
 
@@ -639,7 +643,15 @@ impl Requirement<'_> {
                 if let Some(reason) = source_failed(s, &[sources::STATISTICS, sources::TABLES]) {
                     return Unavailable(reason);
                 }
-                if s.has_statistics_evidence() { Available } else { insufficient(t!("evidence.statistics_incomplete")) }
+                // Changes are counted for each statistic, by a source of its own, or else for each table. The
+                // statistics of an engine without that source only say that they exist.
+                let counted_apart = source_outcome(s.sources(), sources::STATISTICS)
+                    .is_some_and(|read| matches!(read.state, SourceState::Collected | SourceState::Empty));
+                if counted_apart || (!s.tables_empty() && s.all_tables_measured(TableMeasure::Changes)) {
+                    Available
+                } else {
+                    insufficient(t!("evidence.statistics_incomplete"))
+                }
             }
             Self::CurrentDatabaseQueue(key) => {
                 let Some(pressure) = s.pressure() else {
@@ -878,15 +890,6 @@ impl ScanEvidenceSource for SnapshotBase {
 
     fn has_settings(&self) -> bool {
         !self.fields().settings.is_empty()
-    }
-
-    fn has_statistics_evidence(&self) -> bool {
-        let fields = self.fields();
-        !fields.statistics.is_empty()
-            || source_outcome(&fields.sources, sources::STATISTICS)
-                .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-            || (!fields.tables.is_empty()
-                && fields.tables.iter().all(|t| t.rows.is_some() && t.modifications_since_analyze.is_some()))
     }
 
     fn has_histograms(&self) -> bool {

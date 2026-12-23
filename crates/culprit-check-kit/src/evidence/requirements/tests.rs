@@ -589,6 +589,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         TableMeasure::RowSize,
         TableMeasure::Scans,
         TableMeasure::Writes,
+        TableMeasure::Changes,
     ] {
         assert!(
             matches!(assess_in(&[Requirement::Tables(measure)], &base, access), CheckEvidence::Available),
@@ -681,6 +682,19 @@ fn evidence_without_a_value_the_check_reads_is_not_enough() {
 
     assert!(is_enough(Requirement::Statistics, &|_| {}));
     assert!(!is_enough(Requirement::Statistics, &|f| f.tables[0].rows = None));
+    assert!(!is_enough(Requirement::Statistics, &|f| {
+        f.tables[0].modifications_since_analyze = None;
+        f.statistics = vec![StatisticsInfo {
+            schema: "app".into(),
+            table: "orders".into(),
+            name: "orders".into(),
+            rows: Some(1000.0),
+            rows_sampled: None,
+            modifications: None,
+            last_updated: None,
+            auto_created: false,
+        }];
+    }));
 
     let row_size = Requirement::Tables(TableMeasure::RowSize);
     let large_values = |f: &mut SnapshotBaseFields| f.tables[0].lob_bytes = Some(1.0);
@@ -896,9 +910,6 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         }
         fn has_settings(&self) -> bool {
             self.0.has_settings()
-        }
-        fn has_statistics_evidence(&self) -> bool {
-            self.0.has_statistics_evidence()
         }
         fn has_histograms(&self) -> bool {
             self.0.has_histograms()

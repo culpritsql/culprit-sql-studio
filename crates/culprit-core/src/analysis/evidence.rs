@@ -3,7 +3,7 @@
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
-use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
+use culprit_model::{check_evidence::CheckEvidence, engine_access::EngineAccess};
 
 use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
 
@@ -77,15 +77,6 @@ impl ScanEvidenceSource for Snapshot {
         !self.settings.is_empty()
     }
 
-    fn has_statistics_evidence(&self) -> bool {
-        !self.statistics.is_empty()
-            || self
-                .source_outcome(culprit_model::coverage::sources::STATISTICS)
-                .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-            || (!self.tables.is_empty()
-                && self.tables.iter().all(|t| t.rows.is_some() && t.modifications_since_analyze.is_some()))
-    }
-
     fn has_histograms(&self) -> bool {
         self.histograms.is_some()
     }
@@ -115,6 +106,7 @@ impl ScanEvidenceSource for Snapshot {
                 lob_bytes: t.lob_bytes,
                 row_bytes: t.in_row_bytes.or(t.data_bytes),
                 seq_rows_read: t.seq_rows_read,
+                modifications_since_analyze: t.modifications_since_analyze,
                 has_storage: t.storage.is_some(),
             };
             table_is_measured(facts, measure, || {

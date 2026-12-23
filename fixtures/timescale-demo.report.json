@@ -130,8 +130,8 @@
     },
     {
       "check": "stale-stats",
-      "reason": null,
-      "status": "assessed",
+      "reason": "Statistics update measurements were not collected completely.",
+      "status": "insufficient-evidence",
       "title": "Stale statistics"
     },
     {

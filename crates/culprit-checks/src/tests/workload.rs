@@ -11,8 +11,8 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     Counter, Fix, Severity,
-    catalog::{Setting, TableStat},
-    coverage::{SourceState, sources},
+    catalog::{Setting, StatisticsInfo, TableStat},
+    coverage::sources,
     finding::Finding,
     resources::{Replica, ReplicaCondition, ReplicaRole},
     workload::{QueryCosts, StatementTemporaryWork, assessment::StatementMetric},
@@ -135,8 +135,20 @@ fn stale_statistics(changed: f64, allowed: &str, read_ms: f64) -> Vec<Finding> {
     const LIMIT: &str = "autovacuum_analyze_threshold";
     let fixture = ScanFixture::healthy()
         .table("orders", |table| table.modifications_since_analyze = Some(changed))
-        // This owner counts the changes of each table, not of its statistics.
-        .source(sources::STATISTICS, SourceState::NotApplicable)
+        // This owner counts the changes of each table. Its statistics only say which there are.
+        .unread(sources::STATISTICS)
+        .with(|fields| {
+            fields.statistics.push(StatisticsInfo {
+                schema: "app".into(),
+                table: "orders".into(),
+                name: "orders".into(),
+                last_updated: None,
+                rows: None,
+                rows_sampled: None,
+                modifications: None,
+                auto_created: false,
+            });
+        })
         .setting(LIMIT, allowed)
         .query("lookup", LOOKUP, |query| {
             query.total_time_ms = read_ms * 10.0;
