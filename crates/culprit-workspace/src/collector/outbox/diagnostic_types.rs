@@ -49,7 +49,7 @@ impl DiagnosticInputRow {
 }
 
 impl DiagnosticInput {
-    pub(crate) fn original_rows(&self) -> Vec<DiagnosticOriginalRow<'_>> {
+    pub fn original_rows(&self) -> Vec<DiagnosticOriginalRow<'_>> {
         self.rows.iter().map(DiagnosticInputRow::original).collect()
     }
 

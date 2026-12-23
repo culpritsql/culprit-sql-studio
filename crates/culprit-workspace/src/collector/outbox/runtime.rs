@@ -441,10 +441,10 @@ impl CaptureLease<'_> {
         &self.reservation.directory
     }
     /// The last transition acknowledged by the journal for this reservation.
-    pub(crate) fn source_work(&self) -> SourceWorkState {
+    pub fn source_work(&self) -> SourceWorkState {
         self.reservation.entry.source_work
     }
-    pub(crate) async fn source_started(&mut self) -> Result<()> {
+    pub async fn source_started(&mut self) -> Result<()> {
         self.record_source_work(SourceWorkState::Active).await
     }
     pub(crate) async fn source_closed(&mut self, shutdown: SourceShutdown) -> Result<()> {
