@@ -13,7 +13,9 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
   collect schema --store adx --format json > adx-schema.json
 ```
 
-Apply the generated table and helper DDL to your existing ADX or ClickHouse database.
+Apply the generated table and helper DDL to an ADX or ClickHouse database that has no Culprit tables yet. If a collector
+older than 0.7.2 already writes to it, two tables need a new column first. See
+[Move a collector to 0.7.2](../../../docs/collector.md#move-a-collector-to-072).
 
 ### 2. Create `values.yaml` (Azure AKS Workload Identity + ADX example)
 
@@ -86,7 +88,7 @@ persistence:
 
 Keep `persistence.generation` fixed across restarts. An empty value mounts the PVC root.
 A named generation mounts `generations/<name>` for both connection setup and the collector.
-When changing the inventory or journal format, drain delivery, stop the previous owner and
+When changing the inventory or the version that wrote the saved state, drain delivery, stop the previous owner and
 confirm source quiescence. Check free space, choose an unused generation and matching fresh
 recovery prefix, then follow the two steps below. Earlier state remains on the volume.
 Never use a fresh directory to bypass an unresolved cancellation.

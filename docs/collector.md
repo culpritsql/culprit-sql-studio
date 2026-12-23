@@ -2774,11 +2774,43 @@ The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector
 one replica with `ReadWriteOncePod` and `OnDelete` updates, rejects inline secrets in `connections`, and requires
 explicit `activation.sourceQuiescent=true` or `activation.deliveryOnly=true` before `replicaCount=1` renders.
 
-Version 0.7.1 uses outbox journal version 41 and scheduler journal version 26. Before moving from an
-older format, drain delivery, stop the old owner and verify that its source work has stopped. Follow
-the [chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused
-`persistence.generation` and a fresh recovery prefix. Keep both values unchanged on subsequent
-restarts. The journal change needs no additional ADX objects once the v2 schema is installed.
+### Move a collector to 0.7.2
+
+Version 0.7.2 can't open the outbox, the journals or the recovery prefix of 0.7.1. Drain delivery, stop the old
+collector and verify that its source work has stopped. Then follow the
+[chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused `persistence.generation` and a
+fresh recovery prefix. Keep both values unchanged on later restarts.
+
+**Update the warehouse before the first start.** Two tables have a new column: `Purpose` in
+`CulpritCollectorConnectionsV1` and `DatabaseIdentified` in `CulpritPublishedRangesV1`. The collector never changes the
+warehouse, and it doesn't check these columns when it starts. Without them every range fails with a `delivery-error`
+event and is tried again, so nothing is published.
+
+`collect schema --store adx` prints commands for an empty database. For an existing one, turn them into commands that add
+what is missing, and run the result as a database admin:
+
+```sh
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json |
+  jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
+    | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
+    | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
+```
+
+Existing rows stay, and the new columns are empty in them. The ingestion mappings belong to the change: a row that ADX
+accepts without its new column never matches the archive, so its range is quarantined for good. The generated functions
+return only rows that were written with the current tables. Read older rows from the tables themselves.
+
+ClickHouse needs both columns too. The printed `CREATE TABLE IF NOT EXISTS` leaves an existing table as it is, so add them
+yourself, and replace the views:
+
+```sh
+echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
+ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store clickhouse --format json |
+  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
+```
+
+### Check the image and the chart
 
 To run the offline container and Helm contract checks locally on a glibc-compatible Linux builder:
 
