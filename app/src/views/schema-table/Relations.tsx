@@ -23,7 +23,7 @@ export function Relations({
           {t("ui.relations.references")} <span className="muted">{links.outgoing.length}</span>
         </h4>
         {links.outgoing.length === 0 && <p className="muted">{t("ui.relations.references_none")}</p>}
-        {links.outgoing.map(({ fk, indexed }) => {
+        {links.outgoing.map(({ fk, indexed, warn }) => {
           const targetKey = catalogTableKey(tables, fk.ref_schema, fk.ref_table);
           return (
             <div key={fk.name} className="rel-row">
@@ -54,7 +54,7 @@ export function Relations({
                     {t("ui.relations.indexed")}
                   </span>
                 ) : (
-                  <span className="tag medium" title={t("ui.relations.not_indexed_title", { table: fk.ref_table, columns: fk.columns.join(", ") })}>
+                  <span className={warn ? "tag medium" : "tag"} title={t("ui.relations.not_indexed_title", { table: fk.ref_table, columns: fk.columns.join(", ") })}>
                     {t("ui.relations.not_indexed")}
                   </span>
                 )}

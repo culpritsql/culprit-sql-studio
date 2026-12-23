@@ -7,12 +7,15 @@ import { TableSignalFacts } from "../components/BeyondTime";
 import { CleanupRow } from "../components/IndexAdvisor";
 import type { Finding } from "../gen/Finding";
 import type { FindingFacts } from "../gen/FindingFacts";
+import type { ForeignKey } from "../gen/ForeignKey";
 import type { IndexCleanup } from "../gen/IndexCleanup";
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import type { Severity } from "../gen/Severity";
 import type { TableStat } from "../gen/TableStat";
+import { relations } from "../lib/schema-model";
 import { Header } from "../views/schema-table/Header";
+import { Relations } from "../views/schema-table/Relations";
 import { fromRust, partial } from "./fixtures";
 
 const orders = partial<TableStat>({ schema: "shop", name: "orders", kind: "table", rows: 1_000_000, has_primary_key: true });
@@ -78,6 +81,23 @@ test("constraints that aren't trusted are always said, and warn only when a find
   expect(fact([finding("medium", facts)])).toBe(true);
 });
 
+test("a foreign key without an index warns only when a finding about that key calls for attention", () => {
+  const key = (name: string): ForeignKey => ({ ...named, name, columns: [name], ref_schema: "shop", ref_table: "customers", ref_columns: ["id"] });
+  const tags = (findings: Finding[]) => {
+    const value = report(findings);
+    value.snapshot.foreign_keys = [key("buyer"), key("payer")];
+    value.summary = partial<Report["summary"]>({ foreign_key_indexes: ["buyer", "payer"].map((name) => ({ ...named, name, indexed: false })) });
+    const html = renderToStaticMarkup(<Relations links={relations(value, orders)} onOpenTable={() => {}} />);
+    return [...html.matchAll(/<span class="([^"]*)"[^>]*>not indexed</g)].map((match) => match[1]);
+  };
+  const facts = { refine_role: "unindexed-foreign-key" as const, catalog_refs: [{ kind: "foreign-key" as const, ...named, name: "buyer" }] };
+  expect(tags([])).toEqual(["tag", "tag"]);
+  expect(tags([finding("low", facts)])).toEqual(["tag", "tag"]);
+  expect(tags([finding("medium", facts)])).toEqual(["tag medium", "tag"]);
+  // Another finding on the same key says nothing about its index.
+  expect(tags([finding("high", { catalog_refs: facts.catalog_refs })])).toEqual(["tag", "tag"]);
+});
+
 const severities = ["low", "medium", "high"] as const;
 
 test("an index to clean up shows its finding's severity, whatever kind of cleanup it is", () => {
@@ -101,6 +121,11 @@ test("a plan's cache hit share is a plain number: the ratio alone establishes no
     scan.runtime = partial<NonNullable<typeof scan.runtime>>({ logical_reads: 100, physical_reads });
     expect(renderToStaticMarkup(<PlanObjects plan={plan} selectedId={null} onSelect={() => {}} />)).toContain(`<td class="r num">${share}</td>`);
   }
+});
+
+test("a table read without an index is said in gray: the plan's insights judge scans", () => {
+  const plan = fromRust<Plan>(plans.find(({ name }) => name === "small-scan")!.plan);
+  expect(classesOf(renderToStaticMarkup(<PlanObjects plan={plan} selectedId={null} onSelect={() => {}} />), "table scan")).toBe("tag");
 });
 
 test("an imported error event says its severity and leaves the grading to the checks", () => {

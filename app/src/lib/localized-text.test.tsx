@@ -98,7 +98,7 @@ test("schema columns and relations link only to uniquely present catalog tables"
   const validFk = { schema: "main", table: "orders", name: "fk_cust", columns: ["customer_id"], ref_schema: "main", ref_table: "Customers", ref_columns: ["Id"] };
   const danglingFk = { schema: "main", table: "orders", name: "fk_ghost", columns: ["ghost_id"], ref_schema: "main", ref_table: "missing.parent", ref_columns: [] };
   const links: TableRelations = {
-    outgoing: [{ fk: validFk, indexed: true }, { fk: danglingFk, indexed: null }],
+    outgoing: [{ fk: validFk, indexed: true, warn: false }, { fk: danglingFk, indexed: null, warn: false }],
     incoming: [],
   };
   const report = healthReportFixture({

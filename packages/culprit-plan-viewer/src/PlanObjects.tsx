@@ -233,7 +233,7 @@ export function PlanObjects({
                           <KeyRound size={10} /> {ix}
                         </span>
                       ))}
-                      {item.directTableScan && <span className="tag medium">{t("ui.plan_objects.direct_table")}</span>}
+                      {item.directTableScan && <span className="tag">{t("ui.plan_objects.direct_table")}</span>}
                     </div>
                   </td>
                   {weighed && (

@@ -60,10 +60,10 @@ test("Schema preserves foreign-key verdicts and sort transitions", () => {
   const orders = snapshot.tables.find((table) => table.name === "orders")!;
   const keys = snapshot.foreign_keys.filter((fk) => fk.table === orders.name);
   const withVerdict = (indexed: boolean | null) =>
-    partial<Report>({ snapshot, summary: { foreign_key_indexes: keys.map((fk) => ({ schema: fk.schema, table: fk.table, name: fk.name, indexed })) } });
+    partial<Report>({ snapshot, findings: [], summary: { foreign_key_indexes: keys.map((fk) => ({ schema: fk.schema, table: fk.table, name: fk.name, indexed })) } });
   check(relations(withVerdict(false), orders).outgoing.every((r) => r.indexed === false), "A missing index is the checks' verdict");
   check(relations(withVerdict(null), orders).outgoing.every((r) => r.indexed === null), "An unknown verdict stays unknown");
-  check(relations(partial<Report>({ snapshot, summary: { foreign_key_indexes: [] } }), orders).outgoing.every((r) => r.indexed === null), "No verdict is not a missing index");
+  check(relations(partial<Report>({ snapshot, findings: [], summary: { foreign_key_indexes: [] } }), orders).outgoing.every((r) => r.indexed === null), "No verdict is not a missing index");
 
   const ascending = nextColumnSort(null, "id");
   const descending = nextColumnSort(ascending, "id");
@@ -87,6 +87,7 @@ test("foreign keys and their column links stay on the exact catalog endpoint", (
   const key = { schema: "sales", table: "orders", name: "buyer_fk", columns: ["Buyer"], ref_schema: "crm", ref_table: "customers", ref_columns: ["id"] };
   const incoming = { schema: "sales", table: "items", name: "order_fk", columns: ["order_id"], ref_schema: "sales", ref_table: "orders", ref_columns: ["id"] };
   const report = partial<Report>({
+    findings: [],
     snapshot: {
       foreign_keys: [
         { ...key, schema: "Sales" }, { ...key, table: "Orders" }, key,
@@ -96,7 +97,7 @@ test("foreign keys and their column links stay on the exact catalog endpoint", (
     summary: { foreign_key_indexes: [{ schema: key.schema, table: key.table, name: key.name, indexed: false }] },
   });
   const links = relations(report, selected);
-  expect(links.outgoing).toEqual([{ fk: key, indexed: false }]);
+  expect(links.outgoing).toEqual([{ fk: key, indexed: false, warn: false }]);
   expect(links.incoming).toEqual([incoming]);
   expect(referenceOf(links.outgoing, "Buyer")).toBe(key);
   expect(referenceOf(links.outgoing, "buyer")).toBeNull();
@@ -208,8 +209,8 @@ test("catalogTableKey, referenceOf, relations and tableDdl reject missing, multi
   // A column participating in multiple single-column foreign keys (multi-table reference) stays unlinked in either order.
   const fkA = { schema: "main", table: "items", name: "fk_a", columns: ["ref_id"], ref_schema: "main", ref_table: "parent_a", ref_columns: ["id"] };
   const fkB = { schema: "main", table: "items", name: "fk_b", columns: ["ref_id"], ref_schema: "main", ref_table: "parent_b", ref_columns: ["id"] };
-  expect(referenceOf([{ fk: fkA, indexed: true }, { fk: fkB, indexed: true }], "ref_id")).toBeNull();
-  expect(referenceOf([{ fk: fkB, indexed: true }, { fk: fkA, indexed: true }], "ref_id")).toBeNull();
+  expect(referenceOf([{ fk: fkA, indexed: true, warn: false }, { fk: fkB, indexed: true, warn: false }], "ref_id")).toBeNull();
+  expect(referenceOf([{ fk: fkB, indexed: true, warn: false }, { fk: fkA, indexed: true, warn: false }], "ref_id")).toBeNull();
 
   // Conflicting duplicate DDL or foreign-key index verdicts never depend on first-match-wins.
   const ddlA: TableDdl = { schema: mainOrders.schema, table: mainOrders.name, original: true, items: [{ sql: "CREATE TABLE a (id int);" }] };
@@ -222,7 +223,7 @@ test("catalogTableKey, referenceOf, relations and tableDdl reject missing, multi
   const verdictB = { schema: "main", table: "items", name: "fk_a", indexed: false };
   for (const verdicts of [[verdictA, verdictB], [verdictB, verdictA]]) {
     const rels = relations(
-      partial<Report>({ snapshot: { foreign_keys: [fkA] }, summary: { foreign_key_indexes: verdicts } }),
+      partial<Report>({ findings: [], snapshot: { foreign_keys: [fkA] }, summary: { foreign_key_indexes: verdicts } }),
       items,
     );
     expect(rels.outgoing[0]!.indexed).toBeNull();
