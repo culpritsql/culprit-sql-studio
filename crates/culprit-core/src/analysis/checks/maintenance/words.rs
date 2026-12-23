@@ -89,7 +89,7 @@ fn multixact_age_words() {
     pin(
         vec![
             ("high", ages(&[(1_300_000_000.0, Some(400_000_000.0))])),
-            ("medium", ages(&[(600_000_000.0, None), (900_000_000.0, None)])),
+            ("medium", ages(&[(600_000_000.0, Some(400_000_000.0)), (900_000_000.0, Some(400_000_000.0))])),
         ],
         MULTIXACT_AGE,
     );
@@ -441,7 +441,7 @@ cost: A freeze vacuum reads the whole table; it doesn't block reads or writes."#
     ),
     (
         "no-tables",
-        r#"xid-age:demo · Medium · High · OptionalImprovement · score 35.00
+        r#"xid-age:demo · Low · High · OptionalImprovement · score 8.00
 title: Transaction IDs are 30% of the way to wraparound
 summary: The oldest unfrozen transaction ID in this database is 600.0M transactions old. At about 2 billion PostgreSQL stops accepting writes until a full vacuum completes. 1.4B transactions remain.
 impact: 1.4B left

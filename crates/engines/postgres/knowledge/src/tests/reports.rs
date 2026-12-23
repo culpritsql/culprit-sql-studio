@@ -61,29 +61,36 @@ fn transaction_ids_that_vacuum_leaves_to_age_report() {
     };
     assert_reports("multixact-age:orders", Severity::High, multixacts(2_000.0 * MILLION, None));
     assert_eq!(severity(multixacts(800.0 * MILLION - 1.0, None)), None);
-    assert_eq!(severity(multixacts(800.0 * MILLION, None)), Some(Severity::Medium));
-    assert_eq!(severity(multixacts(1_200.0 * MILLION - 1.0, None)), Some(Severity::Medium));
+    assert_eq!(severity(multixacts(800.0 * MILLION, None)), Some(Severity::Low));
+    assert_eq!(severity(multixacts(1_200.0 * MILLION - 1.0, None)), Some(Severity::Low));
     assert_eq!(severity(multixacts(1_200.0 * MILLION, None)), Some(Severity::High));
     assert_eq!(severity(multixacts(1_000.0 * MILLION - 1.0, Some(500.0 * MILLION))), None);
     assert_eq!(severity(multixacts(1_000.0 * MILLION, Some(500.0 * MILLION))), Some(Severity::Medium));
 
-    let transactions = |age: f64, freeze_max_age: &str| {
-        let fixture = healthy()
-            .setting(DATABASE_FROZEN_XID_AGE, &age.to_string())
-            .setting("autovacuum_freeze_max_age", freeze_max_age)
-            .admit();
+    let judged = |fixture: ScanFixture| {
+        let fixture = fixture.admit();
         findings(&fixture, &XidAgeDiagnosis::bind(fixture.contributed(Vec::new())))
     };
+    let unread_limit = |age: f64| healthy().setting(DATABASE_FROZEN_XID_AGE, &age.to_string());
+    let transactions =
+        |age: f64, freeze_max_age: &str| judged(unread_limit(age).setting("autovacuum_freeze_max_age", freeze_max_age));
     assert_reports("xid-age:orders", Severity::High, transactions(2_000.0 * MILLION, "200000000"));
     assert_eq!(severity(transactions(500.0 * MILLION - 1.0, "200000000")), None);
     assert_eq!(severity(transactions(500.0 * MILLION, "200000000")), Some(Severity::Medium));
     assert_eq!(severity(transactions(1_000.0 * MILLION - 1.0, "500000000")), None);
     assert_eq!(severity(transactions(1_200.0 * MILLION, "200000000")), Some(Severity::High));
 
+    // The limit may be above an age that is only dangerous past it.
+    assert_eq!(severity(judged(unread_limit(500.0 * MILLION - 1.0))), None);
+    assert_eq!(severity(judged(unread_limit(500.0 * MILLION))), Some(Severity::Low));
+    assert_eq!(severity(judged(unread_limit(1_200.0 * MILLION - 1.0))), Some(Severity::Low));
+    assert_eq!(severity(judged(unread_limit(1_200.0 * MILLION))), Some(Severity::High));
+
     // Nobody read the database's own age, so its oldest table's counts.
-    let oldest_table = healthy().table("orders", |table| table.xid_age = Some(500.0 * MILLION)).admit();
-    let check = XidAgeDiagnosis::bind(oldest_table.contributed(Vec::new()));
-    assert_eq!(severity(findings(&oldest_table, &check)), Some(Severity::Medium));
+    let oldest_table = healthy()
+        .table("orders", |table| table.xid_age = Some(500.0 * MILLION))
+        .setting("autovacuum_freeze_max_age", "200000000");
+    assert_eq!(severity(judged(oldest_table)), Some(Severity::Medium));
 }
 
 #[test]

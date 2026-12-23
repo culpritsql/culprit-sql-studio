@@ -37,7 +37,14 @@ fn freeze_risk(age: f64, configured_age: Option<f64>, default_trigger: f64) -> O
     (age.is_finite() && age >= threshold).then_some(FreezeRisk {
         age,
         observed_threshold: configured_age.filter(|limit| age >= *limit),
-        severity: if age >= 1_200.0 * MILLION { Severity::High } else { Severity::Medium },
+        // The age is dangerous whatever the limit is. Before that a limit nobody read may be one it hasn't reached.
+        severity: if age >= 1_200.0 * MILLION {
+            Severity::High
+        } else if configured_age.is_some() {
+            Severity::Medium
+        } else {
+            Severity::Low
+        },
     })
 }
 
@@ -99,7 +106,7 @@ mod tests {
     #[test]
     fn freeze_verdicts_use_their_own_thresholds() {
         assert!(multixact_age(700.0 * MILLION, None).is_none());
-        assert_eq!(multixact_age(800.0 * MILLION, None).unwrap().severity, Severity::Medium);
+        assert_eq!(multixact_age(800.0 * MILLION, None).unwrap().severity, Severity::Low);
         assert!(xid_age(Some(0.0), Some(1_300.0 * MILLION), None).is_none());
         assert_eq!(xid_age(None, Some(1_300.0 * MILLION), None).unwrap().severity, Severity::High);
     }
