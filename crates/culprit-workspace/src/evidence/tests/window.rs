@@ -218,15 +218,13 @@ async fn selected_gold_reopens_exact_ancestry_and_keeps_resolved_history_without
 
 #[test]
 fn window_query_and_clock_qualification_require_explicit_utc_without_acquisition_substitution() {
-    let clock =
-        WindowNativeClock::Observation { from: "2020-01-01T06:00:00Z".into(), until: "2020-01-01T06:00:00Z".into() };
+    let clock = WindowNativeClock::from_bounds("2020-01-01T06:00:00Z", "2020-01-01T06:00:00Z", false);
     let window = PublishedResourceWindow { from: "2020-01-01T06:00:00Z".into(), until: "2020-01-01T07:00:00Z".into() };
     assert_eq!(clock.overlaps(&window).unwrap(), Some(true));
     assert_eq!(WindowNativeClock::Unknown.overlaps(&window).unwrap(), None);
-    let offset_free =
-        WindowNativeClock::Observation { from: "2020-01-01T06:00:00".into(), until: "2020-01-01T06:00:00".into() };
-    assert!(offset_free.overlaps(&window).is_err());
-    let after = WindowNativeClock::Interval { from: window.until.clone(), until: "2020-01-01T08:00:00Z".into() };
+    let offset_free = WindowNativeClock::from_bounds("2020-01-01T06:00:00", "2020-01-01T06:00:00", false);
+    assert_eq!(offset_free.overlaps(&window).unwrap(), None);
+    let after = WindowNativeClock::from_bounds(&window.until, "2020-01-01T08:00:00Z", true);
     assert_eq!(after.overlaps(&window).unwrap(), Some(false));
 }
 

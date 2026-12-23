@@ -12,7 +12,7 @@ use culprit_evidence::{
         AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow, PublishedAnswers,
     },
 };
-use culprit_model::{derived_diagnosis::DerivedInputRole, plan::digest};
+use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole, plan::digest};
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     WindowNativeClock, WindowRowPlacement, WindowRowTime,
@@ -89,13 +89,15 @@ pub(super) async fn read<D: ArchiveDomain>(
                     changes.push((change, placement));
                 }
                 ArchivedRow::Incident(incident) => {
+                    let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
                     let incident_clock = match incident.original_interval() {
-                        Some(interval) => {
-                            WindowNativeClock::Interval { from: interval.from.clone(), until: interval.until.clone() }
-                        }
+                        Some(interval) => WindowNativeClock::Interval {
+                            from: instant(&interval.from)?,
+                            until: instant(&interval.until)?,
+                        },
                         None => WindowNativeClock::Observation {
-                            from: description.observed_from.clone(),
-                            until: description.observed_until.clone(),
+                            from: instant(&description.observed_from)?,
+                            until: instant(&description.observed_until)?,
                         },
                     };
                     if incident_clock.overlaps(&request.window)? == Some(true) {

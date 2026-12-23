@@ -12,7 +12,7 @@ use culprit_core::{
     Check, PopulationAcquisition, PopulationSnapshots, Report, SnapshotDraft as Snapshot, SnapshotOptIn,
 };
 use culprit_model::{
-    CollectorNote,
+    CollectorNote, UtcInstant,
     error::{ErrorCode, Result},
     snapshot_options::SnapshotOptions,
     workload::RuntimePopulationCatalog,
@@ -117,9 +117,9 @@ impl<'a> Scan<'a> {
             .await?;
         let since = previous
             .iter()
-            .map(|previous| previous.as_ref().map(|summary| summary.taken_at.clone()))
+            .map(|previous| UtcInstant::parse(&previous.as_ref()?.taken_at).ok())
             .collect::<Option<Vec<_>>>()
-            .and_then(|times| times.into_iter().min())
+            .and_then(|times| times.into_iter().min().map(UtcInstant::into_string))
             .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(HISTORY_DAYS as i64)).to_rfc3339());
         // Deadlocks over the scan's window, a day at least: graphs where the engine keeps them, Postgres's counter.
         // Neither fails the scan.

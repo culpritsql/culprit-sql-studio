@@ -9,7 +9,9 @@ use crate::i18n::{Message, MessageValue};
 use crate::plan::PortablePlan;
 use crate::span::{SpanLength, last_span_message, log_span_message, since_reset_span_message, span_length, span_words};
 use crate::waits::{QueryWaitCoverage, WaitStat};
-use crate::{BaselineReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, WorkloadKind, span_when, t};
+use crate::{
+    BaselineReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WorkloadKind, span_when, t,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,8 +42,8 @@ pub struct LoggedFailure {
     pub statement: String,
     pub code: String,
     pub count: f64,
-    pub first_at: Option<String>,
-    pub last_at: Option<String>,
+    pub first_at: Option<UtcInstant>,
+    pub last_at: Option<UtcInstant>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

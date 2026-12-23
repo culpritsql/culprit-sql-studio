@@ -4,7 +4,8 @@ use culprit_model::reports::dashboard::{TileKey, TileStatus};
 use culprit_model::resources::SpaceUsage;
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
-    CollectorNote, EngineId, FileKind, check_evidence::CheckStatus, finding::Actionability, resources::FileScope,
+    CollectorNote, EngineId, FileKind, UtcInstant, check_evidence::CheckStatus, finding::Actionability,
+    resources::FileScope,
 };
 use culprit_model::{
     measurement::CounterReading,
@@ -641,8 +642,8 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
         statement: "INSERT INTO items VALUES (?)".into(),
         code: "SQLITE_CORRUPT".into(),
         count: 1.0,
-        first_at: Some("2026-10-20T11:59:00Z".into()),
-        last_at: Some("2026-10-20T11:59:00Z".into()),
+        first_at: UtcInstant::parse("2026-10-20T11:59:00Z").ok(),
+        last_at: UtcInstant::parse("2026-10-20T11:59:00Z").ok(),
     });
     let r = {
         let snapshot = s;
@@ -684,8 +685,8 @@ fn logged_errors_say_what_each_code_means_in_english() {
             statement: "INSERT INTO items VALUES (?)".into(),
             code: code.into(),
             count: 1_200.0,
-            first_at: last_at.map(str::to_string),
-            last_at: last_at.map(str::to_string),
+            first_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
+            last_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
         });
         let r = {
             let snapshot = s;

@@ -293,7 +293,7 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
         statement: "SELECT ...".into(),
         count: 1.0,
         first_at: None,
-        last_at: Some(at.as_str().into()),
+        last_at: Some(at.clone()),
     };
     let now = culprit_model::format::epoch_seconds(at.as_str());
     let case = checks::assess_log_failure(&failure, now, 3600.0).unwrap();
@@ -311,7 +311,7 @@ fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_inciden
         statement: "SELECT value FROM items WHERE id = ?".into(),
         count: 1.0,
         first_at: None,
-        last_at: Some(AT.into()),
+        last_at: UtcInstant::parse(AT).ok(),
     };
     for count in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         row.count = count;

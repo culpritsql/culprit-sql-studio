@@ -1,6 +1,6 @@
 //! Group only a consistent session across all its current requests, using one original activity census.
 use super::{ActivityFrameEvidence, ClientReports};
-use culprit_model::{format, t};
+use culprit_model::{UtcInstant, format, t, time::parse_local_time};
 use culprit_protocol::activity::ActivityFrameEntry;
 use culprit_protocol::reports::session_census_report::{
     RecentClientDisposition, SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field,
@@ -248,12 +248,14 @@ fn entry<R>(
 }
 
 /// A partial set of session clocks cannot establish the earliest or latest time for the group.
-fn complete_time<'a>(
-    mut values: impl Iterator<Item = Option<&'a str>>,
-    select: impl Fn(&'a str, &'a str) -> &'a str,
-) -> Option<String> {
+fn complete_time<T: Ord>(mut values: impl Iterator<Item = Option<T>>, select: impl Fn(T, T) -> T) -> Option<T> {
     let first = values.next()??;
-    values.try_fold(first, |current, next| Some(select(current, next?))).map(str::to_owned)
+    values.try_fold(first, |current, next| Some(select(current, next?)))
+}
+
+/// A clock without its zone, before the text the server sent.
+fn local_clock(text: &str) -> Option<(impl Ord, &str)> {
+    Some((parse_local_time(text)?, text))
 }
 
 fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
@@ -261,18 +263,20 @@ fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
         Some(SessionTimes::OffsetFree { .. }) => {
             let login = complete_time(
                 sessions.iter().map(|session| match session.facts.times {
-                    SessionTimes::OffsetFree { login, .. } => Some(login),
+                    SessionTimes::OffsetFree { login, .. } => local_clock(login),
                     _ => None,
                 }),
                 std::cmp::min,
-            );
+            )
+            .map(|(_, text)| text.to_owned());
             let end = complete_time(
                 sessions.iter().map(|session| match session.facts.times {
-                    SessionTimes::OffsetFree { last_end, .. } => last_end,
+                    SessionTimes::OffsetFree { last_end, .. } => last_end.and_then(local_clock),
                     _ => None,
                 }),
                 std::cmp::max,
-            );
+            )
+            .map(|(_, text)| text.to_owned());
             vec![
                 Field::text("earliest_login", t!("view.session_census.groups.field.earliest_login"), login),
                 Field::text("latest_end", t!("view.session_census.groups.field.latest_end"), end),
@@ -281,7 +285,7 @@ fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
         Some(SessionTimes::BackendUtc { .. }) => {
             let started = complete_time(
                 sessions.iter().map(|session| match session.facts.times {
-                    SessionTimes::BackendUtc { started } => Some(started),
+                    SessionTimes::BackendUtc { started } => UtcInstant::parse(started).ok(),
                     _ => None,
                 }),
                 std::cmp::min,
@@ -289,7 +293,7 @@ fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
             vec![Field::text(
                 "earliest_backend_start_utc",
                 t!("view.session_census.groups.field.backend_start"),
-                started,
+                started.map(UtcInstant::into_string),
             )]
         }
         _ => Vec::new(),
@@ -298,20 +302,22 @@ fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
 
 #[cfg(test)]
 mod tests {
-    use super::complete_time;
+    use super::{UtcInstant, complete_time};
     use std::cmp::{max, min};
 
     #[test]
     fn one_missing_clock_withholds_both_extremes_in_either_session_order() {
-        let earliest = Some("2025-01-03T07:00:00Z");
-        let latest = Some("2025-01-03T07:00:01Z");
-        for values in [[earliest, latest], [latest, earliest]] {
-            assert_eq!(complete_time(values.into_iter(), min).as_deref(), earliest);
-            assert_eq!(complete_time(values.into_iter(), max).as_deref(), latest);
+        // As text, the later one sorts first.
+        let [earliest, latest] =
+            ["2025-01-03T07:00:00Z", "2025-01-03T07:00:00.5Z"].map(|at| UtcInstant::parse(at).ok());
+        for values in [[earliest.clone(), latest.clone()], [latest.clone(), earliest.clone()]] {
+            assert_eq!(complete_time(values.clone().into_iter(), min), earliest);
+            assert_eq!(complete_time(values.into_iter(), max), latest);
         }
         for values in [[earliest, None], [None, latest]] {
-            assert!(complete_time(values.into_iter(), min).is_none());
-            assert!(complete_time(values.into_iter(), max).is_none());
+            let values = || values.clone().into_iter();
+            assert!(complete_time(values(), min).is_none());
+            assert!(complete_time(values(), max).is_none());
         }
     }
 }

@@ -4,5 +4,6 @@ import type { ForeignKey } from "./ForeignKey";
 import type { IndexStat } from "./IndexStat";
 import type { MissingIndex } from "./MissingIndex";
 import type { TableStat } from "./TableStat";
+import type { UtcInstant } from "./UtcInstant";
 
-export type WindowSchemaCatalog = { observed_at: string | null, tables: Array<TableStat>, indexes: Array<IndexStat>, columns?: Array<ColumnInfo>, foreign_keys?: Array<ForeignKey>, missing_indexes?: Array<MissingIndex>, };
+export type WindowSchemaCatalog = { observed_at: UtcInstant | null, tables: Array<TableStat>, indexes: Array<IndexStat>, columns?: Array<ColumnInfo>, foreign_keys?: Array<ForeignKey>, missing_indexes?: Array<MissingIndex>, };

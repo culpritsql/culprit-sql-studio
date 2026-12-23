@@ -2009,7 +2009,7 @@ mod tests {
             telemetry: Some(WindowTelemetry {
                 deadlocks: vec![deadlock],
                 schema: Some(WindowSchemaCatalog {
-                    observed_at: Some("2020-01-01T12:00:00Z".into()),
+                    observed_at: Some(culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap()),
                     tables: vec![],
                     indexes: vec![],
                     columns: vec![ColumnInfo {

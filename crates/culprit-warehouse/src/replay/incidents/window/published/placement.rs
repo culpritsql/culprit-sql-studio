@@ -3,6 +3,7 @@ use super::{
     BTreeMap, BTreeSet, PublishedResourceWindow, Result, WindowNativeClock, WindowRowPlacement, WindowRowTime, invalid,
 };
 use culprit_evidence::reader_contract::archive::ChangeClock;
+use culprit_model::UtcInstant;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, WindowOriginalTime};
 
 #[derive(Default)]
@@ -81,7 +82,7 @@ pub(super) fn change(
     if parse(from)? > parse(&at)? || parse(end)? < parse(&at)? {
         return Err(invalid());
     }
-    let native = WindowNativeClock::Observation { from: from.clone(), until: end.clone() };
+    let native = WindowNativeClock::Observation { from: UtcInstant::parse(from)?, until: UtcInstant::parse(end)? };
     let overlaps_window = native.overlaps(window)?;
     Ok(WindowRowPlacement {
         time: WindowRowTime::RecordedChange { at, after, until },

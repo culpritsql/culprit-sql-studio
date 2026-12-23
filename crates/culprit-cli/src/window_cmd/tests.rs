@@ -109,7 +109,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
 #[test]
 fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     use culprit_core::{telemetry::*, *};
-    use culprit_model::{engine_access::EngineAccess, t, time::canonical_time};
+    use culprit_model::{engine_access::EngineAccess, t};
     use culprit_protocol::{
         PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView, WindowJobsPoint,
     };
@@ -164,8 +164,11 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     };
     let text = native::window(&report, &roster).unwrap();
     assert!(text.contains(&t!("view.jobs.title")));
-    assert!(text.contains(&canonical_time(&observed.observed_from).unwrap()));
-    assert!(text.contains(&canonical_time(&observed.observed_until).unwrap()));
+    assert!(text.contains(&t!(
+        "window.cli.native_section",
+        from = &observed.observed_from,
+        until = &observed.observed_until
+    )));
     assert!(text.contains("53200"));
     assert!(!text.contains("current_configuration_check"));
     assert!(!text.contains("private-jobs-host.invalid"));

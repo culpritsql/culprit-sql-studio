@@ -2,7 +2,7 @@ use crate::{Finding, SnapshotDraft, source_id};
 use culprit_model::finding::Actionability;
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
-    Capability, Severity,
+    Capability, Severity, UtcInstant,
     coverage::{SourceOutcome, SourceState},
 };
 
@@ -25,8 +25,8 @@ fn snapshot(code: &str, last_at: Option<&str>) -> SnapshotDraft {
         statement: "SELECT value FROM items WHERE id = ?".into(),
         code: code.into(),
         count: 1.0,
-        first_at: last_at.map(str::to_owned),
-        last_at: last_at.map(str::to_owned),
+        first_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
+        last_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
     }]);
     snapshot
 }

@@ -1,8 +1,7 @@
 //! Adjacent retained wait snapshots. Both observations must identify the same
 //! native counter and reset generation; an absent row never stands for zero.
 use super::invalid;
-use chrono::{DateTime, SecondsFormat, Utc};
-use culprit_model::{MeasurementScope, ResetMarker, Result, WaitClass, locate_error, parse_utc_instant};
+use culprit_model::{MeasurementScope, ResetMarker, Result, UtcInstant, WaitClass, locate_error};
 use culprit_protocol::{
     DiagnosticCaptureRef, WindowNativeClock, WindowWaitDelta, WindowWaitInterval,
     wait_semantics::{
@@ -50,8 +49,8 @@ impl Reading<'_> {
 
 struct Sample<'a> {
     original: DiagnosticCaptureRef,
-    from: DateTime<Utc>,
-    until: DateTime<Utc>,
+    from: UtcInstant,
+    until: UtcInstant,
     read_complete: bool,
     rows: Vec<Reading<'a>>,
 }
@@ -90,8 +89,8 @@ impl Sample<'_> {
         WindowWaitInterval {
             baseline: previous.original.clone(),
             current: self.original.clone(),
-            from: previous.until.to_rfc3339_opts(SecondsFormat::Nanos, true),
-            until: self.until.to_rfc3339_opts(SecondsFormat::Nanos, true),
+            from: previous.until.clone(),
+            until: self.until.clone(),
             scope,
             read_complete: previous.read_complete && self.read_complete,
             waits: vec![first],
@@ -115,7 +114,7 @@ impl<'a> WaitIntervals<'a> {
     ) -> Result<()> {
         let (from, until) = match clock {
             WindowNativeClock::Observation { from, until } | WindowNativeClock::Interval { from, until } => {
-                (parse_utc_instant(from)?, parse_utc_instant(until)?)
+                (from.clone(), until.clone())
             }
             WindowNativeClock::Unknown => return Ok(()),
         };
@@ -150,9 +149,9 @@ impl<'a> WaitIntervals<'a> {
             // select either receipt, and remains a boundary for neighboring pairs.
             let mut endpoints = HashMap::<_, usize>::new();
             for point in &points {
-                *endpoints.entry(point.until).or_default() += 1;
+                *endpoints.entry(point.until.clone()).or_default() += 1;
             }
-            points.sort_by_key(|point| (point.from, point.until));
+            points.sort_by(|a, b| (&a.from, &a.until).cmp(&(&b.from, &b.until)));
             for pair in points.windows(2) {
                 check_cancelled()?;
                 if pair.iter().all(|point| endpoints[&point.until] == 1) {

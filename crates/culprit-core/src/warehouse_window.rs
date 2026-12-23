@@ -3,6 +3,7 @@ use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
     telemetry::TelemetryCollection,
 };
+use culprit_model::UtcInstant;
 use culprit_protocol::{
     DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
     WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
@@ -121,7 +122,7 @@ pub struct WindowSpillPoint {
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct WindowSchemaCatalog {
-    pub observed_at: Option<String>,
+    pub observed_at: Option<UtcInstant>,
     pub tables: Vec<crate::TableStat>,
     pub indexes: Vec<crate::IndexStat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

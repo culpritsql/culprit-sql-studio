@@ -1,7 +1,7 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
 use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
-use culprit_model::{Severity, measurement::CounterReading, workload::LoggedFailure};
+use culprit_model::{Severity, UtcInstant, measurement::CounterReading, workload::LoggedFailure};
 
 use crate::{checks::diagnoses, file::SqliteFileHealth};
 
@@ -42,7 +42,7 @@ fn errors_the_application_logged_report() {
             code: code.into(),
             count,
             first_at: None,
-            last_at: last_at.map(Into::into),
+            last_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
         };
         findings(&fixture, &diagnoses::bind_logged_errors(fixture.origin(), vec![&row]))
     };

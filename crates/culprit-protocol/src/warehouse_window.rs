@@ -1,10 +1,11 @@
 //! Bounded warehouse windows and their admitted report slots.
 use crate::{
     CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
-    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow, canonical_time,
+    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
 };
 use culprit_model::{
-    Result, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation, error_detail::DeliveryProblem,
+    Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
+    error_detail::DeliveryProblem,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -122,8 +123,8 @@ pub struct WindowOriginal<Collection> {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum WindowNativeClock {
-    Interval { from: String, until: String },
-    Observation { from: String, until: String },
+    Interval { from: UtcInstant, until: UtcInstant },
+    Observation { from: UtcInstant, until: UtcInstant },
     Unknown,
 }
 #[derive(Clone, Debug, Serialize, TS)]
@@ -199,17 +200,17 @@ pub struct WindowWaitDelta {
 pub struct WindowWaitInterval {
     pub baseline: DiagnosticCaptureRef,
     pub current: DiagnosticCaptureRef,
-    pub from: String,
-    pub until: String,
+    pub from: UtcInstant,
+    pub until: UtcInstant,
     pub scope: culprit_model::MeasurementScope,
     pub read_complete: bool,
     pub waits: Vec<WindowWaitDelta>,
 }
 
 impl WindowNativeClock {
-    /// Normalize bounds supplied by the existing authenticated source, preserving their clock basis.
+    /// Bounds supplied by the existing authenticated source, preserving their clock basis.
     pub fn from_bounds(from: &str, until: &str, interval: bool) -> Self {
-        match (canonical_time(from), canonical_time(until)) {
+        match (UtcInstant::parse(from), UtcInstant::parse(until)) {
             (Ok(from), Ok(until)) if interval => Self::Interval { from, until },
             (Ok(from), Ok(until)) => Self::Observation { from, until },
             _ => Self::Unknown,
@@ -218,12 +219,12 @@ impl WindowNativeClock {
 
     pub fn overlaps(&self, window: &PublishedResourceWindow) -> Result<Option<bool>> {
         let (from, until) = match self {
-            Self::Interval { from, until } | Self::Observation { from, until } => (from, until),
+            Self::Interval { from, until } | Self::Observation { from, until } => (from.datetime(), until.datetime()),
             Self::Unknown => return Ok(None),
         };
         let parse =
             |value: &str| culprit_model::parse_zero_offset(value).map_err(|_| DeliveryProblem::Integrity.error());
-        let (from, until, start, end) = (parse(from)?, parse(until)?, parse(&window.from)?, parse(&window.until)?);
+        let (start, end) = (parse(&window.from)?, parse(&window.until)?);
         if from > until || start >= end {
             return Err(DeliveryProblem::Integrity.error());
         }

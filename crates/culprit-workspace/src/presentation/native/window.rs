@@ -75,7 +75,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
     if let Some(telemetry) = &report.telemetry {
         for point in &telemetry.jobs {
             if let culprit_protocol::WindowNativeClock::Observation { from, until } = &point.native_clock {
-                paragraphs.push(t!("window.cli.native_section", from = text(from), until = text(until)));
+                paragraphs.push(t!("window.cli.native_section", from = from.as_str(), until = until.as_str()));
             }
             paragraphs.push(culprit_model::presentation::section::Section::Jobs(&point.section).text());
         }

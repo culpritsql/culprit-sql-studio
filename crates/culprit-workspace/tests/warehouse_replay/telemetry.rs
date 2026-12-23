@@ -175,7 +175,7 @@ async fn retained_wait_deltas_require_a_later_observation_end_even_at_one_nanose
     let positive = EvidenceService::project_telemetry_for_test(&[&later, &first], &roster).unwrap().unwrap();
     let [interval] = positive.wait_intervals.as_slice() else { panic!("expected an exact positive interval") };
     assert_eq!(interval.waits[0].wait_ms, 5.0);
-    assert_eq!(interval.until, next);
+    assert_eq!(interval.until.as_str(), next);
     let unmeasured = EvidenceService::project_telemetry_for_test(&[&first, &equal], &roster).unwrap();
     assert!(unmeasured.is_none_or(|report| report.wait_intervals.is_empty()));
 }
