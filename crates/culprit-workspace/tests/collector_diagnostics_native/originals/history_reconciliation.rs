@@ -567,7 +567,7 @@ impl Silent {
         self.answers_left.store(answers, Ordering::SeqCst);
     }
     async fn answer(&self) -> culprit_model::Result<()> {
-        let left = self.answers_left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+        let left = self.answers_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
         if left.is_ok() {
             return Ok(());
         }

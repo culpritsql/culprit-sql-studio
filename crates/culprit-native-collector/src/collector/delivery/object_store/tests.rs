@@ -322,10 +322,11 @@ async fn namespace_creation_and_contract_identity_are_explicit() {
         root["contract"]["export_format"] = (culprit_protocol::EXPORT_FORMAT_VERSION + 1).into();
         serde_json::to_vec(&root).unwrap()
     };
-    let mut memory = blobs.0.lock().unwrap();
-    let root = memory.objects.get_mut(ROOT_KEY).unwrap();
-    root.bytes = newer(&root.bytes);
-    drop(memory);
+    {
+        let mut memory = blobs.0.lock().unwrap();
+        let root = memory.objects.get_mut(ROOT_KEY).unwrap();
+        root.bytes = newer(&root.bytes);
+    }
     let refused = ObjectRecoveryStore::open(blobs, contract()).await.err().unwrap();
     assert!(!is_lost(&refused), "nobody starts a new history over the archive of a newer version");
     assert_eq!(refused.detail, DeliveryProblem::UnsupportedSchema.error().detail);

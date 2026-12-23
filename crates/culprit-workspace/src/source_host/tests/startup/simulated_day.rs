@@ -177,6 +177,10 @@ async fn a_whole_day_with_refused_reads_slow_stores_and_a_full_pool_needs_no_ope
     assert_eq!(diary.full.load(Ordering::SeqCst), 0);
     assert!(diary.denied.load(Ordering::SeqCst) >= 100);
     assert!(diary.pressed.load(Ordering::SeqCst) >= 10);
+    // Whatever is left was made in the last minutes.
+    let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
+    assert!(queue.captures < 20, "{} captures are left", queue.captures);
+
     let samples = diary.samples.lock().unwrap();
     let longest = |name: &str| samples[name].windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
     assert!(longest("quiet") <= LONGEST_GAP, "{:?} without a sample", longest("quiet"));
@@ -185,7 +189,4 @@ async fn a_whole_day_with_refused_reads_slow_stores_and_a_full_pool_needs_no_ope
         let last = samples[name].last().unwrap().duration_since(day);
         assert!(last > DAY - Duration::from_secs(600), "{name} never came back: {last:?}");
     }
-    // Whatever is left was made in the last minutes.
-    let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
-    assert!(queue.captures < 20, "{} captures are left", queue.captures);
 }
