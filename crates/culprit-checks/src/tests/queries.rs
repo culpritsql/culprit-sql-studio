@@ -381,6 +381,36 @@ fn lock_waits_explain_a_statement_from_half_its_time() {
     assert!(!explained(0.49));
 }
 
+/// The service's limit on the log rate is named, and changes nothing else: committing less often doesn't raise it.
+#[test]
+fn a_statement_held_back_by_the_log_rate_limit_says_so_and_nothing_about_commits() {
+    let write = |wait: Option<(Option<&str>, f64)>| {
+        let fixture = ScanFixture::healthy()
+            .query("orders", "UPDATE app.orders SET total = 7 WHERE customer_id = 7", |query| {
+                query.total_time_ms = 100.0 * MINUTE;
+                query.cpu_time_ms = Some(MINUTE);
+                query.waits.extend(wait.map(|(native, share)| WaitStat {
+                    mechanism: None,
+                    category: WaitClass::from_label("Log Rate Governor"),
+                    wait_type: native.map(Into::into),
+                    wait_ms: Some(query.total_time_ms * share),
+                    tasks: None,
+                }));
+            })
+            .admit();
+        heavy_of(&fixture).remove(0)
+    };
+    let without = write(None);
+    for (native, name) in [(Some("Log Rate Governor"), "Log Rate Governor"), (None, "Log-rate governance")] {
+        let mut found = write(Some((native, 0.5)));
+        let named = format!("of waiting ({name}) for this statement.");
+        assert!(found.summary.contains(&named), "{}", found.summary);
+        found.summary.clone_from(&without.summary);
+        assert_eq!(serde_json::to_value(&found).unwrap(), serde_json::to_value(&without).unwrap());
+        assert_eq!(write(Some((native, 0.49))).summary, without.summary);
+    }
+}
+
 /// A thousand rows read for each one returned is what the title says. Below that it says what the statement costs.
 #[test]
 fn a_title_names_the_reads_from_a_thousand_a_row() {

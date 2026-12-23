@@ -246,6 +246,8 @@ pub enum WaitOn {
     Latches,
     /// Its changes reaching the transaction log.
     Log,
+    /// A limit on how fast the service lets its changes reach the log. Fewer commits don't raise it.
+    LogGovernance,
     /// Recorded network waiting.
     Client,
     Memory,
@@ -268,6 +270,7 @@ impl WaitOn {
             Self::Locks => WaitClass::Lock,
             Self::Latches => WaitClass::Latch,
             Self::Log => WaitClass::Log,
+            Self::LogGovernance => WaitClass::LogGovernance,
             Self::Client => WaitClass::Network,
             Self::Memory => WaitClass::Memory,
             Self::Compilation => WaitClass::Compilation,
@@ -302,6 +305,7 @@ fn wait_class_label(class: WaitClass, _: &Profile) -> String {
         WaitClass::Lock => t!("core.waits.category.lock.label"),
         WaitClass::Latch => t!("core.waits.category.latch.label"),
         WaitClass::Log => t!("core.waits.category.log.label"),
+        WaitClass::LogGovernance => t!("core.waits.category.log_governance.label"),
         WaitClass::Network => t!("core.waits.category.network.label"),
         WaitClass::Memory => t!("core.waits.category.memory.label"),
         WaitClass::Compilation => t!("core.waits.category.compilation.label"),
@@ -349,6 +353,7 @@ pub fn dominant_wait<P, C, V, W: ExaminedWait>(
                 WaitClass::Lock => WaitOn::Locks,
                 WaitClass::Latch => WaitOn::Latches,
                 WaitClass::Log => WaitOn::Log,
+                WaitClass::LogGovernance => WaitOn::LogGovernance,
                 WaitClass::Network => WaitOn::Client,
                 WaitClass::Memory => WaitOn::Memory,
                 WaitClass::Compilation => WaitOn::Compilation,
