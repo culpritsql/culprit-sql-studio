@@ -17,7 +17,11 @@ session: string,
 /**
  * How long it has been open. Zero when the engine doesn't say (a replication slot).
  */
-seconds: number, program: ClientName | null, 
+seconds: number, 
+/**
+ * A saved scan can still hold a password in it.
+ */
+program: ClientName | null, 
 /**
  * What it's doing, as a fact: what held-cleanup decides on, and what [`OpenTransaction::state_words`] says.
  */

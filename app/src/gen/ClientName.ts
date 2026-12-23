@@ -4,7 +4,7 @@
  * The application or the host that a client reports. The client chooses the text, and some report their whole
  * connection string. A password in it is replaced here, so no new record, ID or finding holds it.
  *
- * Reading a stored record keeps the name as it is, because the record's digest covers it. A shared copy of the record
- * calls [`ClientName::hide_secrets`].
+ * Reading a stored record keeps the name as it is, because the record's digest covers it. What is made of the record
+ * for a reader takes [`ClientName::shown`], and JSON for a reader is written that way.
  */
 export type ClientName = string;
