@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS: usize = MAX_DIAGNOSTIC_EPISODES;
 pub const MAX_POINTER_BYTES: usize = 16 * 1024;
-pub const MAX_ORIGINAL_INDEX_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn validate_original_group_keys(keys: &[String]) -> Result<()> {
     if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {

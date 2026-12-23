@@ -3,10 +3,7 @@
 mod certificate_options;
 mod security;
 pub use certificate_options::validate_certificate_options;
-pub use security::{
-    ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecuritySpecExt, ResolvedConnection,
-    describe_connection_security,
-};
+pub use security::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection, describe_connection_security};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;

@@ -1648,7 +1648,7 @@ mod signal_tests {
         for context in contexts {
             let other = log(context);
             let files = [physical.clone(), other.clone()];
-            let merged = crate::signals::merge_logs(&files);
+            let merged = crate::signals::merge_logs_with(&files, |_| None);
             assert_eq!(merged.len(), 2);
             assert_eq!(merged_from(&merged[0], &files), [physical.reference()]);
             assert_eq!(merged_from(&merged[1], &files), [other.reference()]);

@@ -479,5 +479,6 @@ fn parallel_distribution_for_fixture(
     id: culprit_model::EngineId,
 ) -> Option<(usize, f64, f64)> {
     let owner = culprit_portable_roster::builtin_roster().require(&id).unwrap();
-    culprit_model::plan::facts::parallel_distribution_for(node, owner.spec().parallel_thread_rows_include_leader())
+    let rows = owner.plan_policy().parallel_worker_rows()?;
+    culprit_model::plan::facts::parallel_distribution_for(node, rows.includes_leader)
 }

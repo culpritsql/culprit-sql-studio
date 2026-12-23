@@ -157,7 +157,7 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
     let Some(rows) = cx.parallel_worker_rows else { return Vec::new() };
     let mut out = Vec::new();
     for n in &cx.nodes {
-        let Some((workers, total, max)) = culprit_model::plan::parallel_distribution_for(n, Some(rows.includes_leader))
+        let Some((workers, total, max)) = culprit_model::plan::parallel_distribution_for(n, rows.includes_leader)
         else {
             continue;
         };

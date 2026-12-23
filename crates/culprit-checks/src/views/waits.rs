@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_check_kit::{Scan, engine_policy::PlanAnalysisPolicy, statement_handle::indexed_app_queries};
+use culprit_check_kit::{engine_policy::PlanAnalysisPolicy, statement_handle::indexed_app_queries};
 use culprit_model::{
     Engine, Profile, ServerInfo, WaitPolicyPeriod, WaitScope, format,
     resources::Pressure,
@@ -76,60 +76,6 @@ pub struct WaitsInput<'a, P, C, V, W, SW> {
     pub plan_rules: &'a PlanAnalysisPolicy,
     pub activity: Option<ActivityReport>,
     pub engine_notes: &'a dyn Fn(WaitScope) -> Vec<String>,
-}
-
-/// Independent category totals and statement evidence, with the admitted owner for the window policy.
-/// Native activity and mechanism commentary remain above this input.
-/// The portable wait view can state scope and source without native mechanism commentary.
-pub struct WaitBasis {
-    pub scope: WaitScope,
-    pub source: String,
-    /// Missing timings are distinct from a measured zero.
-    pub total_ms: Option<f64>,
-}
-
-pub fn basis_from_scan(scan: &Scan<'_>) -> Option<WaitBasis> {
-    let input = WaitInput::from_scan(scan);
-    let (scope, source) = input.scope_and_source()?;
-    Some(WaitBasis { scope, source, total_ms: input.total_ms() })
-}
-
-pub struct WaitInput<'s> {
-    engine: Engine,
-    server: &'s ServerInfo,
-    waits: &'s [WaitStat],
-    workload: Option<&'s Workload>,
-    pressure: Option<&'s Pressure>,
-}
-
-impl<'s> WaitInput<'s> {
-    pub fn from_scan(scan: &Scan<'s>) -> Self {
-        let fields = scan.base().fields();
-        Self {
-            engine: scan.engine(),
-            server: scan.server(),
-            waits: &fields.waits,
-            workload: fields.workload.as_ref(),
-            pressure: fields.pressure.as_ref(),
-        }
-    }
-
-    pub fn total_ms(&self) -> Option<f64> {
-        wait_totals(self.waits.iter().map(|wait| (wait.measured_wait_ms(), wait.wait_class(), wait.wait_type()))).total
-    }
-
-    pub fn scope_and_source(&self) -> Option<(WaitScope, String)> {
-        let profile = self.engine.spec();
-        let attributed = wait_statements(self.workload, profile)
-            .any(|(_, q)| q.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
-        let server = profile.server_policy(self.server).ok()?;
-        let period = WaitPolicyPeriod {
-            server,
-            workload_hours: self.workload.and_then(Workload::measurement_hours),
-            uptime_hours: self.pressure.and_then(|pressure| pressure.uptime_hours),
-        };
-        profile.wait_report_scope_and_source(period, attributed)
-    }
 }
 
 pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P, C, V, W, SW>) -> Option<WaitsReport> {

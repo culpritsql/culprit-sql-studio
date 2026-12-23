@@ -503,8 +503,7 @@ pub fn spill_pages(node: &super::PlanNode) -> Option<f64> {
 
 /// Number of participating workers/processes, their total rows and the busiest worker's rows, from the actual worker
 /// vector in NodeRuntime.
-pub fn parallel_distribution_for(node: &super::PlanNode, includes_leader: Option<bool>) -> Option<(usize, f64, f64)> {
-    let includes_leader = includes_leader?;
+pub fn parallel_distribution_for(node: &super::PlanNode, includes_leader: bool) -> Option<(usize, f64, f64)> {
     let mut rows = node.runtime.as_ref().map(|r| r.thread_rows.clone()).filter(|rows| rows.len() >= 2)?;
     if rows.iter().any(|v| nonnegative(*v).is_none()) {
         return None;

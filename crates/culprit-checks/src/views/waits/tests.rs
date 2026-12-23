@@ -184,9 +184,8 @@ fn without_a_measured_wait_only_sampled_activity_is_left_to_explain() {
 #[test]
 fn the_scope_follows_the_statements_that_waited() {
     let basis = |scan: ScanFixture| {
-        let scan = scan.admit();
-        let basis = basis_from_scan(&scan.scan()).unwrap();
-        (basis.scope, basis.source, basis.total_ms)
+        let report = explained(&scan.admit(), None).unwrap();
+        (report.scope, report.source, report.total_ms)
     };
     let server = || waited(vec![wait(WaitClass::Io, "read", 60.0)]);
     let hours = || "Some(240.0) hours".to_owned();

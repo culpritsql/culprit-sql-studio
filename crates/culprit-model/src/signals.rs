@@ -9,12 +9,8 @@ pub fn file_reference_key(file: &FileReference) -> Result<String> {
     file.custody_key().ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-/// Comparable pieces of the same log share counters and accounting. Keep individual file identities separately.
-pub fn merge_logs(files: &[FileIo]) -> Vec<FileIo> {
-    merge_logs_with(files, |_| None)
-}
-
-/// Merge comparable log files, optionally applying an engine-supplied aggregate label when multiple files combine.
+/// Comparable pieces of the same log share counters and accounting. Keep individual file identities separately. The
+/// engine can name the merged log.
 pub fn merge_logs_with(files: &[FileIo], merged_label: impl Fn(&str) -> Option<&'static str>) -> Vec<FileIo> {
     let mut out: Vec<FileIo> = Vec::new();
     for file in files {
@@ -37,7 +33,7 @@ pub fn merge_logs_with(files: &[FileIo], merged_label: impl Fn(&str) -> Option<&
 
 #[cfg(test)]
 mod tests {
-    use super::{file_reference_key, merge_logs, merge_logs_with};
+    use super::{file_reference_key, merge_logs_with};
     use crate::resources::{
         FileIo, FileIoContext, FileScope, FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit,
         FileWriteOperation, IoAccounting, merged_from,
@@ -88,7 +84,7 @@ mod tests {
     fn merging_an_untimed_log_file_cannot_dilute_the_known_latency() {
         let timed = file("log-a", FileKind::Log, 1000.0, 50_000.0);
         let untimed = FileIo { write_ms: None, ..file("log-b", FileKind::Log, 9000.0, 0.0) };
-        let merged = merge_logs(&[timed, untimed]);
+        let merged = merge_logs_with(&[timed, untimed], |_| None);
         assert_eq!(merged[0].writes, 10_000.0);
         assert_eq!(merged[0].avg_write_ms(), None, "the missing timings are unknown, not zero");
     }
@@ -100,12 +96,12 @@ mod tests {
         first.queued_write_ms = Some(Counter::new(0));
         first.logical_size = Some(PortableFileSize::Bytes { bytes: Counter::new(8192) });
         first.maximum_size = Some(PortableFileSizeLimit::NoGrowth);
-        assert_eq!(merge_logs(&[first.clone()]), [first.clone()], "one file retains its own settings");
+        assert_eq!(merge_logs_with(&[first.clone()], |_| None), [first.clone()], "one file retains its own settings");
         let mut second = first.clone();
         second.name = "log-b".into();
         second.queued_read_ms = Some(Counter::new(2));
         second.maximum_size = Some(PortableFileSizeLimit::Unlimited);
-        let merged = merge_logs(&[first.clone(), second.clone()]);
+        let merged = merge_logs_with(&[first.clone(), second.clone()], |_| None);
         assert_eq!(merged[0].queued_read_ms, Some(Counter::new(9007199254740995)));
         assert_eq!(merged[0].queued_write_ms, Some(Counter::new(0)));
         assert_eq!(merged[0].logical_size, None);
@@ -114,7 +110,7 @@ mod tests {
         for (left, right) in [(Some("1"), None), (Some("18446744073709551615"), Some("1"))] {
             first.queued_read_ms = left.and_then(|value| value.parse::<u64>().ok()).map(Counter::new);
             second.queued_read_ms = right.and_then(|value| value.parse::<u64>().ok()).map(Counter::new);
-            assert_eq!(merge_logs(&[first.clone(), second.clone()])[0].queued_read_ms, None);
+            assert_eq!(merge_logs_with(&[first.clone(), second.clone()], |_| None)[0].queued_read_ms, None);
         }
     }
 

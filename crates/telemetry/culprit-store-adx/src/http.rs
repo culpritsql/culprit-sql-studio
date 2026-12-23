@@ -14,9 +14,6 @@ use std::{sync::OnceLock, time::Duration};
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
-#[cfg(test)]
-mod emulator_diagnostics;
-
 const METADATA_BYTES: u64 = 64 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(45);
 /// ADX shows all rows of a batching window at once, so hundreds of ranges ask for their receipts together. With two

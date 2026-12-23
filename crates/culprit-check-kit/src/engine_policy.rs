@@ -309,19 +309,6 @@ impl AnalysisPolicies {
         }
     }
 
-    /// All non-config measurement setting names declared across every registered engine policy.
-    pub fn all_non_config_settings(&self) -> Vec<&'static str> {
-        let mut all = Vec::new();
-        for entry in self.entries.values() {
-            for &name in entry.non_config_settings {
-                if !all.contains(&name) {
-                    all.push(name);
-                }
-            }
-        }
-        all
-    }
-
     /// Brief rules for all policies in this set, deduplicated by pointer identity.
     pub fn all_brief_rules(&self) -> Vec<&'static BriefRules> {
         let mut all: Vec<&'static BriefRules> = Vec::new();

@@ -163,10 +163,7 @@ pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain
 pub use collected_window::{
     CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
 };
-pub use connection::{
-    ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecuritySpecExt, ResolvedConnection,
-    describe_connection_security,
-};
+pub use connection::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection, describe_connection_security};
 pub use counter_history::{CounterEndpoint, MAX_COUNTER_HISTORY_SPAN};
 pub use credentials::{
     AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,

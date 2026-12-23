@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::dialect::grammar::{CompilationDirective, GrammarProfile, ReadSafetyProfile};
+use crate::dialect::grammar::{GrammarProfile, ReadSafetyProfile};
 #[cfg(feature = "native-profile")]
 use crate::i18n::Arg;
 use crate::i18n::{self, CatalogKey};
@@ -997,10 +997,6 @@ impl Profile {
         self.connection.connection_options
     }
 
-    pub fn ignored_connection_options(&self) -> &'static [&'static str] {
-        self.connection.ignored_connection_options
-    }
-
     pub fn is_ignored_connection_option(&self, key: &str) -> bool {
         self.connection.ignored_connection_options.iter().any(|candidate| candidate.eq_ignore_ascii_case(key))
     }
@@ -1161,10 +1157,6 @@ impl Profile {
 
     pub fn plan_work_threshold(&self, input: PlanCostInput<'_>) -> Option<f64> {
         self.plan.plan_work_threshold(input)
-    }
-
-    pub fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
-        self.plan.parallel_worker_rows.map(|rows| rows.includes_leader)
     }
 
     pub fn deadlock_retry_detail(&self) -> Option<String> {
@@ -1654,10 +1646,6 @@ impl Profile {
 
     pub fn explain_aggregate_run_variation(&self) -> bool {
         self.reporting.explain_aggregate_run_variation
-    }
-
-    pub fn compilation_recheck_directive(&self) -> Option<&'static CompilationDirective> {
-        self.grammar.compilation_recheck_directive.as_ref()
     }
 
     pub fn retains_statement_family_entries(&self) -> bool {

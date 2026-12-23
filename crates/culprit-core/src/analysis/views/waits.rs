@@ -396,14 +396,8 @@ mod tests {
         let snapshot = reader_waits("/* inspected */ EXPLAIN SELECT id FROM dbo.Orders");
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
-        let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
-        let scan = inputs.scan(&contributions).unwrap();
-        let basis = culprit_checks::views::waits::basis_from_scan(&scan).unwrap();
         let report = source.waits().unwrap();
         assert_eq!(report.scope, WaitScope::SinceStartup);
-        assert_eq!(basis.scope, report.scope);
-        assert_eq!(basis.source, report.source);
         assert!(report.categories[0].queries.is_empty());
     }
 
