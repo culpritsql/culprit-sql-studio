@@ -339,7 +339,6 @@ impl MssqlBinding {
             Constructor::QueryHistory => self.query_history_source(request, admission),
             Constructor::ResourceHistory => self.resource_history_source(request, admission),
             Constructor::Deadlocks => self.deadlock_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Replication) => self.replication_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Census) => self.census_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Blocking) => self.blocking_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery) => {
@@ -354,26 +353,6 @@ impl MssqlBinding {
             Constructor::ManagedInstance => {
                 let binding = culprit_core::facts::mssql::prepare_managed_instance_capture(request)?;
                 let reader = self.0.open_managed_instance(recipes::managed_instance_selection(request)?)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::ChangeCapture(family)) => {
-                let binding = culprit_core::facts::mssql::prepare_change_capture(request, family)?;
-                let reader = self.0.open_change_capture(family, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::ExtendedEvents) => {
-                let binding = culprit_core::facts::mssql::prepare_extended_events_capture(request)?;
-                let reader = self.0.open_extended_events(&request.subject, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::BackupHistory) => {
-                let binding = culprit_core::facts::mssql::prepare_backup_history_capture(request)?;
-                let reader = self.0.open_backup_history(&request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::AgentJobs) => {
-                let binding = culprit_core::facts::mssql::prepare_agent_capture(request)?;
-                let reader = self.0.open_agent_jobs(&request.subject, &request.budget)?;
                 Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
             }
         }

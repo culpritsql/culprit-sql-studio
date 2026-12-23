@@ -1,4 +1,6 @@
-use super::*;
+//! Recorded backups on each kind of server, from its own schema.
+use super::opening;
+use crate::read::FrozenReader;
 use crate::resources::test_support::refusal;
 use crate::{
     backup_history::tests::{self as native, Trace},
@@ -8,9 +10,26 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::{ErrorCode, SourceState};
+use culprit_mssql_knowledge::{
+    backup_history::{
+        MAX_ROWS,
+        reads::{BackupHistoryRequest, Capture},
+    },
+    session::FrozenRequest,
+};
+use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
+    crate::capture_budgets::bounded("mssql.backup-history", budget)
+}
+
+fn declaration(budget: CollectionBudget) -> Capture {
+    BackupHistoryRequest.capture(opening(CollectionSubject::Database, budget)).unwrap()
+}
 
 fn admission(edition: i64) -> Rec {
     if edition != 5 {
@@ -29,7 +48,7 @@ fn admission(edition: i64) -> Rec {
     )
 }
 
-fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
+pub(super) fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = native::authority_replies(edition, "2020-01-01T06:00:00Z");
     rows.extend([
         Ok(vec![native::metadata_row(edition, "2020-01-01T06:00:00Z")]),
@@ -58,7 +77,7 @@ fn reader(
     let mut io = native::reader(rows);
     io.inner = io.inner.with_query_limit(bounded.max_queries);
     let trace = io.trace.clone();
-    (FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, bounded.max_snapshot_rows)), trace)
+    (FrozenReader::bind(io, declaration(bounded)), trace)
 }
 
 #[tokio::test]
@@ -228,7 +247,8 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
         if change == "socket" {
             io.change_at = Some(9);
         }
-        let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
+        let mut reader =
+            FrozenReader::bind(io, declaration(CollectionBudget { max_snapshot_rows: MAX_ROWS, ..Default::default() }));
         reader.observe().await.unwrap();
         assert!(!matches!(reader.verify().await, Ok(true)), "{change}");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -254,7 +274,8 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
         };
         let shutdown = io.inner.shutdown;
         let trace = io.trace.clone();
-        let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
+        let mut reader =
+            FrozenReader::bind(io, declaration(CollectionBudget { max_snapshot_rows: MAX_ROWS, ..Default::default() }));
         assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), stopped);
         assert_eq!(reader.query_count(), 6);
         assert_eq!(trace.sql.lock().unwrap().len(), 6);
@@ -263,7 +284,8 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     for generation in [None, Some(0)] {
         let mut io = native::reader(replies(3, vec![]));
         io.generation = generation;
-        let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
+        let mut reader =
+            FrozenReader::bind(io, declaration(CollectionBudget { max_snapshot_rows: MAX_ROWS, ..Default::default() }));
         assert_eq!(
             CollectionStop::from_error(&reader.observe().await.err().unwrap()),
             CollectionStop::SourceUnavailable
@@ -274,7 +296,8 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     let mut io = native::reader(replies(3, vec![]));
     io.inner = io.inner.pause_on_query(7);
     let trace = io.trace.clone();
-    let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
+    let mut reader =
+        FrozenReader::bind(io, declaration(CollectionBudget { max_snapshot_rows: MAX_ROWS, ..Default::default() }));
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), reader.observe()).await.is_err());
     assert_eq!(reader.query_count(), 7);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -296,7 +319,7 @@ async fn caller_intersection_and_query_ceiling_never_expand_the_manual_unqualifi
     };
     assert_eq!(bounded_budget(&requested), requested);
     let upper = bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(upper.max_queries, 12 + ReadSession::SESSION_SETUP_QUERIES);
+    assert_eq!(upper.max_queries, 12 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
     assert_eq!(upper.max_snapshot_rows, 64);
     assert_eq!(upper.statement_timeout_ms, 1000);
     assert_eq!(upper.total_timeout_ms, 5000);

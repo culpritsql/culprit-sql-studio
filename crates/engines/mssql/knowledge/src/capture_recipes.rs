@@ -77,7 +77,6 @@ pub const CURRENT_EXECUTION_PROFILE: NativeRecipe = NativeRecipe::new("mssql.cur
     .on_editions(platform::CATALOG_EDITIONS)
     .bounded(limits::CURRENT_EXECUTION_PROFILE)
     .guarded(GuardedRead::CurrentExecutionProfile);
-pub const AGENT_JOBS: NativeRecipe = NativeRecipe::new("mssql.agent-jobs", 2).bounded(limits::AGENT_JOBS);
 pub const HYPERSCALE_LOG_COMPONENTS: NativeRecipe = NativeRecipe::new("mssql.hyperscale-log-components", 4)
     .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(limits::HYPERSCALE_LOG_COMPONENTS)
@@ -118,20 +117,6 @@ pub const BLOCKING: NativeRecipe = NativeRecipe::declared(read_sources::activity
 pub const CURRENT_REQUEST_WORK: NativeRecipe = NativeRecipe::new("mssql.current-request-work", 2)
     .bounded(limits::CURRENT_REQUEST_WORK)
     .guarded(GuardedRead::CurrentRequestWork);
-pub const CDC: NativeRecipe = NativeRecipe::new("mssql.cdc", 3).bounded(limits::CHANGE_CAPTURE);
-pub const CHANGE_FEED: NativeRecipe = NativeRecipe::new("mssql.change-feed", 2).bounded(limits::CHANGE_CAPTURE);
-pub const BACKUP_HISTORY: NativeRecipe = NativeRecipe::new("mssql.backup-history", 3)
-    .on_editions(platform::CATALOG_EDITIONS)
-    .bounded(limits::BACKUP_HISTORY);
-pub const NATIVE_FAILURES: NativeRecipe = NativeRecipe::new("mssql.native-failures", 1)
-    .on_editions(platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(limits::EXTENDED_EVENTS);
-pub const DATABASE_NATIVE_FAILURES: NativeRecipe = NativeRecipe::new("mssql.database-native-failures", 1)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::EXTENDED_EVENTS);
-pub const REPLICATION: NativeRecipe = NativeRecipe::declared(read_sources::replication::REPLICATION_RECIPE)
-    .bounded(limits::REPLICATION)
-    .guarded(GuardedRead::Replication);
 pub const STATEMENT_GRANTS: NativeRecipe = NativeRecipe::declared(read_sources::activity::STATEMENT_GRANTS_RECIPE);
 pub const INDEX_OPERATIONS: NativeRecipe = NativeRecipe::new("mssql.index-operations", 3)
     .on_editions(platform::CATALOG_EDITIONS)

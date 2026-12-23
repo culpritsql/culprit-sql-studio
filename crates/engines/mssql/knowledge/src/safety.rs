@@ -33,6 +33,10 @@ pub enum Admission {
 /// Who a read of current state can belong to.
 #[derive(Clone, Copy, Debug)]
 pub enum Owner {
+    /// The database of an Azure server, whose own events or absence of jobs is all that is read.
+    AzureIdentity,
+    /// An instance whose read proves its own times.
+    InstanceEpoch,
     AzureDatabase,
     /// A database of a server or of a managed instance.
     LocalDatabase,
@@ -72,6 +76,10 @@ impl Owner {
                 pressure::instance_pressure_sql(),
             ],
             Self::Instance => vec![crate::instance::IDENTITY.to_owned(), crate::instance::EPOCH.to_owned()],
+            Self::InstanceEpoch => {
+                return vec![crate::instance::IDENTITY.to_owned(), crate::instance::EPOCH.to_owned()];
+            }
+            Self::AzureIdentity => return vec![azure_query_detail(GovernanceProjection::Identity)],
             Self::Pool => vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
             Self::CurrentPool => vec![platform, pool::current_pool_identity_query(), sql::POOL.latest()],
             Self::PoolProcess => {
@@ -132,7 +140,6 @@ impl GuardedRead {
             Declared(sql) => (sql.statements)(sql.admission, budget)?,
             Activity => activity::census(),
             Catalog(read) => catalog::templates(read, budget),
-            Replication => snapshot::replication(),
             QueryHistory => query_history::templates(),
             ResourceHistory => snapshot::resource_history(),
             PoolResourceHistory => snapshot::pool_resource_history(),

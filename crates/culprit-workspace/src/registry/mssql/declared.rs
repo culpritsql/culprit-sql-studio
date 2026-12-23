@@ -5,10 +5,11 @@ use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
 use culprit_mssql_provider::{
-    ActivityApproval, CacheEntryMemoryFocus, CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest,
-    GrantRequest, HeldRequest, HolderRequest, LocalPoint, MissingIndexesRequest, MssqlColumnstoreTarget,
-    MssqlFullTextPopulationTarget, OperationalRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint,
-    SettingsRequest, TableMemoryRequest, TaskSpaceRequest, WriterRequest,
+    ActivityApproval, AgentJobsRequest, BackupHistoryRequest, CacheEntryMemoryFocus, CleanupRequest, CounterRead,
+    FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, LocalPoint, MissingIndexesRequest,
+    MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget, NativeFailuresRequest,
+    OperationalRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReplicationRequest, SettingsRequest,
+    TableMemoryRequest, TaskSpaceRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -24,7 +25,10 @@ impl MssqlBinding {
     ) -> Result<Box<TelemetrySource>> {
         let approval = approval(read, request, admission)?;
         match read.reader {
+            Reader::AgentJobs => self.frozen_source::<AgentJobsRequest>(read, request, approval),
+            Reader::BackupHistory => self.frozen_source::<BackupHistoryRequest>(read, request, approval),
             Reader::CacheEntryMemory => self.frozen_source::<CacheEntryMemoryFocus>(read, request, approval),
+            Reader::ChangeCapture => self.frozen_source::<MssqlChangeCaptureFamily>(read, request, approval),
             Reader::Cleanup => self.frozen_source::<CleanupRequest>(read, request, approval),
             Reader::ColumnstoreRowgroups => self.frozen_source::<MssqlColumnstoreTarget>(read, request, approval),
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, approval),
@@ -32,6 +36,7 @@ impl MssqlBinding {
             Reader::FullTextPopulations => self.frozen_source::<MssqlFullTextPopulationTarget>(read, request, approval),
             Reader::LocalPoint => self.frozen_source::<LocalPoint>(read, request, approval),
             Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),
+            Reader::NativeFailures => self.frozen_source::<NativeFailuresRequest>(read, request, approval),
             Reader::Operational => self.frozen_source::<OperationalRequest>(read, request, approval),
             Reader::PageHolders => self.held_source::<HolderRequest>(read, request, approval),
             Reader::PagePopulation => self.held_source::<PagePopulation>(read, request, approval),
@@ -39,6 +44,7 @@ impl MssqlBinding {
             Reader::PoolSettings => self.frozen_source::<PoolSettingsRequest>(read, request, approval),
             Reader::Processors => self.frozen_source::<ProcessorRead>(read, request, approval),
             Reader::QueryPlan => self.frozen_source::<QueryPlanPoint>(read, request, approval),
+            Reader::Replication => self.frozen_source::<ReplicationRequest>(read, request, approval),
             Reader::RequestMemory => self.held_source::<GrantRequest>(read, request, approval),
             Reader::Settings => self.frozen_source::<SettingsRequest>(read, request, approval),
             Reader::TableMemory => self.frozen_source::<TableMemoryRequest>(read, request, approval),

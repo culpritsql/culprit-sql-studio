@@ -8,6 +8,8 @@ use crate::operations::change_capture::{
 };
 use crate::operations::change_feed::{MssqlChangeFeedAvailability, MssqlChangeFeedData};
 use crate::row::invalid_data;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession, clock as native_clock};
 use culprit_model::time::ObservationBounds;
 use culprit_model::{ErrorCode, Result, StateSourceCoverage};
@@ -122,10 +124,31 @@ pub struct Capture {
     context: Option<(Context, String)>,
     family: MssqlChangeCaptureFamily,
 }
-impl Capture {
-    pub fn new(family: MssqlChangeCaptureFamily, max_rows: u32, host: String, port: u16) -> Self {
-        Self { family, host, port, limit: max_rows.min(MAX_ROWS) as usize, context: None }
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates(family: MssqlChangeCaptureFamily) -> Vec<String> {
+    match family {
+        MssqlChangeCaptureFamily::Cdc => {
+            vec![cdc::sql::status(), cdc::sql::SCANS.to_owned(), cdc::sql::ERRORS.to_owned()]
+        }
+        MssqlChangeCaptureFamily::ChangeFeed => {
+            vec![
+                change_feed::sql::availability(),
+                change_feed::sql::SCANS.to_owned(),
+                change_feed::sql::ERRORS.to_owned(),
+            ]
+        }
     }
+}
+
+impl FrozenRequest for MssqlChangeCaptureFamily {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
+        let limit = budget.max_snapshot_rows.min(MAX_ROWS) as usize;
+        Ok(Capture { family: self, host, port, limit, context: None })
+    }
+}
+
+impl Capture {
     async fn admit(io: &mut impl SqlServerSession, context: &Context) -> Result<()> {
         if context.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             crate::resources::reads::admission::admit_resources(io).await

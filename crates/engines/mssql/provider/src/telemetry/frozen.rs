@@ -37,4 +37,4 @@ pub(super) fn on_session<D: FrozenRequest>(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

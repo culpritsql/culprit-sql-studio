@@ -1,6 +1,8 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
+use crate::activity::reads::IdentityDetail;
 use crate::activity::{self, WaitScope};
 use crate::catalog::reads::settings;
+use crate::local_source::{self, Detail};
 use crate::deadlock_history::reads::{database, native, system_health};
 use crate::memory_failures;
 use crate::operations::reads::{
@@ -86,14 +88,48 @@ pub(crate) fn cache_entry_memory() -> Vec<String> {
     vec![cache_entry_memory::sql::selected(), relational_inputs::sql::VERIFY.to_owned()]
 }
 
-/// A selected object is read once the load of its server or of its database allows it.
-pub(crate) fn selected_object(object: Vec<String>) -> Vec<String> {
-    let load = [
-        crate::session::CLOCK.to_owned(),
-        sql::DATABASE.latest(),
+/// The jobs of an instance, whose layout query names the permission that its version has.
+pub(crate) fn agent_jobs() -> Vec<String> {
+    use crate::agent_jobs::reads::{layout, sql};
+    let mut statements = sql::templates();
+    statements.extend([
+        layout::query(15),
+        layout::query(16),
         crate::resources::instance::pressure::instance_pressure_sql(),
-    ];
-    object.into_iter().chain(load).collect()
+    ]);
+    statements
+}
+
+pub(crate) fn backup_history() -> Vec<String> {
+    use crate::backup_history::{MssqlBackupHistoryProfile as Profile, history_sql, metadata_sql};
+    let profiles = [Profile::AzureSqlDatabase, Profile::SqlServerMsdb];
+    let mut statements = vec![local_source::query(IdentityDetail::Endpoint, Detail::Authority)];
+    statements.extend(profiles.into_iter().flat_map(|profile| [metadata_sql(profile), history_sql(profile)]));
+    under_load(statements)
+}
+
+/// What the event session of the whole server kept.
+pub(crate) fn native_failures() -> Vec<String> {
+    use crate::native_failures::reads::{SYSTEM_HEALTH_CONFIGURATION, system_health_events_sql};
+    vec![SYSTEM_HEALTH_CONFIGURATION.to_owned(), system_health_events_sql(false)]
+}
+
+/// What the event session of one Azure SQL database kept.
+pub(crate) fn database_native_failures() -> Vec<String> {
+    use crate::native_failures::reads::{DATABASE_CONFIGURATION, PLATFORM_EDITION, database_target_sql};
+    vec![PLATFORM_EDITION.to_owned(), DATABASE_CONFIGURATION.to_owned(), database_target_sql()]
+}
+
+/// A read that starts once the load of its server or of its database allows it.
+pub(crate) fn under_load(mut object: Vec<String>) -> Vec<String> {
+    object.extend([sql::DATABASE.latest(), crate::resources::instance::pressure::instance_pressure_sql()]);
+    object
+}
+
+/// A read under a check of its load that ends with the clock.
+pub(crate) fn admitted(mut object: Vec<String>) -> Vec<String> {
+    object.push(crate::session::CLOCK.to_owned());
+    under_load(object)
 }
 
 pub(super) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
@@ -154,7 +190,7 @@ pub(crate) fn shared_operational() -> Vec<String> {
     statements
 }
 
-pub(super) fn replication() -> Vec<String> {
+pub(crate) fn replication() -> Vec<String> {
     use crate::replication::{
         AvailabilityColumns, GEO, LAYOUT, availability_sql, hyperscale_sql,
         reads::{authority, azure_state, hyperscale, native::guarded_sql},
@@ -172,7 +208,7 @@ pub(super) fn replication() -> Vec<String> {
         seeding: true,
         read_write_routing: true,
     };
-    vec![
+    under_load(vec![
         guarded_sql(LAYOUT),
         guarded_sql(GEO),
         guarded_sql(&availability_sql(AvailabilityColumns::default())),
@@ -180,5 +216,5 @@ pub(super) fn replication() -> Vec<String> {
         guarded_sql(&authority::layout_sql()),
         guarded_sql(&azure_state::sql(1)),
         guarded_sql(&hyperscale_sql(hyperscale::MAX_TOPOLOGY_ROWS + 1, 1)),
-    ]
+    ])
 }

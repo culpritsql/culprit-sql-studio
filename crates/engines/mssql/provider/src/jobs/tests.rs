@@ -1,6 +1,8 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::read::{FrozenReader, ReadSession};
 use crate::resources::test_support::refusal;
+use crate::telemetry::frozen::tests::opening;
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
@@ -13,16 +15,20 @@ use crate::{
 };
 use culprit_model::ErrorCode;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceState};
+use culprit_mssql_knowledge::agent_jobs::reads::inventory::AgentJobsRequest;
 use culprit_mssql_knowledge::agent_jobs::reads::{MAX_SOURCE_QUERIES, layout};
 use culprit_mssql_knowledge::agent_jobs::{
     MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
 };
+use culprit_mssql_knowledge::session::FrozenRequest;
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
+use culprit_read::NativeFrozenCapture;
 const MSSQL_AGENT_CONTEXT_SOURCE: &str = crate::sources::AGENT_CONTEXT.name;
 const MSSQL_AGENT_HISTORY_SOURCE: &str = crate::sources::AGENT_HISTORY.name;
 const MSSQL_AGENT_JOBS_SOURCE: &str = crate::sources::AGENT_JOBS.name;
 const MSSQL_AGENT_STEPS_SOURCE: &str = crate::sources::AGENT_STEPS.name;
-mod fixtures;
+pub(crate) mod fixtures;
 mod permissions;
 use fixtures::*;
 #[tokio::test]
@@ -46,7 +52,7 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
         && !call.sql.contains("owner_sid")
         && !call.sql.contains("sp_start_job")));
     let (subject, budget) = request();
-    let capture = Capture::new(&subject, budget, "fixture.invalid".into(), 1433).unwrap();
+    let capture = AgentJobsRequest.capture(opening(subject.clone(), budget)).unwrap();
     let mut reader = FrozenReader::bind(FakeRead::new(replies()), capture);
     let observed = reader.observe().await.unwrap();
     assert_eq!(reader.query_count(), 13);
@@ -58,11 +64,7 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
 }
 #[tokio::test]
 async fn azure_sql_never_dispatches_msdb_and_express_retains_a_truthful_not_applicable_profile() {
-    let azure =
-        replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
-    let logical = crate::backup_history::tests::azure_authority();
-    let mut io =
-        FakeRead::new(vec![Ok(vec![azure.clone()]), Ok(vec![logical.clone()]), Ok(vec![logical]), Ok(vec![azure])]);
+    let mut io = FakeRead::new(azure());
     let read = capture(
         &mut io,
         ReadSubject::Selected(&CollectionSubject::Database),
@@ -399,11 +401,11 @@ async fn both_instance_resource_checkpoints_fail_closed_without_dispatching_agen
 async fn collection_setup_keeps_all_thirteen_native_checks_and_refuses_the_stricter_original_caller() {
     for maximum in [MAX_SOURCE_QUERIES, MAX_SOURCE_QUERIES + ReadSession::SESSION_SETUP_QUERIES] {
         let caller = CollectionBudget { max_queries: maximum, ..CollectionBudget::upper_limits() };
-        let total = collection_budget(&caller);
+        let total = crate::capture_budgets::bounded("mssql.agent-jobs", &caller);
         assert_eq!(total.max_queries, maximum);
         let native = ReadSession::budget_after_setup(total.clone()).unwrap();
         let (subject, _) = request();
-        let capture = Capture::new(&subject, total, "fixture.invalid".into(), 1433).unwrap();
+        let capture = AgentJobsRequest.capture(opening(subject.clone(), total)).unwrap();
         let mut reader = FrozenReader::bind(FakeRead::new(replies()).with_query_limit(native.max_queries), capture);
         let result = reader.observe().await;
         if maximum == MAX_SOURCE_QUERIES {
@@ -461,7 +463,7 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
 #[tokio::test]
 async fn failed_agent_retry_retires_the_prior_observations_epoch() {
     let (subject, budget) = request();
-    let declaration = Capture::new(&subject, budget, "fixture.invalid".into(), 1433).unwrap();
+    let declaration = AgentJobsRequest.capture(opening(subject.clone(), budget)).unwrap();
     let io = FakeRead::new(replies()).with_query_limit(MAX_SOURCE_QUERIES);
     let mut reader = FrozenReader::bind(io, declaration);
     assert!(!reader.verify().await.unwrap());

@@ -30,11 +30,6 @@ pub(super) enum Constructor {
 
 #[derive(Clone, Copy)]
 pub(super) enum MssqlFrozenKind {
-    BackupHistory,
-    ExtendedEvents,
-    ChangeCapture(MssqlChangeCaptureFamily),
-    Replication,
-    AgentJobs,
     CurrentRequestWork,
     CurrentExecutionProfile,
     ReadableSecondaryRecovery,
@@ -164,12 +159,6 @@ const REGISTRATIONS: &[Registration] = &[
         )))),
         Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile),
     ),
-    Registration::new(
-        native::AGENT_JOBS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
-        Constructor::Frozen(MssqlFrozenKind::AgentJobs),
-    )
-    .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::logical(native::HYPERSCALE_LOG_COMPONENTS, LogicalRead::HyperscaleLogComponents),
     Registration::new(
         native::QUERY_HISTORY,
@@ -232,44 +221,6 @@ const REGISTRATIONS: &[Registration] = &[
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork),
     ),
-    Registration::new(
-        native::CDC,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::Cdc,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(MssqlChangeCaptureFamily::Cdc)),
-    ),
-    Registration::new(
-        native::CHANGE_FEED,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::ChangeFeed,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
-    ),
-    Registration::new(
-        native::BACKUP_HISTORY,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::BackupHistory,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::BackupHistory),
-    ),
-    Registration::new(
-        native::NATIVE_FAILURES,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
-        Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
-    Registration::new(
-        native::DATABASE_NATIVE_FAILURES,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
-        Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
-    ),
-    Registration::new(
-        native::REPLICATION,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
-        Constructor::Frozen(MssqlFrozenKind::Replication),
-    )
-    .baseline(),
     Registration::cache(native::STATEMENT_GRANTS, CacheRead::StatementGrants),
     Registration::catalog(native::INDEX_OPERATIONS).baseline(),
     Registration::catalog(native::TABLES).baseline(),

@@ -6,6 +6,8 @@ use crate::native_failures::extended_events::{
 };
 use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::{database_identity, instance, sources};
@@ -323,18 +325,22 @@ pub struct Capture {
     state: Option<VerifiedOwner>,
 }
 
-impl Capture {
-    pub fn new(subject: &CollectionSubject, maximum_rows: u32, host: String, port: u16) -> Result<Self> {
+/// The failures that the server's own event session kept.
+#[derive(Clone, Copy)]
+pub struct NativeFailuresRequest;
+
+impl FrozenRequest for NativeFailuresRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Capture> {
         subject.validate()?;
-        match subject {
+        match &subject {
             CollectionSubject::Database => {}
             CollectionSubject::Shared { resource }
                 if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance => {}
             _ => return Err(unsupported()),
         }
-
-        let limit = MAX_EVENT_ROWS.min(maximum_rows as usize);
-        Ok(Self { subject: subject.clone(), limit, host, port, state: None })
+        let limit = MAX_EVENT_ROWS.min(budget.max_snapshot_rows as usize);
+        Ok(Capture { subject, limit, host, port, state: None })
     }
 }
 

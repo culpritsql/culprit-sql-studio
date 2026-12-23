@@ -1,5 +1,7 @@
 //! Keep each replication frame and its optional Azure witness under one original owner.
 use crate::replication::ReplicationFrame;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::{
     local_source::Context,
     row::invalid_data,
@@ -35,11 +37,17 @@ struct Observation {
     witness: Option<crate::replication::reads::authority::Witness>,
 }
 
-impl Capture {
-    pub fn new(limit: usize, host: String, port: u16) -> Self {
-        Self { limit, host, port, original: None }
+/// How the selected database is replicated.
+#[derive(Clone, Copy)]
+pub struct ReplicationRequest;
+
+impl FrozenRequest for ReplicationRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { limit: budget.max_snapshot_rows as usize, host, port, original: None })
     }
 }
+
 #[async_trait::async_trait]
 impl crate::session::FrozenDeclaration for Capture {
     type Frame = ReplicationFrame;

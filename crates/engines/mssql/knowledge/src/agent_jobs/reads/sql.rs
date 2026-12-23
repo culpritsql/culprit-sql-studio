@@ -38,14 +38,18 @@ pub const HISTORY: &str = r#"SELECT TOP (@P1) /* culprit */
  sql_message_id,sql_severity,retries_attempted,server
  FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC"#;
 pub fn context(metadata: &MssqlAgentJobsMetadata) -> String {
-    let session = if metadata.available(MssqlAgentObject::Sessions) {
+    context_with(metadata.available(MssqlAgentObject::Sessions), metadata.available(MssqlAgentObject::Services))
+}
+
+fn context_with(sessions: bool, services: bool) -> String {
+    let session = if sessions {
         r#"OUTER APPLY (SELECT TOP (1) session_id,
  CONVERT(varchar(23),agent_start_date,126) AS started_without_offset
  FROM msdb.dbo.syssessions ORDER BY session_id DESC) s"#
     } else {
         ""
     };
-    let services = if metadata.available(MssqlAgentObject::Services) {
+    let services = if services {
         r#"OUTER APPLY (
  SELECT TOP (3) servicename,status,CONVERT(varchar(48),last_startup_time,127) AS started_with_offset
  FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server Agent (%' ORDER BY servicename) v"#
@@ -65,4 +69,14 @@ pub fn context(metadata: &MssqlAgentJobsMetadata) -> String {
     format!(
         "/* culprit */ DECLARE @observed_at datetime2(7)=SYSUTCDATETIME(); SELECT /* culprit */ CONVERT(varchar(40),@observed_at,127)+'Z' AS observed_at,{session_columns},{service_columns} FROM (VALUES(1)) base(only_row) {session} {services}"
     )
+}
+
+/// The service list needs a permission that the job tables don't, so either can be there without the other.
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    let mut statements = vec![jobs(false), jobs(true), STEPS.to_owned(), HISTORY.to_owned()];
+    statements.extend(
+        [(true, false), (false, true), (true, true)].map(|(sessions, services)| context_with(sessions, services)),
+    );
+    statements
 }

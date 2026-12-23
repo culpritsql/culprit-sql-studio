@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn request() -> (CollectionSubject, CollectionBudget) {
+pub(crate) fn request() -> (CollectionSubject, CollectionBudget) {
     (
         CollectionSubject::Shared {
             resource: SharedResourceIdentity {
@@ -12,6 +12,57 @@ pub(super) fn request() -> (CollectionSubject, CollectionBudget) {
         bounded_budget(&CollectionBudget::upper_limits()),
     )
 }
+/// A server of this version that hides the columns of one kind of object, or of none.
+pub(crate) fn server(major: &str, hidden: Option<MssqlAgentObject>) -> Vec<ReadResult<Vec<Rec>>> {
+    let kind = hidden.map(|object| layout::OBJECTS.iter().position(|wanted| *wanted == object).unwrap() as i64);
+    let context = match hidden {
+        Some(MssqlAgentObject::Sessions) => {
+            replace(&context_row(), &[("session_id", Val::Null), ("agent_started_without_offset", Val::Null)])
+        }
+        Some(MssqlAgentObject::Services) => replace(
+            &context_row(),
+            &[("servicename", Val::Null), ("service_status", Val::Null), ("started_with_offset", Val::Null)],
+        ),
+        _ => context_row(),
+    };
+    let mut replies = replies();
+    for index in [3, 9] {
+        replies[index] = Ok(layout_rows()
+            .into_iter()
+            .map(|row| {
+                if Some(integer(&row, "kind").unwrap()) == kind {
+                    replace(
+                        &row,
+                        &[
+                            ("native_type", Val::Null),
+                            ("native_length", Val::Null),
+                            ("native_nullable", Val::Null),
+                            ("object_id", Val::Null),
+                        ],
+                    )
+                } else {
+                    row
+                }
+            })
+            .collect());
+    }
+    for index in [5, 10] {
+        replies[index] = Ok(vec![context.clone()]);
+    }
+    for index in [0, 11] {
+        replies[index] = Ok(vec![replace(&metadata(), &[("major", Val::Text(major.into()))])]);
+    }
+    replies
+}
+
+/// Azure SQL Database has no jobs, so the read only proves which database it asked.
+pub(crate) fn azure() -> Vec<ReadResult<Vec<Rec>>> {
+    let platform =
+        replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
+    let logical = crate::backup_history::tests::azure_authority();
+    vec![Ok(vec![platform.clone()]), Ok(vec![logical.clone()]), Ok(vec![logical]), Ok(vec![platform])]
+}
+
 pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![metadata()]),

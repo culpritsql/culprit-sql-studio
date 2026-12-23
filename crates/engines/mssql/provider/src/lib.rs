@@ -56,7 +56,6 @@ mod jobs;
 #[path = "../../../../../tests/support/tds.rs"]
 mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
-pub use jobs::AgentJobsCapture;
 pub use telemetry::{CurrentWorkCapture, ExecutionProfileCapture, RecoveryCapture};
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
@@ -69,8 +68,7 @@ mod memory_clerks {
 mod native_failures;
 mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
-pub use native_failures::ExtendedEventsCapture;
-pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
+pub use telemetry::LogicalCapture;
 #[cfg(test)]
 mod open_transactions;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -131,6 +129,8 @@ pub use culprit_mssql_knowledge::{
         pages::{HolderRequest, WriterRequest},
         resources::{GrantRequest, TaskSpaceRequest},
     },
+    agent_jobs::reads::inventory::AgentJobsRequest,
+    backup_history::reads::BackupHistoryRequest,
     capture_recipes,
     catalog::{
         capture::CatalogRead,
@@ -141,12 +141,15 @@ pub use culprit_mssql_knowledge::{
     },
     columnstore_rowgroups::MssqlColumnstoreTarget,
     local_point::LocalPoint,
+    native_failures::reads::NativeFailuresRequest,
     operations::{
+        change_capture::MssqlChangeCaptureFamily,
         full_text_populations::MssqlFullTextPopulationTarget,
         reads::{cleanup::CleanupRequest, current::OperationalRequest},
     },
     plan_cache::memory::CacheEntryMemoryFocus,
     plan_capture::cache::{CacheFocus, CacheRead},
+    replication::reads::capture::ReplicationRequest,
     request_work,
     resources::{
         counter_capture::CounterRead, processor_capture::ProcessorRead,
@@ -155,8 +158,8 @@ pub use culprit_mssql_knowledge::{
     session::{FrozenDeclaration, FrozenRequest, Opening},
 };
 pub use telemetry::{
-    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, DeclaredCapture,
-    FrozenCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
+    ActivityCensusCapture, BlockingCapture, CacheCapture, CatalogCapture, DeclaredCapture, FrozenCapture,
+    HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
     ResourceHistorySelection, require_retained_cache_budget,
 };
 #[cfg(any(test, feature = "native-test-support"))]
@@ -345,14 +348,6 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_agent_jobs(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<AgentJobsCapture> {
-        jobs::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
     pub fn open_recovery(
         &self,
         origin: culprit_protocol::request_work::NativeRequestOrigin,
@@ -473,40 +468,6 @@ impl MssqlProvider {
             self.endpoint_port,
         )
     }
-    pub fn open_change_capture(
-        &self,
-        family: culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<ChangeCapture> {
-        telemetry::open_change_capture(
-            self.pool.clone(),
-            family,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-
-    pub fn open_replication(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<ReplicationCapture> {
-        telemetry::open_replication(self.pool.clone(), budget, profile, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
-    pub fn open_extended_events(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<ExtendedEventsCapture> {
-        native_failures::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
-    pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
-        telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
     pub async fn telemetry_definitions(
         &self,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,

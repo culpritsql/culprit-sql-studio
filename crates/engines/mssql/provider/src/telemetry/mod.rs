@@ -1,5 +1,4 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-mod backup_history;
 mod blocking;
 pub mod budgets;
 pub(crate) mod frozen;
@@ -11,9 +10,6 @@ pub(crate) use held::Reader as HeldReader;
 pub(crate) use held::open_declared;
 #[cfg(test)]
 mod cached_definitions;
-mod change_capture;
-pub use change_capture::ChangeCapture;
-pub(crate) use change_capture::open as open_change_capture;
 #[cfg(feature = "native-test-support")]
 mod cleanup;
 #[cfg(feature = "native-test-support")]
@@ -29,15 +25,11 @@ pub(crate) use current_request_work::open as open_current_work;
 mod hyperscale_log_components;
 mod readable_secondary_recovery;
 pub use activity::ActivityCensusCapture;
-pub use backup_history::BackupHistoryCapture;
-pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
 pub use readable_secondary_recovery::RecoveryCapture;
 pub(crate) use readable_secondary_recovery::open as open_recovery;
 mod replication;
-pub use replication::ReplicationCapture;
-pub(crate) use replication::open as open_replication;
 #[cfg(feature = "native-test-support")]
 pub use replication::{ReplicationQualificationHost, run_replication_qualification};
 mod streamed;

@@ -6,11 +6,15 @@ use super::limits;
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
+use crate::agent_jobs;
+use crate::backup_history;
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, missing_indexes, table_memory};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_point;
 use crate::local_source::Detail;
+use crate::native_failures;
+use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::cache_entry_memory;
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::platform;
@@ -18,6 +22,7 @@ use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
+use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::request_work::page_waits::budget;
 use crate::resources::counter_capture;
 use crate::resources::numa_nodes::{MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE};
@@ -70,7 +75,10 @@ pub enum Selects {
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
 #[derive(Clone, Copy)]
 pub enum Reader {
+    AgentJobs,
+    BackupHistory,
     CacheEntryMemory,
+    ChangeCapture,
     Cleanup,
     ColumnstoreRowgroups,
     CompilerAdmission,
@@ -78,6 +86,7 @@ pub enum Reader {
     FullTextPopulations,
     LocalPoint,
     MissingIndexes,
+    NativeFailures,
     Operational,
     PageHolders,
     PagePopulation,
@@ -85,6 +94,7 @@ pub enum Reader {
     PoolSettings,
     Processors,
     QueryPlan,
+    Replication,
     RequestMemory,
     Settings,
     TableMemory,
@@ -707,7 +717,7 @@ pub const DECLARED: &[CaptureRead] = &[
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::selected_object(table_memory::templates())),
+            statements: |_, _| Ok(snapshot::admitted(table_memory::templates())),
         },
         reader: Reader::TableMemory,
     },
@@ -724,7 +734,7 @@ pub const DECLARED: &[CaptureRead] = &[
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::selected_object(columnstore_rowgroups::templates())),
+            statements: |_, _| Ok(snapshot::admitted(columnstore_rowgroups::templates())),
         },
         reader: Reader::ColumnstoreRowgroups,
     },
@@ -741,11 +751,153 @@ pub const DECLARED: &[CaptureRead] = &[
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::selected_object(full_text_populations::templates())),
+            statements: |_, _| Ok(snapshot::admitted(full_text_populations::templates())),
         },
         reader: Reader::FullTextPopulations,
     },
+    CaptureRead {
+        id: "mssql.agent-jobs",
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(DatasetFields::Jobs),
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: &[],
+        sources: &agent_jobs::SOURCES,
+        limit: CaptureLimit::Source(agent_jobs::reads::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch, Owner::AzureIdentity]),
+            statements: |_, _| Ok(snapshot::agent_jobs()),
+        },
+        reader: Reader::AgentJobs,
+    },
+    CaptureRead {
+        id: "mssql.cdc",
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::Cdc)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[cdc::MSSQL_CDC_STATUS_SOURCE, cdc::MSSQL_CDC_SCANS_SOURCE, cdc::MSSQL_CDC_ERRORS_SOURCE],
+        limit: CaptureLimit::Source(change_capture::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::admitted(change_capture::templates(MssqlChangeCaptureFamily::Cdc))),
+        },
+        reader: Reader::ChangeCapture,
+    },
+    CaptureRead {
+        id: "mssql.change-feed",
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::ChangeFeed)),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[
+            change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
+            change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE,
+            change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
+        ],
+        limit: CaptureLimit::Source(change_capture::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::admitted(change_capture::templates(MssqlChangeCaptureFamily::ChangeFeed))),
+        },
+        reader: Reader::ChangeCapture,
+    },
+    CaptureRead {
+        id: "mssql.backup-history",
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(Native(MssqlDataset::BackupHistory)),
+        subjects: &[RecipeSubject::Database],
+        editions: platform::CATALOG_EDITIONS,
+        sources: &[sources::BACKUP_HISTORY.name],
+        limit: CaptureLimit::Source(backup_history::reads::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch, Owner::AzureIdentity]),
+            statements: |_, _| Ok(snapshot::backup_history()),
+        },
+        reader: Reader::BackupHistory,
+    },
+    CaptureRead {
+        id: "mssql.native-failures",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(DatasetFields::NativeFailures),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: platform::INSTANCE_RESOURCE_EDITIONS,
+        sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
+        limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch]),
+            statements: |_, _| Ok(snapshot::native_failures()),
+        },
+        reader: Reader::NativeFailures,
+    },
+    CaptureRead {
+        id: "mssql.database-native-failures",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(DatasetFields::NativeFailures),
+        subjects: &[RecipeSubject::Database],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
+        limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureIdentity]),
+            statements: |_, _| Ok(snapshot::database_native_failures()),
+        },
+        reader: Reader::NativeFailures,
+    },
+    CaptureRead {
+        id: "mssql.replication",
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Replication),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[
+            sources::AVAILABILITY_GROUP_STATE.name,
+            sources::GEO_REPLICATION_LINKS.name,
+            MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+            MSSQL_AZURE_REPLICA_STATE_SOURCE,
+        ],
+        limit: CaptureLimit::Source(crate::replication::reads::capture::bounded_budget),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::replication()),
+        },
+        reader: Reader::Replication,
+    },
 ];
+
+/// The archive's inventory doesn't list these sources, so only the capture itself says whether they were read.
+const OUTSIDE_ARCHIVE: &[&str] = &[MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE];
+
+const fn outside_archive(source: &str) -> bool {
+    let mut index = 0;
+    while index < OUTSIDE_ARCHIVE.len() {
+        if same_id(OUTSIDE_ARCHIVE[index], source) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
 
 /// The columns that have to agree with another list or row are compared while this crate compiles.
 const _: () = {
@@ -755,8 +907,8 @@ const _: () = {
         let mut source = 0;
         while source < read.sources.len() {
             assert!(
-                SCAN_SOURCES.archive.accounts_for(read.sources[source]),
-                "a declared recipe reports a source that is in neither sources::ALL nor the archive's own list"
+                SCAN_SOURCES.archive.accounts_for(read.sources[source]) != outside_archive(read.sources[source]),
+                "a declared recipe's source is either in the archive's inventory or in OUTSIDE_ARCHIVE"
             );
             source += 1;
         }

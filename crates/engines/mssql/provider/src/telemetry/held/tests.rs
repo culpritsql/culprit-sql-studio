@@ -111,6 +111,11 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader {
+        Reader::AgentJobs => frozen::agent_jobs(read).await,
+        Reader::BackupHistory => frozen::backup_history(read).await,
+        Reader::ChangeCapture => frozen::change_capture(read).await,
+        Reader::NativeFailures => frozen::native_failures(read).await,
+        Reader::Replication => frozen::replication(read).await,
         Reader::CacheEntryMemory => frozen::cache_entry::script(read).await,
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,

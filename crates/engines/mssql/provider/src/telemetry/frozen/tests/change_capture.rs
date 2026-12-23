@@ -1,4 +1,6 @@
-use super::*;
+//! What the log capture of a database reports, from both of its families.
+use super::opening;
+use crate::read::FrozenReader;
 use crate::resources::test_support::refusal;
 use crate::{
     read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession},
@@ -9,8 +11,11 @@ use culprit_model::{ErrorCode, ResetMarker, SourceState};
 use culprit_mssql_knowledge::operations::cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MssqlCdcData, MssqlCdcPermission};
 use culprit_mssql_knowledge::operations::change_capture::{ChangeCaptureRecord, MssqlChangeCaptureFamily};
 use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_knowledge::{operations::reads::change_capture::Capture, session::FrozenRequest};
+use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
+use std::sync::Arc;
 use std::sync::{
     Mutex,
     atomic::{AtomicU32, Ordering},
@@ -59,6 +64,14 @@ impl SqlServerSession for Reader {
 
 impl NativeRead for Reader {}
 
+fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
+    crate::capture_budgets::bounded("mssql.cdc", budget)
+}
+
+fn declaration(family: MssqlChangeCaptureFamily, budget: CollectionBudget) -> Capture {
+    family.capture(opening(CollectionSubject::Database, budget)).unwrap()
+}
+
 fn authority(at: &str) -> Rec {
     replace(
         &crate::activity::database_context::tests::row(3),
@@ -99,7 +112,7 @@ fn reader_with_replies(
     let trace = Arc::new(Trace::default());
     let native = FakeRead::new(rows).with_query_limit(bounded.max_queries);
     let io = Reader { native, trace: trace.clone(), generation };
-    (FrozenReader::bind(io, Capture::new(family, bounded.max_snapshot_rows, "fixture.invalid".into(), 1433)), trace)
+    (FrozenReader::bind(io, declaration(family, bounded)), trace)
 }
 
 #[tokio::test]
@@ -339,7 +352,7 @@ async fn one_row_budget_preserves_original_status_and_records_each_unread_popula
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
 }
 
-mod change_feed;
+pub(super) mod change_feed;
 
 #[tokio::test]
 async fn failed_second_observation_retires_the_first_observation_authority() {

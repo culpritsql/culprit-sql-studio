@@ -1,5 +1,5 @@
 use super::*;
-use crate::read::SqlServerSession;
+use crate::read::{ReadResult, SqlServerSession};
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
@@ -45,6 +45,71 @@ fn error_xml(at: &str, number: u32, severity: u8, intercepted: bool) -> String {
     format!(
         "<event name=\"error_reported\" package=\"sqlserver\" timestamp=\"{at}\"><data name=\"error_number\"><value>{number}</value></data><data name=\"severity\"><value>{severity}</value></data><data name=\"state\"><value>1</value></data><data name=\"is_intercepted\"><value>{intercepted}</value></data><data name=\"message\"><value>private error text</value></data></event>"
     )
+}
+
+/// An instance whose own session kept one failed statement.
+pub(crate) fn instance_replies() -> Vec<ReadResult<Vec<Rec>>> {
+    use crate::instance::test_support::{epoch, metadata};
+    let at = "2026-10-11T12:00:00.2234567Z";
+    let event = xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, at, &error_xml(at, 701, 17, false));
+    let server = |at: &str| Ok(vec![replace(&metadata(), &[("observed_at", Val::Text(at.into()))])]);
+    vec![
+        server("2026-10-11T12:00:01Z"),
+        Ok(vec![epoch(100)]),
+        Ok(vec![sys_health_config()]),
+        Ok(vec![event]),
+        Ok(vec![sys_health_config()]),
+        server("2026-10-11T12:00:02Z"),
+        Ok(vec![epoch(100)]),
+    ]
+}
+
+/// An Azure SQL database whose own session kept one failed statement.
+pub(crate) fn database_replies() -> Vec<ReadResult<Vec<Rec>>> {
+    let (config, target) = (database_session(), database_ring());
+    vec![
+        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+        Ok(vec![azure_database()]),
+        Ok(vec![config.clone()]),
+        Ok(vec![target]),
+        Ok(vec![azure_database()]),
+        Ok(vec![config]),
+    ]
+}
+
+fn database_session() -> Rec {
+    Rec::of(&[
+        ("observed_at", Val::Text("2026-10-11T12:00:01Z".into())),
+        ("event_session_id", Val::Int(65537)),
+        ("generation", Val::Text("2026-10-11T11:55:00.0000000".into())),
+        ("memory_kib", Val::Int(1024)),
+        ("maximum_events", Val::Int(256)),
+        ("has_error_reported", Val::Int(1)),
+        ("has_attention", Val::Int(1)),
+        ("has_deadlock_report", Val::Int(1)),
+        ("has_event_predicate", Val::Int(0)),
+    ])
+}
+
+fn database_ring() -> Rec {
+    let ring_xml = format!(
+        "<RingBufferTarget truncated=\"0\" eventCount=\"1\" droppedCount=\"0\">{}</RingBufferTarget>",
+        error_xml("2026-10-11T12:00:01.1000000Z", 1222, 16, false)
+    );
+    Rec::of(&[
+        ("observed_until", Val::Text("2026-10-11T12:00:02Z".into())),
+        ("target_bytes", Val::Int((ring_xml.len() * 2) as i64)),
+        ("target_xml", Val::Text(ring_xml)),
+    ])
+}
+
+fn azure_database() -> Rec {
+    Rec::of(&[
+        ("database_name", Val::Text("azure-db".into())),
+        ("incarnation", Val::Text("00000000-0000-0000-0000-000000000001".into())),
+        ("physical_incarnation", Val::Text("00000000-0000-0000-0000-000000000002".into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+    ])
 }
 
 #[tokio::test]
@@ -127,14 +192,8 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     assert!(err.hint.is_some());
 
     // Azure SQL Database missing `culprit_events` returns explicit setup guidance and never queries `dl`.
-    let azure_gov = Rec::of(&[
-        ("database_name", Val::Text("azure-db".into())),
-        ("incarnation", Val::Text("00000000-0000-0000-0000-000000000001".into())),
-        ("physical_incarnation", Val::Text("00000000-0000-0000-0000-000000000002".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-    ]);
     let mut io_azure =
-        FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![azure_gov]), Ok(vec![])]);
+        FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![azure_database()]), Ok(vec![])]);
     let (_, coverage) = collect_from(&mut io_azure, "azure.fixture.invalid", 1433).await;
     assert_eq!(
         coverage.outcomes().into_iter().find(|o| o.source == sources::NATIVE_FAILURES.name).unwrap().state,
@@ -146,36 +205,8 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     }));
 
     // Approved database `culprit_events` ring-buffer exports cleanly with database incarnation + session epoch.
-    let db_config = Rec::of(&[
-        ("observed_at", Val::Text("2026-10-11T12:00:01Z".into())),
-        ("event_session_id", Val::Int(65537)),
-        ("generation", Val::Text("2026-10-11T11:55:00.0000000".into())),
-        ("memory_kib", Val::Int(1024)),
-        ("maximum_events", Val::Int(256)),
-        ("has_error_reported", Val::Int(1)),
-        ("has_attention", Val::Int(1)),
-        ("has_deadlock_report", Val::Int(1)),
-        ("has_event_predicate", Val::Int(0)),
-    ]);
-    let ring_xml = format!(
-        "<RingBufferTarget truncated=\"0\" eventCount=\"1\" droppedCount=\"0\">{}</RingBufferTarget>",
-        error_xml("2026-10-11T12:00:01.1000000Z", 1222, 16, false)
-    );
-    let db_target = Rec::of(&[
-        ("observed_until", Val::Text("2026-10-11T12:00:02Z".into())),
-        ("target_bytes", Val::Int((ring_xml.len() * 2) as i64)),
-        ("target_xml", Val::Text(ring_xml)),
-    ]);
-    let mut io_db_ok = FakeRead::new(vec![
-        Ok(vec![Rec::of(&[
-            ("database_name", Val::Text("azure-db".into())),
-            ("incarnation", Val::Text("00000000-0000-0000-0000-000000000001".into())),
-            ("physical_incarnation", Val::Text("00000000-0000-0000-0000-000000000002".into())),
-            ("updateability", Val::Text("READ_WRITE".into())),
-        ])]),
-        Ok(vec![db_config]),
-        Ok(vec![db_target]),
-    ]);
+    let mut io_db_ok =
+        FakeRead::new(vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![database_ring()])]);
     let db_context = database_identity::read_azure(&mut io_db_ok).await.unwrap();
     let captured = read_database_session(&mut io_db_ok, &db_context, "azure.fixture.invalid", 1433, 16).await.unwrap();
     assert!(captured.frame.complete_scope);

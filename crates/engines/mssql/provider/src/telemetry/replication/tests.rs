@@ -12,7 +12,8 @@ use crate::{
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::replication::samples::{MSSQL_AZURE_REPLICA_STATE_SOURCE, OwnedSample};
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{CollectionStop, SourcePartition, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 
 const BEFORE: &str = "2020-01-01T06:01:58Z";
 const AFTER: &str = "2020-01-01T06:02:01Z";
@@ -23,7 +24,7 @@ fn reader_budget() -> CollectionBudget {
 }
 
 fn native_reader(io: FakeRead, budget: &CollectionBudget) -> Reader<FakeRead> {
-    Reader::bind(io, Capture::new(budget.max_snapshot_rows as usize, "fixture.invalid".into(), 1433))
+    Reader::bind(io, declaration(budget.clone(), "fixture.invalid", 1433).unwrap())
 }
 
 fn authority(edition: i64, at: &str) -> Vec<ReadResult<Vec<Rec>>> {
@@ -60,7 +61,55 @@ fn recheck(edition: i64, at: &str) -> Vec<ReadResult<Vec<Rec>>> {
     replies
 }
 
-fn reader(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> Reader<FakeRead> {
+/// What a server or a managed instance answers about its availability groups.
+pub(in crate::telemetry) fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
+    let mut data = vec![
+        Ok(vec![layout(if edition == 8 { Val::Null } else { Val::Int(1) }, 1)]),
+        Ok(vec![primary(), availability()]),
+    ];
+    if edition == 8 {
+        data.push(Ok(vec![geo()]));
+    }
+    completed(edition, data)
+}
+
+/// A server from before the columns that only newer versions have.
+pub(in crate::telemetry) fn older_replies() -> Vec<ReadResult<Vec<Rec>>> {
+    let row = layout(Val::Int(1), 0);
+    let missing = row.columns().filter(|(name, _)| name.ends_with("_column")).map(|(name, _)| (name, Val::Int(0)));
+    completed(3, vec![Ok(vec![replace(&row, &missing.collect::<Vec<_>>())]), Ok(vec![primary(), availability()])])
+}
+
+/// A server whose load is looked at first, because its read is approved.
+pub(in crate::telemetry) async fn approved() -> FakeRead {
+    let mut server = FakeRead::new(authority(3, BEFORE)).with_generation(1);
+    let owner = culprit_mssql_knowledge::local_source::Context::read(&mut server, "fixture.invalid", 1433).await;
+    let context = owner.as_ref().unwrap().completed(owner.as_ref().unwrap()).unwrap();
+    let (target, partition) = (context.target, context.partition);
+    let approval = crate::telemetry::scripted_profile::builtin(target, partition, context.database_writable, || true);
+    let mut replies = replies(3);
+    replies.insert(3, Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+    FakeRead::new(replies).with_generation(1).with_binding(approval.guard().clone())
+}
+
+/// An Azure SQL database with its geo links, its own state and its topology.
+pub(in crate::telemetry) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
+    use crate::replication::{
+        authority::tests::metadata, azure_state::tests::row as local, hyperscale::tests::topology,
+    };
+    let mut replies = authority(5, BEFORE);
+    replies.push(Ok(vec![pressure()]));
+    replies.push(Ok(vec![geo()]));
+    replies.push(Ok(vec![metadata("2020-01-01T06:01:59Z", true)]));
+    replies.push(Ok(vec![topology(1)]));
+    replies.push(Ok(vec![local()]));
+    replies.extend(recheck(5, AFTER));
+    replies.extend(recheck(5, FINAL));
+    replies.push(Ok(vec![metadata("2020-01-01T06:02:03Z", true)]));
+    replies
+}
+
+fn completed(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> Vec<ReadResult<Vec<Rec>>> {
     let mut replies = authority(edition, BEFORE);
     if edition == 5 {
         replies.push(Ok(vec![pressure()]));
@@ -71,18 +120,17 @@ fn reader(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> Reader<FakeRead> {
     }
     replies.extend(recheck(edition, AFTER));
     replies.extend(recheck(edition, FINAL));
-    native_reader(FakeRead::new(replies), &reader_budget())
+    replies
+}
+
+fn reader(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> Reader<FakeRead> {
+    native_reader(FakeRead::new(completed(edition, data)), &reader_budget())
 }
 
 #[tokio::test]
 async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_with_exact_scope_and_receipts() {
     for edition in [3, 8] {
-        let hadr = if edition == 8 { Val::Null } else { Val::Int(1) };
-        let mut data = vec![Ok(vec![layout(hadr, 1)]), Ok(vec![primary(), availability()])];
-        if edition == 8 {
-            data.push(Ok(vec![geo()]));
-        }
-        let mut reader = reader(edition, data);
+        let mut reader = native_reader(FakeRead::new(replies(edition)), &reader_budget());
         assert_eq!(reader.query_count(), 0, "constructor does no native work");
         let frame = reader.observe().await.unwrap();
         assert!(frame.context.partition.is_qualified());
@@ -345,24 +393,13 @@ async fn selected_topology_intersects_stricter_total_query_caps_and_keeps_final_
 
 #[tokio::test]
 async fn azure_local_state_and_topology_share_one_original_schema_final_witness_and_strict_total_budget() {
-    use crate::replication::{
-        authority::tests::metadata, azure_state::tests::row as local, hyperscale::tests::topology,
-    };
     for total in [10, 11] {
-        let mut replies = authority(5, BEFORE);
-        replies.push(Ok(vec![pressure()]));
-        replies.push(Ok(vec![geo()]));
-        replies.push(Ok(vec![metadata("2020-01-01T06:01:59Z", true)]));
-        replies.push(Ok(vec![topology(1)]));
-        replies.push(Ok(vec![local()]));
-        replies.extend(recheck(5, AFTER));
-        replies.extend(recheck(5, FINAL));
-        replies.push(Ok(vec![metadata("2020-01-01T06:02:03Z", true)]));
         let mut budget = reader_budget();
         budget.max_queries = total;
         budget = bounded_budget(&budget);
         let after_setup = ReadSession::budget_after_setup(budget.clone()).unwrap();
-        let mut reader = native_reader(FakeRead::new(replies).with_query_limit(after_setup.max_queries), &budget);
+        let mut reader =
+            native_reader(FakeRead::new(azure_replies()).with_query_limit(after_setup.max_queries), &budget);
         let frame = reader.observe().await.unwrap();
         assert_eq!(frame.rows.len(), 3);
         assert_eq!(frame.sources.len(), 3);

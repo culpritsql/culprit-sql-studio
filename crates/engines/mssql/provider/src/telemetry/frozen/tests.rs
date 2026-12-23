@@ -2,21 +2,28 @@
 use super::*;
 use crate::{
     activity::ActivityApproval,
-    resources::test_support::{FakeRead, traced::ReadTrace},
+    resources::test_support::{FakeRead, replace, traced::ReadTrace},
     telemetry::held::tests::Captured,
+    value::Val,
 };
 use culprit_mssql_knowledge::{
+    agent_jobs::reads::inventory::AgentJobsRequest,
+    backup_history::reads::BackupHistoryRequest,
     catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
     local_point::LocalPoint,
-    operations::reads::cleanup::CleanupRequest,
+    native_failures::reads::NativeFailuresRequest,
+    operations::{change_capture::MssqlChangeCaptureFamily, reads::cleanup::CleanupRequest},
     query_store::snapshot::QueryPlanPoint,
+    replication::reads::capture::ReplicationRequest,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
     resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
     safety::{Admission, Owner},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
+mod backup_history;
 pub(in crate::telemetry) mod cache_entry;
+mod change_capture;
 mod cleanup;
 mod full_text;
 pub(in crate::telemetry) mod objects;
@@ -25,7 +32,7 @@ mod pool_settings;
 mod tuning;
 
 /// An unprofiled read of a server at the address that the fixtures' identities name.
-pub(in crate::telemetry) fn opening(subject: CollectionSubject, budget: CollectionBudget) -> Opening {
+pub(crate) fn opening(subject: CollectionSubject, budget: CollectionBudget) -> Opening {
     Opening { subject, budget, host: "fixture.invalid".into(), port: 1433, approval: None }
 }
 
@@ -206,4 +213,105 @@ pub(in crate::telemetry) async fn cleanup(read: &CaptureRead) -> Vec<Captured> {
 /// A frame of one object or of one log has one source, which Core gives it.
 fn given_by_core(read: &CaptureRead) -> Vec<String> {
     read.sources.iter().map(|source| (*source).to_owned()).collect()
+}
+
+/// Every server that the script answers for, by name.
+async fn servers<D: FrozenRequest + Clone>(
+    read: &CaptureRead,
+    request: D,
+    servers: Vec<(&str, CollectionSubject, Replies)>,
+    sources: fn(&Frame<D>) -> Vec<String>,
+) -> Vec<Captured> {
+    let mut captures = Vec::new();
+    for (server, subject, replies) in servers {
+        captures.push(capture(read, request.clone(), &subject, (server.to_owned(), replies), sources).await);
+    }
+    captures
+}
+
+pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured> {
+    use crate::jobs::tests::fixtures::{azure, request, server};
+    use culprit_mssql_knowledge::agent_jobs::MssqlAgentObject::{Activity, Services, Sessions};
+    let instance = || request().0;
+    let scripts = vec![
+        ("SQL Server 2019", instance(), server("15", None)),
+        ("SQL Server 2022 without job activity", instance(), server("16", Some(Activity))),
+        ("a server without agent sessions", instance(), server("15", Some(Sessions))),
+        ("a server without its services", instance(), server("15", Some(Services))),
+        ("Azure SQL Database", CollectionSubject::Database, azure()),
+    ];
+    servers(read, AgentJobsRequest, scripts, |frame| frame.sources.iter().map(|row| row.source.clone()).collect()).await
+}
+
+pub(in crate::telemetry) async fn backup_history(read: &CaptureRead) -> Vec<Captured> {
+    use crate::backup_history::tests::{azure_row, msdb_row};
+    let scripts = vec![
+        ("a server", CollectionSubject::Database, backup_history::replies(3, vec![msdb_row()])),
+        ("Azure SQL Database", CollectionSubject::Database, backup_history::replies(5, vec![azure_row()])),
+    ];
+    servers(read, BackupHistoryRequest, scripts, |frame| vec![frame.coverage.source.clone()]).await
+}
+
+pub(in crate::telemetry) async fn change_capture(read: &CaptureRead) -> Vec<Captured> {
+    use crate::telemetry::held::tests::server::{Answer, Server};
+    use culprit_mssql_knowledge::operations::reads::{cdc, change_feed};
+    let (family, rows): (_, [Answer; 3]) = if read.id == "mssql.cdc" {
+        use cdc::fixture::{error_row, scan_row, status_row};
+        let scans: Answer = (&[cdc::sql::SCANS], vec![scan_row()]);
+        let errors: Answer = (&[cdc::sql::ERRORS], vec![error_row()]);
+        (MssqlChangeCaptureFamily::Cdc, [(&["AS scan_layout"], vec![status_row()]), scans, errors])
+    } else {
+        use change_feed::fixture::{availability_row, error_row, scan_row};
+        let scans: Answer = (&[change_feed::sql::SCANS], vec![scan_row()]);
+        let errors: Answer = (&[change_feed::sql::ERRORS], vec![error_row()]);
+        (MssqlChangeCaptureFamily::ChangeFeed, [(&["AS scan_layout"], vec![availability_row()]), scans, errors])
+    };
+    let mut captures = Vec::new();
+    for server in [Server::Boxed(16), objects::AZURE] {
+        let answers = rows.iter().map(|(parts, rows)| {
+            let row = replace(&rows[0], &[("database_id", Val::Int(7))]);
+            (*parts, objects::at_the_proof(&row))
+        });
+        let sources =
+            |frame: &Frame<MssqlChangeCaptureFamily>| frame.sources.iter().map(|row| row.source.clone()).collect();
+        captures.push(objects::answered(read, family, server, answers.collect(), sources).await);
+    }
+    captures
+}
+
+pub(in crate::telemetry) async fn native_failures(read: &CaptureRead) -> Vec<Captured> {
+    use crate::native_failures::tests::{database_replies, instance_replies};
+    let script = if read.id == "mssql.native-failures" {
+        ("a server", crate::jobs::tests::fixtures::request().0, instance_replies())
+    } else {
+        ("Azure SQL Database", CollectionSubject::Database, database_replies())
+    };
+    let mut captures = servers(read, NativeFailuresRequest, vec![script], |_| Vec::new()).await;
+    for capture in &mut captures {
+        capture.sources = given_by_core(read);
+    }
+    captures
+}
+
+pub(in crate::telemetry) async fn replication(read: &CaptureRead) -> Vec<Captured> {
+    use crate::telemetry::replication::tests::{approved, azure_replies, older_replies, replies};
+    let sources = |frame: &Frame<ReplicationRequest>| frame.sources.iter().map(|row| row.source.clone()).collect();
+    let database = CollectionSubject::Database;
+    // The number of an Azure database is part of what it is sent, and the row declares it for the first one.
+    let mut azure = azure_replies();
+    for row in azure.iter_mut().flatten().flatten() {
+        let numbers = ["selected_database_id", "catalog_database_id", "database_id"];
+        let numbers = numbers.into_iter().filter(|name| row.str(name).is_some()).map(|name| (name, Val::Int(1)));
+        *row = replace(row, &numbers.collect::<Vec<_>>());
+    }
+    let scripts = vec![
+        ("a server", database.clone(), replies(3)),
+        ("a server without the newer columns", database.clone(), older_replies()),
+        ("a managed instance", database.clone(), replies(8)),
+        ("Azure SQL Database", database.clone(), azure),
+    ];
+    let mut captures = servers(read, ReplicationRequest, scripts, sources).await;
+    let approved = ("an approved server".to_owned(), approved().await);
+    captures.push(capture_from(read, ReplicationRequest, &database, approved, sources).await);
+    captures
 }

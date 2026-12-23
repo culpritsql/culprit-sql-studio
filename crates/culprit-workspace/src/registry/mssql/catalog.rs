@@ -5,16 +5,6 @@ use culprit_model::error::Result;
 use culprit_mssql_provider::CatalogRead;
 use culprit_read::{FrozenSource, SnapshotSource};
 impl MssqlBinding {
-    pub(super) fn replication_source(
-        &self,
-        request: &CollectionRequest,
-        profile: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, profile)?;
-        let binding = culprit_core::facts::mssql::prepare_replication_capture(request)?;
-        let reader = self.0.open_replication(&request.budget, guard)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-    }
     pub(super) fn catalog_source(
         &self,
         read: CatalogRead,

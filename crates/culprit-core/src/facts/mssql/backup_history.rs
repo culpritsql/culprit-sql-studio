@@ -1,13 +1,12 @@
 //! Attach native backup history to its registered SQL Server snapshot and validate the resulting header.
 
+use super::capture_binding::{CaptureBinding, require_snapshot};
 use crate::telemetry::NativeDataset;
+use culprit_mssql::backup_history::reads::BackupHistoryRequest;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::MssqlFact;
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::backup_history::BackupHistoryFrame;
@@ -23,15 +22,17 @@ pub fn bind_backup_history(frame: BackupHistoryFrame) -> Result<FrozenObservatio
     )
 }
 
-pub fn prepare_backup_history_capture(request: &CollectionRequest) -> Result<FrozenBinding<BackupHistoryFrame>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection
-        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::BackupHistory,
-        )))
-    {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for BackupHistoryRequest {
+    type Frame = BackupHistoryFrame;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        require_snapshot(request, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)))?;
+        Ok(Self)
     }
-    Ok(FrozenBinding::new(request.clone(), |frame, _| bind_backup_history(frame)))
+
+    fn bind(frame: BackupHistoryFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_backup_history(frame)
+    }
 }
