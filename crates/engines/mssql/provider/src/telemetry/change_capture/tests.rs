@@ -73,11 +73,11 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![crate::instance::test_support::metadata()]),
         Ok(vec![crate::instance::test_support::epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:00Z")]),
-        Ok(vec![crate::cdc::tests::status_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::status_row()]),
         Ok(vec![crate::resources::test_support::instance_pressure_row()]),
-        Ok(vec![crate::cdc::tests::scan_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::scan_row()]),
         Ok(vec![crate::resources::test_support::instance_pressure_row()]),
-        Ok(vec![crate::cdc::tests::error_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::error_row()]),
         Ok(vec![Rec::of(&[
             ("observed_at", Val::Text("2020-01-01T06:00:01Z".into())),
             ("metadata_visibility", Val::Int(1)),
@@ -137,7 +137,10 @@ async fn disabled_null_permission_and_readonly_do_not_query_or_invent_empty_nati
                 rows[index] = Ok(vec![replace(&original, &[("updateability", Val::Text("READ_ONLY".into()))])]);
             }
         } else {
-            rows[3] = Ok(vec![replace(&crate::cdc::tests::status_row(), &[(key, value)])]);
+            rows[3] = Ok(vec![replace(
+                &culprit_mssql_knowledge::operations::reads::cdc::fixture::status_row(),
+                &[(key, value)],
+            )]);
         }
         rows.drain(4..8);
         let (mut reader, _) =
@@ -185,7 +188,8 @@ async fn one_denied_dmv_preserves_original_other_facts_but_fences_prevent_follow
 #[tokio::test]
 async fn error_lookahead_keeps_duplicate_original_positions_and_explicit_partial_coverage() {
     let mut rows = replies();
-    rows[7] = Ok(vec![crate::cdc::tests::error_row(); MAX_MSSQL_CDC_ERROR_ROWS + 1]);
+    rows[7] =
+        Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::error_row(); MAX_MSSQL_CDC_ERROR_ROWS + 1]);
     let (mut reader, _) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
     let frame = reader.observe().await.unwrap();
@@ -210,7 +214,10 @@ async fn error_lookahead_keeps_duplicate_original_positions_and_explicit_partial
 #[tokio::test]
 async fn missing_layout_keeps_the_other_native_dmv_and_never_executes_a_fallback() {
     let mut rows = replies();
-    rows[3] = Ok(vec![replace(&crate::cdc::tests::status_row(), &[("scan_layout", Val::Int(0))])]);
+    rows[3] = Ok(vec![replace(
+        &culprit_mssql_knowledge::operations::reads::cdc::fixture::status_row(),
+        &[("scan_layout", Val::Int(0))],
+    )]);
     rows.drain(4..6);
     let (mut reader, trace) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
@@ -254,7 +261,10 @@ async fn unknown_original_connection_and_foreign_native_dbid_refuse_without_foll
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     let mut rows = replies();
-    rows[5] = Ok(vec![replace(&crate::cdc::tests::scan_row(), &[("database_id", Val::Int(1))])]);
+    rows[5] = Ok(vec![replace(
+        &culprit_mssql_knowledge::operations::reads::cdc::fixture::scan_row(),
+        &[("database_id", Val::Int(1))],
+    )]);
     let (mut reader, _) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
     assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);

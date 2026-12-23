@@ -23,10 +23,6 @@ mod cached_definitions;
 mod cached_runtime;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_statements;
-#[cfg(test)]
-mod cdc {
-    pub(crate) mod tests;
-}
 mod check_constraints;
 mod collect;
 mod columns;

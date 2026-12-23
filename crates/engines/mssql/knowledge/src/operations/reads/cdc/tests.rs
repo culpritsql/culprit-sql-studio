@@ -1,58 +1,11 @@
-use crate::read::SqlServerSession;
-use crate::value::Rec;
-use crate::value::Val;
-use culprit_mssql_knowledge::operations::{
-    cdc::MssqlCdcData,
-    reads::cdc::{errors, scans, sql},
+use super::{
+    fixture::{error_row, scan_row},
+    *,
 };
-
-pub(crate) fn status_row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.200Z".into())),
-        ("enabled", Val::Int(1)),
-        ("has_permission", Val::Int(1)),
-        ("scan_layout", Val::Int(1)),
-        ("error_layout", Val::Int(1)),
-    ])
-}
-pub(crate) fn scan_row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.400Z".into())),
-        ("session_id", Val::Int(0)),
-        ("started", Val::Text("2019-12-31T23:00:00".into())),
-        ("ended", Val::Null),
-        ("scan_phase", Val::Text("Aggregate".into())),
-        ("duration", Val::Int(0)),
-        ("error_count", Val::Int(1)),
-        ("tran_count", Val::Int(2)),
-        ("log_record_count", Val::Int(8)),
-        ("command_count", Val::Null),
-        ("failed_sessions_count", Val::Int(1)),
-        ("latency", Val::Int(0)),
-        ("last_commit", Val::Null),
-        ("last_cdc_commit", Val::Null),
-        ("start_lsn", Val::Text("0".into())),
-        ("current_lsn", Val::Text("0".into())),
-        ("end_lsn", Val::Null),
-    ])
-}
-pub(crate) fn error_row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.600Z".into())),
-        ("session_id", Val::Int(7)),
-        ("phase_number", Val::Int(2)),
-        ("entered", Val::Text("2019-12-31T23:00:00.999".into())),
-        ("error_number", Val::Int(2628)),
-        ("error_severity", Val::Int(16)),
-        ("error_state", Val::Int(1)),
-        ("start_lsn", Val::Text("00000016:00000058:0001".into())),
-        ("begin_lsn", Val::Null),
-        ("sequence_value", Val::Text("0".into())),
-    ])
-}
+use crate::{
+    row::{Val, replace},
+    session::{SqlServerSession, scripted::FakeRead},
+};
 #[test]
 fn sql_reads_only_documented_bounded_native_columns_without_private_error_payload_or_sort() {
     for sql in [sql::status(), sql::SCANS.into(), sql::ERRORS.into()] {
@@ -72,7 +25,7 @@ fn sql_reads_only_documented_bounded_native_columns_without_private_error_payloa
 }
 #[tokio::test]
 async fn null_sentinels_and_native_local_values_survive_without_utc_or_sql_reconstruction() {
-    let mut io = crate::resources::test_support::FakeRead::new(vec![Ok(vec![scan_row()]), Ok(vec![error_row()])]);
+    let mut io = FakeRead::new(vec![Ok(vec![scan_row()]), Ok(vec![error_row()])]);
     let scan = scans(&mut io, 5, 33).await.unwrap().remove(0);
     let MssqlCdcData::ScanSession(scan) = scan.data else { unreachable!() };
     assert_eq!(scan.session_id, 0);
@@ -91,7 +44,7 @@ async fn null_sentinels_and_native_local_values_survive_without_utc_or_sql_recon
 async fn native_fixed_width_lsn_terminators_are_normalized_for_scan_and_error_rows() {
     let lsn = "0000002B:000001A8:0001";
     let terminated = format!("{lsn}\0");
-    let scan = crate::resources::test_support::replace(
+    let scan = replace(
         &scan_row(),
         &[
             ("start_lsn", Val::Text(terminated.clone())),
@@ -99,7 +52,7 @@ async fn native_fixed_width_lsn_terminators_are_normalized_for_scan_and_error_ro
             ("end_lsn", Val::Null),
         ],
     );
-    let error = crate::resources::test_support::replace(
+    let error = replace(
         &error_row(),
         &[
             ("start_lsn", Val::Text(terminated.clone())),
@@ -107,7 +60,7 @@ async fn native_fixed_width_lsn_terminators_are_normalized_for_scan_and_error_ro
             ("sequence_value", Val::Text(terminated)),
         ],
     );
-    let mut io = crate::resources::test_support::FakeRead::new(vec![Ok(vec![scan]), Ok(vec![error])]);
+    let mut io = FakeRead::new(vec![Ok(vec![scan]), Ok(vec![error])]);
     let scan = scans(&mut io, 5, 33).await.unwrap().remove(0);
     let MssqlCdcData::ScanSession(scan) = scan.data else { unreachable!() };
     assert_eq!(scan.start_lsn.as_deref(), Some(lsn));
@@ -123,10 +76,9 @@ async fn native_fixed_width_lsn_terminators_are_normalized_for_scan_and_error_ro
 #[tokio::test]
 async fn lsn_normalization_never_hides_embedded_repeated_or_other_invalid_native_bytes() {
     for value in ["0000002B\0:000001A8:0001", "0000002B:000001A8:0001\0\0", "0000002B:000001A8:0001 ", "\0"] {
-        let scan = crate::resources::test_support::replace(&scan_row(), &[("start_lsn", Val::Text(value.into()))]);
-        let error =
-            crate::resources::test_support::replace(&error_row(), &[("sequence_value", Val::Text(value.into()))]);
-        let mut io = crate::resources::test_support::FakeRead::new(vec![Ok(vec![scan]), Ok(vec![error])]);
+        let scan = replace(&scan_row(), &[("start_lsn", Val::Text(value.into()))]);
+        let error = replace(&error_row(), &[("sequence_value", Val::Text(value.into()))]);
+        let mut io = FakeRead::new(vec![Ok(vec![scan]), Ok(vec![error])]);
         assert!(scans(&mut io, 5, 33).await.is_err(), "{value:?}");
         assert!(errors(&mut io, 5, 64).await.is_err(), "{value:?}");
     }
@@ -140,8 +92,8 @@ async fn wrong_database_negative_counter_and_malformed_native_time_withdraw_the_
         ("started", Val::Text("unknown".into())),
         ("start_lsn", Val::Text("secret SQL value".into())),
     ] {
-        let changed = crate::resources::test_support::replace(&scan_row(), &[(key, value)]);
-        let mut io = crate::resources::test_support::FakeRead::new(vec![Ok(vec![changed])]);
+        let changed = replace(&scan_row(), &[(key, value)]);
+        let mut io = FakeRead::new(vec![Ok(vec![changed])]);
         assert!(scans(&mut io, 5, 33).await.is_err(), "{key}");
         assert_eq!(io.queries(), 1);
     }
@@ -150,7 +102,7 @@ async fn wrong_database_negative_counter_and_malformed_native_time_withdraw_the_
 #[test]
 fn status_binds_both_native_namespaces_into_the_same_optional_column_batch() {
     let native = sql::status();
-    assert!(native.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
+    assert!(native.starts_with(crate::database_identity::catalog::BINDING));
     assert_eq!(native.matches("WHERE d.name=@culprit_catalog_current_name").count(), 2);
     assert!(!native.contains("WHERE d.database_id=DB_ID()"));
     assert!(native.contains("@culprit_catalog_current_id AS database_id"));

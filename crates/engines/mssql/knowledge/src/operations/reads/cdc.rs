@@ -113,3 +113,8 @@ fn point(row: &NativeRow, database_id: u32, data: MssqlCdcData) -> Result<Point>
     }
     Ok(Point { database_id, observed_at: canonical_time(&text(row, "observed_at")?)?, data })
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;
