@@ -1,6 +1,6 @@
 # What the shared check trial finds today. It fails when a gap opens, and also when one closes: then name the guard that
 # notices it, so the gap can't come back. Raise the number of hand edits only if a check really has to take one more.
-hand_edits = 11
+hand_edits = 10
 
 # The first guard that fails when a step is left out, in the order of FULL in shared_check_trial.py.
 [noticed_by]
