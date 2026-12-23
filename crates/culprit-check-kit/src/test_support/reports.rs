@@ -4,7 +4,10 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use culprit_model::{Error, Severity, finding::Finding};
 
-use super::{FixtureScan, measurements::MAY_SHOW_AS_LOW};
+use super::{
+    FixtureScan,
+    measurements::{MAY_SHOW_AS_LOW, SETTING},
+};
 use crate::Check;
 
 /// What a check says about a scan that production would admit. It also gets the same scan without each thing that was
@@ -54,13 +57,12 @@ pub fn run(fixture: &FixtureScan, check: &dyn Check) -> Run {
 fn unfounded(more: &Run, less: &Run, lost: &str) -> impl Iterator<Item = String> {
     let find = |run: &Run, finding: &Finding| run.found.iter().find(|other| other.id == finding.id).cloned();
     let left = more.found.iter().filter(|before| find(less, before).is_none()).map(|before| before.severity).max();
+    let may_show = (MAY_SHOW_AS_LOW.contains(&lost) || lost.starts_with(SETTING)).then_some(Severity::Low);
     let said_more = less.found.iter().filter_map(move |now| match find(more, now) {
         Some(before) if now.severity > before.severity => {
             Some(format!("{} goes from {:?} to {:?}", now.id, before.severity, now.severity))
         }
-        None if Some(now.severity) > left.max(MAY_SHOW_AS_LOW.contains(&lost).then_some(Severity::Low)) => {
-            Some(format!("{} appears, {:?}", now.id, now.severity))
-        }
+        None if Some(now.severity) > left.max(may_show) => Some(format!("{} appears, {:?}", now.id, now.severity)),
         _ => None,
     });
     let gone = more.found.iter().filter(move |before| less.looked && find(less, before).is_none());
