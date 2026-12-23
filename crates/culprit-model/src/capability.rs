@@ -106,6 +106,26 @@ pub enum Capability {
 }
 
 impl Capability {
+    pub const ALL: [Capability; 17] = [
+        Capability::TerminalQueryLog,
+        Capability::IntervalHistory,
+        Capability::PlanCache,
+        Capability::StatementStats,
+        Capability::PerformanceSchema,
+        Capability::QueryPlans,
+        Capability::GenericPlans,
+        Capability::TableStats,
+        Capability::IndexUsage,
+        Capability::MissingIndexes,
+        Capability::Statistics,
+        Capability::WaitStats,
+        Capability::ResourceUsage,
+        Capability::Sessions,
+        Capability::EstimatedPlans,
+        Capability::SlowLog,
+        Capability::QueryLog,
+    ];
+
     /// Label a known capability using the admitted owner's native wording where required.
     pub fn label_for_in(self, engine: crate::Engine) -> String {
         self.label_for_profile(Some(engine.spec()))
@@ -113,7 +133,12 @@ impl Capability {
 
     /// Label a saved capability from a native contribution, or from the shared vocabulary alone.
     pub fn label_for_profile(self, profile: Option<&crate::Profile>) -> String {
-        let key = profile
+        self.label_key(profile).map_or_else(|| self.id(), |key| crate::i18n::t(key, &[]))
+    }
+
+    /// The message that labels it. An engine that never offers a capability may have none.
+    pub(crate) fn label_key(self, profile: Option<&crate::Profile>) -> Option<CatalogKey<'static>> {
+        profile
             .and_then(|profile| {
                 if self == Self::EstimatedPlans {
                     Some(profile.estimated_plans_label())
@@ -125,8 +150,7 @@ impl Capability {
                         .find_map(|&(capability, label)| (capability == self).then_some(label))
                 }
             })
-            .or_else(|| self.shared_label_key());
-        key.map_or_else(|| self.id(), |key| crate::i18n::t(key, &[]))
+            .or_else(|| self.shared_label_key())
     }
 
     /// Its stable id, as it serializes (`query-store`).
@@ -238,5 +262,17 @@ impl MissingCapability {
         if let Some(detail) = self.action.as_mut().and_then(|action| action.detail.as_mut()) {
             detail.render();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A capability that isn't in the list would reach the app without its words.
+    #[test]
+    fn the_list_of_capabilities_has_every_variant() {
+        let listed = Capability::ALL.map(|capability| format!("{:?}", capability.id())).join(" | ");
+        assert_eq!(Capability::decl(&ts_rs::Config::default()), format!("type Capability = {listed};"));
     }
 }

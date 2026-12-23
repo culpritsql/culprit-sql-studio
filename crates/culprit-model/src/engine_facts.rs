@@ -1,6 +1,7 @@
 use crate::{
-    Ability, CleanupEvidence, Connect, ConstraintValidation, EngineAbilities, EvidencePresentation, PartitionTail,
-    ProductFacts, Profile, Refusal, SessionAction, SessionIdFormat, StatementMetrics, WaitSampling, wire_name,
+    Ability, Capability, CleanupEvidence, Connect, ConstraintValidation, EngineAbilities, EvidencePresentation,
+    PartitionTail, ProductFacts, Profile, Refusal, SessionAction, SessionIdFormat, StatementMetrics, WaitSampling,
+    wire_name,
 };
 use crate::{
     Error, ErrorCode,
@@ -26,6 +27,8 @@ pub struct EngineFacts {
     pub connect: Connect,
     /// Message keys: what a scan of it can't establish.
     pub limitations: Vec<String>,
+    /// Message keys: what a scan reads, in the engine's words.
+    pub capability_labels: BTreeMap<Capability, String>,
     /// The reason for every ability it lacks, by ability.
     pub refusals: BTreeMap<String, Refusal>,
     pub statement_metrics: StatementMetrics,
@@ -62,6 +65,10 @@ pub(crate) fn build_engine_facts(spec: &Profile) -> EngineFacts {
         waiting_state: spec.waiting_state().into(),
         connect: spec.connect(),
         limitations: spec.limitation_keys().iter().map(|key| key.to_string()).collect(),
+        capability_labels: Capability::ALL
+            .into_iter()
+            .filter_map(|capability| Some((capability, capability.label_key(Some(spec))?.to_string())))
+            .collect(),
         refusals: Ability::ALL
             .into_iter()
             .filter(|a| !abilities.has(*a))

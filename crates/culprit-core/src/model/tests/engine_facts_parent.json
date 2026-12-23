@@ -54,6 +54,22 @@
       "core.engines.mssql.limitation.estimated_plan",
       "core.engines.mssql.limitation.host"
     ],
+    "capability_labels": {
+      "query-store": "core.model.capability.query_store",
+      "plan-cache": "core.model.capability.plan_cache",
+      "query-plans": "core.model.capability.query_plans",
+      "generic-plans": "core.model.capability.generic_plans",
+      "table-stats": "core.model.capability.table_stats",
+      "index-usage": "core.model.capability.index_usage",
+      "missing-indexes": "core.model.capability.missing_indexes",
+      "statistics": "core.model.capability.statistics",
+      "wait-stats": "core.model.capability.wait_stats",
+      "resource-usage": "core.model.capability.resource_usage",
+      "sessions": "core.model.capability.sessions",
+      "estimated-plans": "core.model.capability.showplan",
+      "slow-log": "core.model.capability.slow_log",
+      "query-log": "core.model.capability.query_log"
+    },
     "refusals": {},
     "statement_metrics": {
       "planning": "compiling",
@@ -203,6 +219,22 @@
       "core.engines.postgres.limitation.generic_plan",
       "core.engines.postgres.limitation.logs"
     ],
+    "capability_labels": {
+      "plan-cache": "core.model.capability.plan_cache",
+      "statement-stats": "core.model.capability.pg_stat_statements",
+      "query-plans": "core.model.capability.query_plans",
+      "generic-plans": "core.model.capability.generic_plans",
+      "table-stats": "core.model.capability.table_stats",
+      "index-usage": "core.model.capability.index_usage",
+      "missing-indexes": "core.model.capability.missing_indexes",
+      "statistics": "core.model.capability.statistics",
+      "wait-stats": "core.model.capability.wait_stats",
+      "resource-usage": "core.model.capability.resource_usage",
+      "sessions": "core.model.capability.sessions",
+      "estimated-plans": "core.engines.estimated_plans.explain",
+      "slow-log": "core.model.capability.slow_log",
+      "query-log": "core.model.capability.query_log"
+    },
     "refusals": {
       "last_actual_plan": {
         "message": "core.engines.postgres.refusal.last_actual_plan",
@@ -380,6 +412,22 @@
       "core.engines.yugabyte.limitation.generic_plans",
       "core.engines.yugabyte.limitation.sharding"
     ],
+    "capability_labels": {
+      "plan-cache": "core.model.capability.plan_cache",
+      "statement-stats": "core.model.capability.pg_stat_statements",
+      "query-plans": "core.model.capability.query_plans",
+      "generic-plans": "core.model.capability.generic_plans",
+      "table-stats": "core.model.capability.table_stats",
+      "index-usage": "core.model.capability.index_usage",
+      "missing-indexes": "core.model.capability.missing_indexes",
+      "statistics": "core.model.capability.statistics",
+      "wait-stats": "core.model.capability.wait_stats",
+      "resource-usage": "core.model.capability.resource_usage",
+      "sessions": "core.model.capability.sessions",
+      "estimated-plans": "core.engines.estimated_plans.explain",
+      "slow-log": "core.model.capability.slow_log",
+      "query-log": "core.model.capability.query_log"
+    },
     "refusals": {
       "deadlocks": {
         "message": "core.engines.yugabyte.deadlocks",
@@ -567,6 +615,22 @@
       "core.engines.mysql.limitation.innodb_status",
       "core.engines.mysql.limitation.products"
     ],
+    "capability_labels": {
+      "plan-cache": "core.model.capability.plan_cache",
+      "performance-schema": "core.model.capability.performance_schema",
+      "query-plans": "core.model.capability.query_plans",
+      "generic-plans": "core.model.capability.generic_plans",
+      "table-stats": "core.model.capability.table_stats",
+      "index-usage": "core.model.capability.index_usage",
+      "missing-indexes": "core.model.capability.missing_indexes",
+      "statistics": "core.model.capability.statistics",
+      "wait-stats": "core.model.capability.wait_stats",
+      "resource-usage": "core.model.capability.resource_usage",
+      "sessions": "core.model.capability.sessions",
+      "estimated-plans": "core.engines.estimated_plans.explain",
+      "slow-log": "core.model.capability.slow_log",
+      "query-log": "core.model.capability.query_log"
+    },
     "refusals": {
       "last_actual_plan": {
         "message": "core.engines.mysql.refusal.last_actual_plan",
@@ -749,6 +813,21 @@
       "core.engines.sqlite.limitation.access_paths",
       "core.engines.sqlite.limitation.wal"
     ],
+    "capability_labels": {
+      "plan-cache": "core.model.capability.plan_cache",
+      "query-plans": "core.model.capability.query_plans",
+      "generic-plans": "core.model.capability.generic_plans",
+      "table-stats": "core.model.capability.table_stats",
+      "index-usage": "core.model.capability.index_usage",
+      "missing-indexes": "core.model.capability.missing_indexes",
+      "statistics": "core.model.capability.statistics",
+      "wait-stats": "core.model.capability.wait_stats",
+      "resource-usage": "core.model.capability.resource_usage",
+      "sessions": "core.model.capability.sessions",
+      "estimated-plans": "core.engines.estimated_plans.explain_query_plan",
+      "slow-log": "core.model.capability.slow_log",
+      "query-log": "core.model.capability.query_log"
+    },
     "refusals": {
       "deadlocks": {
         "message": "core.engines.sqlite.refusal.deadlocks",
@@ -871,6 +950,22 @@
     "limitations": [
       "core.engines.clickhouse.history"
     ],
+    "capability_labels": {
+      "terminal-query-log": "provider.clickhouse.history",
+      "plan-cache": "core.model.capability.plan_cache",
+      "query-plans": "core.model.capability.query_plans",
+      "generic-plans": "core.model.capability.generic_plans",
+      "table-stats": "core.model.capability.table_stats",
+      "index-usage": "core.model.capability.index_usage",
+      "missing-indexes": "core.model.capability.missing_indexes",
+      "statistics": "core.model.capability.statistics",
+      "wait-stats": "core.model.capability.wait_stats",
+      "resource-usage": "core.model.capability.resource_usage",
+      "sessions": "core.model.capability.sessions",
+      "estimated-plans": "core.engines.estimated_plans.explain",
+      "slow-log": "core.model.capability.slow_log",
+      "query-log": "core.model.capability.query_log"
+    },
     "refusals": {
       "deadlocks": {
         "message": "core.engines.refusal.cant",

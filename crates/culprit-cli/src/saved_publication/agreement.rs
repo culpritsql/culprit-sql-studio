@@ -29,7 +29,7 @@ const DEMOS: [(&str, &str); 6] = [
 const OWN_WORDS: &[(&str, &str)] = &[
     ("query.hottest_operator.cost_share", "the plan's owner works it out, the app gets it with the plan's view"),
     ("query.hottest_operator.time_share", "the plan's owner works it out, the app gets it with the plan's view"),
-    ("locked.needs", "words for the codes in `missing`, which the app shows as they are"),
+    ("locked.needs", "words for the codes in `missing`, which the app says itself"),
     ("tables.table", "a table's schema and name in the one word that the tool takes back"),
     ("tables.indexes", "how many indexes the table has"),
     ("table", "a table's schema and name in the one word that the tool takes back"),

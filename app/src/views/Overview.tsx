@@ -27,7 +27,7 @@ import { HealthLine, WaitsVital, type WaitsTab } from "../components/Waits";
 import { EngineBoundary } from "../components/EngineBoundary";
 import { FindingDetail } from "./FindingDetail";
 import { actionability, actionLabel, isActionable } from "../lib/findings";
-import { can } from "../lib/engines";
+import { can, capabilityLabel } from "../lib/engines";
 import { queryHistoryEmptyState } from "../lib/query-history";
 import { remember, rememberedChoice } from "../lib/prefs";
 
@@ -384,8 +384,9 @@ function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Find
   );
 }
 
-function Locked({ report }: { report: Report }) {
-  const [missing] = report.snapshot.server.missing;
+export function Locked({ report }: { report: Report }) {
+  const { engine, missing: [missing] } = report.snapshot.server;
+  const needs = new Set(report.locked.flatMap((l) => l.missing));
   return (
     <div className="notice ov-locked">
       <div>
@@ -393,7 +394,7 @@ function Locked({ report }: { report: Report }) {
         {t("ui.overview.locked_needs", {
           n: report.locked.length,
           checks: report.locked.map((l) => l.check.title).join(", "),
-          missing: [...new Set(report.locked.flatMap((l) => l.missing))].join(", "),
+          missing: [...needs].map((capability) => capabilityLabel(engine, capability)).join(", "),
         })}{" "}
         {(missing?.fix || missing?.action) && <span className="muted">{missing.reason.text}</span>}
       </div>

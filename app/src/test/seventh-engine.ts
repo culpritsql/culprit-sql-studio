@@ -39,6 +39,7 @@ const profile = {
   session_id_format: "native-id",
   waiting_state: "waiting",
   limitations: [],
+  capability_labels: {},
   integrity_history_note: null,
   wait_sampling: null,
   native_plan_extension: null,
