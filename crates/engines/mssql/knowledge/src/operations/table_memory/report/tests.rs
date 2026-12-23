@@ -65,7 +65,8 @@ fn report(asked: &Asked, point: Option<&MssqlTableMemory>, read_complete: bool) 
 #[test]
 fn memory_is_shown_only_for_a_table_whose_memory_this_read_could_see() {
     assert_eq!(report(&asked(), Some(&point()), true).unwrap().metrics.len(), 4);
-    let changes: [(&str, fn(&mut Asked)); 9] = [
+    type Change = fn(&mut Asked);
+    let changes: [(&str, Change); 9] = [
         ("no known member", |asked| asked.context.partition = SourcePartition::Target),
         ("another kind of member", |asked| {
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut asked.context.partition else {

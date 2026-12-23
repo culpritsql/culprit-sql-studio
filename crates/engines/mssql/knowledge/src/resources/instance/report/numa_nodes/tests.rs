@@ -48,7 +48,8 @@ fn a_complete_read_shows_both_kinds_of_nodes() {
 #[test]
 fn rows_that_do_not_add_up_are_refused() {
     let cpu = MssqlNumaNodeKind::Cpu;
-    let refused: [(&str, fn(&mut Nodes)); 7] = [
+    type Change = fn(&mut Nodes);
+    let refused: [(&str, Change); 7] = [
         ("more rows than were read", |nodes| nodes.total = 1),
         ("a complete read that lost a row", |nodes| nodes.total = 3),
         ("a complete kind that lost a row", |nodes| nodes.cpu.records = 2),

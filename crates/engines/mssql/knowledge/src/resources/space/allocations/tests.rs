@@ -41,7 +41,8 @@ fn chart() -> SpaceUsage {
 
 #[test]
 fn a_chart_that_differs_in_one_fact_belongs_to_another_measurement() {
-    let changes: [(&str, fn(&mut SpaceUsage)); 9] = [
+    type Change = fn(&mut SpaceUsage);
+    let changes: [(&str, Change); 9] = [
         ("kind", |chart| chart.kind = FileKind::Data),
         ("scope", |chart| chart.scope = FileScope::Server),
         ("total", |chart| chart.total_bytes = 4097.0),

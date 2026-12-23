@@ -8,7 +8,8 @@ fn another_plan_text_range_or_database_is_another_entry() {
     let mut spelled = context.clone();
     spelled.identity.plan_handle = spelled.identity.plan_handle.to_ascii_uppercase().replace("0X", "0x");
     assert!(context.matches_locator(&spelled));
-    let changes: [(&str, fn(&mut CachedStatementContext)); 5] = [
+    type Change = fn(&mut CachedStatementContext);
+    let changes: [(&str, Change); 5] = [
         ("plan", |other| other.identity.plan_handle = other.identity.sql_handle.clone()),
         ("text", |other| other.identity.sql_handle = other.identity.plan_handle.clone()),
         ("start", |other| other.identity.statement_start_bytes += 2),

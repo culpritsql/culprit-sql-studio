@@ -137,7 +137,7 @@ fn reads_that_do_not_follow_each_other_give_no_share() {
     assert_refused(CpuIntervalUnavailableReason::SameOriginal, |first, second| {
         second.capture = first.capture.clone();
     });
-    assert_refused(CpuIntervalUnavailableReason::Clock, |first, second| std::mem::swap(first, second));
+    assert_refused(CpuIntervalUnavailableReason::Clock, std::mem::swap);
     assert_refused(CpuIntervalUnavailableReason::Clock, |_, second| second.every_pool("sample_ms_ticks", "1500"));
 }
 
