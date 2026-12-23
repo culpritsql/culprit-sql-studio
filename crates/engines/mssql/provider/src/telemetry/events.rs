@@ -44,9 +44,7 @@ impl DeadlockSelection {
         } else {
             shared_budget(budget)
         };
-        if profiled && &bounded != budget {
-            return Err(invalid_data());
-        }
+        let bounded = crate::capture_budgets::approved(profiled, budget, bounded)?;
         EventRequest::new(subject, from, until, bounded).map(Self)
     }
 }

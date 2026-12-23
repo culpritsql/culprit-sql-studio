@@ -6,7 +6,7 @@ mod runner;
 use crate::read::{NativeRead, NativeStreamRead, Parameter, ReadError};
 use crate::{
     conn::Pool,
-    read::{ReadSession, invalid_data, qualification::QualificationRead},
+    read::{ReadSession, qualification::QualificationRead},
 };
 pub use catalog::bounded_budget as catalog_budget;
 use culprit_model::Result;
@@ -37,13 +37,8 @@ pub(crate) fn open(
     host: String,
     port: u16,
 ) -> Result<LogicalCapture> {
-    if profile.is_some() && bounded_budget(read, budget) != *budget {
-        return Err(invalid_data());
-    }
-    let mut io = ReadSession::collection(pool, budget.clone())?;
-    if let Some(guard) = profile {
-        io = io.with_profile(guard);
-    }
+    crate::capture_budgets::approved(profile.is_some(), budget, bounded_budget(read, budget))?;
+    let io = ReadSession::collection_with_profile(pool, budget.clone(), profile)?;
     Ok(Box::new(LogicalReader::new(io, read, budget, focus, host, port, SnapshotPurpose::Dataset)))
 }
 fn bounded_budget(read: LogicalRead, budget: &CollectionBudget) -> CollectionBudget {

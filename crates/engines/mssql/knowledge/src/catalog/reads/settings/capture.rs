@@ -23,7 +23,7 @@ pub struct Capture {
     observed: Option<ObservedSettings>,
 }
 
-pub fn unsupported() -> Error {
+fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 

@@ -2,7 +2,7 @@
 use crate::{
     SourceReadMetrics,
     conn::Pool,
-    read::{FrozenReader, NativeRead, ReadSession, invalid_data},
+    read::{FrozenReader, NativeRead, ReadSession},
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::plan_cache::{
@@ -26,13 +26,7 @@ pub(crate) fn open(
     guard: Option<NativeProfileGuard>,
 ) -> Result<CacheEntryCapture> {
     let bounded = bounded_budget(budget);
-    if guard.is_some() && bounded != *budget {
-        return Err(invalid_data());
-    }
-    let mut io = ReadSession::collection(pool, bounded.clone())?;
-    if let Some(guard) = guard {
-        io = io.with_profile(guard);
-    }
+    let io = ReadSession::bounded_collection(pool, budget, bounded.clone(), guard)?;
     from_reader(io, focus, bounded, host, port)
 }
 

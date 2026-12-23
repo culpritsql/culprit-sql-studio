@@ -25,17 +25,8 @@ pub(crate) fn open(
     profile: Option<ActivityApproval>,
 ) -> Result<CleanupCapture> {
     let bounded = bounded_budget(budget);
-    if profile.is_some() && bounded != *budget {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
-    }
-    bounded.validate()?;
-    let mut io = ReadSession::collection(pool, bounded.clone())?;
-    if let Some(approval) = &profile {
-        io = io.with_profile(approval.guard().clone());
-    }
+    let guard = profile.as_ref().map(|approval| approval.guard().clone());
+    let io = ReadSession::bounded_collection(pool, budget, bounded.clone(), guard)?;
     Ok(from_reader(io, host, port, bounded.max_snapshot_rows, profile))
 }
 

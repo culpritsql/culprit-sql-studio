@@ -35,6 +35,19 @@ pub(crate) fn bind(limit: CaptureLimit, caller: &CollectionBudget) -> Collection
     }
 }
 
+/// An approval names the exact limits it was given for. A read that nobody approved may ask for more and gets the native
+/// cap.
+pub(crate) fn approved(
+    has_approval: bool,
+    requested: &CollectionBudget,
+    bounded: CollectionBudget,
+) -> culprit_model::Result<CollectionBudget> {
+    if has_approval && bounded != *requested {
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+    }
+    Ok(bounded)
+}
+
 pub fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
     bind(limits::PROCESS_CPU, caller)
 }
@@ -50,6 +63,17 @@ mod tests {
     use super::*;
     use crate::read::ReadSession;
     use culprit_mssql_knowledge::capture_recipes as native;
+    use culprit_protocol::CollectionStop;
+
+    #[test]
+    fn an_approval_holds_only_for_the_limits_it_names() {
+        let cap = CollectionBudget { max_queries: 4, ..CollectionBudget::upper_limits() };
+        let wider = CollectionBudget { max_queries: 5, ..cap.clone() };
+        assert_eq!(approved(true, &cap, cap.clone()).unwrap(), cap);
+        assert_eq!(approved(false, &wider, cap.clone()).unwrap(), cap);
+        let refused = approved(true, &wider, cap).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
+    }
 
     #[test]
     fn native_and_inclusive_limits_charge_only_the_installed_session_setup() {

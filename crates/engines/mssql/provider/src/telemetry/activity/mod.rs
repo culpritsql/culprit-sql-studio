@@ -3,7 +3,7 @@ use crate::SourceReadMetrics;
 #[cfg(test)]
 use crate::activity::{IdentityDetail, ReadOptions};
 use crate::conn::Pool;
-use culprit_model::{ErrorCode, Result};
+use culprit_model::Result;
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_mssql_knowledge::activity::reads::held::telemetry::participants::Census;
 use culprit_protocol::CollectionBudget;
@@ -27,9 +27,6 @@ pub(crate) fn open(
 ) -> Result<ActivityCensusCapture> {
     let scope = crate::activity::census_scope::CensusScope::from_subject(subject)?;
     let budget = bounded_budget(requested);
-    if approval.is_some() && budget != *requested {
-        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
     let guard = approval.as_ref().map(|profile| profile.guard().clone());
     let reader = super::held::open(pool, requested, budget, host, port, guard)?.with_census_scope(scope);
     Ok(Box::new(super::held::Reader::new(reader, Census(approval.map(|profile| profile.binding())))))

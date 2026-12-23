@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::{
-    reads::settings::capture::{Capture, unsupported},
+    reads::settings::capture::Capture,
     settings::{SettingsFrame, bounded_budget},
 };
 use culprit_protocol::CollectionBudget;
@@ -22,13 +22,8 @@ pub(crate) fn open(
     profile: Option<ActivityApproval>,
 ) -> Result<SettingsCapture> {
     let budget = bounded_budget(requested);
-    if profile.is_some() && budget != *requested {
-        return Err(unsupported());
-    }
-    let mut io = ReadSession::collection(pool, budget.clone())?;
-    if let Some(approval) = &profile {
-        io = io.with_profile(approval.guard().clone());
-    }
+    let guard = profile.as_ref().map(|approval| approval.guard().clone());
+    let io = ReadSession::bounded_collection(pool, requested, budget.clone(), guard)?;
     Ok(from_reader(io, host, port, &budget, profile))
 }
 

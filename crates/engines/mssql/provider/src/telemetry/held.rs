@@ -3,7 +3,7 @@ use crate::{
     SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
-    read::{NativeRead, ReadSession, invalid_data},
+    read::{NativeRead, ReadSession},
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::activity::reads::held::telemetry::{HeldCapture, HeldRequest};
@@ -20,9 +20,7 @@ pub(super) fn open(
     port: u16,
     profile: Option<NativeProfileGuard>,
 ) -> Result<ActivityReader<ReadSession>> {
-    if profile.is_some() && budget != *requested {
-        return Err(invalid_data());
-    }
+    let budget = crate::capture_budgets::approved(profile.is_some(), requested, budget)?;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
     match profile {
         Some(guard) => crate::activity::open_profiled_collection(pool, options, host, port, guard),

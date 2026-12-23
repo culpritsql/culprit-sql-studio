@@ -154,17 +154,14 @@ impl ReadSession {
         Ok(budget)
     }
 
-    /// Profile approval binds the exact limits. Manual readers may request a wider budget and use the native cap.
     pub(crate) fn bounded_collection(
         pool: Arc<Pool>,
         requested: &CollectionBudget,
         bounded: CollectionBudget,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<Self> {
-        if profile.is_some() && bounded != *requested {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Self::collection_with_profile(pool, bounded, profile)
+        let budget = crate::capture_budgets::approved(profile.is_some(), requested, bounded)?;
+        Self::collection_with_profile(pool, budget, profile)
     }
 
     /// Collection limits include the held session's possible initial SET batch. This reservation is not a

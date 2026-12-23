@@ -10,9 +10,9 @@ use crate::{
     conn::Pool,
     read::{FrozenReader, ReadSession},
 };
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::Result;
 #[cfg(test)]
-use culprit_model::{StateSourceCoverage, time::canonical_time};
+use culprit_model::{Error, ErrorCode, StateSourceCoverage, time::canonical_time};
 use culprit_mssql_knowledge::operations::{current::OperationalFrame, reads::current::Capture};
 #[cfg(test)]
 use culprit_mssql_knowledge::{
@@ -82,13 +82,8 @@ pub(crate) fn open(
     subject::is_shared(subject)?;
     let budget =
         if pool_operational::is_pool(subject) { pool_operational_budget(caller) } else { operational_budget(caller) };
-    if profile.is_some() && budget != *caller {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
-    let mut io = ReadSession::collection(pool, budget.clone())?;
-    if let Some(profile) = &profile {
-        io = io.with_profile(profile.guard().clone());
-    }
+    let guard = profile.as_ref().map(|approval| approval.guard().clone());
+    let io = ReadSession::bounded_collection(pool, caller, budget.clone(), guard)?;
     let declaration =
         Capture::new(subject.clone(), budget, host, port, profile.as_ref().map(ActivityApproval::binding));
     Ok(Box::new(FrozenReader::bind(io, declaration)))

@@ -5,7 +5,6 @@ use crate::{
     read::{FrozenReader, NativeRead, ReadSession},
 };
 use culprit_model::Result;
-use culprit_model::{Error, ErrorCode};
 use culprit_mssql_knowledge::resources::{
     counter_capture::{CounterFrame, CounterRead, wait_budget},
     reads::counters::Capture,
@@ -35,13 +34,8 @@ pub(crate) fn open(
     profile: Option<ActivityApproval>,
 ) -> Result<CounterCapture> {
     let budget = budget(point, caller);
-    if profile.is_some() && budget != *caller {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
-    let mut io = ReadSession::collection(pool, budget.clone())?;
-    if let Some(profile) = &profile {
-        io = io.with_profile(profile.guard().clone());
-    }
+    let guard = profile.as_ref().map(|approval| approval.guard().clone());
+    let io = ReadSession::bounded_collection(pool, caller, budget.clone(), guard)?;
     from_reader(io, point, subject, budget.max_snapshot_rows, host, port, profile)
 }
 pub(super) fn from_reader<R: NativeRead + 'static>(
