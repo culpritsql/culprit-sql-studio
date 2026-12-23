@@ -10,7 +10,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 use crate::workload_advice::{
-    AutomaticTuningOption,
+    AutomaticTuningOption, OPTION_STATES,
     capture::TuningEvidence,
     originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation},
 };
@@ -125,8 +125,8 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
             message!("view.tuning.option.title", name = &value.name),
             message!(
                 "view.tuning.option.explanation",
-                desired = &value.desired,
-                actual = &value.actual,
+                desired = MessageValue::one_of(&value.desired, OPTION_STATES),
+                actual = MessageValue::one_of(&value.actual, OPTION_STATES),
                 has_reason = MessageValue::keyword(if value.reason.is_some() { "yes" } else { "no" }),
                 reason = value
                     .reason
@@ -187,7 +187,7 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
             message!(
                 "view.tuning.hint.explanation",
                 query = &native.query_id,
-                hint = &native.hint_id,
+                hint = MessageValue::Digits(native.hint_id.clone()),
                 count = MessageValue::Digits(native.failures.into()),
                 has_reason = MessageValue::keyword(if native.last_failure_reason.is_some() { "yes" } else { "no" }),
                 reason = native

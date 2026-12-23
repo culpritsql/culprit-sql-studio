@@ -16,7 +16,9 @@ pub const NAMES: &[&str] = &[
     "brin",
     "by",
     "capability",
+    "categories",
     "child",
+    "child_type",
     "class",
     "cluster",
     "code",
@@ -62,6 +64,7 @@ pub const NAMES: &[&str] = &[
     "operator",
     "option",
     "outer",
+    "owners",
     "param",
     "parent",
     "parent_column",
@@ -69,6 +72,7 @@ pub const NAMES: &[&str] = &[
     "parent_type",
     "permission",
     "plan",
+    "platform",
     "product",
     "query",
     "region",
@@ -87,17 +91,19 @@ pub const NAMES: &[&str] = &[
     "tables",
     "target",
     "to",
+    "used",
     "version",
     "view",
     "wait",
     "wider",
     "wider_keys",
+    "zone",
 ];
 
 /// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The
 /// lengths in a declaration of parameters are what its sentence is about, and the values that a type lists are schema.
 const WHOLE: &[&str] =
-    &["by", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
+    &["by", "child_type", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
 
 /// Arguments that hold SQL. A shared copy shows it without its values.
 const SQL: &[&str] = &[
@@ -262,7 +268,7 @@ mod tests {
     #[test]
     fn a_type_is_shown_whole_and_an_index_on_an_expression_without_its_value() {
         let shown = |role, value| shown_argument(role, value, &TEST_GRAMMAR);
-        for role in ["column_type", "data_type", "native", "parent_type"] {
+        for role in ["child_type", "column_type", "data_type", "native", "parent_type"] {
             for data_type in ["varchar(36)", "enum('new','paid')"] {
                 assert_eq!(shown(role, data_type).as_deref(), Some(data_type), "{role}");
             }

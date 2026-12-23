@@ -281,7 +281,7 @@ impl CreateIndex<'_> {
                 dated = if r.valid_since.is_some() { "yes" } else { "no" },
                 since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
                 scored = if r.score.is_some() { "yes" } else { "no" },
-                score = r.score.map(|s| format!("{s:.0}")).unwrap_or_default()
+                score = r.score.map(|s| format::digits(format!("{s:.0}"))).unwrap_or_default()
             ),
             t!("check.tuning_advice.create.summary.weighs", table = &ix.table),
             behind,

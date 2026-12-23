@@ -668,7 +668,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
         summary.push(t!(
             "check.missing_index.summary.azure",
             scored = if score.is_some() { "yes" } else { "no" },
-            score = score.map(|s| format!("{s:.0}")).unwrap_or_default()
+            score = score.map(|s| format::digits(format!("{s:.0}"))).unwrap_or_default()
         ));
     }
     f.summary = summary.join(" ");

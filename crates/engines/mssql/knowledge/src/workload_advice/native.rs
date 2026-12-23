@@ -218,6 +218,9 @@ impl FailureReason {
     }
 }
 
+/// The states that `sys.database_automatic_tuning_options` documents for what is asked for and what is in effect.
+pub const OPTION_STATES: &[&str] = &["OFF", "ON", "DEFAULT"];
+
 /// Closed set of documented `sys.database_automatic_tuning_options.reason_desc` state codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutomaticTuningReasonCode {

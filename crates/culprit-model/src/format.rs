@@ -362,9 +362,9 @@ pub fn friendly_date(iso: &str, now: &str) -> String {
     }
 }
 
-/// [`friendly_date`] relative to today (UTC).
-pub fn friendly_date_today(iso: &str) -> String {
-    friendly_date(iso, &chrono::Utc::now().format("%Y-%m-%d").to_string())
+/// [`friendly_date_value`] relative to today (UTC).
+pub fn friendly_date_today(iso: &str) -> crate::i18n::MessageValue {
+    friendly_date_value(iso, &chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 /// Two moments (ISO 8601) as UTC dates and times: (day, time) of each, "Oct 11" and "13:58".

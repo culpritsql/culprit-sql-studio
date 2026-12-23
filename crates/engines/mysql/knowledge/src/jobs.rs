@@ -410,7 +410,7 @@ pub fn present(
         summary: message!(
             "view.mysql_events.summary",
             setting = setting_label(scope.scheduler_setting),
-            at = scope.scheduler_observed_at.as_str(),
+            at = MessageValue::Timestamp(scope.scheduler_observed_at.as_str().into()),
             zone = scope.session_time_zone.as_ref().map(MessageValue::from).unwrap_or_else(unknown)
         )
         .into(),

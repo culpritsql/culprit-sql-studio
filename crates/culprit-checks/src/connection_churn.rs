@@ -167,7 +167,12 @@ fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
         t!("check.connection_churn.title.server", n = churn.rate, rate = &rate)
     };
     let mut summary = vec![if let Some(period) = &churn.native_period {
-        t!("view.connection_outcomes.churn_period", rate = &rate, reset = &period.reset_at, at = &period.observed_at)
+        t!(
+            "view.connection_outcomes.churn_period",
+            rate = &rate,
+            reset = format::moment(&period.reset_at),
+            at = format::moment(&period.observed_at)
+        )
     } else {
         t!(
             "check.connection_churn.summary.accepted",

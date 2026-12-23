@@ -146,7 +146,7 @@ fn words(case: &CompilationQueue<'_>) -> Words {
                 Some(t!(
                     "check.compile_queue.candidate",
                     memory = format::bytes(candidate.memory_bytes),
-                    at = candidate.compiled_at
+                    at = format::moment(candidate.compiled_at)
                 ))
             })
             .collect(),

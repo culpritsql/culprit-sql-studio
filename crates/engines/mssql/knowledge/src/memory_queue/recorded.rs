@@ -199,12 +199,16 @@ pub(super) fn words(case: &QueuePoint, grammar: &culprit_model::GrammarProfile) 
     finding.summary = if case.source_state == SourceState::Partial {
         t!(
             "check.memory_queue.recorded.summary.partial",
-            at = &case.observed_at,
+            at = format::moment(&case.observed_at),
             n = case.waiting,
             count = format::count(case.waiting as f64)
         )
     } else {
-        t!("check.memory_queue.recorded.summary", at = &case.observed_at, count = format::count(case.waiting as f64))
+        t!(
+            "check.memory_queue.recorded.summary",
+            at = format::moment(&case.observed_at),
+            count = format::count(case.waiting as f64)
+        )
     };
     if case.has_ordinary_reservation {
         finding.summary.push(' ');

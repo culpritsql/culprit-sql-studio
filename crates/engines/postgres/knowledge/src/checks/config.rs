@@ -134,7 +134,7 @@ impl<'s> VacuumScaleAdvice<'s> {
             t!("check.config.autovacuum_scale.title", share = format::percent(trigger / rows), table = &table.name),
             t!(
                 "check.config.autovacuum_scale.summary",
-                factor = &self.configured_factor,
+                factor = format::digits(self.configured_factor.clone()),
                 table = table.qualified(),
                 rows = format::count(rows),
                 changed = format::count(trigger)
@@ -619,7 +619,7 @@ fn statements_evicted_words<P, C, V, W>(
             per_round = format::count(per_round),
             per_round_default = raised_from.map(|d| format::count(per_round_at(d))).unwrap_or_default(),
             max = &max_said,
-            default = raised_from.map(|d| format!("{d:.0}")).unwrap_or_default(),
+            default = raised_from.map(|d| format::digits(format!("{d:.0}"))).unwrap_or_default(),
             estimate = estimate,
             entries = format::count(entries),
             rated = if per_day.is_some() { "yes" } else { "no" },
