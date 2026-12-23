@@ -1,8 +1,8 @@
 use super::profile_registry;
-use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialResolver};
-#[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
-use culprit_model::AuthKind;
+use culprit_auth::{ConfiguredCredentials, CredentialProfile};
 use serde_json::json;
+#[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
+use {culprit_auth::CredentialResolver, culprit_model::AuthKind};
 
 #[test]
 fn azure_profile_schema_and_construction_follow_the_compiled_capability_without_token_acquisition() {
