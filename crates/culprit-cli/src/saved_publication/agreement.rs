@@ -7,6 +7,8 @@
 //! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test. What the masked record hides
 //! is compared field by field in Workspace's `disclosure_both_sides`.
 
+mod live;
+
 use super::SavedWorkspace;
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
@@ -40,7 +42,7 @@ const OWN_WORDS: &[(&str, &str)] = &[
     ("waits.next", "names the tool that samples the waits now"),
 ];
 
-/// Tools this test doesn't ask, with the reason. This list only gets shorter.
+/// Tools that neither this test nor the one of the live answers asks, with the reason. This list only gets shorter.
 const NOT_ASKED: &[(&str, &str)] = &[
     ("list_connections", "connections, not a scan"),
     ("mark", "writes a mark, prints no scan"),
@@ -53,14 +55,10 @@ const NOT_ASKED: &[(&str, &str)] = &[
     ("query_plan", "a plan drawn as text, not the report's tree"),
     ("plan_insights", "a plan drawn as text, not the report's tree"),
     ("last_actual_plan", "needs a measured run"),
-    ("what_changed", "two periods, not one scan"),
     ("events", "changes over time, not one scan"),
     ("cloud_metrics", "needs a cloud account"),
     ("explain", "needs a database"),
-    ("live", "needs a database"),
-    ("blocking", "needs a database"),
     ("deadlocks", "needs a database"),
-    ("query_progress", "needs a database"),
     ("verify", "needs a database"),
     ("run_query", "needs a database"),
     ("window", "needs a warehouse"),
@@ -384,7 +382,8 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
                 let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
                 wrong.extend(check(&format!("{name}: culprit {}", command[0]), &answer, &report, None, &mut own));
             }
-            let asked = tools.iter().filter(|tool| NOT_ASKED.iter().all(|(name, _)| name != *tool));
+            let skipped = |tool: &str| live::ASKED.contains(&tool) || NOT_ASKED.iter().any(|(name, _)| *name == tool);
+            let asked = tools.iter().filter(|tool| !skipped(tool));
             for (tool, asks) in asked.flat_map(|tool| match *tool {
                 "query" => vec![(tool, json!({ "query_id": query }))],
                 "finding" => vec![(tool, json!({ "id": finding }))],

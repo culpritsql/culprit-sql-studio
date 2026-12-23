@@ -15,17 +15,25 @@ mod plan_parity;
 
 struct SavedWorkspace {
     workspace: Arc<Workspace>,
+    /// Gives an opened workspace what reads its databases. Without it no database is read.
+    reading: Reading,
     store: Arc<Memory>,
     root: tempfile::TempDir,
 }
 
+type Reading = Box<dyn Fn(Workspace) -> Workspace + Send + Sync>;
+
 impl SavedWorkspace {
     fn new() -> Self {
+        Self::reading(|workspace| workspace)
+    }
+
+    fn reading(reading: impl Fn(Workspace) -> Workspace + Send + Sync + 'static) -> Self {
         let root = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let store = Arc::new(Memory::default());
         let workspace = Workspace::create_in(root.path().join("workspace"), roster, store.clone()).unwrap();
-        Self { workspace: Arc::new(workspace), store, root }
+        Self { workspace: Arc::new(reading(workspace)), reading: Box::new(reading), store, root }
     }
 
     async fn publish(&self, arguments: &[&str]) -> String {
@@ -36,6 +44,7 @@ impl SavedWorkspace {
                 .unwrap();
         let mut document = tempfile::tempfile().unwrap();
         let out = Out::plain(cli.format.unwrap_or(crate::Format::Json), Some(document.try_clone().unwrap()));
+        let workspace = (self.reading)(workspace);
         assert_eq!(dispatch(cli.command, workspace, &out).await.unwrap(), 0, "{arguments:?}");
         out.flush().unwrap();
         document.rewind().unwrap();
