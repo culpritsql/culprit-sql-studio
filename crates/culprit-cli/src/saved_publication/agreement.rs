@@ -30,6 +30,15 @@ const OWN_WORDS: &[(&str, &str)] = &[
     ("query.hottest_operator.cost_share", "the plan's owner works it out, the app gets it with the plan's view"),
     ("query.hottest_operator.time_share", "the plan's owner works it out, the app gets it with the plan's view"),
     ("locked.needs", "words for the codes in `missing`, which the app shows as they are"),
+    ("tables.table", "a table's schema and name in the one word that the tool takes back"),
+    ("tables.indexes", "how many indexes the table has"),
+    ("table", "a table's schema and name in the one word that the tool takes back"),
+    ("note", "how many plans of the scan the index usage is read from"),
+    ("change_data_capture", "explained from the catalog when it's asked for"),
+    ("indexes.persisted_configuration", "explained from the catalog when it's asked for"),
+    ("indexes.columnstore_configuration", "explained from the catalog when it's asked for"),
+    ("indexes.used_by_captured_plans", "the summary lists it by plan, here it's by index"),
+    ("waits.next", "names the tool that samples the waits now"),
 ];
 
 /// Impacts that an export hides as "…", with the reason. This list only gets shorter.
@@ -47,14 +56,12 @@ const NOT_ASKED: &[(&str, &str)] = &[
     ("mark", "writes a mark, prints no scan"),
     ("export_finding", "Markdown for a person"),
     ("dashboard", "one shared record already, except the tool each tile leads to"),
-    ("schema", "not yet the report's fields"),
-    ("waits", "not yet the report's fields"),
     ("index_advice", "one shared record already"),
     ("lint_sql", "SQL that was never scanned"),
     ("drift", "two scans, one shared record already"),
     ("scan", "needs a database"),
-    ("query_plan", "not yet the report's fields"),
-    ("plan_insights", "not yet the report's fields"),
+    ("query_plan", "a plan drawn as text, not the report's tree"),
+    ("plan_insights", "a plan drawn as text, not the report's tree"),
     ("last_actual_plan", "needs a measured run"),
     ("what_changed", "two periods, not one scan"),
     ("events", "changes over time, not one scan"),
@@ -96,12 +103,23 @@ struct Published {
     report: Value,
     /// The one brief of the finding that is asked for.
     brief: String,
+    /// The schema and name of the table that is asked for.
+    table: [Value; 2],
 }
 
 impl Published {
     /// The record that a door printed at `path`.
     fn original(&self, path: &str, printed: &Value) -> Option<Value> {
         let position = |list: &Value| list.as_array()?.iter().position(|entry| entry["id"] == printed["id"]);
+        let snapshot = &self.report["snapshot"];
+        let [schema, table] = &self.table;
+        let of_table = |list: &str| {
+            let mut rows = snapshot[list].as_array()?.iter();
+            rows.find(|row| [&row["schema"], &row["table"], &row["name"]] == [schema, table, &printed["name"]]).cloned()
+        };
+        let find_table = |schema: &Value, name: &Value| {
+            snapshot["tables"].as_array()?.iter().find(|row| [&row["schema"], &row["name"]] == [schema, name]).cloned()
+        };
         match path {
             "query" => {
                 let at = position(&self.report["snapshot"]["workload"]["queries"])?;
@@ -124,8 +142,17 @@ impl Published {
                 locked.iter().find(|locked| locked["check"]["id"] == printed["check"]["id"]).cloned()
             }
             "finding" => Some(self.report["findings"][position(&self.report["findings"])?].clone()),
-            _ => None,
+            "tables" => find_table(&printed["schema"], &printed["name"]),
+            "columns" | "indexes" | "foreign_keys" => of_table(path),
+            "referenced_by" => snapshot["foreign_keys"].as_array()?.iter().find(|key| *key == printed).cloned(),
+            field => find_table(schema, table)?.get(field).cloned(),
         }
+    }
+
+    /// How many rows a list of `schema` has: all tables, or what belongs to the table that is asked for.
+    fn rows(&self, list: &str) -> usize {
+        let rows = self.report["snapshot"][list].as_array().into_iter().flatten();
+        rows.filter(|row| list == "tables" || [&row["schema"], &row["table"]] == self.table.each_ref()).count()
     }
 }
 
@@ -150,7 +177,20 @@ fn compare(path: &str, printed: &Value, original: &Value, own: &mut BTreeSet<Str
         (Value::Object(fields), Value::Object(known)) => {
             for (name, value) in fields {
                 let path = format!("{path}.{name}");
-                compare(&path, value, known.get(name).unwrap_or(&json!("no such field")), own, wrong);
+                let rows = |list: &str| known.get(list).and_then(Value::as_array);
+                if let Some(rows) = name.strip_suffix("_total").and_then(rows) {
+                    if *value != rows.len() {
+                        wrong.push(format!("{path} is {value}, and the report has {}", rows.len()));
+                    }
+                    continue;
+                }
+                // Only a list that says how many rows there are may be shorter than the record's.
+                match (value.as_array(), rows(name)) {
+                    (Some(items), Some(rows)) if fields.contains_key(&format!("{name}_total")) => {
+                        items.iter().zip(rows).for_each(|(item, row)| compare(&path, item, row, own, wrong));
+                    }
+                    _ => compare(&path, value, known.get(name).unwrap_or(&json!("no such field")), own, wrong),
+                }
             }
         }
         (Value::Array(items), Value::Array(known)) if items.len() == known.len() => {
@@ -365,25 +405,55 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
                 let text = workspace.publish(&["--format", "text", "show", "demo", finding]).await;
                 (SqlDisclosure::redacted(engine), text)
             };
-            let report = Published { report, brief };
+            let table = match &report["snapshot"]["indexes"][0] {
+                Value::Null => ["schema", "name"].map(|field| report["snapshot"]["tables"][0][field].clone()),
+                index => ["schema", "table"].map(|field| index[field].clone()),
+            };
+            // By its name alone, because the shared scan of some engines hides the schema.
+            let selector = table[1].clone();
+            let report = Published { report, brief, table };
             for command in [&["top", "demo"][..], &["show", "demo", finding]].into_iter().filter(|_| !original) {
                 let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
                 wrong.extend(check(&format!("{name}: culprit {}", command[0]), &answer, &report, None, &mut own));
             }
-            for tool in tools.iter().filter(|tool| NOT_ASKED.iter().all(|(name, _)| name != *tool)) {
-                let mut args = serde_json::Map::from_iter([("connection".to_string(), json!("demo"))]);
-                match *tool {
-                    "query" => args.insert("query_id".into(), json!(query)),
-                    "finding" => args.insert("id".into(), json!(finding)),
-                    "findings" => args.insert("limit".into(), json!(100)),
-                    _ => None,
-                };
+            let asked = tools.iter().filter(|tool| NOT_ASKED.iter().all(|(name, _)| name != *tool));
+            for (tool, asks) in asked.flat_map(|tool| match *tool {
+                "query" => vec![(tool, json!({ "query_id": query }))],
+                "finding" => vec![(tool, json!({ "id": finding }))],
+                "findings" => vec![(tool, json!({ "limit": 100 }))],
+                "schema" => vec![(tool, json!({})), (tool, json!({ "table": selector }))],
+                // The app works out its waits from the report, so the masked record of the CLI is the one to compare.
+                "waits" if original => vec![],
+                _ => vec![(tool, json!({}))],
+            }) {
+                let mut args = asks.as_object().unwrap().clone();
+                args.insert("connection".into(), json!("demo"));
                 let reply = server.handle("agreement", tool, args).await;
                 let body = &reply.content[0].as_text().unwrap().text;
                 assert_ne!(reply.is_error, Some(true), "{tool}: {body}");
                 let cut = CUTS.iter().find(|(name, _)| name == tool).map(|(_, chars)| (policy, *chars));
-                let answer = serde_json::from_str(body).unwrap();
-                wrong.extend(check(&format!("{name}: MCP {tool}, {access:?}"), &answer, &report, cut, &mut own));
+                let answer: Value = serde_json::from_str(body).unwrap();
+                let door = format!("{name}: MCP {tool}, {access:?}");
+                if *tool == "waits" {
+                    let mut record = workspace.json(&["--format", "json", "waits", "demo"]).await;
+                    for part in ["waits", "pressure"] {
+                        records::shorten(&mut record[part], policy, 300);
+                    }
+                    let mut lines = Vec::new();
+                    compare("waits", &answer, &record, &mut own, &mut lines);
+                    wrong.extend(lines.into_iter().map(|line| format!("{door}: {line}")));
+                    continue;
+                }
+                if *tool == "schema" {
+                    let of_table = ["columns", "indexes", "foreign_keys"];
+                    for list in if asks["table"].is_null() { &["tables"][..] } else { &of_table } {
+                        let (printed, known) = (answer[*list].as_array().map_or(0, Vec::len), report.rows(list));
+                        if printed != known {
+                            wrong.push(format!("{door}: {list} has {printed} rows, and the report has {known}"));
+                        }
+                    }
+                }
+                wrong.extend(check(&door, &answer, &report, cut, &mut own));
             }
         }
     }
