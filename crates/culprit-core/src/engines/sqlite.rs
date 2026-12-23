@@ -81,7 +81,7 @@ impl NativeEngineSpec for Sqlite {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
         None
     }
 

@@ -69,8 +69,8 @@ impl NativeEngineSpec for ClickHouse {
         &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        Some(reads::TERMINAL_HISTORY_WORDING)
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        Some(reads::HISTORY_WORDING)
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

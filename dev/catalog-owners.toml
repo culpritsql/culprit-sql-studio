@@ -245,6 +245,8 @@ keys = [
   "common.widen_index.keeps",
   "common.widen_index.lookups",
   "common.widen_index.unique",
+  "core.changes.coverage.query_store",
+  "core.changes.reason.query_store",
   "core.changes.switch.query_store",
   "core.changes.switch.query_store_what",
   "engine.aws.iam_sql_server",
@@ -1815,9 +1817,7 @@ keys = [
 fragment = "crates/culprit-core/locales/core"
 prefixes = [
   "core.changes.counts.",
-  "core.changes.coverage.",
   "core.changes.headline.",
-  "core.changes.reason.",
   "core.changes.status.",
   "core.changes.time.",
   "core.changes.workload.",
@@ -1857,8 +1857,15 @@ prefixes = [
   "model.window_of.",
 ]
 keys = [
+  "core.changes.coverage.native_intervals",
+  "core.changes.coverage.scans",
+  "core.changes.coverage.slow_log",
   "core.changes.much",
   "core.changes.per_run",
+  "core.changes.reason.native_intervals",
+  "core.changes.reason.no_data",
+  "core.changes.reason.scans",
+  "core.changes.reason.slow_log",
   "core.changes.switch.captured",
   "core.changes.switch.captured_what",
   "core.changes.times",

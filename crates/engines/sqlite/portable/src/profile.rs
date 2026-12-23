@@ -385,9 +385,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason: no_storage_latency_samples,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
         missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
-        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
-        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
-        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -414,7 +411,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: false,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },

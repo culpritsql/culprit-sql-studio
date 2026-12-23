@@ -611,9 +611,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason: no_storage_latency_samples,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
         missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
-        retained_interval_coverage,
-        retained_interval_incomplete,
-        retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -639,7 +636,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: true,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
@@ -978,24 +974,6 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
             None => t!("view.waits.source.server_totals"),
         },
     )
-}
-
-#[cfg(feature = "native-profile")]
-fn retained_interval_coverage(share: &str) -> Option<String> {
-    Some(t!("core.changes.coverage.query_store", share = share))
-}
-
-#[cfg(feature = "native-profile")]
-fn retained_interval_incomplete() -> Option<String> {
-    Some(t!("core.changes.reason.query_store"))
-}
-
-#[cfg(feature = "native-profile")]
-fn retained_interval_plan_switch(from: &str, to: &str, what: Option<&str>) -> Option<String> {
-    Some(match what {
-        None => t!("core.changes.switch.query_store", from = from, to = to),
-        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
-    })
 }
 
 fn many_keys_phrase(verb: &str) -> String {

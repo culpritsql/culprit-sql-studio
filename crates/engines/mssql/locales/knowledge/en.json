@@ -809,6 +809,8 @@
   "common.widen_index.keeps": "The statement keeps its keys, their order, its filter and the columns it already includes; restate DATA_COMPRESSION, FILLFACTOR or its partition scheme in it if the index uses them.",
   "common.widen_index.lookups": "{index} already has the right keys but makes every matching row go back to the table for {columns}. Rebuild it with those columns included so it covers the query.",
   "common.widen_index.unique": "It stays unique. If {index} enforces a UNIQUE constraint rather than being a unique index, SQL Server refuses the rebuild (error 1907): create a separate index with these keys and included columns instead.",
+  "core.changes.coverage.query_store": "Query Store has data for {share} of the baseline period; queries missing from it may not have been recorded.",
+  "core.changes.reason.query_store": "Query Store has no data for the baseline period",
   "core.changes.switch.query_store": "when SQL Server switched from plan {from} to plan {to}",
   "core.changes.switch.query_store_what": "when SQL Server switched from plan {from} to plan {to} ({what})",
   "engine.aws.iam_sql_server": "Amazon RDS for SQL Server does not support IAM database authentication",

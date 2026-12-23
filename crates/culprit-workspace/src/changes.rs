@@ -56,8 +56,12 @@ pub(crate) async fn describe_switches(
         switch.from_label = from_label;
         switch.to_label = to_label;
         switch.what = what;
-        change.headline =
-            culprit_model::changes::headline_in(change, engine.spec(), changes.source, changes.min_executions);
+        change.headline = culprit_model::changes::headline(
+            change,
+            culprit_core::native_spec(engine).history_wording(),
+            changes.source,
+            changes.min_executions,
+        );
     }
     Ok(())
 }
@@ -410,7 +414,7 @@ mod tests {
         let comparison: Changes = compare_queries(
             "shop",
             engine,
-            culprit_core::native_spec(engine).terminal_history_wording(),
+            culprit_core::native_spec(engine).history_wording(),
             input,
             &CompareOptions::default(),
         );
@@ -430,7 +434,7 @@ pub(crate) fn compare_in(
     culprit_model::changes::compare_queries(
         connection,
         engine,
-        culprit_core::native_spec(engine).terminal_history_wording(),
+        culprit_core::native_spec(engine).history_wording(),
         data,
         options,
     )
@@ -441,7 +445,7 @@ mod comparison_tests {
     use super::compare_in;
     use culprit_model::changes::{
         ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
-        QueryPeriods, dated_time, headline_in, run_time, short_time, times,
+        QueryPeriods, dated_time, headline, run_time, short_time, times,
     };
     use culprit_model::workload::TimelineSource;
     use culprit_model::{format, t};
@@ -533,7 +537,15 @@ mod comparison_tests {
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let scoped = compare_in("shop", owner, periods.clone(), &options);
             assert_eq!(
-                format!("{:?}", headline_in(&scoped.queries[0], owner.spec(), scoped.source, scoped.min_executions)),
+                format!(
+                    "{:?}",
+                    headline(
+                        &scoped.queries[0],
+                        culprit_core::native_spec(owner).history_wording(),
+                        scoped.source,
+                        scoped.min_executions
+                    )
+                ),
                 expected.next().unwrap()
             );
             assert_eq!(format!("{:?}", scoped), expected.next().unwrap(), "{:?}", owner.id());
@@ -704,7 +716,12 @@ mod comparison_tests {
                 out.push(format!(
                     "{engine:?} {source:?} {:?}: {}",
                     c.status,
-                    culprit_model::changes::headline_in(c, roster.require(&engine).unwrap().spec(), source, 10.0)
+                    headline(
+                        c,
+                        culprit_core::native_spec(roster.require(&engine).unwrap()).history_wording(),
+                        source,
+                        10.0
+                    )
                 ));
             }
         }

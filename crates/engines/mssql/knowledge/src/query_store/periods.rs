@@ -1,4 +1,17 @@
 //! Query Store period aggregation uses only the native population selected for the read.
+
+use culprit_model::{t, workload::HistoryWording};
+
+/// What Query Store says about a comparison that its history covers in part, and about its numbered plans.
+pub const HISTORY_WORDING: HistoryWording = HistoryWording {
+    coverage: |share| t!("core.changes.coverage.query_store", share = share),
+    incomplete: || t!("core.changes.reason.query_store"),
+    plan_switch: Some(|from, to, what| match what {
+        None => t!("core.changes.switch.query_store", from = from, to = to),
+        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
+    }),
+};
+
 const MAX_QUERIES: usize = 400;
 /// Period boundaries snap to the start of the Query Store interval they fall in.
 fn snapped(b0: &str, r0: &str) -> String {

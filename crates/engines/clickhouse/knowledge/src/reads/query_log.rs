@@ -5,7 +5,7 @@ use culprit_model::{
     Result,
     period::{Period, PeriodStats},
     plan::{DefinitionPayload, PayloadUnavailable},
-    workload::{QueryTrend, TerminalHistoryWording, Timeline, TimelineSource, Workload},
+    workload::{HistoryWording, QueryTrend, Timeline, TimelineSource, Workload},
 };
 
 use super::{
@@ -16,9 +16,10 @@ use crate::evidence::{CapturedWorkload, ClickHouseObservation};
 
 const SAMPLE_BYTES: usize = 4096;
 
-pub const TERMINAL_HISTORY_WORDING: TerminalHistoryWording = TerminalHistoryWording {
+pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     coverage: |share| culprit_model::t!("provider.clickhouse.compare", share = share),
     incomplete: || culprit_model::t!("provider.clickhouse.timeline"),
+    plan_switch: None,
 };
 
 async fn families<D: DeclaredRead<DriverRow = FamilyRow>>(
@@ -100,7 +101,7 @@ impl WorkloadLog {
         recent: &Period,
         endpoint_labels: &str,
     ) -> Result<ComparedPeriods> {
-        let limitation = (TERMINAL_HISTORY_WORDING.incomplete)();
+        let limitation = (HISTORY_WORDING.incomplete)();
         let mut queries = BTreeMap::<String, FamilyPeriods>::new();
         let mut totals = [PeriodStats::default(), PeriodStats::default()];
         for (index, period) in [baseline, recent].into_iter().enumerate() {

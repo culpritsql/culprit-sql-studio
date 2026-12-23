@@ -51,7 +51,7 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution;
     fn statements(&self) -> &dyn NativeStatementCounters;
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording>;
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording>;
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 }
@@ -188,7 +188,7 @@ impl NativeEngineSpec for Portable {
         &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
     }
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
         None
     }
 

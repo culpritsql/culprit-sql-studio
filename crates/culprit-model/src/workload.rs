@@ -1104,13 +1104,22 @@ impl TimelineSource {
     pub const fn is_complete_interval_history(self) -> bool {
         matches!(self, Self::IntervalHistory)
     }
+
+    /// Whether the engine recorded this history of its statements, so that its own words describe it.
+    pub(crate) const fn is_recorded_by_the_engine(self) -> bool {
+        matches!(self, Self::IntervalHistory | Self::TerminalQueryLog)
+    }
 }
 
-/// Native wording for a terminal-event history's coverage and missing comparison.
+/// An engine's own words for the query history it records.
 #[derive(Clone, Copy)]
-pub struct TerminalHistoryWording {
+pub struct HistoryWording {
+    /// How much of the baseline period the history covers.
     pub coverage: fn(&str) -> String,
+    /// Why a query can't be compared when the history misses the baseline period.
     pub incomplete: fn() -> String,
+    /// The switch between two plans that the history numbers, and what differs between them when known.
+    pub plan_switch: Option<fn(&str, &str, Option<&str>) -> String>,
 }
 
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.

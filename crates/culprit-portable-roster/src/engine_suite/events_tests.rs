@@ -5,7 +5,7 @@ mod tests {
     use culprit_model::events::{around_then, link};
 
     use crate as culprit_portable_roster;
-    use culprit_model::changes::compare_in;
+    use culprit_model::changes::compare_queries;
     use culprit_model::events::{correlate_for_grammar, correlate_in};
     type ChangeEvent = culprit_model::events::ChangeEvent<()>;
     type Changes = culprit_model::changes::Changes<()>;
@@ -40,9 +40,10 @@ mod tests {
             unavailable: None,
             periods_from_scans: None,
         };
-        compare_in(
+        compare_queries(
             "shop",
             super::super::fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES),
+            None,
             data,
             &CompareOptions::default(),
         )

@@ -616,9 +616,6 @@ pub struct NativeReadingPresentation {
     pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
     pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
     pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
-    pub retained_interval_coverage: fn(&str) -> Option<String>,
-    pub retained_interval_incomplete: fn() -> Option<String>,
-    pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
 }
 
 /// Relations and commands whose entire workload may be attributed to catalog inspection.
@@ -1671,18 +1668,6 @@ impl Profile {
         (self.reporting.is_reader_lock_wait)(wait_type)
     }
 
-    pub fn retained_interval_coverage(&self, share: &str) -> Option<String> {
-        (self.reporting.native_readings?.retained_interval_coverage)(share)
-    }
-
-    pub fn retained_interval_incomplete(&self) -> Option<String> {
-        (self.reporting.native_readings?.retained_interval_incomplete)()
-    }
-
-    pub fn retained_interval_plan_switch(&self, from: &str, to: &str, what: Option<&str>) -> Option<String> {
-        (self.reporting.native_readings?.retained_interval_plan_switch)(from, to, what)
-    }
-
     pub fn wait_log_category_meaning(&self) -> String {
         self.reporting.wait_log_category_meaning.render()
     }
@@ -1852,18 +1837,6 @@ pub fn validate_numeric_session_id(session: &str) -> crate::Result<()> {
 #[cfg(feature = "native-profile")]
 pub fn storage_file_name(_: crate::FileKind, _: Option<&str>, name: &str) -> String {
     name.to_owned()
-}
-
-pub fn no_retained_interval_coverage(_: &str) -> Option<String> {
-    None
-}
-
-pub fn no_retained_interval_incomplete() -> Option<String> {
-    None
-}
-
-pub fn no_retained_interval_plan_switch(_: &str, _: &str, _: Option<&str>) -> Option<String> {
-    None
 }
 
 #[cfg(feature = "native-profile")]

@@ -26,7 +26,7 @@ pub use parameters::{
     Identity, Parameters, Window, WorkerPoolAdmission, instant, parameter, parse_utc, profile_events,
     worker_pool_admission,
 };
-pub use query_log::{ComparedPeriods, FamilyPeriods, TERMINAL_HISTORY_WORDING};
+pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
 pub use recipes::{
     Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind, SCAN_SOURCES, recipes,
     scan_health_reads,

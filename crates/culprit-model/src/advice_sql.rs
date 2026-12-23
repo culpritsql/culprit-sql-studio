@@ -2182,7 +2182,6 @@ mod tests {
                 verify_log_key: "",
                 storage_wait_key: "",
                 referenced_lock: ReferencedKeyLockKind::Shared,
-                query_store_waits_only: false,
                 can_log_slow_waits: false,
                 storage_comparison: StorageWaitComparison::LogAndStorage,
             },

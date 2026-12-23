@@ -12,8 +12,8 @@ use ts_rs::TS;
 use crate::events::EventLink;
 use crate::format::{self, digits, iso_from_epoch};
 pub use crate::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, sql_timestamp};
-use crate::workload::{TerminalHistoryWording, TimelineSource};
-use crate::{Error, NativeIdentity, Profile, Result, t};
+use crate::workload::{HistoryWording, TimelineSource};
+use crate::{Error, NativeIdentity, Result, t};
 
 /// Which two periods to compare. Everything is optional: by default the recent period is the last half of the
 /// history (at most a day) and the baseline is the same length right before it.
@@ -319,22 +319,18 @@ pub struct Changes<Identity> {
 pub fn compare_queries<Identity>(
     connection: &str,
     engine: crate::Engine,
-    terminal_wording: Option<TerminalHistoryWording>,
+    wording: Option<HistoryWording>,
     data: PeriodData,
     options: &CompareOptions,
 ) -> Changes<Identity> {
-    let profile = engine.spec();
     let min = options.min_executions.max(1.0);
     let covered = data.baseline_coverage >= 0.5;
     let recent_total_ms = data.recent_total.total_ms;
-    let terminal = terminal_wording.unwrap_or(TerminalHistoryWording {
-        coverage: |share| t!("core.changes.coverage.native_intervals", share = share),
-        incomplete: || t!("core.changes.reason.native_intervals"),
-    });
+    let wording = wording.filter(|_| data.source.is_recorded_by_the_engine());
     let mut judged: Vec<QueryChange> = data
         .queries
         .into_iter()
-        .filter_map(|q| judge(q, profile, data.source, covered, recent_total_ms, options, terminal))
+        .filter_map(|q| judge(q, wording, data.source, covered, recent_total_ms, options))
         .collect();
     judged.sort_by(|a, b| a.status.cmp(&b.status).then(b.impact_ms.total_cmp(&a.impact_ms)));
     let unchanged = judged.iter().filter(|q| q.status == ChangeStatus::Unchanged).count();
@@ -351,15 +347,11 @@ pub fn compare_queries<Identity>(
     // A comparison that couldn't be made has no coverage to describe: its reason leads the summary instead.
     if data.unavailable.is_none() && data.baseline_coverage < 0.999 && data.baseline.hours() > 0.0 {
         let share = format::percent(data.baseline_coverage);
-        notes.push(match data.source {
-            source if source.is_complete_interval_history() => profile
-                .retained_interval_coverage(&share)
-                .unwrap_or_else(|| t!("core.changes.coverage.native_intervals", share = share)),
-            TimelineSource::Scans => t!("core.changes.coverage.scans", share = share),
-            TimelineSource::TerminalQueryLog => (terminal.coverage)(&share),
-            TimelineSource::SlowLog => t!("core.changes.coverage.slow_log", share = share),
-            TimelineSource::NativeIntervals => t!("core.changes.coverage.native_intervals", share = share),
-            _ => t!("core.changes.coverage.native_intervals", share = share),
+        notes.push(match (wording, data.source) {
+            (Some(own), _) => (own.coverage)(&share),
+            (None, TimelineSource::Scans) => t!("core.changes.coverage.scans", share = share),
+            (None, TimelineSource::SlowLog) => t!("core.changes.coverage.slow_log", share = share),
+            (None, _) => t!("core.changes.coverage.native_intervals", share = share),
         });
     }
     let workload = WorkloadChange::between(&data.baseline, &data.baseline_total, &data.recent, &data.recent_total);
@@ -392,12 +384,11 @@ pub fn compare_queries<Identity>(
 
 fn judge(
     q: QueryPeriods,
-    profile: &Profile,
+    wording: Option<HistoryWording>,
     source: TimelineSource,
     covered: bool,
     recent_total_ms: Option<f64>,
     options: &CompareOptions,
-    terminal: TerminalHistoryWording,
 ) -> Option<QueryChange> {
     let min = options.min_executions.max(1.0);
     let incomplete = |period: &PeriodStats| {
@@ -428,15 +419,11 @@ fn judge(
     let (plan_switch, same_plan) = plan_switch(&q.plans);
     let reason = match status {
         ChangeStatus::NotComparable if unknown => Some(t!("core.changes.reason.no_data")),
-        ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match source {
-            source if source.is_complete_interval_history() => {
-                profile.retained_interval_incomplete().unwrap_or_else(|| t!("core.changes.reason.native_intervals"))
-            }
-            TimelineSource::Scans => t!("core.changes.reason.scans"),
-            TimelineSource::TerminalQueryLog => (terminal.incomplete)(),
-            TimelineSource::SlowLog => t!("core.changes.reason.slow_log"),
-            TimelineSource::NativeIntervals => t!("core.changes.reason.native_intervals"),
-            _ => t!("core.changes.reason.native_intervals"),
+        ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match (wording, source) {
+            (Some(own), _) => (own.incomplete)(),
+            (None, TimelineSource::Scans) => t!("core.changes.reason.scans"),
+            (None, TimelineSource::SlowLog) => t!("core.changes.reason.slow_log"),
+            (None, _) => t!("core.changes.reason.native_intervals"),
         })),
         _ => None,
     };
@@ -456,7 +443,7 @@ fn judge(
         reason,
         context: Vec::new(),
     };
-    change.headline = headline_in(&change, profile, source, min);
+    change.headline = headline(&change, wording, source, min);
     Some(change)
 }
 
@@ -542,7 +529,7 @@ pub fn times(ratio: f64) -> String {
     t!("common.factor", n = digits(n))
 }
 
-pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, min: f64) -> String {
+pub fn headline(c: &QueryChange, wording: Option<HistoryWording>, source: TimelineSource, min: f64) -> String {
     use crate::format::{count, percent};
     let measured = |period: &PeriodStats| crate::period::mean_per_execution(period.executions, period.total_ms);
     let per_run = |b: &PeriodStats, r: &PeriodStats| {
@@ -551,12 +538,12 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
             |(before, after)| t!("core.changes.per_run", before = run_time(before), after = run_time(after)),
         )
     };
-    // What switched: an engine with retained numbered plan history supplies its own wording; elsewhere it is the plan Culprit captured.
+    // What switched: an engine whose history numbers its plans says it in its own words; elsewhere it is the plan
+    // Culprit captured.
+    let own_switch = wording.filter(|_| source.is_recorded_by_the_engine()).and_then(|own| own.plan_switch);
     let switch_words = |s: &PlanSwitch| -> String {
-        if source.is_complete_interval_history()
-            && let Some(words) = profile.retained_interval_plan_switch(&s.from, &s.to, s.what.as_deref())
-        {
-            return words;
+        if let Some(words) = own_switch {
+            return words(&s.from, &s.to, s.what.as_deref());
         }
         match s.what.as_deref() {
             None => t!("core.changes.switch.captured"),
@@ -814,15 +801,6 @@ pub fn range_times(start: &str, end: &str) -> (String, String) {
         _ => false,
     };
     if long { (dated_time(start), dated_time(end)) } else { (short_time(start), short_time(end)) }
-}
-
-pub fn compare_in<Identity>(
-    connection: &str,
-    engine: crate::Engine,
-    data: PeriodData,
-    options: &CompareOptions,
-) -> Changes<Identity> {
-    compare_queries(connection, engine, None, data, options)
 }
 
 #[cfg(test)]

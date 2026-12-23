@@ -292,7 +292,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: KEY_TEXT,
         storage_wait_key: KEY_TEXT,
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: false,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },

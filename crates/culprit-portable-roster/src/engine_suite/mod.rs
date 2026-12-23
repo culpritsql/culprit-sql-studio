@@ -51,7 +51,6 @@ pub(super) fn plan_fixture(engine: EngineId) -> PortablePlan {
 }
 
 mod actual_tests;
-mod changes_tests;
 mod events_tests;
 mod identifiers;
 mod labels_and_waits;

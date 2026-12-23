@@ -69,8 +69,8 @@ impl NativeEngineSpec for Mssql {
         &culprit_mssql::sql_lint::CONTRIBUTION
     }
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        None
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        Some(culprit_mssql::query_store::periods::HISTORY_WORDING)
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

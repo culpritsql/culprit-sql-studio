@@ -73,7 +73,7 @@ impl NativeEngineSpec for Seventh {
         &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
     }
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
         None
     }
 

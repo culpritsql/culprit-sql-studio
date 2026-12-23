@@ -267,7 +267,6 @@ pub struct UnstableQueryGuidance {
     pub verify_log_key: &'static str,
     pub storage_wait_key: &'static str,
     pub referenced_lock: ReferencedKeyLockKind,
-    pub query_store_waits_only: bool,
     pub can_log_slow_waits: bool,
     pub storage_comparison: StorageWaitComparison,
 }
