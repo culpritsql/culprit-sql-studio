@@ -40,7 +40,12 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     assert!(matches!(save(&mut outbox, content, Err(broken)).await.unwrap(), DiagnosticTurn::Committed));
 
     let large = Box::new(outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap());
-    let too_much = update(&large, vec![open[0].clone(); MAX_DIAGNOSTIC_EPISODES], "too much");
+    let ongoing = (1..MAX_DIAGNOSTIC_EPISODES as i64).map(|index| {
+        let mut incident = uncertain::before_the_restart(&open[0], index);
+        incident.lifecycle = DiagnosticLifecycle::Active;
+        incident
+    });
+    let too_much = update(&large, ongoing.collect(), "too much");
     assert!(matches!(
         save(&mut outbox, large, Ok(Diagnosis::from(too_much))).await.unwrap(),
         DiagnosticTurn::Committed

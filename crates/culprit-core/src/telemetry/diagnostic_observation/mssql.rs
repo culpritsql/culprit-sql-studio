@@ -9,8 +9,7 @@ use crate::telemetry::{
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    CollectionStop, DiagnosticAnalysisStatus, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, MAX_DIAGNOSTIC_INPUTS,
-    collector_fleet::DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, MAX_DIAGNOSTIC_INPUTS, collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::collections::BTreeMap;
 
@@ -55,9 +54,6 @@ pub fn observe_diagnostic_page_tasks(
             focuses.push((episode.id.clone(), *question));
         }
         if existing.is_none() {
-            if prior.len() + revisions.len() >= MAX_DIAGNOSTIC_EPISODES {
-                return Err(CollectionStop::RowLimit.error());
-            }
             revisions
                 .push(DiagnosticRevision::between(None, point, analyzed_at)?.ok_or_else(|| locate_error!(invalid()))?);
         }

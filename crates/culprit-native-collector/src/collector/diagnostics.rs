@@ -291,7 +291,7 @@ async fn analyze_input(
 async fn save(outbox: &mut Outbox, input: Box<DiagnosticInput>, analyzed: Result<Diagnosis>) -> Result<DiagnosticTurn> {
     let diagnosis = match analyzed {
         Ok(diagnosis) => diagnosis,
-        Err(error) => refuse(&input, &error, &culprit_collector::clock::now().to_rfc3339())?,
+        Err(error) => refuse(&input, broken_rule(&error), &culprit_collector::clock::now().to_rfc3339())?,
     };
     Ok(match outbox.commit_or_refuse(input, diagnosis).await? {
         HistoryStep::Saved(()) => DiagnosticTurn::Committed,
@@ -299,10 +299,14 @@ async fn save(outbox: &mut Outbox, input: Box<DiagnosticInput>, analyzed: Result
     })
 }
 
-/// Finish an input that can't be analyzed. No incident changes, and a question that it was to answer ends without one.
-fn refuse(input: &DiagnosticInput, error: &Error, at: &str) -> Result<Diagnosis> {
+fn broken_rule(error: &Error) -> DiagnosisRefusal {
     let rule = error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned);
-    let refusal = DiagnosisRefusal::Content { rule };
+    DiagnosisRefusal::Content { rule }
+}
+
+/// Finish an input that can't be analyzed. No incident is added or ends, and a question that this input was to answer
+/// ends without an answer.
+fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Result<Diagnosis> {
     let mut checkpoint = DiagnosticCheckpoint {
         controller_version: input.controller_version,
         target: input.controller_target()?.clone(),

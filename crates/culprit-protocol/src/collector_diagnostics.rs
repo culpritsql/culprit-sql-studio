@@ -3,7 +3,7 @@ use crate::{DiagnosticCaptureRef, DiagnosticCheckpoint, diagnostic_revision::Dia
 use serde::{Deserialize, Serialize};
 
 mod transition;
-pub use transition::{CheckedTransition, UpdateViolation};
+pub use transition::{CheckedTransition, UpdateViolation, forget_oldest_uncertain};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

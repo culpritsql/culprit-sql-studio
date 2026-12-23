@@ -64,9 +64,15 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
-        episodes: Vec<Episode>,
+        mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        Episode: RevisionEpisode,
+    {
+        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
+            crate::collector_diagnostics::forget_oldest_uncertain(&mut episodes);
+        }
         if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
             return Err(DeliveryProblem::Capacity.error());
         }

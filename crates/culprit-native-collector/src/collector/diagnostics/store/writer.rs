@@ -3,15 +3,18 @@ use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
+    serialization::json_size,
     time::SourceContinuity,
     valid_digest,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
-    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, collector_diagnostics::CheckedTransition,
+    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState,
+    collector_diagnostics::{CheckedTransition, forget_oldest_uncertain},
     diagnostic_revision::RevisionEvidence,
 };
 mod originals;
+use crate::collector::diagnostics::{broken_rule, refuse};
 use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
 use originals::CommitOriginals;
@@ -132,17 +135,18 @@ impl Files {
         input: &DiagnosticInput,
         mut diagnosis: Diagnosis,
     ) -> Result<HistoryStep<Option<DiagnosisRefusal>>> {
-        let step = match self.commit(input, &diagnosis)? {
+        let mut tried = self.commit(input, &diagnosis)?;
+        if matches!(tried, Commit::Refused(_)) && make_room(&mut diagnosis.update) {
+            tried = self.commit(input, &diagnosis)?;
+        }
+        if let Commit::Refused(error) = &tried {
+            let at = diagnosis.update.analyzed_at;
+            diagnosis = refuse(input, broken_rule(error), at.as_str())?;
+            tried = self.commit(input, &diagnosis)?;
+        }
+        let step = match tried {
             Commit::Step(step) => step,
-            Commit::Refused(error) if diagnosis.refusal.is_some() => return Err(error),
-            Commit::Refused(error) => {
-                let at = diagnosis.update.analyzed_at;
-                diagnosis = crate::collector::diagnostics::refuse(input, &error, at.as_str())?;
-                match self.commit(input, &diagnosis)? {
-                    Commit::Step(step) => step,
-                    Commit::Refused(error) => return Err(error),
-                }
-            }
+            Commit::Refused(error) => return Err(error),
         };
         Ok(match step {
             HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusal),
@@ -301,7 +305,7 @@ impl Files {
             || update.checkpoint.input != input.parent
             || update.checkpoint.target != *current.controller_target()?
             || update.checkpoint.controller_version != input.controller_version
-            || culprit_model::serialization::json_size(update, stored::MAX_UPDATE_BYTES).is_err()
+            || json_size(update, stored::MAX_UPDATE_BYTES).is_err()
         {
             return Err(locate_error!(integrity()));
         }
@@ -552,6 +556,11 @@ enum Commit {
     Refused(Error),
 }
 
+fn make_room(update: &mut DiagnosticUpdate) -> bool {
+    json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err()
+        && forget_oldest_uncertain(&mut update.checkpoint.episodes)
+}
+
 /// Room for what the file adds to each row. The encoder still admits every final row.
 const ENVELOPE_ALLOWANCE_BYTES: usize = 2048;
 
@@ -560,13 +569,14 @@ fn sized(
     input: &DiagnosticInput,
     update: &DiagnosticUpdate,
 ) -> Result<(CollectionRequest, Vec<DiagnosticCheckpointPart>)> {
-    let size = culprit_model::serialization::json_size;
-    if size(update, stored::MAX_UPDATE_BYTES).is_err() || size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() {
+    if json_size(update, stored::MAX_UPDATE_BYTES).is_err()
+        || json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err()
+    {
         return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.commit.size"));
     }
     let request = diagnostic_request(input, update, input.controller_target()?)?;
     let page = (request.budget.page_bytes as usize).saturating_sub(ENVELOPE_ALLOWANCE_BYTES);
-    if update.revisions.iter().any(|revision| size(revision, page).is_err()) {
+    if update.revisions.iter().any(|revision| json_size(revision, page).is_err()) {
         return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.commit.revision_size"));
     }
     let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;

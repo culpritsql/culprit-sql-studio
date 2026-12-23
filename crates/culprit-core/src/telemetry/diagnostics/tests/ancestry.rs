@@ -3,8 +3,14 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticReport, NativeRecordIdentity, TelemetryStream, batch_id, digest, reference,
     revision,
 };
-use crate::telemetry::NativeDiagnosticReport;
-use culprit_protocol::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
+use crate::telemetry::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
+    NativeDiagnosticReport,
+};
+use culprit_protocol::{
+    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES,
+    collector_diagnostics::forget_oldest_uncertain,
+};
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
     let mut row = revision();
@@ -141,4 +147,76 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
     update.revisions.pop();
     update.analyzed_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00.000000001Z").unwrap();
     assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
+}
+
+#[test]
+fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision() {
+    use crate::collector_diagnostics::DiagnosticUpdate;
+    let at = |second: u32| culprit_model::UtcInstant::parse(&format!("2026-11-14T08:00:{second:02}Z")).unwrap();
+    let incidents = [1_u32, 2, 3, 4].map(|second| {
+        let (first, page) = (reference("baseline"), format!("5:1:4{second}"));
+        let signal = super::page_signal(&first, &page);
+        let mut incident = DiagnosticEpisode::start(super::activity_scope(), signal, at(second), first).unwrap();
+        // The oldest one is still observed.
+        incident.lifecycle = if second == 1 { DiagnosticLifecycle::Active } else { DiagnosticLifecycle::Uncertain };
+        incident
+    });
+    let update = |kept: &[usize]| DiagnosticUpdate {
+        step_id: digest(b"make room"),
+        analyzed_at: at(5),
+        checkpoint: DiagnosticCheckpoint {
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            target: incidents[0].scope.target.clone(),
+            input: reference("baseline").capture_ref(),
+            episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
+        },
+        revisions: vec![],
+        historical_episodes: vec![],
+    };
+    let previous = update(&[0, 1, 2, 3]).checkpoint;
+    for (kept, allowed) in [
+        (&[0, 1, 2, 3][..], true),
+        (&[0, 2, 3], true),
+        (&[0], true),
+        (&[0, 1, 2], false),
+        (&[0, 1, 3], false),
+        (&[1, 2, 3], false),
+    ] {
+        assert_eq!(update(kept).checked_transition(Some(&previous)).is_ok(), allowed, "{kept:?}");
+    }
+    let mut full = previous.episodes;
+    for left in [&[0, 2, 3][..], &[0, 3], &[0]] {
+        assert!(forget_oldest_uncertain(&mut full));
+        assert_eq!(full, update(left).checkpoint.episodes);
+    }
+    assert!(!forget_oldest_uncertain(&mut full));
+}
+
+#[test]
+fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds() {
+    let start = culprit_model::UtcInstant::parse("2026-11-14T08:00:00Z").unwrap();
+    let mut incidents = (0..=MAX_DIAGNOSTIC_EPISODES)
+        .map(|index| {
+            let (first, page) = (reference("baseline"), format!("5:1:{}", index + 1));
+            let signal = super::page_signal(&first, &page);
+            let seen = start.datetime() + chrono::TimeDelta::seconds(index as i64);
+            let seen = culprit_model::UtcInstant::parse(&seen.to_rfc3339()).unwrap();
+            let mut incident = DiagnosticEpisode::start(super::activity_scope(), signal, seen, first).unwrap();
+            // The oldest one is still observed.
+            incident.lifecycle = if index == 0 { DiagnosticLifecycle::Active } else { DiagnosticLifecycle::Uncertain };
+            incident
+        })
+        .collect::<Vec<_>>();
+    let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
+    let publish = |incidents: &[DiagnosticEpisode]| {
+        DiagnosticFocusUpdate::publish(&target, &input, incidents.to_vec(), vec![]).map(|commit| commit.checkpoint)
+    };
+    let kept = publish(&incidents).unwrap().episodes;
+    assert_eq!(kept[0], incidents[0]);
+    assert_eq!(kept[1..], incidents[1 + MAX_DIAGNOSTIC_EPISODES / 4..]);
+
+    for incident in &mut incidents {
+        incident.lifecycle = DiagnosticLifecycle::Active;
+    }
+    assert!(publish(&incidents).is_err(), "none of these may leave");
 }

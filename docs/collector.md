@@ -2453,6 +2453,9 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   isn't recorded; if a later sample still shows it, it starts there.
 - Any other reason is the rule that the sample broke.
 
+An uncertain incident from before a server restart or a failover never ends by itself. When the saved state of a
+database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
+
 Three ages show where evidence is stuck. All three count from the end of the capture, so a capture keeps its age when it
 moves on:
 

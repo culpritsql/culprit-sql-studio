@@ -27,6 +27,7 @@ mod session_authority;
 mod shared;
 mod shared_source_read;
 mod task_holders;
+mod uncertain;
 use super::*;
 use crate::collector::delivery::{recovery::*, sink::*};
 use std::sync::Arc;

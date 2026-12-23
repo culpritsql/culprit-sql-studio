@@ -15,7 +15,9 @@ use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceCont
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES, collector_fleet::ActivityPolicy,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
@@ -119,6 +121,21 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     assert_eq!(replay.focuses, update.focuses);
     rows.reverse();
     assert!(analyze(&rows, None).is_err());
+}
+
+/// These points stay uncertain, so a busy server fills the checkpoint with them.
+#[test]
+fn a_task_point_finds_room_when_the_checkpoint_is_full() {
+    let mut scenario = Scenario::new();
+    let mut full = observe(&scenario, None).unwrap().checkpoint;
+    for index in 1..MAX_DIAGNOSTIC_EPISODES {
+        scenario.rebind_page_as(&format!("page-{index}"));
+        full.episodes.extend(observe(&scenario, None).unwrap().checkpoint.episodes);
+    }
+    scenario.rebind_page_as("one more");
+    let next = observe(&scenario, Some(&full)).unwrap();
+    assert_eq!(next.revisions.len(), 1);
+    assert_eq!(next.checkpoint.episodes.len(), MAX_DIAGNOSTIC_EPISODES * 3 / 4 + 1);
 }
 
 #[test]
