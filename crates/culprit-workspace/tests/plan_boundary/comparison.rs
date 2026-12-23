@@ -213,6 +213,12 @@ mod tests {
             cheap.root.children[0].op = "Index Seek (minor)".into();
         });
         let pg = plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
+        let on_index = |op: &str| {
+            plan(
+                ids::POSTGRES,
+                node(op, NodeKind::Seek, Some("public.orders"), Some("ix_orders_customer"), 2.0, vec![]),
+            )
+        };
         let sort = |engine: EngineId, op: &str, scan: &str| {
             plan(
                 engine,
@@ -247,6 +253,7 @@ mod tests {
             ("rows", seek_plan(), rows),
             ("actual rows", timed(seek_plan(), 40.0), acted),
             ("minor", seek_plan(), cheap),
+            ("another step on one index", on_index("Index Scan"), on_index("Index Only Scan")),
             ("engines", seek_plan(), pg),
         ] {
             out.push(format!("## {name}\n{}", said(&fixture_diff(&a, &b))));
@@ -287,7 +294,7 @@ plan B has no Sort and Compute Scalar (plan A has).
   Cost: Nested Loops: 3% → 17% of the plan's cost | -
 ## operators
 These plans come from different engines (SQL Server and PostgreSQL), so their costs aren't comparable.
-plan B scans orders where plan A scans orders.
+plan B uses Seq Scan on orders where plan A uses Table Scan on orders.
 plan B uses Incremental Sort where plan A uses Sort.
   Access: orders: Table Scan → Seq Scan | -
   Operator: Sort → Incremental Sort | -
@@ -379,6 +386,9 @@ plan B runs the same steps as plan A.
 ## minor
 plan B runs the same steps as plan A.
   Cost: Key Lookup on orders: 50% → 0% of the plan's cost | -
+## another step on one index
+plan B uses Index Only Scan (ix_orders_customer) on orders where plan A uses Index Scan (ix_orders_customer) on orders.
+  Access: orders: Index Scan (ix_orders_customer) → Index Only Scan (ix_orders_customer) | 100% of the plan's cost in A, 100% in B
 ## engines
 These plans come from different engines (SQL Server and PostgreSQL), so their costs aren't comparable.
 plan B joins with Seq Scan where plan A uses Nested Loops.

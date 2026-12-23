@@ -726,20 +726,21 @@ fn headlines(
         (Some(m), Some((change, x, y))) => {
             let because = if change.kind == ChangeKind::Access {
                 explained.push(normalize(&table_key(x)));
+                let [verb, other_verb] = verbs_for([(y, fb, gb), (x, fa, ga)]);
                 if m.b_worse {
                     t!(
                         "core.plan_diff.because.access_worse",
-                        verb = verb_for(y, &fb.nodes, gb),
+                        verb = verb,
                         share = format::percent(fb.share(y)),
                         other = name_a,
-                        other_verb = verb_for(x, &fa.nodes, ga)
+                        other_verb = other_verb
                     )
                 } else {
                     t!(
                         "core.plan_diff.because.access_better",
-                        verb = verb_for(y, &fb.nodes, gb),
+                        verb = verb,
                         other = name_a,
-                        other_verb = verb_for(x, &fa.nodes, ga),
+                        other_verb = other_verb,
                         share = format::percent(fa.share(x))
                     )
                 }
@@ -789,13 +790,8 @@ fn headlines(
         let sentence = match (change.kind, node_a(change.a), node_b(change.b)) {
             (ChangeKind::Access, Some(x), Some(y)) => {
                 explained.push(normalize(&table_key(x)));
-                t!(
-                    "core.plan_diff.headline.access",
-                    plan = plan,
-                    verb = verb_for(y, &fb.nodes, gb),
-                    other = name_a,
-                    other_verb = verb_for(x, &fa.nodes, ga)
-                )
+                let [verb, other_verb] = verbs_for([(y, fb, gb), (x, fa, ga)]);
+                t!("core.plan_diff.headline.access", plan = plan, verb = verb, other = name_a, other_verb = other_verb)
             }
             (ChangeKind::Added | ChangeKind::Removed, x, y)
                 if {
@@ -883,6 +879,18 @@ fn magnitude_of(diff: &PlanDiff) -> Option<Magnitude> {
         (cost(diff.cost_a?), cost(diff.cost_b?))
     };
     Some(Magnitude { b_worse, by_time, factor: times(factor), before, after })
+}
+
+/// How each of two operators reads its table. Where the phrases would be the same, as for PostgreSQL's Index Scan and
+/// Index Only Scan of one index, each names its step instead.
+fn verbs_for(reads: [(&PlanNode, &Flat, &culprit_model::GrammarProfile); 2]) -> [String; 2] {
+    let verbs = reads.map(|(node, flat, grammar)| verb_for(node, &flat.nodes, grammar));
+    if verbs[0] != verbs[1] {
+        return verbs;
+    }
+    reads.map(|(node, _, grammar)| {
+        t!("core.plan_diff.verb.uses_on", op = how_for(node, grammar), table = table_for(node, grammar))
+    })
 }
 
 /// How an operator reads its table, as a verb phrase: "seeks ix_orders_customer", "scans orders". A lookup names the
