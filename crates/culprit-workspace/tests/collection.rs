@@ -1584,11 +1584,51 @@ async fn analyze_activity_checkpoint(
     assert_eq!(page.checkpoints.len(), 1);
     page.checkpoints.remove(0)
 }
+/// What the one diagnosis of this capture says.
+async fn diagnosed_revisions(
+    outbox: &culprit_native_collector::collector::outbox::Outbox,
+    root: &std::path::Path,
+    replay: &std::path::Path,
+    capture: &culprit_model::CaptureIdentity,
+) -> Vec<culprit_core::telemetry::DiagnosticRevision> {
+    use culprit_core::telemetry::*;
+    let status = outbox.status(50, None).await.unwrap();
+    let history = status
+        .entries
+        .iter()
+        .filter(|entry| {
+            matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. }
+                if parent.capture == *capture)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(history.len(), 1, "the exact absence input has one immutable diagnostic result");
+    culprit_native_collector::collector::outbox::Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        root,
+        &history[0].capture.observation_id,
+        replay,
+    )
+    .await
+    .unwrap();
+    let text = std::fs::read_to_string(replay.join(TelemetryStream::OperationalSamples.file_name())).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
+        .filter_map(|row| match row.record {
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+                ..
+            }) => Some(*revision),
+            _ => None,
+        })
+        .collect()
+}
 #[tokio::test]
 async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_restarting_the_episode() {
     use culprit_core::telemetry::*;
     use culprit_native_collector::collector::outbox::Outbox;
-    use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits};
+    use culprit_protocol::{
+        DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
+    };
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityQualifiedSequence);
     let ws = dir.workspace(state.clone());
@@ -1648,17 +1688,17 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(cleared.status, CollectionStatus::Complete);
     let cleared_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
-    let recovered = &cleared_checkpoint.episodes[0];
+    assert!(cleared_checkpoint.episodes.is_empty(), "nobody can ask about a request that has ended");
+    let ended = diagnosed_revisions(&outbox, &root, &dir.0.path().join("ended"), &cleared.capture).await;
+    let [ended] = ended.as_slice() else { panic!("the poll ends one incident") };
+    let recovered = &ended.episode;
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(recovered.id, original.id);
     assert_eq!(recovered.first, original.first);
     assert_eq!(recovered.latest.capture, unchanged.capture, "absence does not invent a native observation");
     assert_eq!(recovered.recovery.as_ref().unwrap().capture().capture, cleared.capture);
-    assert_eq!(
-        recovered.analysis,
-        DiagnosticAnalysisStatus::Pending,
-        "recovery does not erase historical analysis debt"
-    );
+    assert_eq!(recovered.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(recovered.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     let replay = dir.0.path().join("activity-replay");
     Outbox::replay(
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -1725,37 +1765,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
         }
     }
     let cleared = cleared.unwrap();
-    let status = outbox.status(50, None).await.unwrap();
-    let history = status
-        .entries
-        .iter()
-        .filter(|entry| {
-            matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. }
-                if parent.capture == cleared)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(history.len(), 1, "the exact absence input has one immutable diagnostic result");
     let replay = dir.0.path().join("resolved-history");
-    Outbox::replay(
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        &root,
-        &history[0].capture.observation_id,
-        &replay,
-    )
-    .await
-    .unwrap();
-    let text = std::fs::read_to_string(replay.join(TelemetryStream::OperationalSamples.file_name())).unwrap();
-    let revisions = text
-        .lines()
-        .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
-        .filter_map(|row| match row.record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-                ..
-            }) => Some(revision),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let revisions = diagnosed_revisions(&outbox, &root, &replay, &cleared).await;
     assert_eq!(revisions.len(), 1);
     let resolved = &revisions[0].episode;
     assert_eq!(resolved.id, original.id);

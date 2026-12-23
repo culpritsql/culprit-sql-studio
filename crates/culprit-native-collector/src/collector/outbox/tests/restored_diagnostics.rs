@@ -7,8 +7,9 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::plan::digest;
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
-    SourcePartition, TelemetryStream, TransactionWaitOwner, collector_fleet::ActivityPolicy,
+    ActivityBlockingStatus, ActivityWaitClass, ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    OutboxLimits, SourcePartition, TelemetryStream, TransactionWaitOwner,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 
 pub(super) fn observation() -> ActivityObservation {
@@ -74,33 +75,31 @@ async fn checkpoint(store: &dyn RecoveryStore<culprit_core::evidence::NativeRang
     assert_eq!(heads.heads.len(), 1);
     load_diagnostic_checkpoint(store, &heads.heads[0]).await.unwrap()
 }
-#[tokio::test]
-async fn volume_loss_restores_native_episode_history_and_a_complete_empty_successor_preserves_owed_analysis() {
+/// One incident as two archived diagnoses saw it, and what a new disk restored of each.
+struct Restored {
+    focus: DiagnosticFocusPlan,
+    /// What the complete poll said that no longer saw its request.
+    end: DiagnosticEpisode,
+    open: Vec<DiagnosticEpisode>,
+}
+async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) -> Restored {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
     assert!(matches!(&partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-    super::eviction::activity_in_partition(
-        &mut original,
-        "2020-01-01T06:00:00Z",
-        Some(observation()),
-        partition.clone(),
-    )
-    .await;
+    super::eviction::activity_in_partition(&mut original, "2020-01-01T06:00:00Z", Some(observation), partition.clone())
+        .await;
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let first = checkpoint(&store).await;
-    assert_eq!(first.checkpoint().episodes.len(), 1);
-    let prior = first.checkpoint().episodes[0].clone();
+    let [prior] = first.checkpoint().episodes.as_slice() else { panic!("the poll starts one incident") };
+    let prior = prior.clone();
     assert_eq!(prior.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(prior.has_owed_question());
     let (source, row) = original.diagnostic_evidence(&prior.first).await.unwrap();
     assert_eq!(source.partition, partition);
     assert_eq!(source.observation.activity().unwrap().epoch.as_deref(), partition.native_epoch());
     let TelemetryRecord::Activity(actor) = &row.record else { panic!("the authentic original activity") };
-    assert!(matches!(
-        prior.plan_focus(&source, actor, &prior.first).unwrap(),
-        DiagnosticFocusPlan::Ready(focus) if matches!(focus.as_ref(), DiagnosticFocus::CurrentRequestWork { .. })
-    ));
+    let focus = prior.plan_focus(&source, actor, &prior.first).unwrap();
     let destination = root.path().join("replacement");
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -115,20 +114,54 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
     let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &destination).unwrap();
     outbox.recover().await.unwrap();
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    assert_eq!(restored.checkpoints[0].episodes[0], prior);
+    assert_eq!(restored.checkpoints[0].episodes, [prior.clone()]);
+
     super::eviction::activity_in_partition(&mut original, "2020-01-01T06:01:00Z", None, partition).await;
+    let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    let mut update = pending_update(&input, "end");
+    assert_eq!(update.revisions.len(), 1, "the poll ends the incident");
+    let end = update.revisions.remove(0).episode;
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
     outbox.restore_diagnostics(checkpoint(&store).await).await.unwrap();
-    let episode = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints[0]
-        .episodes[0]
-        .clone();
-    assert_eq!(episode.id, prior.id);
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    let mut restored =
+        outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints;
+    let known = original.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints;
+    assert_eq!(restored, known);
+    assert_eq!(end.id, prior.id);
+    assert_eq!(end.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(end.first, prior.first);
+    assert_eq!(end.latest, prior.latest);
+    assert_eq!(end.last_seen_at, prior.last_seen_at);
+    Restored { focus, end, open: restored.remove(0).episodes }
+}
+#[tokio::test]
+async fn volume_loss_restores_native_episode_history_and_a_complete_empty_successor_preserves_owed_analysis() {
+    // The database's log limits can still be read when the request that waited for them has ended.
+    let mut waits_for_the_log = observation();
+    waits_for_the_log.elapsed_ms = Some(culprit_model::Counter::new(2_000));
+    waits_for_the_log.wait = Some(ActivityWait {
+        class: Some(ActivityWaitClass::LogRateGovernance),
+        identified_resources: vec![],
+        native_type: Some("LOG_RATE_GOVERNOR".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
+        resources: None,
+        owners: vec![],
+    });
+    let restored = restored_after_a_complete_empty_poll(waits_for_the_log).await;
+    let [episode] = restored.open.as_slice() else { panic!("the question is still owed") };
+    assert_eq!(*episode, restored.end);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(episode.has_owed_question());
-    assert_eq!(episode.first, prior.first);
-    assert_eq!(episode.latest, prior.latest);
-    assert_eq!(episode.last_seen_at, prior.last_seen_at);
+}
+#[tokio::test]
+async fn volume_loss_restores_no_question_about_a_request_that_a_complete_poll_saw_end() {
+    let restored = restored_after_a_complete_empty_poll(observation()).await;
+    assert!(matches!(
+        restored.focus,
+        DiagnosticFocusPlan::Ready(focus) if matches!(focus.as_ref(), DiagnosticFocus::CurrentRequestWork { .. })
+    ));
+    assert_eq!(restored.end.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(!restored.end.has_owed_question() && restored.open.is_empty());
 }
 #[tokio::test]
 async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_atomic_retry() {

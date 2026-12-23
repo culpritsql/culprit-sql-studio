@@ -1,9 +1,10 @@
 use super::*;
 use culprit_model::identity::SharedResourceKind;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    ActivityWaitClass, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use tokio_util::sync::CancellationToken;
@@ -55,9 +56,16 @@ async fn an_unqualified_native_recipe_defers_the_question_without_reopening_the_
 
 #[tokio::test]
 async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_receipt() {
+    // The database's log limits can still be read when the request that waited for them has ended.
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents);
+    let mut waits_for_the_log = participant();
+    let wait = waits_for_the_log.wait.as_mut().unwrap();
+    wait.class = Some(ActivityWaitClass::LogRateGovernance);
+    wait.native_type = Some("LOG_RATE_GOVERNOR".into());
+    wait.identified_resources.clear();
     let mut harness = Harness::new().await;
-    harness.policies = policies(vec![recipe()]);
-    harness.capture(baseline(0, vec![participant()])).await;
+    harness.policies = policies(vec![RecipeDescriptor { selector: question.selector(), ..recipe() }]);
+    harness.capture(baseline(0, vec![waits_for_the_log])).await;
     assert_eq!(harness.work(1).await, 1);
     let first = harness.checkpoint().await.episodes.remove(0);
     let recovered = harness.capture(baseline(10, vec![])).await;
@@ -65,8 +73,10 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     let checkpoint = harness.checkpoint().await;
     let episode = &checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Deferred);
-    assert_eq!(episode.issue, first.issue);
+    let deferred = SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified };
+    assert_eq!(episode.source_reads.get(question).unwrap().state, deferred);
+    assert_eq!(episode.source_reads, first.source_reads);
+    assert_eq!((&episode.analysis, &episode.issue), (&first.analysis, &first.issue));
     assert_eq!(episode.first, first.first);
     assert_eq!(episode.latest, first.latest);
     assert_eq!(episode.revision.get(), 2);
