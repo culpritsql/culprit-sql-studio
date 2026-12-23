@@ -302,6 +302,99 @@ fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capabi
     }
 }
 
+/// Every check in the order it runs, with the engines it runs on.
+const ENGINES_OF_EACH_CHECK: &str = "
+    missing-index              mssql
+    filtered-scan              mssql postgres yugabyte mysql
+    unused-index               mssql postgres yugabyte mysql
+    duplicate-index            mssql postgres yugabyte mysql sqlite
+    unindexed-fk               mssql postgres yugabyte mysql sqlite
+    overlapping-index          mssql postgres yugabyte mysql
+    over-indexed               mssql postgres mysql
+    scan-heavy                 postgres mysql
+    tuning-advice              mssql
+    query-family               mssql postgres yugabyte
+    logged-errors              sqlite
+    repeated-request           mssql postgres yugabyte mysql sqlite
+    heavy-query                mssql postgres yugabyte mysql sqlite clickhouse
+    internal-retries           yugabyte
+    chatty-query               mssql postgres yugabyte mysql clickhouse
+    plan-warnings              mssql postgres yugabyte mysql
+    plan-insights              mssql postgres yugabyte mysql sqlite
+    plan-regression            mssql
+    regression                 mssql postgres yugabyte mysql
+    unstable-query             mssql postgres yugabyte mysql sqlite clickhouse
+    parameter-sensitive        mssql postgres yugabyte mysql sqlite clickhouse
+    parallel-worker-shortfall  postgres
+    temp-spill                 mssql postgres yugabyte mysql sqlite clickhouse
+    clickhouse-health          clickhouse
+    stale-stats                mssql postgres
+    heap-table                 mssql
+    dead-rows                  postgres
+    xid-age                    postgres
+    multixact-age              postgres
+    config                     mssql postgres mysql sqlite
+    public-endpoint            mssql postgres yugabyte mysql
+    unencrypted-connections    mssql postgres yugabyte mysql
+    password-auth-enabled      mssql postgres mysql
+    audit-disabled             mssql postgres mysql
+    backup-retention-short     mssql postgres yugabyte mysql
+    integrity-check-overdue    mssql postgres mysql
+    deadlocks                  mssql postgres mysql
+    memory-grant               mssql
+    memory-queue               mssql
+    compile-pressure           mssql
+    compile-queue              mssql
+    compilation-policy         mssql
+    sync-stats-refresh         mssql
+    worker-pressure            mssql postgres mysql
+    held-cleanup               mssql postgres mysql
+    network-wait               mssql postgres yugabyte mysql sqlite clickhouse
+    tier-limit                 mssql
+    checkpoint-pressure        postgres
+    row-lock-waits             mysql
+    storage-capacity           mssql
+    log-reuse-blocked          mssql
+    sequence-capacity          mssql postgres mysql
+    operational-errors         mssql postgres mysql
+    cluster-health             mysql
+    sqlite-wal                 sqlite
+    failing-query              mssql mysql
+    planning-time              mssql postgres
+    jit-overhead               postgres
+    log-volume                 mssql postgres
+    lock-time                  mssql postgres yugabyte mysql sqlite clickhouse
+    big-result                 mssql postgres yugabyte mysql
+    hot-rows                   mssql
+    lock-escalations           mssql
+    last-page-insert           mssql
+    untrusted-constraint       mssql postgres yugabyte
+    missing-histogram          mysql
+    hot-updates                postgres
+    table-bloat                postgres
+    large-rows                 mssql postgres
+    slow-storage               mssql postgres yugabyte mysql sqlite clickhouse
+    connection-churn           mssql postgres mysql
+    replica-lag                mssql postgres mysql
+    last-actual-plans          mssql
+";
+
+/// Fails until the table has a row for a new check and says what a new engine runs, so neither goes unanswered.
+#[test]
+fn every_check_runs_on_the_engines_in_the_table() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let row = |info: CheckInfo| {
+        let engines: Vec<_> = info.engines.iter().map(|engine| engine.as_str()).collect();
+        format!("{:<27}{}", info.id.as_str(), engines.join(" "))
+    };
+    let runs: Vec<_> = crate::analysis::all().iter().map(|check| row(check.info_in(engines))).collect();
+    let table: Vec<_> = ENGINES_OF_EACH_CHECK.trim().lines().map(str::trim).collect();
+    let unanswered: Vec<_> = runs.iter().filter(|row| !table.contains(&row.as_str())).collect();
+    assert_eq!(unanswered, [""; 0], "checks that don't run on the engines in the table");
+    assert_eq!(runs, table);
+}
+
 #[test]
 fn registered_check_wording_tracks_the_active_language_without_changing_eligibility() {
     use culprit_model::{i18n, t};

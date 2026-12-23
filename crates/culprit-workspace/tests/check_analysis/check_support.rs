@@ -12,42 +12,6 @@ fn declarations(roster: &Roster) -> Vec<CheckInfo> {
     culprit_core::analysis::all().into_iter().map(|check| check.info_in(engines)).collect()
 }
 
-#[test]
-fn shipped_declarations_keep_their_owners_and_registration_order_in_each_locale() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let servers = &["mssql", "postgres", "yugabyte", "mysql"][..];
-    let with_files = &["mssql", "postgres", "yugabyte", "mysql", "sqlite"][..];
-    let log_and_planning = &["mssql", "postgres"][..];
-    let expected = [
-        ("filtered-scan", servers),
-        ("unused-index", servers),
-        ("duplicate-index", with_files),
-        ("unindexed-fk", with_files),
-        ("overlapping-index", servers),
-        ("repeated-request", with_files),
-        ("plan-warnings", servers),
-        ("plan-insights", with_files),
-        ("regression", servers),
-        ("public-endpoint", servers),
-        ("unencrypted-connections", servers),
-        ("backup-retention-short", servers),
-        ("planning-time", log_and_planning),
-        ("log-volume", log_and_planning),
-        ("big-result", servers),
-        ("large-rows", log_and_planning),
-    ];
-    for language in ["en", "fr"] {
-        let catalog = i18n::scope(language, || declarations(&roster));
-        let ordered =
-            catalog.iter().filter(|info| expected.iter().any(|(id, _)| info.id.as_str() == *id)).collect::<Vec<_>>();
-        assert_eq!(ordered.len(), expected.len());
-        for (info, (id, owners)) in ordered.iter().zip(expected) {
-            assert_eq!(info.id.as_str(), id);
-            assert_eq!(info.engines.iter().map(|owner| owner.as_str()).collect::<Vec<_>>(), owners, "{id}");
-        }
-    }
-}
-
 fn collector(support: CheckSupport) -> Roster {
     super::roster_with_support(fixture_engine(SQLITE).spec(), support)
 }
