@@ -1,99 +1,25 @@
-use super::{
-    MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitTargetKind, SOURCE,
-    observation, snapshot,
+use super::{PageWaitObservation, SOURCE, fixtures, observation, snapshot};
+use crate::{
+    facts::mssql::bind_page_wait,
+    telemetry::{
+        CollectionDescription, ExportedRecord, NativeDataset, SnapshotDataset, SourceObservation,
+        StateSnapshotDescription, TelemetryRecord,
+    },
 };
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
-use culprit_model::SharedResourceKind;
-use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
-use culprit_mssql::request_work::page_waits::PageScopeAdmission;
-use culprit_mssql::request_work::page_waits::{MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND};
+use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::request_work::page_waits::{
+    MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageIdentity, PageTargetIdentityBasis,
+    PageTargetScope, PageWaitTargetKind,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::ActivityWaitOwner;
-use culprit_protocol::NativeReadContext;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition};
 
 fn shared_observation() -> PageWaitObservation {
-    let mut row = observation();
-    row.resource.native.id = "2:1:42".into();
-    row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
-    row.observed_address.as_mut().unwrap().database_id = 2;
-    let resource = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("native-machine"),
-        native: NativeIdentity::new("native-instance"),
-    };
-    let scope = PageTargetScope::SharedResource {
-        context: Box::new(NativeReadContext {
-            target: CollectionTarget::Shared(resource.clone()),
-            partition: SourcePartition::InstanceLocal {
-                member: Some(resource),
-                epoch: Some("native-process-epoch".into()),
-            },
-            observed_from: "2026-11-13T10:00:00.100000Z".into(),
-            observed_until: "2026-11-13T10:00:00.800000Z".into(),
-            database_writable: None,
-        }),
-    };
-    let target = row.target.as_mut().unwrap();
-    target.header.database_id = 2;
-    target.header.page_type = Some(11);
-    target.header.object_id = None;
-    target.header.index_id = None;
-    target.header.partition_id = None;
-    target.kind = PageWaitTargetKind::Pfs;
-    target.object = None;
-    let (database, file) = scope
-        .bind_identities(
-            NativeIdentity::new("2").qualified("native-tempdb-epoch", "native-tempdb-guid"),
-            NativeIdentity::new("native-tempdb-file").qualified("create_lsn", "1"),
-        )
-        .unwrap();
-    target.scope = scope;
-    target.database = database;
-    target.file = file;
-    row
+    bind_page_wait(fixtures::shared_observation())
 }
 
 fn primary_file_observation(kind: PageWaitTargetKind) -> PageWaitObservation {
-    let (page_id, page_type) = match kind {
-        PageWaitTargetKind::Pfs => (1, 11),
-        PageWaitTargetKind::Gam => (2, 8),
-        PageWaitTargetKind::Sgam => (3, 9),
-        _ => panic!("a primary-file witness is limited to intrinsic allocation maps"),
-    };
-    let mut row = shared_observation();
-    row.resource.native.id = format!("2:1:{page_id}");
-    row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
-    row.observed_address.as_mut().unwrap().page_id = page_id;
-    let target = row.target.as_mut().unwrap();
-    target.identity_basis = PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
-    target.header.page_id = page_id;
-    target.header.page_type = Some(page_type);
-    target.header.header_version = None;
-    target.header.allocation_unit_id = None;
-    target.kind = kind;
-    target.database = NativeIdentity::new("2")
-        .qualified("kind", MSSQL_SHARED_TEMPDB_DATABASE_KIND)
-        .qualified("instance_epoch", "native-process-epoch")
-        .qualified("database_created_without_offset", "2026-11-13T09:00:00.0000000")
-        .qualified("database_guid", "native-tempdb-guid")
-        .qualified("recovery_fork_guid", "native-tempdb-fork");
-    target.file = NativeIdentity::new("1")
-        .qualified("kind", MSSQL_TEMPDB_PRIMARY_FILE_KIND)
-        .qualified("file_type", "0")
-        .qualified("file_state", "0");
-    bind_target(target);
-    row
-}
-
-fn bind_target(target: &mut MappedPageTarget) {
-    let (database, file) = target.scope.bind_identities(target.database.clone(), target.file.clone()).unwrap();
-    target.database = database;
-    target.file = file;
+    bind_page_wait(fixtures::primary_file_observation(kind))
 }
 
 fn source(row: &PageWaitObservation) -> CollectionDescription {
@@ -193,45 +119,6 @@ fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_ep
             .is_err(),
             "{changed}"
         );
-    }
-}
-
-#[test]
-fn shared_identity_bindings_reject_changed_member_epoch_database_or_file_without_claiming_a_native_generation() {
-    for change in ["member", "epoch", "database", "file-database", "unknown-member", "wrong-target", "app-scope"] {
-        let mut row = shared_observation();
-        let target = row.target.as_mut().unwrap();
-        let PageTargetScope::SharedResource { context } = &mut target.scope else { panic!() };
-        match change {
-            "member" => {
-                let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
-                    panic!()
-                };
-                member.native.id = "another-member".into();
-                context.target = CollectionTarget::Shared(member.clone());
-            }
-            "epoch" => {
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
-                *epoch = Some("another-native-process".into());
-            }
-            "database" => {
-                target.database.qualifiers.insert("native-tempdb-epoch".into(), "recreated-tempdb".into());
-            }
-            "file-database" => {
-                target.file.qualifiers.insert("page_target_database".into(), "wrong-database".into());
-            }
-            "unknown-member" => {
-                context.partition =
-                    SourcePartition::InstanceLocal { member: None, epoch: Some("native-process-epoch".into()) }
-            }
-            "wrong-target" => {
-                let CollectionTarget::Shared(resource) = &mut context.target else { panic!() };
-                resource.native.id = "other-resource".into();
-            }
-            "app-scope" => target.scope = PageTargetScope::RequestDatabase,
-            _ => unreachable!(),
-        }
-        assert!(!row.is_valid(), "{change}");
     }
 }
 
@@ -350,147 +237,6 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
         }
     }
     assert!(shared_observation().is_valid(), "the original GUID-based contract remains unchanged");
-}
-
-#[test]
-fn primary_file_identity_requires_each_native_qualifier_even_after_content_rebinding() {
-    for key in ["kind", "instance_epoch", "database_created_without_offset", "database_guid", "recovery_fork_guid"] {
-        let mut row = primary_file_observation(PageWaitTargetKind::Pfs);
-        let target = row.target.as_mut().unwrap();
-        target.database.qualifiers.remove(key);
-        bind_target(target);
-        assert!(!target.is_valid(), "missing database {key}");
-    }
-    for key in ["kind", "file_type", "file_state"] {
-        let mut row = primary_file_observation(PageWaitTargetKind::Pfs);
-        let target = row.target.as_mut().unwrap();
-        target.file.qualifiers.remove(key);
-        bind_target(target);
-        assert!(!target.is_valid(), "missing file {key}");
-    }
-    for change in [
-        "database",
-        "file",
-        "database-kind",
-        "file-kind",
-        "epoch",
-        "created",
-        "file-type",
-        "file-state",
-        "file_guid",
-        "create_lsn",
-        "drop_lsn",
-        "header-database",
-        "header-file",
-        "header-kind",
-        "unclassified",
-        "object",
-        "native-object",
-        "version",
-    ] {
-        let mut row = primary_file_observation(PageWaitTargetKind::Pfs);
-        let target = row.target.as_mut().unwrap();
-        match change {
-            "database" => target.database.id = "5".into(),
-            "file" => target.file.id = "2".into(),
-            "database-kind" => {
-                target.database.qualifiers.insert("kind".into(), "ordinary-database".into());
-            }
-            "file-kind" => {
-                target.file.qualifiers.insert("kind".into(), "sql-server-database-file".into());
-            }
-            "epoch" => {
-                target.database.qualifiers.insert("instance_epoch".into(), "another-epoch".into());
-            }
-            "created" => {
-                target
-                    .database
-                    .qualifiers
-                    .insert("database_created_without_offset".into(), "2026-11-13T09:00:00Z".into());
-            }
-            "file-type" => {
-                target.file.qualifiers.insert("file_type".into(), "1".into());
-            }
-            "file-state" => {
-                target.file.qualifiers.insert("file_state".into(), "6".into());
-            }
-            "file_guid" | "create_lsn" | "drop_lsn" => {
-                target.file.qualifiers.insert(change.into(), "native-file-epoch-value".into());
-            }
-            "header-database" => target.header.database_id = 5,
-            "header-file" => target.header.file_id = 2,
-            "header-kind" => {
-                target.kind = PageWaitTargetKind::Iam;
-                target.header.page_type = Some(10);
-            }
-            "unclassified" => target.kind = PageWaitTargetKind::Unclassified,
-            "object" => target.object = observation().target.unwrap().object,
-            "native-object" => target.header.object_id = Some("128".into()),
-            _ => target.header.header_version = Some(2),
-        }
-        bind_target(target);
-        assert!(!target.is_valid(), "{change}");
-    }
-}
-
-#[test]
-fn primary_file_witness_cannot_swap_basis_owner_scope_or_native_clock() {
-    for change in [
-        "database-basis",
-        "file-basis",
-        "app-scope",
-        "engine",
-        "node",
-        "epoch",
-        "missing-epoch",
-        "clock",
-        "clock-regression",
-    ] {
-        let mut row = primary_file_observation(PageWaitTargetKind::Pfs);
-        let target = row.target.as_mut().unwrap();
-        match change {
-            "database-basis" => target.identity_basis = PageTargetIdentityBasis::DatabaseIncarnation,
-            "file-basis" => target.identity_basis = PageTargetIdentityBasis::LocalDatabaseFileEpoch,
-            "app-scope" => {
-                target.scope = PageTargetScope::RequestDatabase;
-                target.database.qualifiers.remove("page_target_scope");
-                target.file.qualifiers.remove("page_target_scope");
-                target.file.qualifiers.remove("page_target_database");
-            }
-            _ => {
-                let PageTargetScope::SharedResource { context } = &mut target.scope else { panic!() };
-                match change {
-                    "engine" | "node" => {
-                        let CollectionTarget::Shared(resource) = &mut context.target else { panic!() };
-                        if change == "engine" {
-                            resource.engine = culprit_portable_roster::engine_ids::POSTGRES;
-                        } else {
-                            resource.kind = SharedResourceKind::Node;
-                        }
-                        let SourcePartition::InstanceLocal { member, .. } = &mut context.partition else { panic!() };
-                        *member = Some(resource.clone());
-                    }
-                    "epoch" => {
-                        let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
-                        *epoch = Some("replacement-process".into());
-                    }
-                    "missing-epoch" => {
-                        let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
-                        *epoch = None;
-                    }
-                    "clock" => context.observed_from = "2026-11-13T10:00:00".into(),
-                    _ => context.observed_until = "2026-11-13T09:00:00Z".into(),
-                }
-            }
-        }
-        if target.scope.is_valid() {
-            bind_target(target);
-        }
-        assert!(!target.is_valid(), "{change}");
-    }
-    let mut swapped = shared_observation();
-    swapped.target.as_mut().unwrap().identity_basis = PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
-    assert!(!swapped.is_valid(), "a GUID-based identity cannot be relabelled as a primary-file witness");
 }
 
 #[test]

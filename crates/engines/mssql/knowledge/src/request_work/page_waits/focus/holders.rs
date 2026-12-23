@@ -223,3 +223,6 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

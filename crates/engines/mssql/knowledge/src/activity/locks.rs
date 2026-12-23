@@ -98,7 +98,9 @@ impl MssqlBlockingSessionPoint {
 }
 
 /// Bounded lock details observed on a SQL Server participant's original frame.
+/// Only the host's lock is saved. Tests save this one, because a page investigation is named by its saved request.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "native-test-support"), derive(Serialize, Deserialize))]
 pub enum MssqlActivityLock {
     BlockingSession(Box<MssqlBlockingSessionPoint>),
     Object(Box<MssqlObjectLockPoint>),

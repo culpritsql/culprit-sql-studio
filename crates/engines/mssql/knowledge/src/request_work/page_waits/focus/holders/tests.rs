@@ -1,0 +1,158 @@
+//! The holder of a page is what the server names for one task at one moment, not whoever held the latch before or after.
+use super::*;
+use crate::request_work::page_waits::holders::{NativeHolderObservation, PageTaskHolderRelation};
+use crate::test_support::page_waits::holder as fixture;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+
+type PageTaskHolderObservation = NativeHolderObservation;
+
+mod resources;
+
+#[test]
+fn a_holder_focus_cannot_reuse_the_page_receipt_for_another_task() {
+    let (mut focus, _, _) = fixture();
+    focus.task.execution_context_id += 1;
+    assert!(focus.task.is_valid());
+    assert!(focus.page.is_valid());
+    assert!(!focus.is_valid());
+    assert!(focus.key().is_err());
+}
+
+#[test]
+fn task_holder_keeps_native_task_and_exact_request_generations_without_replacing_the_waiter() {
+    let (focus, context, value) = fixture();
+    let decoded: PageTaskHolderObservation = serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(focus.accepts_observation(&context, &decoded));
+    assert_ne!(decoded.before.holder.request.as_ref().unwrap().key, focus.participant.original.key);
+    assert_eq!(decoded.page.as_ref().unwrap().task_wait.as_ref().unwrap().task_address, focus.task.task_address);
+    assert_ne!(decoded.before.observed_at, decoded.after.observed_at);
+    assert_eq!(decoded.after_task.as_ref().unwrap().observed_at, decoded.after.observed_at);
+}
+
+#[test]
+fn point_holders_can_change_without_rewriting_the_first_native_holder() {
+    let (focus, context, mut value) = fixture();
+    let holder = &mut value.after.holder;
+    holder.task.as_mut().unwrap().task_address = "0000000000000045".into();
+    holder.task.as_mut().unwrap().session_id = Some(45);
+    holder.request.as_mut().unwrap().key.session.id = "45".into();
+    value.after_task.as_mut().unwrap().blocking_task_address = Some("0000000000000045".into());
+    value.after_task.as_mut().unwrap().blocking_session_id = Some(45);
+    assert!(focus.accepts_observation(&context, &value));
+    assert_eq!(value.before.holder.request.as_ref().unwrap().key.session.id, "43");
+    assert_eq!(value.after.holder.request.as_ref().unwrap().key.session.id, "45");
+}
+
+#[test]
+fn pointer_only_pid_only_ambiguous_and_sentinel_evidence_never_acquire_a_request() {
+    let (focus, context, value) = fixture();
+    for relation in [
+        PageTaskHolderRelation::TaskOnly,
+        PageTaskHolderRelation::Sentinel,
+        PageTaskHolderRelation::Ambiguous,
+        PageTaskHolderRelation::NotReported,
+        PageTaskHolderRelation::SelfReference,
+        PageTaskHolderRelation::Changed,
+    ] {
+        let mut changed = value.clone();
+        let holder = &mut changed.after.holder;
+        holder.relation = relation;
+        holder.request = None;
+        match relation {
+            PageTaskHolderRelation::Ambiguous => {
+                holder.matching_owner_rows = 2;
+                holder.task = None;
+            }
+            PageTaskHolderRelation::Sentinel => {
+                holder.matching_owner_rows = 0;
+                holder.task = None;
+                changed.after_task.as_mut().unwrap().blocking_session_id = Some(-4);
+            }
+            PageTaskHolderRelation::NotReported => {
+                holder.matching_owner_rows = 0;
+                holder.task = None;
+                changed.after_task.as_mut().unwrap().blocking_task_address = None;
+            }
+            PageTaskHolderRelation::SelfReference => {
+                holder.matching_owner_rows = 0;
+                holder.task = None;
+                changed.after_task.as_mut().unwrap().blocking_task_address = Some(focus.task.task_address.clone());
+            }
+            _ => {}
+        }
+        assert!(focus.accepts_observation(&context, &changed), "{relation:?}");
+        changed.after.holder.request = value.after.holder.request.clone();
+        assert!(!changed.is_valid(), "{relation:?} must not attach a current request");
+    }
+}
+
+#[test]
+fn task_request_member_role_database_mapping_and_clock_tampering_cannot_borrow_original_authority() {
+    let (focus, context, value) = fixture();
+    for field in ["owner-session", "owner-request", "owner-task", "waiter-task", "clock", "role", "target"] {
+        let mut changed = value.clone();
+        match field {
+            "owner-session" => changed.after.holder.request.as_mut().unwrap().key.session.id = "99".into(),
+            "owner-request" => {
+                changed.after.holder.request.as_mut().unwrap().key.request.as_mut().unwrap().id = "99".into()
+            }
+            "owner-task" => changed.after.holder.task.as_mut().unwrap().task_address = "0000000000000099".into(),
+            "waiter-task" => changed.after_task.as_mut().unwrap().task_address = "0000000000000099".into(),
+            "clock" => changed.after.observed_at = "2026-11-13T09:00:00Z".into(),
+            "role" => changed.after.database_writable = Some(false),
+            _ => changed
+                .page
+                .as_mut()
+                .unwrap()
+                .target
+                .as_mut()
+                .unwrap()
+                .object
+                .as_mut()
+                .unwrap()
+                .native
+                .qualifiers
+                .insert("modified_without_offset".into(), "2020-02-01T00:00:00".into())
+                .map(|_| ())
+                .unwrap_or(()),
+        }
+        assert!(!focus.accepts_observation(&context, &changed), "{field}");
+    }
+    for field in ["member", "epoch", "role", "database"] {
+        let mut changed = context.clone();
+        match field {
+            "member" => {
+                if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut changed.partition {
+                    member.native.id = "other".into();
+                }
+            }
+            "epoch" => {
+                if let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition {
+                    *epoch = Some("other".into());
+                }
+            }
+            "role" => changed.database_writable = None,
+            _ => {
+                changed.target =
+                    culprit_model::identity::DatabaseIdentity::server(crate::ID, "other", "fixture.invalid", 1433, None)
+                        .into()
+            }
+        }
+        assert!(!focus.accepts_observation(&changed, &value), "{field}");
+    }
+}
+
+#[test]
+fn task_request_identity_is_independent_of_sql_payload_availability_and_coordinator_wait() {
+    let (mut focus, context, mut value) = fixture();
+    focus.participant.original.wait = None;
+    value.focus_key = focus.key().unwrap();
+    for point in [&mut value.before, &mut value.after] {
+        point.holder.request.as_mut().unwrap().statement =
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+    }
+    assert!(focus.accepts_observation(&context, &value));
+    value.after.request = PageWaitRequestState::Changed;
+    value.after.wait = PageWaitRelation::Unqualified;
+    assert!(!focus.accepts_observation(&context, &value));
+}

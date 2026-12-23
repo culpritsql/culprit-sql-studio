@@ -81,6 +81,8 @@ pub mod storage_file_census;
 pub mod subject;
 pub mod suspect_pages;
 pub mod synthesis;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
 pub mod wait_policy;
 pub mod worker_queue;
 

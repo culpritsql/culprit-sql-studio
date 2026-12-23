@@ -270,3 +270,6 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

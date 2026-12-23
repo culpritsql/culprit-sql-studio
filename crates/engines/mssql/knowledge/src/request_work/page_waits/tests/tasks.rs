@@ -1,10 +1,6 @@
-use super::{
-    ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitResolution, WaitResourceKind, observation,
-    snapshot,
-};
-use crate::telemetry::ActivityWait;
-use culprit_model::{ActivityScopeBasis, NativeIdentity};
-use culprit_mssql::request_work::page_waits::MssqlPageTaskWait;
+//! A parallel task waits for its own page, whatever its coordinator waits for.
+use super::*;
+use culprit_protocol::activity::ActivityWait;
 
 fn task_observation() -> PageWaitObservation {
     let mut row = observation();

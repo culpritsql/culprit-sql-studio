@@ -1,257 +1,48 @@
-use super::{
-    MappedPageTarget, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
-    WaitResourceKind, observation,
-};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{
-    ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ExportedRecord,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
-use crate::telemetry::{
-    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset,
-};
-use culprit_model::SharedResourceKind;
-use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_model::{
-    identity::SessionLifecycle,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
-};
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
-use culprit_mssql::request_work::page_waits::PageScopeAdmission;
-use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
-use culprit_mssql::request_work::page_waits::{
-    MssqlPageTaskWait,
-    writers::{
-        MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
-        PageWriterTargetState,
+use super::{fixtures, shared_target};
+use crate::{
+    facts::mssql::bind_activity_point,
+    telemetry::{
+        ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, ActivityWaitFocus, CollectionDescription,
+        ExportedRecord, NativeDataset, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset,
+        SourceObservation, StateSnapshotDescription, TelemetryRecord,
     },
 };
+use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage, identity::SessionLifecycle};
+use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageTargetScope};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
-use culprit_protocol::NativeReadContext;
-use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
-use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
+use culprit_protocol::{NativeReadContext, NativeRecordIdentity, activity::ActivityRequestFocus};
 
-/// Structurally valid controlled shared authority; no actual native read or production qualification is claimed.
-pub(in crate::telemetry::mssql::page_waits) fn shared_target(
-    target: &MappedPageTarget,
-    from: &str,
-    until: &str,
-) -> MappedPageTarget {
-    let resource = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("private-unrelated-shared-machine"),
-        native: NativeIdentity::new("private-unrelated-shared-instance"),
-    };
-    let scope = PageTargetScope::SharedResource {
-        context: Box::new(NativeReadContext {
-            target: CollectionTarget::Shared(resource.clone()),
-            partition: SourcePartition::InstanceLocal {
-                member: Some(resource),
-                epoch: Some("controlled-shared-native-epoch".into()),
-            },
-            observed_from: from.into(),
-            observed_until: until.into(),
-            database_writable: None,
-        }),
-    };
-    let (database, file) = scope.bind_identities(target.database.clone(), target.file.clone()).unwrap();
-    let target = MappedPageTarget { scope, database, file, ..target.clone() };
-    assert!(target.is_valid(), "the counterexample retains genuine bound shared context");
-    target
+/// The same request under the host's session and lock types.
+pub(in crate::telemetry::mssql::page_waits) fn bind_participant(
+    focus: ActivityRequestFocus<culprit_mssql::activity::MssqlActivityPoint>,
+) -> ActivityRequestFocus<ActivityObservation> {
+    ActivityRequestFocus {
+        parent: focus.parent,
+        target: focus.target,
+        partition: focus.partition,
+        database_writable: focus.database_writable,
+        source: focus.source,
+        epoch: focus.epoch,
+        original_observed_at: focus.original_observed_at,
+        original: bind_activity_point(focus.original),
+        statement_identity: focus.statement_identity,
+    }
 }
 
-use crate::test_support::captures::page_investigation_reference;
 pub(in crate::telemetry::mssql::page_waits) fn fixture()
 -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
-    let mut page = observation();
-    let target = page.target.as_mut().unwrap();
-    let object = target.object.as_mut().unwrap();
-    object.native = object
-        .native
-        .clone()
-        .qualified("created_without_offset", "2020-01-01T00:00:00.0000000")
-        .qualified("modified_without_offset", "2020-01-01T00:00:00.0000000")
-        .qualified("index_type", "1")
-        .qualified("index_id", "1");
-    page.request.statement_identity = page.statement_identity.clone();
-    let parent = page_investigation_reference(NativeRecordIdentity::Activity(page.request.key.clone()), 0);
-    let partition = SourcePartition::InstanceLocal {
-        member: Some(SharedResourceIdentity {
-            engine: culprit_portable_roster::engine_ids::MSSQL,
-            kind: SharedResourceKind::Instance,
-            namespace: NativeIdentity::new("native-machine"),
-            native: NativeIdentity::new("native-member"),
-        }),
-        epoch: Some("native-epoch".into()),
-    };
-    let waiter = ActivityWaitFocus {
-        participant: ActivityRequestFocus {
-            parent: parent.clone(),
-            target: culprit_model::identity::DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::MSSQL,
-                "sample",
-                "fixture.invalid",
-                1433,
-                None,
-            )
-            .into(),
-            partition: partition.clone(),
-            database_writable: Some(true),
-            source: crate::source_id::SESSIONS.into(),
-            epoch: "native-epoch".into(),
-            original_observed_at: "2026-11-13T09:59:59Z".into(),
-            original: page.request.clone(),
-            statement_identity: page.statement_identity.clone().unwrap(),
-        },
-        resource: page.resource.clone(),
-    };
-    let mut request = page.request.clone();
-    request.key.session.id = "43".into();
-    request.wait = None;
-    request.statement =
-        culprit_model::plan::DefinitionPayload::sql_with_grammar("INSERT INTO dbo.orders VALUES (1)", mssql.grammar());
-    request.command = Some("INSERT".into());
-    let candidate = PageWaitWriterRequest {
-        parent: page_investigation_reference(NativeRecordIdentity::Activity(request.key.clone()), 1),
-        key: request.key.clone(),
-        statement_identity: request.statement_identity.clone().unwrap(),
-    };
+    let (focus, context, observation) = fixtures::writer();
     let focus = PageWaitWriterFocus {
-        waiter,
-        page: page_investigation_reference(
-            NativeRecordIdentity::Operational { source: SOURCE.into(), key: page.key().unwrap() },
-            0,
-        ),
-        address: page.observed_address.unwrap(),
-        target: page.target.clone().unwrap(),
-        candidates: vec![candidate.clone()],
+        waiter: ActivityWaitFocus {
+            participant: bind_participant(focus.waiter.participant),
+            resource: focus.waiter.resource,
+        },
+        page: focus.page,
+        address: focus.address,
+        target: focus.target,
+        candidates: focus.candidates,
     };
-    let context = NativeReadContext {
-        target: focus.waiter.participant.target.clone(),
-        partition,
-        observed_from: "2026-11-13T10:00:00Z".into(),
-        observed_until: "2026-11-13T10:00:01Z".into(),
-        database_writable: Some(true),
-    };
-    let mut writer = PageWaitWriterCandidate {
-        parent: candidate.parent,
-        request_state: PageWaitRequestState::SameStatement,
-        request: Some(request),
-        plan_identity: Some(NativeIdentity::new("native-plan")),
-        plan: crate::telemetry::plan_in("<ShowPlanXML/>", mssql.plan_policy()),
-        relation: PageWriterRelation::TargetObjectWrite,
-        binding: None,
-    };
-    assert!(focus.is_valid(), "original selectors require complete durable receipts");
-    writer.binding = Some(
-        MssqlPageWritePlanProof::new(
-            &focus.target,
-            &writer,
-            digest(b"native-plan"),
-            digest(b"native-statement"),
-            vec![MssqlPageWriteAccess { node_id: 7, operation: PageWriteOperation::Insert }],
-        )
-        .unwrap(),
-    );
-    let row = PageWaitWriterObservation {
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
-        focus_key: focus.key().unwrap(),
-        target_state: PageWriterTargetState::CurrentMapped,
-        page: Some(Box::new(page)),
-        candidates: vec![writer],
-    };
-    assert!(focus.is_valid());
-    assert!(focus.accepts_observation(&context, &row));
-    (focus, context, row)
-}
-
-#[test]
-fn a_writer_candidate_can_share_the_waiter_position_only_as_the_exact_original_request() {
-    let (focus, _, _) = fixture();
-    let waiter = focus.waiter.participant();
-    let mut same_slot = focus.clone();
-    same_slot.candidates[0].parent.row_ordinal = waiter.parent.row_ordinal;
-    assert!(same_slot.candidates[0].parent.is_valid());
-    assert!(!same_slot.is_valid());
-
-    let mut same_record = focus.clone();
-    same_record.candidates[0].parent.record_id = waiter.parent.record_id.clone();
-    assert!(!same_record.is_valid());
-
-    let mut selected = focus.clone();
-    selected.candidates[0] = PageWaitWriterRequest {
-        parent: waiter.parent.clone(),
-        key: waiter.original.key.clone(),
-        statement_identity: waiter.statement_identity.clone(),
-    };
-    assert!(selected.is_valid());
-    selected.candidates[0].statement_identity = NativeIdentity::new("other-statement");
-    assert!(!selected.is_valid());
-}
-
-#[test]
-fn a_writer_focus_cannot_reopen_an_unrelated_mapped_page_key() {
-    let (mut focus, _, _) = fixture();
-    let NativeRecordIdentity::Operational { key, .. } = &mut focus.page.native_key else { panic!() };
-    *key = digest(b"another mapped page");
-    assert!(focus.page.is_valid());
-    assert!(!focus.is_valid());
-    assert!(focus.key().is_err());
-}
-
-#[test]
-fn the_writer_and_the_waiter_need_separate_originals_from_the_registered_page_source() {
-    let (original, ..) = fixture();
-    let mut reused = original.clone();
-    reused.page.capture = reused.waiter.participant.parent.capture.clone();
-    reused.page.batch_id = culprit_protocol::batch_id(&reused.page.capture.observation_id, reused.page.stream).unwrap();
-    let mut foreign = original.clone();
-    let NativeRecordIdentity::Operational { source, .. } = &mut foreign.page.native_key else { panic!() };
-    *source = crate::source_id::SESSIONS.into();
-    let mut scope = original;
-    scope.page.source_scope_id.clone_from(&scope.waiter.participant.parent.source_scope_id);
-    for changed in [reused, scope, foreign] {
-        assert!(changed.page.is_valid());
-        assert!(!changed.is_valid());
-        assert!(changed.key().is_err());
-    }
-}
-
-#[test]
-fn original_writer_coordinates_must_match_the_selected_wait_and_header() {
-    let (original, _, row) = fixture();
-    for native in ["5:1:43", "5:2:42", "6:1:42", "5:1:42 (unrecognized diagnostic text)"] {
-        let mut focus = original.clone();
-        let mut page = row.page.clone().unwrap();
-        page.resource.native.id = native.into();
-        page.request.wait.as_mut().unwrap().identified_resources = vec![page.resource.clone()];
-        focus.waiter.resource = page.resource.clone();
-        focus.waiter.participant.original = page.request.clone();
-        focus.page.native_key =
-            NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() };
-        assert!(focus.waiter.is_valid(), "the original request and selected wait agree");
-        assert!(focus.address.matches_header(&focus.target.header));
-        assert!(!focus.is_valid(), "{native}");
-        assert!(focus.key().is_err(), "a contradictory focus cannot name a writer investigation");
-    }
-}
-
-#[test]
-fn selected_object_writers_keep_original_receipts_and_independent_unknown_latch_owner() {
-    let (focus, context, row) = fixture();
-    let roundtrip: PageWaitWriterObservation = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
-    assert!(focus.accepts_observation(&context, &roundtrip));
-    assert_ne!(row.candidates[0].request.as_ref().unwrap().key, row.page.as_ref().unwrap().request.key);
-    assert!(matches!(
-        row.page.as_ref().unwrap().request.wait.as_ref().unwrap().owners.as_slice(),
-        [ActivityWaitOwner::Unknown { reason: UnknownWaitOwner::UntrackedLatch, .. }]
-    ));
-    assert_eq!(row.candidates[0].binding.as_ref().unwrap().accesses[0].operation, PageWriteOperation::Insert);
+    (focus, context, observation.map_requests(bind_activity_point))
 }
 
 #[test]
@@ -300,183 +91,6 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
             assert_eq!(frame.rows().count(), 3, "the conflicting canonical peer is never discarded");
             assert_eq!(focus.matches_activity_frame(&frame), lifecycle == SessionLifecycle::Unknown);
         }
-    }
-}
-
-#[test]
-fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_authority() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let (focus, context, row) = fixture();
-    let bytes = serde_json::to_vec(&row).unwrap();
-    let row: PageWaitWriterObservation = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(serde_json::to_vec(&row).unwrap(), bytes);
-    assert!(focus.accepts_observation(&context, &row));
-    for field in ["member", "epoch", "role", "database"] {
-        let mut changed = context.clone();
-        match field {
-            "member" => {
-                if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut changed.partition {
-                    member.native.id = "other-member".into()
-                }
-            }
-            "epoch" => {
-                if let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition {
-                    *epoch = Some("other-epoch".into())
-                }
-            }
-            "role" => changed.database_writable = Some(false),
-            _ => {
-                changed.target = culprit_model::identity::DatabaseIdentity::server(
-                    culprit_portable_roster::engine_ids::MSSQL,
-                    "other",
-                    "fixture.invalid",
-                    1433,
-                    None,
-                )
-                .into()
-            }
-        }
-        assert!(!focus.accepts_observation(&changed, &row), "{field}");
-    }
-    for field in ["generation", "statement", "parent", "native-plan", "node", "payload", "target", "wait-gone"] {
-        let mut changed = row.clone();
-        match field {
-            "generation" => {
-                changed.candidates[0].request.as_mut().unwrap().key.request.as_mut().unwrap().generation =
-                    "reused".into()
-            }
-            "statement" => {
-                changed.candidates[0].request.as_mut().unwrap().statement_identity.as_mut().unwrap().id =
-                    "different-statement".into()
-            }
-            "parent" => changed.candidates[0].parent.record_id = digest(b"other-parent"),
-            "native-plan" => {
-                changed.candidates[0].binding.as_mut().unwrap().native_plan_sha256 = digest(b"other-native-plan")
-            }
-            "node" => changed.candidates[0].binding.as_mut().unwrap().accesses[0].node_id = 8,
-            "payload" => {
-                changed.candidates[0].plan = crate::telemetry::plan_in(
-                    "<other/>",
-                    crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
-                )
-            }
-            "target" => changed
-                .page
-                .as_mut()
-                .unwrap()
-                .target
-                .as_mut()
-                .unwrap()
-                .object
-                .as_mut()
-                .unwrap()
-                .native
-                .qualifiers
-                .insert("modified_without_offset".into(), "2021-01-01T00:00:00.0000000".into())
-                .map(|_| ())
-                .unwrap_or(()),
-            _ => changed.page.as_mut().unwrap().after_check.as_mut().unwrap().wait = PageWaitRelation::NoLongerObserved,
-        }
-        assert!(!focus.accepts_observation(&context, &changed), "{field}");
-    }
-}
-
-#[test]
-fn mutable_page_contents_are_not_incarnation_but_allocation_io_and_shared_scopes_are_refused() {
-    let (focus, context, _) = fixture();
-    let expected = focus.target.writer_target_key().unwrap();
-    let mut target = *focus.target.clone();
-    target.header.lsn = Some("00000002:00000030:0002".into());
-    target.header.next_file_id = Some(1);
-    target.header.next_page_id = Some(43);
-    assert_eq!(target.writer_target_key().unwrap(), expected);
-    for kind in [
-        PageWaitTargetKind::Pfs,
-        PageWaitTargetKind::Gam,
-        PageWaitTargetKind::Sgam,
-        PageWaitTargetKind::Iam,
-        PageWaitTargetKind::Unclassified,
-    ] {
-        target.kind = kind;
-        assert!(target.writer_target_key().is_err(), "{kind:?}");
-    }
-    let mut io = focus.clone();
-    io.waiter.resource.kind = WaitResourceKind::PageIo;
-    assert!(!io.is_valid());
-    let mut shared = focus;
-    let mut resource_context = context;
-    if let SourcePartition::InstanceLocal { member: Some(member), .. } = &resource_context.partition {
-        resource_context.target = CollectionTarget::Shared(member.clone());
-    }
-    shared.target.scope = PageTargetScope::SharedResource { context: Box::new(resource_context) };
-    assert!(!shared.is_valid());
-}
-
-#[test]
-fn unavailable_payload_and_changed_targets_withhold_writer_verdicts_without_inventing_absence() {
-    let (focus, context, mut row) = fixture();
-    row.candidates[0].plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
-    assert!(!focus.accepts_observation(&context, &row));
-    row.candidates[0].binding = None;
-    row.candidates[0].plan_identity = None;
-    row.candidates[0].relation = PageWriterRelation::Unavailable;
-    assert!(focus.accepts_observation(&context, &row));
-    row.target_state = PageWriterTargetState::ChangedTarget;
-    row.page = None;
-    assert!(focus.accepts_observation(&context, &row));
-    row.candidates[0].relation = PageWriterRelation::ReadOnlyPlan;
-    assert!(!focus.accepts_observation(&context, &row), "missing payload is not a read-only plan");
-}
-
-fn with_target_state(mut row: PageWaitWriterObservation, state: PageWriterTargetState) -> PageWaitWriterObservation {
-    row.target_state = state;
-    if state != PageWriterTargetState::CurrentMapped {
-        for candidate in &mut row.candidates {
-            candidate.relation = PageWriterRelation::Unavailable;
-            candidate.binding = None;
-            candidate.plan_identity = None;
-            candidate.plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
-        }
-    }
-    row
-}
-
-#[test]
-fn every_writer_target_state_checks_the_retained_requests_database_without_inventing_unknown_labels() {
-    let (focus, context, original) = fixture();
-    for state in [
-        PageWriterTargetState::CurrentMapped,
-        PageWriterTargetState::NoLongerObserved,
-        PageWriterTargetState::ChangedTarget,
-        PageWriterTargetState::Unavailable,
-    ] {
-        let mut row = with_target_state(original.clone(), state);
-        assert!(focus.accepts_observation(&context, &row), "{state:?}");
-        row.page.as_mut().unwrap().request.database = None;
-        assert!(focus.accepts_observation(&context, &row), "missing labels remain unknown: {state:?}");
-        row.page.as_mut().unwrap().request.database = Some("foreign-database".into());
-        assert!(row.is_valid(), "the point is structurally valid: {state:?}");
-        assert!(!focus.accepts_observation(&context, &row), "{state:?}");
-    }
-}
-
-#[test]
-fn no_writer_target_state_can_borrow_a_valid_shared_mapping() {
-    let (focus, context, original) = fixture();
-    for state in [
-        PageWriterTargetState::CurrentMapped,
-        PageWriterTargetState::NoLongerObserved,
-        PageWriterTargetState::ChangedTarget,
-        PageWriterTargetState::Unavailable,
-    ] {
-        let mut row = with_target_state(original.clone(), state);
-        assert!(focus.accepts_observation(&context, &row), "{state:?}");
-        let page = row.page.as_mut().unwrap();
-        page.target =
-            Some(Box::new(shared_target(page.target.as_ref().unwrap(), &page.observed_from, &page.observed_until)));
-        assert!(page.is_valid(), "the shared page is independently valid: {state:?}");
-        assert!(row.is_valid(), "raw native fields alone do not establish the database lookup scope: {state:?}");
-        assert!(!focus.accepts_observation(&context, &row), "{state:?}");
     }
 }
 
@@ -530,42 +144,6 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
 }
 
 #[test]
-fn proof_node_bound_and_exact_coverage_do_not_silently_drop_writers() {
-    let (focus, context, row) = fixture();
-    let accesses = (0..MAX_PAGE_WAIT_WRITE_ACCESSES as u32)
-        .map(|node_id| MssqlPageWriteAccess { node_id, operation: PageWriteOperation::Update })
-        .collect::<Vec<_>>();
-    assert!(
-        MssqlPageWritePlanProof::new(
-            &focus.target,
-            &row.candidates[0],
-            digest(b"plan"),
-            digest(b"statement"),
-            accesses.clone()
-        )
-        .is_ok()
-    );
-    let mut overflow = accesses;
-    overflow.push(MssqlPageWriteAccess {
-        node_id: MAX_PAGE_WAIT_WRITE_ACCESSES as u32,
-        operation: PageWriteOperation::Delete,
-    });
-    assert!(
-        MssqlPageWritePlanProof::new(
-            &focus.target,
-            &row.candidates[0],
-            digest(b"plan"),
-            digest(b"statement"),
-            overflow
-        )
-        .is_err()
-    );
-    let mut missing = row;
-    missing.candidates.clear();
-    assert!(!focus.accepts_observation(&context, &missing));
-}
-
-#[test]
 fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question() {
     let (mut focus, context, row) = fixture();
     let mut page = *row.page.unwrap();
@@ -615,37 +193,4 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
         !focus.matches_page(&source, &page, &focus.page),
         "an independently identified parallel task is not the original coordinator question"
     );
-}
-
-#[test]
-fn unknown_index_names_and_contradictory_native_catalog_ids_cannot_authorize_writer_binding() {
-    let (focus, _, _) = fixture();
-    for field in ["name", "type", "index-id", "missing-index-id"] {
-        let mut target = *focus.target.clone();
-        let object = target.object.as_mut().unwrap();
-        match field {
-            "name" => object.index_name = None,
-            "type" => {
-                object.native.qualifiers.insert("index_type".into(), "0".into());
-            }
-            "index-id" => {
-                object.native.qualifiers.insert("index_id".into(), "2".into());
-            }
-            _ => {
-                object.native.qualifiers.remove("index_id");
-            }
-        }
-        assert!(target.writer_target_key().is_err(), "{field}");
-    }
-    let mut heap = *focus.target;
-    heap.kind = PageWaitTargetKind::HeapData;
-    heap.header.page_type = Some(1);
-    heap.header.index_id = Some("0".into());
-    let object = heap.object.as_mut().unwrap();
-    object.index_name = None;
-    object.native.qualifiers.insert("index_type".into(), "0".into());
-    object.native.qualifiers.insert("index_id".into(), "0".into());
-    assert!(heap.writer_target_key().is_ok(), "an observed heap0 has no index name by native definition");
-    heap.object.as_mut().unwrap().index_name = Some("unexpected-index".into());
-    assert!(heap.writer_target_key().is_err());
 }

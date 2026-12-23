@@ -1,4 +1,4 @@
-use super::{WaitResourceKind, fixture};
+use super::fixture;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
@@ -6,6 +6,7 @@ use crate::telemetry::{
 };
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
 use culprit_model::error::Result;
+use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{identity::SessionLifecycle, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
