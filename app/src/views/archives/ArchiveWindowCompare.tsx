@@ -1,22 +1,29 @@
+import { useMemo } from "react";
 import { nativeTextPreview } from "../../components/NativeObservationFields";
+import { ResourceFailure } from "../../components/ResourceFailure";
+import type { WarehouseWindowComparison } from "../../gen/WarehouseWindowComparison";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
-import { compareArchivedWindows } from "../../lib/archive-window-compare";
-import { decimal, duration } from "../../lib/format";
+import { type ArchiveSource, readWindowComparison } from "../../lib/archive-reads";
+import { compareArchivedFindings, windowComparisonRequest } from "../../lib/archive-window-compare";
 import { t } from "../../lib/i18n";
+import { useResource } from "../../lib/use-resource";
 
 const text = (value: string) => nativeTextPreview(value, 2000);
 
 export function ArchiveWindowCompare({
+  source,
   baseline,
   current,
   onClear,
 }: {
+  source: ArchiveSource;
   baseline: WarehouseWindowReport;
   current: WarehouseWindowReport;
   onClear: () => void;
 }) {
-  const diff = compareArchivedWindows(baseline, current);
-  if (!diff) return null;
+  const request = useMemo(() => windowComparisonRequest(baseline, current), [baseline, current]);
+  const comparison = useResource(request, (windows, signal) => readWindowComparison(source, windows, signal));
+  const { newFindings, resolvedFindings } = compareArchivedFindings(baseline, current);
 
   return (
     <section className="operational-card archive-window-compare" aria-label={t("ui.archives.window_compare.title")}>
@@ -32,18 +39,12 @@ export function ArchiveWindowCompare({
           {t("ui.archives.window_compare.clear_baseline")}
         </button>
       </div>
-      <p>
-        {t("ui.archives.window_compare.summary", {
-          added: diff.newFindings.length,
-          resolved: diff.resolvedFindings.length,
-          slower: diff.slowerQueries.length,
-        })}
-      </p>
-      {diff.newFindings.length > 0 && (
+      <p>{t("ui.archives.window_compare.summary", { added: newFindings.length, resolved: resolvedFindings.length })}</p>
+      {newFindings.length > 0 && (
         <div>
           <h5>{t("ui.archives.window_compare.new_findings")}</h5>
           <ul>
-            {diff.newFindings.map((item) => (
+            {newFindings.map((item) => (
               <li key={item.finding.id}>
                 <strong>{text(item.finding.title)}</strong> — {text(item.finding.summary)}
               </li>
@@ -51,29 +52,42 @@ export function ArchiveWindowCompare({
           </ul>
         </div>
       )}
-      {diff.resolvedFindings.length > 0 && (
+      {resolvedFindings.length > 0 && (
         <div>
           <h5>{t("ui.archives.window_compare.resolved_findings")}</h5>
           <ul>
-            {diff.resolvedFindings.map((item) => (
+            {resolvedFindings.map((item) => (
               <li key={item.finding.id}>{text(item.finding.title)}</li>
             ))}
           </ul>
         </div>
       )}
-      {diff.slowerQueries.length > 0 && (
-        <div>
-          <h5>{t("ui.archives.window_compare.slower_queries")}</h5>
-          <ul>
-            {diff.slowerQueries.map((query) => (
-              <li key={query.queryId}>
-                <strong>{`${decimal(query.ratio, 1)}×`}</strong> ({duration(query.baselineMeanMs)} → {duration(query.currentMeanMs)})
-                <pre>{text(query.text)}</pre>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <h5>{t("ui.archives.window_compare.slower_queries")}</h5>
+      {comparison.status === "loading" && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
+      {comparison.status === "error" && <ResourceFailure error={comparison.error} retry={comparison.reload} />}
+      {comparison.status === "ready" && <SlowerQueries comparison={comparison.value} />}
     </section>
+  );
+}
+
+/** The server judged each query. Where it compared none, its reasons stand in place of a count. */
+export function SlowerQueries({ comparison }: { comparison: WarehouseWindowComparison }) {
+  const compared = comparison.populations.flatMap((population) => population.queries ? [population.queries] : []);
+  const slower = compared.flat().filter((query) => query.status === "regressed");
+  return (
+    <>
+      {compared.length > 0 && <p>{t("ui.archives.window_compare.slower_count", { slower: slower.length })}</p>}
+      {slower.length > 0 && (
+        <ul>
+          {slower.map((query, index) => (
+            <li key={index}>
+              <strong>{text(query.headline)}</strong>
+              <pre>{text(query.text)}</pre>
+            </li>
+          ))}
+        </ul>
+      )}
+      {comparison.qualifications.map((qualification) => <p key={qualification} className="muted">{text(qualification)}</p>)}
+    </>
   );
 }

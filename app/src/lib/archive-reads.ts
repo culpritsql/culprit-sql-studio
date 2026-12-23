@@ -6,13 +6,14 @@ import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import type { WarehouseFleetReport } from "../gen/WarehouseFleetReport";
 import type { WarehouseFleetRequest } from "../gen/WarehouseFleetRequest";
 import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
+import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
 import type { WarehousesApi } from "./api/warehouses";
 import { type ArtifactSelection, artifactRequest, matchesArtifactRequest } from "./archive-artifacts";
 import { matchesFleetRequest } from "./archive-fleet";
 import { archiveSearchWindowInputs, archiveTimeInput, archiveUtcInput } from "./archive-time";
-import { matchesWindowRequest } from "./archive-window";
+import { matchesComparisonRequest, matchesWindowRequest } from "./archive-window";
 import { t } from "./i18n";
 
 export type ArchiveLoader = (signal?: AbortSignal) => Promise<ArchiveReader>;
@@ -130,6 +131,13 @@ export async function readWindow({ load, connection }: ArchiveSource, request: W
   signal.throwIfAborted();
   const report = await client.warehouseWindow(connection, request, signal);
   return verified(report, matchesWindowRequest(report, request));
+}
+
+export async function readWindowComparison({ load, connection }: ArchiveSource, request: WarehouseWindowComparisonQuery, signal: AbortSignal) {
+  const client = await load(signal);
+  signal.throwIfAborted();
+  const comparison = await client.warehouseWindowComparison(connection, request, signal);
+  return verified(comparison, matchesComparisonRequest(comparison, request));
 }
 
 export type Investigation = { kind: "incident"; at: string } | { kind: "window"; query: WarehouseWindowQuery };

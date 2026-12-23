@@ -15,6 +15,8 @@ export type { WarehouseFleetReport } from "../../../app/src/gen/WarehouseFleetRe
 export type { WarehouseFleetRequest } from "../../../app/src/gen/WarehouseFleetRequest";
 export type { WarehouseFleetRowTelemetry } from "../../../app/src/gen/WarehouseFleetRowTelemetry";
 export type { WarehouseIncidentView } from "../../../app/src/gen/WarehouseIncidentView";
+export type { WarehouseWindowComparison } from "../../../app/src/gen/WarehouseWindowComparison";
+export type { WarehouseWindowComparisonQuery } from "../../../app/src/gen/WarehouseWindowComparisonQuery";
 export type { WarehouseWindowQuery } from "../../../app/src/gen/WarehouseWindowQuery";
 export type { WarehouseWindowReport } from "../../../app/src/gen/WarehouseWindowReport";
 export type { WindowActivityPoint } from "../../../app/src/gen/WindowActivityPoint";

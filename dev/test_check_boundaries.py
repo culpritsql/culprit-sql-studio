@@ -7621,14 +7621,15 @@ class OwnershipRatchetTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, f"{endpoint} {reason}"):
                         BOUNDARIES.verify_ownership_ratchets(root)
 
-            for route in ("fleet", "resources", "incident", "window", "artifacts"):
+            for route in ("fleet", "resources", "incident", "window", "window-comparison", "artifacts"):
                 refused(route, "validate", "must call")
-            for route in ("fleet", "window"):
+            for route in ("fleet", "window", "window-comparison"):
                 refused(route, "admit_value", "must enforce self.roster admission")
             for route in ("fleet", "resources"):
                 refused(route, "require", "must enforce self.roster admission")
             for route in ("incident", "window"):
                 refused(route, "incident_report", "must redact via disclosure::incident_report")
+            for route in ("incident", "window", "window-comparison"):
                 refused(route, "present_json_for_owners", "must serialize via present_json_for_owners")
                 refused(route, "Redacted", "must serialize via present_json_for_owners")
             refused("incident", "&self.roster", "must redact via disclosure::incident_report")

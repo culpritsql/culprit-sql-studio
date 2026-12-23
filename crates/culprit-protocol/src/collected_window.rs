@@ -67,6 +67,7 @@ pub struct CollectedWindowSupersession {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum CollectedComparisonGap {
+    PopulationMissingFromWindow,
     TooFewIntervals,
     UnqualifiedScope,
     UnknownPopulation,
@@ -90,6 +91,7 @@ pub struct CollectedWindowComparison<Identity> {
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CollectedWindowSection<Workload, Finding, Identity> {
+    pub engine: culprit_model::EngineId,
     pub analysis_id: String,
     pub scope_id: String,
     /// Original namespace/member generation is known. This grants no current/native read authority.
@@ -136,6 +138,7 @@ impl<P, C, V, W, F, I> CollectedQueryWindowAnalysis<culprit_model::workload::Wor
 impl CollectedComparisonGap {
     pub fn explanation(&self) -> String {
         match self {
+            Self::PopulationMissingFromWindow => culprit_model::t!("window.comparison.population_missing"),
             Self::TooFewIntervals => culprit_model::t!("window.comparison.too_few"),
             Self::UnqualifiedScope => culprit_model::t!("window.comparison.scope"),
             Self::UnknownPopulation => culprit_model::t!("window.comparison.population"),

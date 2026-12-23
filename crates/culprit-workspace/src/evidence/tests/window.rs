@@ -570,6 +570,8 @@ mod placement;
 
 mod clients;
 
+mod comparison;
+
 mod artifacts;
 
 mod jobs;

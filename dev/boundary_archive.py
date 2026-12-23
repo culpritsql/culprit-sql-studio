@@ -94,7 +94,7 @@ def verify_archive_presentation(root, rust):
 
 ARCHIVE_HTTP = Path("crates/culprit-archive-web/src/lib.rs")
 POST_ROUTE = re.compile(r'\(\s*"POST"\s*,\s*"(/api/archive/[a-z-]+)"\s*\)\s*=>\s*\{')
-ARCHIVE_ROUTES = {"fleet", "resources", "incident", "window", "artifacts"}
+ARCHIVE_ROUTES = {"fleet", "resources", "incident", "window", "window-comparison", "artifacts"}
 
 
 def archive_post_routes(code):
@@ -129,12 +129,12 @@ def verify_archive_route(endpoint, arm):
         raise RuntimeError(f"{location} must enforce self.roster admission")
     if route in {"fleet", "resources"} and not calls_with(arm, "self.roster.require"):
         raise RuntimeError(f"{location} must enforce self.roster admission for each requested engine")
-    if route in {"fleet", "window"} and not calls_with(arm, "self.roster.admit_value"):
+    if route in {"fleet", "window", "window-comparison"} and not calls_with(arm, "self.roster.admit_value"):
         raise RuntimeError(f"{location} must enforce self.roster admission on the report")
 
-    if route in {"incident", "window"}:
-        if not calls_with(arm, "disclosure::incident_report", roster):
-            raise RuntimeError(f"{location} must redact via disclosure::incident_report with the roster")
+    if route in {"incident", "window"} and not calls_with(arm, "disclosure::incident_report", roster):
+        raise RuntimeError(f"{location} must redact via disclosure::incident_report with the roster")
+    if route in {"incident", "window", "window-comparison"}:
         if not calls_with(arm, "present_json_for_owners", roster, r"\bAdviceDisclosure::Redacted\b"):
             raise RuntimeError(f"{location} must serialize via present_json_for_owners with AdviceDisclosure::Redacted")
     if route == "artifacts":

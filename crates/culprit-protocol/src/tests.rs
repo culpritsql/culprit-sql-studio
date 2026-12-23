@@ -574,10 +574,13 @@ fn export_protocol_declarations() {
     WarehouseFleetSharedGroup::export(&config).unwrap();
     WarehouseFleetSort::export(&config).unwrap();
     WarehouseFleetSummary::export(&config).unwrap();
+    WarehouseWindowComparison::export(&config).unwrap();
+    WarehouseWindowComparisonQuery::export(&config).unwrap();
     WarehouseWindowGap::export(&config).unwrap();
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    WindowPopulationComparison::export(&config).unwrap();
     connection_control::CollectorCaptureOutcome::export(&config).unwrap();
     connection_control::CollectorConnectionDescription::export(&config).unwrap();
     connection_control::CollectorConnectionNativeLink::export(&config).unwrap();

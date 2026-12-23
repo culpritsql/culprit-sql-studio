@@ -70,3 +70,31 @@ test("1h 24h and 7d window presets bound the selected observation without curren
   expect((await archiveState(page)).windows[1]!.request.window).toEqual({ from: "2026-11-22T11:00:00.000Z", until: "2026-11-22T12:00:00.000Z" });
   await assertNoNativeArchiveWork(page);
 });
+
+test("a pinned window lists the queries the server judged slower", async ({ page }) => {
+  await installArchiveApi(page); await openArchives(page); await selectArchive(page); await selectArchiveResource(page);
+  const root = page.locator(".archives");
+  await root.getByLabel(english["ui.window.from"], { exact: true }).fill("2026-11-22T09:00");
+  await root.getByLabel(english["ui.window.until"], { exact: true }).fill("2026-11-22T10:00");
+  await root.getByRole("button", { name: english["ui.window.answers"], exact: true }).click();
+  await root.getByRole("button", { name: english["ui.archives.window_compare.pin_baseline"], exact: true }).click();
+  await root.getByLabel(english["ui.window.until"], { exact: true }).fill("2026-11-22T11:00");
+  await root.getByLabel(english["ui.window.from"], { exact: true }).fill("2026-11-22T10:00");
+  await holdArchivePhase(page, "comparison");
+  await root.getByRole("button", { name: english["ui.window.answers"], exact: true }).click();
+  const compared = root.locator(".archive-window-compare");
+  await expect(compared).toContainText(english["ui.archives.reading"]);
+  await expect(compared).not.toContainText("No slower queries");
+  await releaseArchivePhase(page, "comparison", "SERVER_VERDICT");
+  await expect(compared).toContainText("SERVER_VERDICT");
+  await expect(compared).toContainText("1 slower query");
+  await expect(compared.locator("script")).toHaveCount(0);
+  const { comparisons, windows } = await archiveState(page);
+  expect(comparisons.map(({ request }) => request)).toEqual([{
+    resource: windows[1]!.request.resource,
+    baseline: { from: "2026-11-22T09:00:00.000Z", until: "2026-11-22T10:00:00.000Z" },
+    recent: { from: "2026-11-22T10:00:00.000Z", until: "2026-11-22T11:00:00.000Z" },
+    as_of: windows[1]!.request.as_of,
+  }]);
+  await assertNoNativeArchiveWork(page);
+});

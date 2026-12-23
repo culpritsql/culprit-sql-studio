@@ -10,6 +10,7 @@ use culprit_protocol::{
 use serde::Serialize;
 use ts_rs::TS;
 
+pub use comparison::compare_archived_windows;
 pub use presentation::prepare_window_report_for_reader;
 
 pub type WindowOriginal = culprit_protocol::WindowOriginal<TelemetryCollection>;
@@ -202,4 +203,5 @@ impl WindowTelemetry {
     }
 }
 
+mod comparison;
 mod presentation;

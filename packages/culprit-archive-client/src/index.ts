@@ -14,6 +14,8 @@ import type {
   WarehouseFleetReport,
   WarehouseFleetRequest,
   WarehouseIncidentView,
+  WarehouseWindowComparison,
+  WarehouseWindowComparisonQuery,
   WarehouseWindowQuery,
   WarehouseWindowReport,
 } from "./types.js";
@@ -51,6 +53,12 @@ export interface ArchiveReader {
     request: WarehouseWindowQuery,
     signal?: AbortSignal,
   ): Promise<WarehouseWindowReport>;
+  /** Which queries got slower from the baseline window to the recent one. The service reads both windows itself. */
+  warehouseWindowComparison(
+    connection: WarehouseConnectionRef,
+    request: WarehouseWindowComparisonQuery,
+    signal?: AbortSignal,
+  ): Promise<WarehouseWindowComparison>;
   warehouseArtifacts(
     connection: WarehouseConnectionRef,
     request: WarehouseArtifactQuery,
@@ -150,6 +158,8 @@ export function createArchiveClient(
       ),
     warehouseWindow: (connection, request, signal) =>
       send("POST", "/api/archive/window", { connection, request }, signal),
+    warehouseWindowComparison: (connection, request, signal) =>
+      send("POST", "/api/archive/window-comparison", { connection, request }, signal),
     warehouseArtifacts: (connection, request, signal) =>
       send("POST", "/api/archive/artifacts", { connection, request }, signal),
   };

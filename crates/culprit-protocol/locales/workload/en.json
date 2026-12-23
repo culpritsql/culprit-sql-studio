@@ -6,6 +6,7 @@
   "window.comparison.original": "One selected original is incomplete; no period comparison is available.",
   "window.comparison.plan_mix": "The recorded plan mixture does not establish a comparable single plan in both periods.",
   "window.comparison.population": "The source did not establish the execution population; these intervals cannot be compared.",
+  "window.comparison.population_missing": "Only one of the two windows has query history for an execution population; its queries cannot be compared.",
   "window.comparison.projection": "Some original query statistics could not be projected; the available query comparison is incomplete.",
   "window.comparison.scope": "The native database or member generation is not qualified for comparing these intervals.",
   "window.comparison.too_few": "A period comparison needs at least two disjoint contiguous native intervals.",

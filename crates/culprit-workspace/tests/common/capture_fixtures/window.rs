@@ -5,7 +5,7 @@ use culprit_core::telemetry::*;
 use culprit_model::workload::RuntimePopulationMembership;
 use culprit_model::{
     identity::{NativePlanIdentity, NativeQueryIdentity},
-    runtime_measurement::NativeMeasurementKey,
+    runtime_measurement::{MeasurementValue, NativeMeasurementKey, RuntimeMetricKey},
     time::TelemetryInterval,
 };
 use culprit_protocol::CollectionTarget;
@@ -82,5 +82,21 @@ fn rebind_key(source: &CollectionDescription, key: &mut NativeMeasurementKey) {
             .definition_id(source)
             .unwrap(),
         );
+    }
+}
+
+pub fn scale_duration(rows: &mut [TelemetryRecord], factor: f64) {
+    for row in rows {
+        if let TelemetryRecord::QueryRuntime(runtime) = row {
+            let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration).unwrap();
+            duration.average = duration.average.map(|value| value * factor);
+            for endpoint in [&mut duration.minimum, &mut duration.maximum, &mut duration.last].into_iter().flatten() {
+                let MeasurementValue::Real(value) = endpoint else {
+                    panic!("this controlled duration corpus uses native float endpoints")
+                };
+                *value *= factor;
+            }
+            duration.standard_deviation = duration.standard_deviation.map(|value| value * factor);
+        }
     }
 }

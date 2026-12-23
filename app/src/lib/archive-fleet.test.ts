@@ -7,7 +7,7 @@ import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
 import { filterFleetRows, groupFleetRows, matchesFleetRequest } from "./archive-fleet";
 import { extractComparablePlans } from "./archive-plan-compare";
-import { compareArchivedWindows } from "./archive-window-compare";
+import { compareArchivedFindings } from "./archive-window-compare";
 
 const HEX64 = "a".repeat(64);
 const HEX64_B = "b".repeat(64);
@@ -200,79 +200,15 @@ describe("archived plan & window compare", () => {
     expect(result.refusedSlices).toBe(1);
   });
 
-  test("compareArchivedWindows refuses mismatched selectors and diffs findings and slower queries", () => {
-    const baseWindow = {
-      request: {
-        resource: { namespace_id: HEX64, database: "db-1" as never },
-        window: { from: "2026-04-01T09:00:00Z", until: "2026-04-01T10:00:00Z" },
-        as_of: "2026-04-01T12:00:00Z",
-        view: "compatible-workload",
-        page_rows: 1,
-        after: null,
-      },
-      published: [
-        {
-          findings: [
-            { finding: { finding: { id: "missing-index:old", title: "Old index", summary: "Old", inactive: false } } },
-          ],
-        },
-      ],
-      workload: {
-        kind: "evaluated",
-        analysis: {
-          sections: [
-            {
-              analysis: {
-                workload: {
-                  queries: [{ id: "q1", text: "SELECT 1", executions: 20, mean_time_ms: 10 }],
-                },
-              },
-            },
-          ],
-        },
-      },
-    } as unknown as WarehouseWindowReport;
-
-    const currentWindow = {
-      ...baseWindow,
-      request: {
-        ...baseWindow.request,
-        window: { from: "2026-04-01T10:00:00Z", until: "2026-04-01T11:00:00Z" },
-      },
-      published: [
-        {
-          findings: [
-            { finding: { finding: { id: "missing-index:new", title: "New index", summary: "New", inactive: false } } },
-          ],
-        },
-      ],
-      workload: {
-        kind: "evaluated",
-        analysis: {
-          sections: [
-            {
-              analysis: {
-                workload: {
-                  queries: [{ id: "q1", text: "SELECT 1", executions: 20, mean_time_ms: 30 }],
-                },
-              },
-            },
-          ],
-        },
-      },
-    } as unknown as WarehouseWindowReport;
-
-    const diff = compareArchivedWindows(baseWindow, currentWindow);
-    expect(diff).not.toBeNull();
-    expect(diff?.newFindings.map((f) => f.finding.id)).toEqual(["missing-index:new"]);
-    expect(diff?.resolvedFindings.map((f) => f.finding.id)).toEqual(["missing-index:old"]);
-    expect(diff?.slowerQueries.length).toBe(1);
-    expect(diff?.slowerQueries[0]?.ratio).toBe(3);
-
-    const foreign = {
-      ...currentWindow,
-      request: { ...currentWindow.request, resource: { namespace_id: HEX64_B, database: "db-1" as never } },
-    } as unknown as WarehouseWindowReport;
-    expect(compareArchivedWindows(baseWindow, foreign)).toBeNull();
+  test("two windows of a database differ by the active findings only one of them shows", () => {
+    const report = (...findings: Array<{ id: string; inactive?: boolean }>) => ({
+      published: [{ findings: findings.map(({ id, inactive = false }) => ({ finding: { finding: { id, inactive } } })) }],
+    }) as unknown as WarehouseWindowReport;
+    const { newFindings, resolvedFindings } = compareArchivedFindings(
+      report({ id: "kept" }, { id: "old" }, { id: "back", inactive: true }),
+      report({ id: "kept" }, { id: "new" }, { id: "back" }, { id: "quiet", inactive: true }),
+    );
+    expect(newFindings.map(({ finding }) => finding.id)).toEqual(["new", "back"]);
+    expect(resolvedFindings.map(({ finding }) => finding.id)).toEqual(["old"]);
   });
 });

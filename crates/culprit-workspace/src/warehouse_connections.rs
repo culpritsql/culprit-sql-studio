@@ -6,7 +6,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetReport,
-    WarehouseFleetRequest, WarehouseWindowQuery,
+    WarehouseFleetRequest, WarehouseWindowComparison, WarehouseWindowComparisonQuery, WarehouseWindowQuery,
 };
 mod credentials;
 mod storage;
@@ -201,6 +201,22 @@ impl Workspace {
         permit: crate::evidence::EvidenceReadPermit,
     ) -> Result<WarehouseWindowReport> {
         self.read_warehouse_window(reference, request, cancellation, Some(permit)).await
+    }
+    /// Read both windows in turn, each within the limits of a single window's read, and judge their queries.
+    pub async fn warehouse_window_comparison(
+        &self,
+        reference: &WarehouseConnectionRef,
+        request: WarehouseWindowComparisonQuery,
+        cancellation: &CancellationToken,
+        permit: Option<crate::evidence::EvidenceReadPermit>,
+    ) -> Result<WarehouseWindowComparison> {
+        request.validate()?;
+        let [baseline, recent] = request.windows();
+        let baseline = self.read_warehouse_window(reference, &baseline, cancellation, permit.clone()).await?;
+        crate::admit_window_reply(self.roster(), &baseline, &request.resource.database)?;
+        let recent = self.read_warehouse_window(reference, &recent, cancellation, permit).await?;
+        crate::admit_window_reply(self.roster(), &recent, &request.resource.database)?;
+        compare_archived_windows(request, &baseline, &recent, self.roster())
     }
     async fn read_warehouse_window(
         &self,

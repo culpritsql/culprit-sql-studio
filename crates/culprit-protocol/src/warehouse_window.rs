@@ -1,9 +1,11 @@
 //! Bounded warehouse windows and their admitted report slots.
 use crate::{
-    CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor, PublishedResourceGap,
-    PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow, canonical_time,
+    CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
+    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow, canonical_time,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{
+    Result, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation, error_detail::DeliveryProblem,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -55,6 +57,56 @@ impl WarehouseWindowQuery {
         }
         .validate()
     }
+}
+
+/// Two windows of one database, read one after the other under the same publication cutoff.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WarehouseWindowComparisonQuery {
+    pub resource: PublishedResourceSelector,
+    pub baseline: PublishedResourceWindow,
+    pub recent: PublishedResourceWindow,
+    pub as_of: String,
+}
+
+impl WarehouseWindowComparisonQuery {
+    /// The baseline's read, then the recent one. Only published query history can say whether a query got slower.
+    pub fn windows(&self) -> [WarehouseWindowQuery; 2] {
+        [&self.baseline, &self.recent].map(|window| WarehouseWindowQuery {
+            resource: self.resource.clone(),
+            window: window.clone(),
+            as_of: self.as_of.clone(),
+            view: WarehouseWindowView::QueryHistory,
+            page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+            after: None,
+        })
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        self.windows().iter().try_for_each(WarehouseWindowQuery::validate)
+    }
+}
+
+/// The queries of one execution population in both windows, judged by the rule that compares two periods.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowPopulationComparison {
+    pub engine: culprit_model::EngineId,
+    pub population: CollectedQueryPopulation,
+    /// `None` when the two windows can't be compared for this population. `gaps` says why.
+    pub queries: Option<Vec<QueryChange>>,
+    pub gaps: Vec<CollectedComparisonGap>,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WarehouseWindowComparison {
+    pub request: WarehouseWindowComparisonQuery,
+    pub populations: Vec<WindowPopulationComparison>,
+    /// What the two reads left out and what couldn't be compared, in words.
+    pub qualifications: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]

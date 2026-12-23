@@ -2,7 +2,10 @@
 // Rust EvidenceService controls own actual canonical archive/EOF tests; this fixture exercises only UI text/lifetimes.
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
+import type { WarehouseWindowComparison } from "../gen/WarehouseWindowComparison";
+import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
 import type { Finding } from "../gen/Finding";
+import type { QueryChange } from "../gen/QueryChange";
 import { partial } from "./fixtures";
 import { warehouseIncidentCase } from "./warehouse-incidents";
 export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "window finding"): WarehouseWindowReport {
@@ -39,4 +42,11 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
           table: null, object: null, minor: false, by: null, job_execution: null } }, placement }],
     }], gaps: [], qualifications: ["Published page is partial; unknown is not a healthy empty window"],
     archive_work: { selected_rows: 2, queries: 3, pages: 1, returned_rows: 2, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n } };
+}
+
+/** One query the server judged slower. The fixture holds no numbers a view could judge it by. */
+export function windowComparisonCase(request: WarehouseWindowComparisonQuery, headline = "SLOWER_QUERY"): WarehouseWindowComparison {
+  const query = partial<QueryChange>({ query_id: "7", text: "SELECT '<script>archived</script>'", headline, status: "regressed" });
+  return { request, qualifications: [],
+    populations: [{ engine: "postgres", population: { kind: "unpartitioned" }, queries: [query], gaps: [] }] };
 }

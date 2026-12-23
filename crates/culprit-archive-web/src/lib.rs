@@ -14,7 +14,7 @@ use api::{ApiFailure, ApiRequest, ApiResult};
 use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
 use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
 
-use culprit_core::WarehouseIncidentView;
+use culprit_core::{WarehouseIncidentView, compare_archived_windows};
 use culprit_evidence::reader_contract::FleetReadFailure;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
@@ -35,7 +35,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
-    WarehouseWindowQuery,
+    WarehouseWindowComparisonQuery, WarehouseWindowQuery,
 };
 use culprit_protocol::{
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
@@ -207,6 +207,23 @@ impl ArchiveApi {
                 }
                 json_ok(&culprit_model::present_json_for_owners(
                     &report,
+                    &self.roster,
+                    culprit_model::AdviceDisclosure::Redacted,
+                )?)
+            }
+            ("POST", "/api/archive/window-comparison") => {
+                let query: WarehouseWindowComparisonQuery = request.archive()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
+                // One after the other in this request's own slot, each within the limits of a single window's read.
+                let mut reports = Vec::with_capacity(2);
+                for window in query.windows() {
+                    let report = self.incidents.window(&window, cancellation).await?;
+                    self.roster.admit_value(&report).map_err(Error::from)?;
+                    reports.push(report);
+                }
+                let comparison = compare_archived_windows(query, &reports[0], &reports[1], &self.roster)?;
+                json_ok(&culprit_model::present_json_for_owners(
+                    &comparison,
                     &self.roster,
                     culprit_model::AdviceDisclosure::Redacted,
                 )?)
@@ -515,6 +532,7 @@ mod tests {
     };
 
     mod fleet_fixture;
+    mod window_comparison;
 
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -553,13 +571,15 @@ mod tests {
         assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
     }
 
+    type WindowReply = dyn Fn(&WarehouseWindowQuery) -> Result<WarehouseWindowReport> + Send + Sync;
+
     #[derive(Default)]
     struct StubReader {
         collector_target: Option<culprit_protocol::WarehouseCollectorTarget>,
         fleet_reads: AtomicUsize,
         fleet_error: Option<fn() -> Error>,
         incident_reply: Option<Arc<dyn Fn() -> Result<IncidentReadReport> + Send + Sync>>,
-        window_reply: Option<Arc<dyn Fn() -> Result<WarehouseWindowReport> + Send + Sync>>,
+        window_reply: Option<Arc<WindowReply>>,
     }
 
     impl WarehouseIncidentReader<BuiltinWarehouseReplies> for StubReader {
@@ -583,11 +603,15 @@ mod tests {
                 })
             })
         }
-        fn window<'a>(&'a self, _: &'a WarehouseWindowQuery, _: &'a CancellationToken) -> WarehouseWindowTask<'a> {
+        fn window<'a>(
+            &'a self,
+            request: &'a WarehouseWindowQuery,
+            _: &'a CancellationToken,
+        ) -> WarehouseWindowTask<'a> {
             let reply = self.window_reply.clone();
             Box::pin(async move {
                 if let Some(reply) = reply {
-                    return reply();
+                    return reply(request);
                 }
                 Err::<WarehouseWindowReport, _>(Error::not_found("none"))
             })
@@ -1193,6 +1217,7 @@ mod tests {
             namespace_id: "missing-digest".into(),
             database: IncidentDatabaseSelector::from_route(&target).unwrap(),
         };
+        let comparison = WarehouseWindowComparisonQuery { resource: invalid.clone(), ..window_comparison::query() };
         let fleet = WarehouseFleetRequest { page_rows: 0, ..Default::default() };
         for (path, mut body) in [
             ("/api/archive/fleet", json!({"connection": stale, "request": fleet})),
@@ -1200,6 +1225,7 @@ mod tests {
                 "/api/archive/incident",
                 json!({"connection": stale, "resource": invalid, "around":"2026-04-01T12:00:00Z"}),
             ),
+            ("/api/archive/window-comparison", json!({"connection": stale, "request": comparison})),
         ] {
             let post = |body: Vec<u8>| {
                 let app = &app;
@@ -2002,8 +2028,10 @@ mod tests {
                 ..Default::default()
             }),
         };
-        let win_reader =
-            Arc::new(StubReader { window_reply: Some(Arc::new(move || Ok(win_report.clone()))), ..Default::default() });
+        let win_reader = Arc::new(StubReader {
+            window_reply: Some(Arc::new(move |_| Ok(win_report.clone()))),
+            ..Default::default()
+        });
         let window_app = web_app(win_reader, test_options(), Arc::new(roster));
         let win_body = serde_json::to_vec(&json!({
             "connection": test_connection().reference,

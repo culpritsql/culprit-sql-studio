@@ -76,6 +76,7 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::warehouses::warehouse_fleet,
             commands::warehouses::warehouse_incident,
             commands::warehouses::warehouse_window,
+            commands::warehouses::warehouse_window_comparison,
             commands::warehouses::warehouse_artifacts,
             commands::connections::connections,
             commands::connections::parse_connection,
