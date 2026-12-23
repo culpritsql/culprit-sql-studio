@@ -143,3 +143,6 @@ fn quantity(key: CatalogKey<'_>, value: Option<Counter>) -> Metric {
 fn invalid() -> Error {
     culprit_protocol::CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

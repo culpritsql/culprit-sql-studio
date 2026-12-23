@@ -142,3 +142,6 @@ fn entry(key: &str, point: &MssqlBackupHistoryObservation) -> BackupHistoryEntry
         verify: t!("view.backup_history.verify"),
     }
 }
+
+#[cfg(test)]
+mod tests;

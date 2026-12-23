@@ -144,3 +144,35 @@ impl<'a> CompilerPoint<'a> {
         report.is_valid().then_some(Some(report)).ok_or_else(invalid)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::page_waits::writer;
+
+    const AT: &str = "2099-01-01T00:00:00Z";
+
+    #[test]
+    fn a_point_names_each_gateway_once_and_no_more_than_were_read() {
+        let focus = writer().0.waiter.participant;
+        let origin = focus.request_origin();
+        let accepted = |matched: bool, expects_waiter, gateways: &[NativeIdentity]| {
+            CompilerPoint::new(matched.then_some(origin), AT, AT, expects_waiter, gateways).is_some()
+        };
+        let mut gateways: Vec<_> =
+            (0..MAX_FOCUSED_COMPILER_GATEWAYS).map(|gateway| NativeIdentity::new(gateway.to_string())).collect();
+        assert!(accepted(true, true, &gateways));
+        assert!(!accepted(true, false, &gateways), "gateways are read only beside the request that waits for them");
+        assert!(accepted(true, false, &[]) && accepted(false, false, &[]));
+        assert!(!accepted(false, true, &[]), "nobody can wait in a read of another server");
+
+        gateways[1] = gateways[0].clone();
+        assert!(!accepted(true, true, &gateways));
+        gateways[1] = NativeIdentity::new("");
+        assert!(!accepted(true, true, &gateways));
+        gateways[1] = NativeIdentity::new("1");
+        gateways.push(NativeIdentity::new("one more"));
+        assert!(!accepted(true, true, &gateways));
+        assert!(CompilerPoint::new(Some(origin), "2000-01-01T00:00:00Z", AT, true, &[]).is_none(), "read before it");
+    }
+}

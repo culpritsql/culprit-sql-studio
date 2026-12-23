@@ -214,4 +214,29 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn only_a_reading_of_one_member_keeps_its_database_owner() {
+        use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
+        let member = |kind| SharedResourceIdentity {
+            engine: crate::ID,
+            kind,
+            namespace: NativeIdentity::new("machine"),
+            native: NativeIdentity::new("member"),
+        };
+        let on = |kind| SourcePartition::InstanceLocal { member: Some(member(kind)), epoch: Some("start".into()) };
+        let database: CollectionTarget =
+            DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None).into();
+        let (catalog, measurement) = (LocalResourceRead::Catalog, LocalResourceRead::Measurement);
+        let instance = SharedResourceKind::Instance;
+        assert!(catalog.accepts_partition(&database, &on(instance)));
+        assert!(measurement.accepts_partition(&database, &on(instance)));
+        assert!(measurement.accepts_partition(&database, &on(SharedResourceKind::Node)));
+        assert!(!catalog.accepts_partition(&database, &on(SharedResourceKind::Node)), "a catalog has one instance");
+        assert!(!measurement.accepts_partition(&database, &SourcePartition::Target));
+        assert!(!measurement.accepts_partition(&CollectionTarget::Shared(member(instance)), &on(instance)));
+        for (member, epoch) in [(None, Some("start".into())), (Some(member(instance)), None)] {
+            assert!(!measurement.accepts_partition(&database, &SourcePartition::InstanceLocal { member, epoch }));
+        }
+    }
 }

@@ -259,3 +259,6 @@ pub(super) fn lsn(value: &Option<String>) -> bool {
         !value.is_empty() && value.len() <= 23 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b':')
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -140,3 +140,6 @@ fn quantity(key: &str, value: Option<culprit_model::Counter>) -> Metric {
 pub use culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupEntry;
 pub type ColumnstoreRowgroupReport =
     culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupReport<culprit_protocol::NativeReadContext>;
+
+#[cfg(test)]
+mod tests;

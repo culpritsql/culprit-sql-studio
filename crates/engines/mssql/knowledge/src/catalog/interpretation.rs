@@ -254,6 +254,7 @@ mod tests {
             ))
         );
     }
+
     #[test]
     fn tables_of_two_databases_never_form_one_catalog() {
         use crate::catalog::reads::tables::{Layout, decode, fixture::row};
@@ -279,5 +280,38 @@ mod tests {
         assert!(accepted([table(5, 100), table(5, 101)]));
         assert!(!accepted([table(5, 100), table(6, 101)]));
         assert!(!accepted([table(5, 100), table(5, 100)]), "one table twice");
+    }
+
+    #[test]
+    fn a_catalog_is_interpreted_only_for_its_own_database_and_source() {
+        use crate::dataset::MssqlDataset;
+        use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        let bind = |engine: EngineId, partition, dataset: DatasetFields<MssqlDataset>, records, read_complete| {
+            let context = NativeReadContext {
+                target: DatabaseIdentity::server(engine, "app", "fixture.invalid", 1433, None).into(),
+                partition,
+                observed_from: "2020-01-01T12:00:00Z".into(),
+                observed_until: "2020-01-01T12:00:01Z".into(),
+                database_writable: Some(true),
+            };
+            let coverage = StateSourceCoverage::collected(CatalogRead::Indexes.source().into(), records);
+            let snapshot = StateSnapshotDescription::single_source(dataset, &context, coverage).unwrap();
+            let none = std::iter::empty();
+            CatalogOriginal::bind(&snapshot, context, CatalogSource::Recorded, read_complete, none).is_ok()
+        };
+        let whole = SourcePartition::Target;
+        assert!(bind(crate::ID, whole.clone(), DatasetFields::Indexes, 0, true));
+        assert!(bind(crate::ID, whole.clone(), DatasetFields::Indexes, 1, false));
+        assert!(!bind(crate::ID, whole.clone(), DatasetFields::Indexes, 1, true), "the index is missing");
+        assert!(!bind(EngineId::from_static("other-engine"), whole.clone(), DatasetFields::Indexes, 0, true));
+        assert!(!bind(crate::ID, whole, DatasetFields::Tables, 0, true), "indexes, read as tables");
+        let member = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("machine"),
+            native: NativeIdentity::new("instance"),
+        };
+        let local = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) };
+        assert!(!bind(crate::ID, local, DatasetFields::Indexes, 0, true));
     }
 }

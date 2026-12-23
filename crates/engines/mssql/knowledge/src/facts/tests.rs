@@ -181,6 +181,32 @@ fn change_capture_is_read_from_both_of_its_sources() {
     assert_eq!(points.collect::<Vec<_>>(), ["cdc", "change feed"]);
 }
 
+#[test]
+fn failed_memory_requests_are_taken_only_for_the_server_or_pool_that_hosts_them() {
+    use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    let fact = Fact::MssqlOutOfMemory(Box::new(crate::test_support::memory_failures::observation()));
+    let shared = |kind| {
+        culprit_protocol::CollectionTarget::Shared(SharedResourceIdentity {
+            engine: crate::ID,
+            kind,
+            namespace: NativeIdentity::new("namespace"),
+            native: NativeIdentity::new("resource"),
+        })
+    };
+    let taken = |source: &str, target: &_| {
+        let source = ObservedSourceId::new(source);
+        let sample = ObservedSample::plain(&source, "1", MeasurementScope::Server);
+        fact.matches_native_measurement(MssqlDataset::MemoryFailures, target, &sample)
+    };
+    let own = crate::read_sources::resources::MEMORY_FAILURES.id;
+    assert!(taken(own, &shared(SharedResourceKind::Instance)));
+    assert!(taken(own, &shared(SharedResourceKind::Pool)));
+    assert!(!taken("another read", &shared(SharedResourceKind::Instance)));
+    assert!(!taken(own, &shared(SharedResourceKind::Node)));
+    let database = DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into();
+    assert!(!taken(own, &database), "the database only served as the way in");
+}
+
 struct Saved {
     source: ObservedSourceId,
     key: &'static str,

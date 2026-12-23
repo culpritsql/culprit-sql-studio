@@ -174,3 +174,47 @@ pub fn unavailable(reason: &Message) -> ChangeFeedReport {
         entries: vec![],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        operations::reads::change_feed::{fixture::scan_row, scans},
+        row::{Val, replace},
+        session::scripted::FakeRead,
+        test_support::request_memory,
+    };
+
+    /// Session zero is the sum of the sessions before it. Shown as a scan, it would look like the slowest one.
+    #[tokio::test]
+    async fn the_running_total_is_not_shown_as_a_scan() {
+        let rows = vec![scan_row(), replace(&scan_row(), &[("session_id", Val::Int(12))])];
+        let mut server = FakeRead::new(vec![Ok(rows)]);
+        let shown: Vec<_> = scans(&mut server, 5, 33)
+            .await
+            .unwrap()
+            .into_iter()
+            .zip(1..)
+            .map(|(point, position)| {
+                let point = point.bind(&request_memory::context(), position);
+                let shown = entry(&ChangeCaptureRow { source: point.source(), key: "key", point: &point });
+                (shown.kind, shown.title, shown.explanation)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    ChangeCaptureEntryKind::Aggregate,
+                    t!("view.change_feed.entry.aggregate"),
+                    t!("view.change_feed.entry.aggregate_context"),
+                ),
+                (
+                    ChangeCaptureEntryKind::ScanSession,
+                    t!("view.change_feed.entry.scan", id = format::digits("12".to_string())),
+                    t!("view.change_feed.entry.scan_context"),
+                ),
+            ]
+        );
+    }
+}
