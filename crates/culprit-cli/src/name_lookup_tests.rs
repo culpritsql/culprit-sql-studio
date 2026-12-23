@@ -20,7 +20,8 @@ use culprit_workspace::{
 };
 
 use crate::{
-    Cli,
+    Cli, Command,
+    collect_cmd::CollectCommand,
     output::{Format, Out},
 };
 
@@ -68,6 +69,7 @@ const COMMANDS: &[&str] = &[
     "live shop --progress 71",
     "conn test shop",
     "conn set shop --env staging",
+    "collect once shop --collection activity --output {output}",
 ];
 
 struct Reads;
@@ -149,10 +151,18 @@ async fn a_command_looks_its_connection_up_once() {
         let directory = home.path().join("workspace");
         let ws = scanned(&directory);
         name_lookups::take(&directory, "shop");
-        let words = command.split(' ').map(|word| word.replace("{query}", &query).replace("{index}", INDEX));
+        let output = home.path().join("capture").display().to_string();
+        let words = command
+            .split(' ')
+            .map(|word| word.replace("{query}", &query).replace("{index}", INDEX).replace("{output}", &output));
         let words = std::iter::once("culprit".to_string()).chain(words);
+        let out = Out::new(Format::Json);
         // Some of these end in a refusal, such as the cloud metrics of a server that is in no cloud.
-        let _ = crate::dispatch(Cli::try_parse_from(words).unwrap().command, ws, &Out::new(Format::Json)).await;
+        let _ = match Cli::try_parse_from(words).unwrap().command {
+            // It opens the workspace itself, for the identity file it may be given.
+            Command::Collect(CollectCommand::Once(args)) => crate::collect_cmd::once(&ws, args, &out).await,
+            command => crate::dispatch(command, ws, &out).await,
+        };
         let lookups = name_lookups::take(&directory, "shop");
         let allowed = LOOKS_UP_AGAIN.iter().find(|(name, _)| name == command).map_or(1, |(_, times)| *times);
         if lookups != allowed {

@@ -266,7 +266,10 @@ pub(crate) fn run(
         CollectCommand::Queries(args) => crate::command_task(|| crate::query_assets_cmd::run(args, out, roster)),
         CollectCommand::Service(command) => crate::command_task(|| crate::service_cmd::run(command, out, roster)),
         CollectCommand::Outbox(command) => crate::command_task(|| crate::outbox_cmd::run(command, out, roster)),
-        CollectCommand::Once(args) => crate::command_task(|| once(args, out, roster)),
+        CollectCommand::Once(args) => crate::command_task(|| async move {
+            let ws = args.identity.configure(Workspace::open(roster)?)?;
+            once(&ws, args, out).await
+        }),
         CollectCommand::Activity(args) => crate::command_task(|| async move {
             let ws = args.identity.configure(Workspace::open(roster)?)?;
             crate::activity_cmd::run(&ws, args, out).await
@@ -286,9 +289,10 @@ pub(crate) fn run(
         }
     }
 }
-async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
-    let ws = args.identity.configure(Workspace::open(roster)?)?;
-    let request = args.request(&ws.connections().telemetry_recipes(&args.connection)?)?;
+pub(crate) async fn once(ws: &Workspace, args: OnceArgs, out: &Out) -> Result<u8> {
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
+    let request = args.request(&connection.telemetry_recipes()?)?;
     let cancellation = CancellationToken::new();
     let directory = args
         .output
@@ -302,8 +306,8 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::R
         .transpose()?;
     let collecting = async {
         match &mut outbox {
-            Some(outbox) => ws.collect_into_outbox(&args.connection, request, outbox, &cancellation).await,
-            None => ws.collect_once(&args.connection, request, directory, &cancellation).await,
+            Some(outbox) => ws.collect_into_outbox(&connection, request, outbox, &cancellation).await,
+            None => ws.collect_once(&connection, request, directory, &cancellation).await,
         }
     };
     let result = crate::collection_shutdown::run(&cancellation, collecting).await?;

@@ -333,7 +333,7 @@ impl Connections<'_> {
     }
 
     pub fn telemetry_recipes(&self, name: &str) -> Result<Vec<culprit_core::telemetry::RecipeDescriptor>> {
-        Ok(self.connection_registration(name)?.telemetry_recipes().to_vec())
+        self.select(name)?.telemetry_recipes()
     }
 
     pub fn qualification_component(&self, name: &str) -> Result<Option<culprit_model::ComponentVersion>> {

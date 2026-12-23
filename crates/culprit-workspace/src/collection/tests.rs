@@ -220,7 +220,7 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
         }
         assert!(forged.is_valid(), "{changed} is structurally valid but not the retained original");
         let error = workspace
-            .collect_into_outbox(&route.name, request(forged), &mut outbox, &CancellationToken::new())
+            .collect_into_outbox(route.name.as_str(), request(forged), &mut outbox, &CancellationToken::new())
             .await
             .unwrap_err();
         assert!(

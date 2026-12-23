@@ -42,6 +42,12 @@ impl<'a> SelectedConnection<'a> {
         self.connections.info(self.name, &self.stored)
     }
 
+    /// What this connection's provider can collect, read without its credentials.
+    pub fn telemetry_recipes(&self) -> Result<Vec<culprit_core::telemetry::RecipeDescriptor>> {
+        let registration = self.connections.connection_registration_at(self.name, &self.stored)?;
+        Ok(registration.telemetry_recipes().to_vec())
+    }
+
     pub(crate) fn route(&self) -> Result<SavedRoute> {
         self.connections.capture_saved_route(self.name, self.stored.clone())
     }
