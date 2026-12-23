@@ -4264,6 +4264,8 @@ def verify_browser_catalog_sources(root=ROOT):
             ))
             if extra := accesses - Counter(BROWSER_CATALOG_RAW.get(relative, ())):
                 raise RuntimeError(f"{relative}: unchecked browser catalog access {sorted(extra.elements())}; use a literal key")
+            if unused := Counter(BROWSER_CATALOG_RAW.get(relative, ())) - accesses:
+                raise RuntimeError(f"{relative}: remove the unused browser catalog exceptions {sorted(unused.elements())}")
 
 
 def browser_cfg_value(predicate):
@@ -5246,6 +5248,8 @@ def verify_source_only(*, overlay=None):
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)
     verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
+    verify_browser_catalog_sources()
+    verify_named_browser_catalog_keys()
     command = [sys.executable, "-B", WAREHOUSE_GUARD]
     if overlay is not None:
         command.extend(["--overlay", str(overlay)])

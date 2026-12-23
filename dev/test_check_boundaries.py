@@ -204,6 +204,10 @@ class BrowserCatalogTests(unittest.TestCase):
             owner.write_text(f"fn label() {{ {scoped}; }}")
             BOUNDARIES.verify_browser_catalog_sources(root)
 
+            owner.write_text("fn label() {}")
+            with self.assertRaisesRegex(RuntimeError, "remove the unused browser catalog exceptions"):
+                BOUNDARIES.verify_browser_catalog_sources(root)
+
             # The old caller has no exception, even in the file that owned it.
             for path, expression in ((owner, saved), (owner.with_name("unrelated.rs"), saved),
                                      (owner.with_name("unrelated.rs"), scoped)):
@@ -806,8 +810,12 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
                 patch.object(BOUNDARIES, "verify_final_manifest_graphs") as manifests, \
                 patch.object(BOUNDARIES, "verify_final_source") as source, \
+                patch.object(BOUNDARIES, "verify_browser_catalog_sources") as catalogs, \
+                patch.object(BOUNDARIES, "verify_named_browser_catalog_keys") as catalog_keys, \
                 patch.object(BOUNDARIES.subprocess, "run") as run:
             BOUNDARIES.verify_source_only()
+        catalogs.assert_called_once_with()
+        catalog_keys.assert_called_once_with()
         retirement.assert_called_once_with()
         semantic.assert_called_once_with(strict=True)
         manifests.assert_called_once()
