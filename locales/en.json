@@ -7822,6 +7822,7 @@
   "ui.blocking_chains.keep": "Keep",
   "ui.blocking_chains.label": "{count, plural, one {# session waiting} other {# sessions waiting}}",
   "ui.blocking_chains.locate": "Show this session in the table",
+  "ui.blocking_chains.lock": "Lock",
   "ui.blocking_chains.longest_wait": "Longest wait",
   "ui.blocking_chains.more": "More",
   "ui.blocking_chains.more_label": "Show the full explanation",

@@ -25,8 +25,8 @@ type Props = {
   onLocate: (session: string) => void;
 };
 
-function headLabel(kind: BlockingChain["head_kind"]): string {
-  switch (kind) {
+function headLabel({ head_kind, tree }: BlockingChain): string {
+  switch (head_kind) {
     case "idle-in-transaction":
       return t("ui.blocking_chains.head.idle_in_transaction");
     case "running":
@@ -34,7 +34,7 @@ function headLabel(kind: BlockingChain["head_kind"]): string {
     case "idle":
       return t("ui.blocking_chains.head.idle");
     case "unknown":
-      return t("ui.blocking_chains.not_visible");
+      return transactionLabel(tree.owner) ?? t("ui.blocking_chains.not_visible");
   }
 }
 
@@ -59,6 +59,8 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
     if (el && !adviceOpen) setClamped(el.scrollHeight > el.clientHeight + 1);
   }, [chain.advice, adviceOpen]);
   const head = chain.tree.context;
+  // A headline about a session says which lock is wanted, one about a transaction doesn't.
+  const lock = transactionLabel(chain.tree.owner) && chain.tree.children.find((node) => node.lock && node.lock.session === chain.lock?.session)?.waits_for;
   const treeRef = useRef<HTMLDivElement>(null);
 
   const moveFocus = (e: React.KeyboardEvent) => {
@@ -79,7 +81,7 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
         <h3>{chain.headline}</h3>
       </header>
       <div className="block-facts">
-        <span className="fact">{headLabel(chain.head_kind)}</span>
+        <span className="fact">{headLabel(chain)}</span>
         {chain.transaction_ms != null && (
           <span className="fact">
             <span className="fact-label">{t("ui.blocking_chains.transaction_open")}</span> {duration(chain.transaction_ms)}
@@ -91,6 +93,11 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
         {chain.longest_wait_ms != null && (
           <span className="fact">
             <span className="fact-label">{t("ui.blocking_chains.longest_wait")}</span> {duration(chain.longest_wait_ms)}
+          </span>
+        )}
+        {lock && (
+          <span className="fact">
+            <span className="fact-label">{t("ui.blocking_chains.lock")}</span> {lock}
           </span>
         )}
         {chain.wait_type && <code className="fact-code" title={t("ui.blocking_chains.wait_type")}>{chain.wait_type}</code>}

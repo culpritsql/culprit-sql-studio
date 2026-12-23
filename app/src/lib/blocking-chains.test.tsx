@@ -54,19 +54,37 @@ test("an unqualified head retains native topology without SQL, client details, i
 
 test("a transaction that blocks without a session is named, and its marker is not shown as a session", () => {
   const live = blockingEvidence();
-  const { tree } = live.blocking!.chains[0]!;
+  const chain = live.blocking!.chains[0]!;
+  const { tree } = chain;
+  chain.head_kind = "unknown";
   tree.context = null;
   const row = (native_id: string, owner: TransactionWaitOwner) => {
     tree.session = native_id;
     tree.owner = { kind: "transaction", native_id, owner };
     const html = markup(live);
     expect(html).toContain('<span class="block-session"></span>');
+    expect(html).not.toContain(t("ui.blocking_chains.not_visible"));
     return html;
   };
   expect(row("0", "prepared")).toContain(">Prepared transaction<");
   expect(row("-2", "orphaned")).toContain(">Orphaned transaction<");
   expect(row("-3", "recovery")).toContain(">Recovery transaction<");
   expect(row("3d2d9e10555b4ae2", "active")).toContain(">Transaction 3d2d9e10555b4ae2<");
+});
+
+test("the card of a transaction says which lock the others want, because its headline doesn't", () => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  const waiter = chain.tree.children[0]!;
+  waiter.lock = { session: "20", mode: "RowExclusiveLock", resource: "relation", object: "shop.orders", index: null, native: null };
+  waiter.waits_for = "a RowExclusiveLock on shop.orders";
+  chain.lock = waiter.lock;
+  const lock = `${t("ui.blocking_chains.lock")}</span> a RowExclusiveLock on shop.orders`;
+  expect(markup(live)).not.toContain(lock);
+  chain.head_kind = "unknown";
+  chain.tree.context = null;
+  chain.tree.owner = { kind: "transaction", native_id: "0", owner: "prepared" };
+  expect(markup(live)).toContain(lock);
 });
 
 test("a qualified head cannot authorize the context of an unqualified intermediate owner", () => {
