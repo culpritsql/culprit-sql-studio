@@ -45,16 +45,18 @@ pub fn attach_history(tx: &CaptureTx<'_>, observation: &str, json: &str) -> Resu
 }
 /// Gives back what waiting diagnoses hold of earlier incidents. Each collects all of it again at its next try.
 pub fn release_histories(tx: &CaptureTx<'_>) -> Result<()> {
-    tx.db()
-        .execute(
-            "UPDATE diagnostic_inputs
-             SET charged_bytes=charged_bytes-octet_length(original_history_json),original_history_json=NULL
-             WHERE original_history_json IS NOT NULL
-               AND EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner=?1||diagnostic_inputs.observation_id)",
-            [HISTORY_OWNER],
-        )
-        .map_err(failed_here!())?;
-    capture_journal::pins::unpin_owners(tx, HISTORY_OWNER)
+    for owner in capture_journal::pins::owners(tx, HISTORY_OWNER, u32::MAX)? {
+        tx.db()
+            .execute(
+                "UPDATE diagnostic_inputs
+                 SET charged_bytes=charged_bytes-octet_length(original_history_json),original_history_json=NULL
+                 WHERE observation_id=?1 AND original_history_json IS NOT NULL",
+                [owner.strip_prefix(HISTORY_OWNER)],
+            )
+            .map_err(failed_here!())?;
+        capture_journal::unpin_owner(tx, &owner)?;
+    }
+    Ok(())
 }
 pub fn replace_original_group(tx: &CaptureTx<'_>, capture: &CaptureIdentity, key: &str, ordinal: usize) -> Result<()> {
     let ordinal = u32::try_from(ordinal).map_err(|_| locate_error!(integrity()))?;
