@@ -26,7 +26,7 @@ from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
-    RustNames, RustSources, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
+    RustNames, RustSources, RustText, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
@@ -42,9 +42,6 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def source_packages(root):
-    stranded = next((root / "crates/providers").rglob("*.rs"), None)
-    if stranded:
-        raise RuntimeError(f"{stranded.relative_to(root)} has no engine provider owner")
     providers = set()
     for manifest in (root / "crates").rglob("Cargo.toml"):
         name = tomllib.loads(manifest.read_text()).get("package", {}).get("name", "")
@@ -2165,11 +2162,6 @@ FRONT_DOOR_MANIFESTS = (
     "crates/culprit-cli/Cargo.toml", "crates/culprit-mcp/Cargo.toml",
     "app/src-tauri/Cargo.toml", "crates/culprit-archive-web/Cargo.toml",
 )
-RETIRED_RENDERER_DIRECTORIES = (
-    "crates/culprit-cli/src/output/observations", "crates/culprit-mcp/src/waits_view",
-)
-# A rebase can leave a new file here, where no package compiles or tests it.
-RETIRED_COLLECTOR_DIRECTORIES = ("crates/culprit-workspace/src/collector", "crates/culprit-workspace/src/collector_service")
 
 
 NATIVE_ENGINE_OR_PRODUCT = re.compile(
@@ -2182,10 +2174,6 @@ NATIVE_ENGINE_OR_PRODUCT = re.compile(
 
 
 def verify_front_door_ownership(root, rust=None):
-    for relative in RETIRED_RENDERER_DIRECTORIES + RETIRED_COLLECTOR_DIRECTORIES:
-        if (root / relative).exists():
-            raise RuntimeError(f"{relative}: collector code belongs to crates/{NATIVE_COLLECTOR}" if "collector" in relative
-                               else f"{relative}: native report sections belong in the shared presentation module")
     engines = root / "crates/engines"
     concrete = {file: "native engine" for layer in ("portable", "knowledge", "provider")
                 for file in engines.glob(f"*/{layer}/Cargo.toml")}
@@ -2555,75 +2543,23 @@ def workspace_production_rust_paths(root, rust):
     return sorted(paths)
 
 
+class RustWithoutUnitTests(RustSources):
+    """Leaves out `#[cfg(test)]` code only: feature-gated code, including test-support, stays visible."""
+    def read(self, path):
+        if path not in self._text:
+            masked = mask_tokens(path.read_text())
+            code = blank_ranges(masked, _unit_test_only_ranges(masked))
+            self._text[path] = RustText(code, code)
+        return self._text[path]
+
+
 def _non_unit_test_workspace_files(root, rust):
-    """Return {resolved_path: code} for every non-#[cfg(test)] module across workspace crates, keeping feature-gated
-    code (including test-support and native-test-support) visible."""
-    cached = getattr(rust, "_non_unit_test_files", None)
-    if cached is not None:
-        return cached
-    root_resolved = root.resolve()
-    crates = []
-    if (root_resolved / "crates").is_dir():
-        for manifest in sorted((root_resolved / "crates").rglob("Cargo.toml")):
-            if "target" not in manifest.parts and "node_modules" not in manifest.parts:
-                crates.append(manifest.parent)
-        if not rust.strict:
-            known = {crate.resolve() for crate in crates}
-            for pattern in ("*/src", "*/*/src", "engines/*/provider/src"):
-                for src in (root_resolved / "crates").glob(pattern):
-                    if src.parent.resolve() not in known:
-                        crates.append(src.parent)
-                        known.add(src.parent.resolve())
-    desktop = root_resolved / "app/src-tauri"
-    if (desktop / "src").is_dir():
-        crates.append(desktop)
-
-    files = {}
-
-    def walk(path, module_name, module_dir, visited):
-        resolved = path.resolve()
-        key = (resolved, module_name)
-        if key in visited or not resolved.is_file():
-            return
-        visited.add(key)
-        raw = resolved.read_text()
-        masked = mask_tokens(raw)
-        code = blank_ranges(masked, _unit_test_only_ranges(masked))
-        files[resolved] = code
-        group = list(modules_in_file(resolved, module_name, code, mask_tokens(code, literals=True)))
-        for module in group:
-            inline = module.name[len(module_name):]
-            base = module_dir.joinpath(*inline)
-            for decl in MOD.finditer(module.surface):
-                if decl[2] != ";":
-                    continue
-                prefix = module.body[:decl.start()].rsplit(";", 1)[-1].rsplit("}", 1)[-1]
-                override = PATH_ATTR.search(prefix)
-                if override:
-                    child = ((base if inline else resolved.parent) / override[1]).resolve()
-                    child_dir = child.parent if child.name == "mod.rs" else child.with_suffix("")
-                else:
-                    child_dir = base / decl[1]
-                    candidates = [p for p in (child_dir.with_suffix(".rs"), child_dir / "mod.rs") if p.is_file()]
-                    if len(candidates) != 1:
-                        continue
-                    child, = candidates
-                walk(child, (*module.name, decl[1]), child_dir, visited)
-
-    for crate in crates:
-        targets = rust._production_targets(crate)
-        if targets:
-            visited = set()
-            for target in sorted(targets):
-                walk(target, (), target.parent, visited)
-        elif (crate / "src").is_dir():
-            for path in sorted((crate / "src").rglob("*.rs")):
-                resolved = path.resolve()
-                raw = resolved.read_text()
-                masked = mask_tokens(raw)
-                files[resolved] = blank_ranges(masked, _unit_test_only_ranges(masked))
-    rust._non_unit_test_files = files
-    return files
+    if not hasattr(rust, "_non_unit_test_files"):
+        sources = RustWithoutUnitTests(root.resolve(), strict=rust.strict)
+        workspace_production_rust_paths(root.resolve(), sources)
+        # Shared test support outside `crates` belongs to it too.
+        rust._non_unit_test_files = {path.resolve(): sources.read(path).code for path in sources.modules}
+    return rust._non_unit_test_files
 
 
 def process_boundary_sources(root, rust):
@@ -4090,6 +4026,22 @@ def boundary_source_files(root):
                 yield path
 
 
+# A development script hands the first to rustc, and a test the others.
+BUILT_WITHOUT_CARGO = ("crates/culprit-process/src/fixture/launcher.rs",
+                       "crates/culprit-model/engine-owners-derive/tests/fixtures/")
+
+
+def verify_every_rust_file_is_compiled(root):
+    """A rebase can leave a file in a folder that moved, or a test file that `tests/all.rs` doesn't list."""
+    rust = RustSources(root, strict=True, include_tests=True)
+    rust.under(root / "crates")
+    rust.load_crate(root / "app/src-tauri")
+    for path in boundary_source_files(root):
+        rel = path.relative_to(root).as_posix()
+        if path not in rust.modules and not rel.startswith(BUILT_WITHOUT_CARGO):
+            raise RuntimeError(f"{rel}: no package compiles this file; declare its module, move it or delete it")
+
+
 def verify_rust_source_includes(root):
     remaining = set(RUST_SOURCE_INCLUDES)
     for path in boundary_source_files(root):
@@ -4544,6 +4496,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     # Source fragments in the unit fixtures have no resolved Cargo graph.
     if rust.strict:
+        verify_every_rust_file_is_compiled(root)
         driver_safety_inputs.synchronize(root)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)

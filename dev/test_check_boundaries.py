@@ -629,12 +629,6 @@ class DependencyBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"crates/engines/misplaced/provider/Cargo.toml"):
                 BOUNDARIES.source_packages(root)
             misplaced.unlink()
-            stranded = root / "crates/providers/culprit-new/src/catalog/tests.rs"
-            stranded.parent.mkdir(parents=True)
-            stranded.write_text("#[test] fn checks_source_identity() {}")
-            with self.assertRaisesRegex(RuntimeError, r"has no engine provider owner"):
-                BOUNDARIES.source_packages(root)
-            stranded.unlink()
             manifest.write_text('[package]\nname = "unrelated"\n')
             with self.assertRaisesRegex(RuntimeError, r"must declare package culprit-new-provider"):
                 BOUNDARIES.source_packages(root)
@@ -5556,6 +5550,28 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_a_file_that_no_package_compiles_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            for path, text in {
+                "crates/one/Cargo.toml": '[package]\nname = "one"\nautotests = false\n[[test]]\nname = "all"\npath = "tests/all.rs"\n',
+                "crates/one/src/lib.rs": '#[cfg(test)]\nmod tests;\n#[path = "../../../tests/support/shared.rs"]\nmod shared;\n',
+                "crates/one/src/tests.rs": "", "crates/one/tests/all.rs": "mod listed;\n", "crates/one/tests/listed.rs": "",
+                "app/src-tauri/Cargo.toml": '[package]\nname = "app"\n', "app/src-tauri/src/main.rs": "",
+                "tests/support/shared.rs": "",
+            }.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            BOUNDARIES.verify_every_rust_file_is_compiled(root)
+            for path in ("crates/one/tests/forgotten.rs", "crates/one/src/moved/rows.rs", "crates/gone/src/tests.rs",
+                         "app/src-tauri/src/old.rs", "tests/support/unused.rs"):
+                stray = root / path
+                stray.parent.mkdir(parents=True, exist_ok=True)
+                stray.write_text("#[test] fn checks_something() {}")
+                with self.assertRaisesRegex(RuntimeError, f"{path}: no package compiles this file"):
+                    BOUNDARIES.verify_every_rust_file_is_compiled(root)
+                stray.unlink()
+
     def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -5574,16 +5590,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "directly depends on native engine"):
                         BOUNDARIES.verify_front_door_ownership(root)
                 manifest.write_text('[dev-dependencies]\nmeaning.workspace = true\n')
-            for paths, owner in ((BOUNDARIES.RETIRED_RENDERER_DIRECTORIES, "shared presentation"),
-                                 (BOUNDARIES.RETIRED_COLLECTOR_DIRECTORIES, "crates/culprit-native-collector")):
-                for path in paths:
-                    stray = root / path / "rows.rs"
-                    stray.parent.mkdir(parents=True)
-                    stray.write_text("pub fn render() {}")
-                    with self.assertRaisesRegex(RuntimeError, owner):
-                        BOUNDARIES.verify_front_door_ownership(root)
-                    stray.unlink()
-                    stray.parent.rmdir()
 
     def test_archive_adapter_alias_and_feature_gated_desktop_product_are_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
