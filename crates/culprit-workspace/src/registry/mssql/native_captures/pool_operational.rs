@@ -12,7 +12,6 @@ use culprit_protocol::{CollectionStatus, SourceShutdown};
 use tokio_util::sync::CancellationToken;
 
 const SAVED_ID: &str = "pool-anchor";
-const PRIVATE_PHYSICAL_ID: &str = "22222222-2222-2222-2222-222222222222";
 
 async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::TempDir, Outbox, CollectionManifest) {
     let (subject, budget, native) = pool_operational_fixture(total, shutdown).unwrap();
