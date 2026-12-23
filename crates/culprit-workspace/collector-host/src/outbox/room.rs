@@ -45,7 +45,7 @@ const RECORD: Space = Space::capture(
     (MAX_CONNECTION_CONTROL_BYTES + RECORD_REQUEST_BYTES + RECORD_METADATA_BYTES) as u64 + CAPTURE_ALLOWANCE,
 );
 /// Until a diagnosis is archived, the journal also holds its update, for a replay, and its checkpoint.
-const WRITTEN_DIAGNOSIS: Space = Space::capture(
+pub const WRITTEN_DIAGNOSIS: Space = Space::capture(
     (diagnostics::MAX_DIAGNOSIS_BYTES
         + diagnostics::MAX_UPDATE_BYTES
         + diagnostics::MAX_CHECKPOINT_BYTES

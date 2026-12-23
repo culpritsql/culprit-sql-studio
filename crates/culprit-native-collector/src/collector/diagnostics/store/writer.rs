@@ -34,7 +34,7 @@ fn local_budget() -> CollectionBudget {
     }
 }
 
-pub(super) fn diagnostic_request(
+fn diagnostic_request(
     input: &DiagnosticInput,
     update: &DiagnosticUpdate,
     target: &CollectionTarget,

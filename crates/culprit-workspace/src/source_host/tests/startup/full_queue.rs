@@ -214,7 +214,9 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
     let uploads = HeldUploads::default();
-    let service = ActivityService::new();
+    let mut service = ActivityService::new();
+    let before = service.fixture.clone();
+    service.fixture = sampled_later(&before, UNDIAGNOSED);
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_recovery_provider(Arc::new(ExternalRecovery::new(uploads.clone())))
         .unwrap()
@@ -227,7 +229,7 @@ async fn survives_a_full_queue(limit: Limit, fills: Fills) {
         .open(RecoveryStart::Initialize)
         .await
         .unwrap();
-    fill(&mut config, &local, &service.fixture, limit, fills).await;
+    fill(&mut config, &local, &before, limit, fills).await;
 
     let (progress, cancellation) = (Progress::default(), CancellationToken::new());
     let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);

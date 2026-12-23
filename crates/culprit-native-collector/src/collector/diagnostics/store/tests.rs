@@ -328,7 +328,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     assert!(files.commit_diagnostics(partial, forged).is_err(), "unknown native visibility cannot prove resolution");
 }
 #[test]
-fn diagnostic_enrollment_charges_the_retained_update_once_at_the_exact_reservation_boundary() {
+fn a_diagnosis_is_only_written_when_its_largest_output_fits() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
     let mut files =
@@ -336,12 +336,10 @@ fn diagnostic_enrollment_charges_the_retained_update_once_at_the_exact_reservati
     baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let update = start(&input);
-    let request = super::writer::diagnostic_request(&input, &update, input.controller_target().unwrap()).unwrap();
+    let text = serde_json::to_vec(&update).unwrap().len() as u64;
     let before = files.status(1, None).unwrap();
-    let reservation = u64::from(request.budget.total_bytes)
-        + crate::collector::outbox::CAPTURE_ALLOWANCE
-        + serde_json::to_vec(&request).unwrap().len() as u64;
-    let exact = before.charged_bytes + reservation + serde_json::to_vec(&update).unwrap().len() as u64;
+    let largest = culprit_collector_host::outbox::room::WRITTEN_DIAGNOSIS.bytes;
+    let exact = before.charged_bytes + largest;
 
     // Reopen the same evidence at each ceiling. Different captures can have different timestamp lengths.
     let reopen = |files: Files, max_bytes| {
@@ -360,6 +358,8 @@ fn diagnostic_enrollment_charges_the_retained_update_once_at_the_exact_reservati
 
     let mut admitted = reopen(short, exact);
     admitted.commit_diagnostics(input, update).unwrap();
+    let written = admitted.status(1, None).unwrap().charged_bytes - before.charged_bytes;
+    assert!((text..=largest).contains(&written), "{written} bytes, {text} of them for the update");
     assert!(admitted.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
 }
 
