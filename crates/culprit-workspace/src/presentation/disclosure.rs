@@ -21,7 +21,6 @@ use culprit_model::engine_owners::OwnerVisitor;
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::redact::{public, withheld};
-use culprit_model::server::typed_numeric_version;
 use culprit_model::{NativeQueryIdentity, SectionHeader, SensitiveKind};
 use culprit_model::{
     check_evidence::CheckAssessment,
@@ -604,12 +603,6 @@ pub fn sanitize_relation_identifier(
         .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.to_owned())
 }
 
-/// Sanitize a server-reported product banner to an engine-declared product label (plus optional pure numeric version),
-/// derived strictly from `engine.spec().products()`.
-pub fn sanitize_product_label(product: &str, engine: culprit_model::Engine) -> String {
-    culprit_model::server::sanitize_product_label(product, engine.spec())
-}
-
 fn drift_summary_from_items(drift: &Drift, engine_a: culprit_model::Engine, engine_b: culprit_model::Engine) -> String {
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::{format, i18n, key, t};
@@ -673,13 +666,9 @@ pub fn drift(
 
     drift.a.database = masker_a.mask_if(a, SensitiveKind::DatabaseName, &drift.a.database);
     drift.b.database = masker_b.mask_if(b, SensitiveKind::DatabaseName, &drift.b.database);
-    if !a.allows_original() {
-        drift.a.product = sanitize_product_label(&drift.a.product, engine_a);
-        drift.a.version = typed_numeric_version(&drift.a.version).unwrap_or(REDACTED_PLACEHOLDER).to_owned();
-    }
-    if !b.allows_original() {
-        drift.b.product = sanitize_product_label(&drift.b.product, engine_b);
-        drift.b.version = typed_numeric_version(&drift.b.version).unwrap_or(REDACTED_PLACEHOLDER).to_owned();
+    for side in [&mut drift.a, &mut drift.b] {
+        side.product = culprit_model::without_secrets(&side.product).into_owned();
+        side.version = culprit_model::without_secrets(&side.version).into_owned();
     }
 
     let conn_a = drift.a.connection.clone();
@@ -1816,105 +1805,30 @@ mod tests {
     }
 
     #[test]
-    fn drift_product_label_uses_engine_declared_products_and_rejects_raw_banners() {
+    fn a_shared_drift_keeps_the_banners_and_drops_a_password() {
         use culprit_model::reports::drift::DriftSide;
         let roster = culprit_portable_roster::builtin_roster();
-        let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
-        let masker = IdentityMasker::unstamped();
-
-        let make_side = |conn: &str, engine: culprit_model::EngineId, product: &str, version: &str| DriftSide {
-            connection: conn.into(),
+        let engine = culprit_portable_roster::engine_ids::MYSQL;
+        let side = |product: &str, version: &str| DriftSide {
+            connection: "primary".into(),
             environment: culprit_model::Environment::Staging,
-            engine,
+            engine: engine.clone(),
             product: product.into(),
             version: version.into(),
-            database: "secret_db".into(),
+            database: "billing".into(),
             taken_at: "2026-10-11T12:00:00Z".into(),
         };
-
-        // Declared engine product variant TimescaleDB on Postgres must survive via engine.spec().products(),
-        // while arbitrary server banner text collapses to the engine's declared primary label.
-        let mut pg_drift = Drift {
-            a: make_side(
-                "primary",
-                culprit_portable_roster::engine_ids::POSTGRES,
-                "TimescaleDB 2.15",
-                "16.4 (Ubuntu secret-host)",
-            ),
-            b: make_side(
-                "staging",
-                culprit_portable_roster::engine_ids::POSTGRES,
-                "PostgreSQL on prod-billing-01.corp.internal",
-                "16.4",
-            ),
+        let mut drift = Drift {
+            a: side("MySQL on db-01.example.test", "8.0.36-log"),
+            b: side("MariaDB 11.4 password=hunter2", "11.4.2-MariaDB-ubu2404"),
             summary: String::new(),
             items: vec![],
         };
-        let pg_policy = SqlDisclosure::redacted(pg);
-        super::drift(&mut pg_drift, pg_policy, pg_policy, &masker, &masker, &roster).unwrap();
-        assert_eq!(pg_drift.a.product, "TimescaleDB 2.15");
-        assert_eq!(pg_drift.b.product, "PostgreSQL");
-        assert!(!pg_drift.b.product.contains("prod-billing-01"));
-
-        // Declared engine product variant MariaDB on MySQL also survives via engine.spec().products().
-        let mut mysql_drift = Drift {
-            a: make_side(
-                "primary",
-                culprit_portable_roster::engine_ids::MYSQL,
-                "MariaDB 11.4",
-                "11.4.2-MariaDB-secret",
-            ),
-            b: make_side(
-                "staging",
-                culprit_portable_roster::engine_ids::MYSQL,
-                "MySQL on prod-mysql-01.corp.internal",
-                "8.0.36",
-            ),
-            summary: String::new(),
-            items: vec![],
-        };
-        let mysql_policy = SqlDisclosure::redacted(mysql);
-        super::drift(&mut mysql_drift, mysql_policy, mysql_policy, &masker, &masker, &roster).unwrap();
-        assert_eq!(mysql_drift.a.product, "MariaDB 11.4");
-        assert_eq!(mysql_drift.b.product, "MySQL");
-        assert!(!mysql_drift.b.product.contains("prod-mysql-01"));
-    }
-
-    #[test]
-    fn native_compatibility_labels_require_a_known_product_and_two_complete_versions() {
-        let roster = culprit_portable_roster::builtin_roster();
-        let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        let yb = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap();
-        for (engine, product) in
-            [(pg, "TimescaleDB 2.31.0 (PostgreSQL 17.11)"), (yb, "YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12)")]
-        {
-            assert_eq!(sanitize_product_label(product, engine), product);
-            let private = product.replace(')', " privatebanner)");
-            assert!(!sanitize_product_label(&private, engine).contains("privatebanner"));
-        }
-        let private = "YugabyteDB 2026.1.2.0-bprivatebanner (YSQL PostgreSQL 15.12)";
-        assert_eq!(sanitize_product_label(private, yb), "YugabyteDB");
-        assert_eq!(sanitize_product_label("YugabyteDB 1.2 (PostgreSQL 15.12)", yb), "YugabyteDB");
-    }
-
-    #[test]
-    fn a_published_version_is_a_short_number() {
-        let roster = culprit_portable_roster::builtin_roster();
-        let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        // One number of up to 4 digits, or 2 to 4 of up to 6 digits each.
-        assert_eq!(typed_numeric_version("16"), Some("16"));
-        assert_eq!(typed_numeric_version("16.4 (Ubuntu secret)"), Some("16.4"));
-        assert_eq!(typed_numeric_version("16.0.4295.3"), Some("16.0.4295.3"));
-        assert_eq!(sanitize_product_label("SQL Server 2022", mssql), "SQL Server 2022");
-        for rejected in ["12345", "1234567890123456", "1.2.3.4.5", "16.1234567", "16.", ".4", "16..4"] {
-            assert_eq!(typed_numeric_version(rejected), None, "version `{rejected}` must be withheld");
-            assert_eq!(
-                sanitize_product_label(&format!("PostgreSQL {rejected}"), pg),
-                "PostgreSQL",
-                "product suffix `{rejected}` must not survive as numeric version"
-            );
-        }
+        let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
+        let masker = IdentityMasker::unstamped();
+        super::drift(&mut drift, policy, policy, &masker, &masker, &roster).unwrap();
+        assert_eq!((drift.a.product.as_str(), drift.a.version.as_str()), ("MySQL on db-01.example.test", "8.0.36-log"));
+        assert_eq!(drift.b.product, "MariaDB 11.4 password=…");
+        assert_eq!(drift.b.version, "11.4.2-MariaDB-ubu2404");
     }
 }

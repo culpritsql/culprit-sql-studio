@@ -75,7 +75,7 @@ impl PreparedDashboard {
     ) -> Result<Dashboard> {
         let policy = self.policy_for(policy);
         let masker = self.identities.publication_masker(route_masker)?;
-        crate::presentation::dashboard::project(&mut self.dashboard, self.engine, policy, &masker, &self.identities)?;
+        crate::presentation::dashboard::project(&mut self.dashboard, policy, &masker, &self.identities)?;
         Ok(self.dashboard)
     }
 }

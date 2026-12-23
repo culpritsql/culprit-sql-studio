@@ -4,7 +4,7 @@ use super::mask::{
 };
 use culprit_core::Report;
 use culprit_model::reports::dashboard::{Dashboard, ItemKind, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::{Engine, error::Result, t};
+use culprit_model::{error::Result, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
 
@@ -105,7 +105,6 @@ impl DashboardIdentities {
 
 pub fn project(
     dashboard: &mut Dashboard,
-    engine: Engine,
     policy: SqlDisclosure,
     route_masker: &IdentityMasker<'_>,
     identities: &DashboardIdentities,
@@ -116,7 +115,7 @@ pub fn project(
     let detached = IdentityMasker::unstamped();
     let report_masker = if identities.route == RouteKeyScope::ReportAndLive { route_masker } else { &detached };
     let known_ref = Some(&identities.finding_ids);
-    dashboard.product = super::disclosure::sanitize_product_label(&dashboard.product, engine);
+    dashboard.product = culprit_model::without_secrets(&dashboard.product).into_owned();
     dashboard.database = report_masker.mask_if(policy, SensitiveKind::DatabaseName, &dashboard.database);
     if !is_timestamp(&dashboard.taken_at) {
         dashboard.taken_at = policy.opaque(&dashboard.taken_at).to_owned();
@@ -197,7 +196,7 @@ mod tests {
             crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_model::Secret::from("75".repeat(32)))
                 .unwrap();
         let key = identities.publication_masker(|| Ok(IdentityMasker::keyed(ingress))).unwrap();
-        project(&mut dashboard, owner, SqlDisclosure::redacted(owner), &key, &identities).unwrap();
+        project(&mut dashboard, SqlDisclosure::redacted(owner), &key, &identities).unwrap();
         let item = &dashboard.tile(TileKey::Now).unwrap().items[0];
         assert_eq!(item.id, "private-session");
         assert_eq!(item.finding_id.as_ref(), Some(&original));
@@ -229,7 +228,7 @@ mod tests {
                 .collect();
         }
 
-        project(&mut dashboard, owner, policy, &masker, &DashboardIdentities::from_report(&report)).unwrap();
+        project(&mut dashboard, policy, &masker, &DashboardIdentities::from_report(&report)).unwrap();
         assert_eq!(dashboard.taken_at, captured);
         for (key, _, _, valid) in cases {
             let events = &dashboard.tile(key).unwrap().items;
@@ -282,10 +281,10 @@ mod tests {
             }
         }
         let identities = DashboardIdentities::from_report(&report);
-        project(&mut granted, owner, SqlDisclosure::at_publication(owner, &Grant), &masker, &identities).unwrap();
+        project(&mut granted, SqlDisclosure::at_publication(owner, &Grant), &masker, &identities).unwrap();
         assert_eq!(granted, dashboard);
 
-        project(&mut dashboard, owner, SqlDisclosure::redacted(owner), &masker, &identities).unwrap();
+        project(&mut dashboard, SqlDisclosure::redacted(owner), &masker, &identities).unwrap();
         let tile = dashboard.tile(TileKey::Findings).unwrap();
         assert_eq!(tile.title, TileKey::Findings.label());
         assert_eq!(tile.metrics.iter().filter(|m| m.key == "high").count(), 1);

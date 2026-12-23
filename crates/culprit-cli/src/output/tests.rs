@@ -1494,7 +1494,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         token,
     )])));
     let first = r.snapshot.workload.as_mut().and_then(|workload| workload.queries.first_mut()).expect("fixture query");
-    first.parameters = Some("CANARY_QUERY_PARAM_SECRET".into());
+    first.parameters = Some("@p nvarchar(40) = N'CANARY_QUERY_PARAM_SECRET'".into());
     first.plans.first_mut().expect("fixture plan").compiled = Some("CANARY_COMPILED_PLAN_PARAM".into());
     if let Some(column) = r.snapshot.columns.first_mut() {
         column.default = Some("'CANARY_COL_DEFAULT_SECRET'".into());

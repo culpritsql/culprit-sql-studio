@@ -1206,13 +1206,7 @@ impl CulpritMcp {
                     "agent_access": c.agent_access,
                     "latest_scan": latest.map(|r| json!({
                         "taken_at": r.taken_at,
-                        "product": r.product.as_deref().map(|product| {
-                            if policy.allows_original() {
-                                product.to_owned()
-                            } else {
-                                culprit_workspace::presentation::disclosure::sanitize_product_label(product, engine)
-                            }
-                        }),
+                        "product": r.product.as_deref().map(culprit_model::without_secrets),
                         "opportunities": r.opportunities,
                         "headline": policy.opaque(&r.headline),
                         "no_query_history": r.no_workload.as_deref().map(|text| policy.opaque(text)),

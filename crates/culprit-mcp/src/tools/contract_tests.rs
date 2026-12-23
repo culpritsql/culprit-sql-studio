@@ -830,7 +830,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
         "SELECT * FROM orders WHERE token = '{CANARY}' AND enabled = TRUE AND tag = '{}'",
         disclosure_probe::VALUE
     );
-    query.parameters = Some(CANARY.into());
+    query.parameters = Some(format!("@p nvarchar(40) = N'{CANARY}'"));
     let query_id = query.id.clone();
     let table = {
         let column = &mut report.snapshot.columns[0];

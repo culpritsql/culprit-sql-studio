@@ -97,8 +97,6 @@ fn is_public_yugabyte_phase_count(_: &str) -> bool {
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[],
-        compatibility_label: Some("YSQL PostgreSQL"),
         check_family: None,
         saved_product: None,
         external_history_hint: None,

@@ -445,7 +445,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     // The engine's own word for a step. Masking keeps it only when the engine declares it.
     assert_eq!(row["hottest_operator"]["op"], "Nested Loops");
     row["text"] = json!(MASKED);
-    row["parameters"] = json!("?");
+    row["parameters"] = json!("@p int = ?");
     for variant in row["plans"].as_array_mut().unwrap() {
         variant["compiled"] = Value::Null;
     }

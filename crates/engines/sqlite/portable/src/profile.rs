@@ -56,8 +56,6 @@ static DATABASE_FILE: culprit_model::profile::FileConnection = culprit_model::pr
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[],
-        compatibility_label: None,
         check_family: None,
         saved_product: None,
         #[cfg(feature = "native-profile")]

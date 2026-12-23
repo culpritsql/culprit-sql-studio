@@ -186,7 +186,7 @@ pub(crate) fn exported_at() -> String {
 fn server_line(export: &ReportExport<'_>) -> String {
     let snapshot = &export.report.snapshot;
     let product = if export.options.redacts() {
-        crate::presentation::disclosure::sanitize_product_label(&snapshot.server.product, export.snapshot.engine())
+        culprit_model::without_secrets(&snapshot.server.product).into_owned()
     } else {
         snapshot.server.product.clone()
     };

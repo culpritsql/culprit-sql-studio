@@ -189,7 +189,7 @@ impl SnapshotShare<'_, '_> {
     }
 
     fn server(&self, server: &mut ServerInfo) {
-        server.redact_banner(self.profile);
+        server.clean_banner();
         let ServerInfo {
             engine,
             product,
@@ -204,8 +204,7 @@ impl SnapshotShare<'_, '_> {
             capabilities,
             missing,
         } = server;
-        masked((product, version, edition));
-        public((engine, cloud, platform, database_size_bytes, started_at, read_only_session, capabilities));
+        public((engine, product, version, edition, cloud, platform, database_size_bytes, started_at, read_only_session, capabilities));
         *database = self.lookup.mask(SensitiveKind::DatabaseName, database);
         let grammar = self.profile.grammar();
         for MissingCapability { capability, reason, fix, action } in missing {

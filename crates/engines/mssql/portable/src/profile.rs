@@ -157,22 +157,6 @@ fn is_public_mssql_progress_wait(wait: &str) -> bool {
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[
-            "Developer",
-            "Developer Edition",
-            "Developer Edition (64-bit)",
-            "Enterprise",
-            "Enterprise Edition",
-            "Enterprise Edition (64-bit)",
-            "Enterprise Edition: Core-based Licensing (64-bit)",
-            "Standard",
-            "Standard Edition",
-            "Standard Edition (64-bit)",
-            "Express Edition (64-bit)",
-            "Web Edition (64-bit)",
-            "SQL Azure",
-        ],
-        compatibility_label: None,
         check_family: None,
         saved_product: None,
         external_history_hint: None,

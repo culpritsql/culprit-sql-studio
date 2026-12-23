@@ -119,8 +119,6 @@ fn is_public_postgres_progress_basis(_: &str) -> bool {
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[],
-        compatibility_label: Some("PostgreSQL"),
         check_family: None,
         saved_product: None,
         external_history_hint: None,
