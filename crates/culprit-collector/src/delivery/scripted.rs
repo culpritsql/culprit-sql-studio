@@ -27,7 +27,7 @@ use culprit_evidence::{
 use culprit_model::{
     CaptureIdentity, Result,
     error::{FailureClass, HttpFailure, NamedRule},
-    error_detail::DeliveryProblem,
+    error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, CapturedRange, DiagnosticCaptureRef};
@@ -90,6 +90,9 @@ impl ScriptedStore {
     /// Commits as another process would, so nothing tells this one.
     pub fn commit_elsewhere(&self, manifest: &Manifest) {
         self.saved.lock().unwrap().append(manifest);
+    }
+    pub fn commits(&self) -> u64 {
+        self.saved.lock().unwrap().order
     }
 }
 impl Saved {
@@ -191,16 +194,41 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
 pub struct ScriptedOutbox {
     store_id: String,
     waiting: Arc<Mutex<VecDeque<Manifest>>>,
+    /// Captures whose files are damaged, and whether that shows only once the store has them.
+    pub damaged: BTreeMap<String, bool>,
+    pub quarantined: Arc<Mutex<BTreeMap<String, Option<NamedRule>>>>,
+    /// The next acknowledgement is lost, as if the process ended before it.
+    pub loses_next_mark: Arc<AtomicBool>,
 }
 impl ScriptedOutbox {
     pub fn new(store: &ScriptedStore) -> Self {
-        Self { store_id: store.id.clone(), waiting: Arc::default() }
+        Self {
+            store_id: store.id.clone(),
+            waiting: Arc::default(),
+            damaged: BTreeMap::new(),
+            quarantined: Arc::default(),
+            loses_next_mark: Arc::default(),
+        }
     }
     pub fn finish(&self, captures: impl IntoIterator<Item = Manifest>) {
         self.waiting.lock().unwrap().extend(captures);
     }
     pub fn is_empty(&self) -> bool {
         self.waiting.lock().unwrap().is_empty()
+    }
+    fn check_files(&self, manifest: &Manifest, committed: bool) -> Result<()> {
+        let id = &manifest.capture.observation_id;
+        if self.damaged.get(id) != Some(&committed) {
+            return Ok(());
+        }
+        let error = culprit_model::locate_error!(OutboxProblem::Integrity.error(), "outbox.test.files_match");
+        self.quarantine(id, crate::quarantine::code_rule(&error));
+        Err(error)
+    }
+    fn quarantine(&self, observation: &str, rule: Option<NamedRule>) {
+        self.waiting.lock().unwrap().retain(|manifest| manifest.capture.observation_id != observation);
+        let before = self.quarantined.lock().unwrap().insert(observation.into(), rule);
+        assert!(before.is_none(), "quarantined twice");
     }
 }
 #[async_trait]
@@ -214,15 +242,24 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     async fn prepare_archive(&self, observation: &str, _: Contract) -> Result<PreparedRange<FixtureDomain>> {
         let next = self.waiting.lock().unwrap().front().cloned().unwrap();
         assert_eq!(next.capture.observation_id, observation);
+        self.check_files(&next, false)?;
         Ok(PreparedRange::for_fixture(next, "captures".into()))
     }
     async fn mark_archived(&self, range: &CommittedRange<FixtureDomain>) -> Result<()> {
+        if self.loses_next_mark.swap(false, Ordering::SeqCst) {
+            return Err(OutboxProblem::Storage.error());
+        }
+        self.check_files(range.manifest(), true)?;
         let archived = self.waiting.lock().unwrap().pop_front().unwrap();
         assert_eq!(&archived, range.manifest());
         Ok(())
     }
-    async fn quarantine_archive(&self, _: &str, _: Option<NamedRule>) -> Result<()> {
-        unreachable!()
+    async fn quarantine_archive(&self, observation: &str, rule: Option<NamedRule>) -> Result<()> {
+        self.quarantine(observation, rule);
+        Ok(())
+    }
+    async fn is_quarantined(&self, observation: &str) -> Result<bool> {
+        Ok(self.quarantined.lock().unwrap().contains_key(observation))
     }
     async fn next_eviction(&self) -> Result<Option<ArchivedCapture>> {
         Ok(None)

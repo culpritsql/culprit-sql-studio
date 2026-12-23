@@ -38,12 +38,11 @@ impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
         policy.validate()?;
         Ok(Self { journal, store, policy })
     }
-    pub async fn step(&mut self, id: &str, fence: &Fence, now: i64) -> Result<ArchiveStep<D>> {
-        self.journal.bind_store(self.store.id()).await?;
-        let mut entry = self.journal.load::<D>(id).await?;
+    pub async fn step(&mut self, mut entry: PendingRange<D>, fence: &Fence, now: i64) -> Result<ArchiveStep<D>> {
         if entry.state.phase != DeliveryPhase::Captured || entry.state.retry_at_ms > now {
             return Ok(ArchiveStep { entry: entry.status(), progress: ArchiveProgress::Waiting, committed: None });
         }
+        let id = entry.id().to_owned();
         let started = tokio::time::Instant::now();
         let mut committed = None;
         let result = tokio::time::timeout(Duration::from_millis(u64::from(self.policy.request_timeout_ms)), async {
@@ -53,7 +52,7 @@ impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
         .await;
         let entry = operation::finish(
             self.journal,
-            id,
+            &id,
             entry,
             result,
             super::operation::after_elapsed(now, started),

@@ -17,6 +17,8 @@ pub trait ArchiveOutbox<Contract, Prepared, Committed>: Send + Sync {
     async fn prepare_archive(&self, observation: &str, contract: Contract) -> Result<Prepared>;
     async fn mark_archived(&self, range: &Committed) -> Result<()>;
     async fn quarantine_archive(&self, observation: &str, rule: Option<NamedRule>) -> Result<()>;
+    /// The Outbox quarantines a capture itself when it finds the files damaged.
+    async fn is_quarantined(&self, observation: &str) -> Result<bool>;
     async fn next_eviction(&self) -> Result<Option<ArchivedCapture>>;
     async fn evict(&self, range: &Committed) -> Result<bool>;
 }

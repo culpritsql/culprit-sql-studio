@@ -78,7 +78,8 @@ enum WorkerFault {
     MissingArchiveCapture,
 }
 
-async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec<(bool, culprit_model::Error)>) {
+/// What the worker returned, what it reported, and what the Outbox still holds afterwards.
+async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, culprit_model::Error)>, OutboxStatus) {
     use std::{fs, sync::Mutex, time::Duration};
     use tokio_util::sync::CancellationToken;
 
@@ -102,6 +103,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
     let observation = &manifest.capture.observation_id;
     let analytical_path = root.path().join("analytical");
     let mut analytical = DeliveryJournal::create(&analytical_path, contract.clone()).unwrap();
+    let next_is_healthy = matches!(fault, WorkerFault::MissingArchiveCapture);
     match fault {
         WorkerFault::CorruptAnalyticalManifest => {
             let prepared = outbox.delivery().prepare(observation, contract.clone(), vec![]).await.unwrap();
@@ -121,6 +123,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
             analytical = DeliveryJournal::open(&analytical_path, contract.clone()).unwrap();
         }
         WorkerFault::MissingArchiveCapture => {
+            complete(&mut outbox).await;
             fs::remove_dir_all(outbox_path.join("captures").join(observation)).unwrap();
         }
     }
@@ -138,25 +141,32 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
     )
     .unwrap();
     let errors = Mutex::new(Vec::new());
+    let cancellation = CancellationToken::new();
     let report = |previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
-        if let Err(error) = result {
-            assert!(local_operation_error_detail(&error).is_none());
-            errors.lock().unwrap().push((previous.is_some(), error));
+        match result {
+            Err(error) => {
+                assert!(local_operation_error_detail(&error).is_none());
+                errors.lock().unwrap().push((previous.is_some(), error));
+            }
+            Ok(entry) if next_is_healthy && entry.phase == culprit_protocol::DeliveryPhase::Committed => {
+                cancellation.cancel();
+            }
+            Ok(_) => (),
         }
         Ok(())
     };
-    let cancellation = CancellationToken::new();
-    let error = tokio::time::timeout(Duration::from_secs(60), worker.run(&cancellation, &report))
+    let result = tokio::time::timeout(Duration::from_secs(60), worker.run(&cancellation, &report))
         .await
-        .expect("worker exits on a fatal storage failure")
-        .unwrap_err();
-    assert!(local_operation_error_detail(&error).is_none());
-    (error, errors.into_inner().unwrap())
+        .expect("the worker exits on a fatal storage failure, or after a commit");
+    drop(worker);
+    (result, errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
 }
 
 #[tokio::test]
 async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_worker_exit() {
-    let (error, reports) = run_worker_with_fault(WorkerFault::CorruptAnalyticalManifest).await;
+    let (result, reports, _) = run_worker_with_fault(WorkerFault::CorruptAnalyticalManifest).await;
+    let error = result.unwrap_err();
+    assert!(local_operation_error_detail(&error).is_none());
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Storage)));
     let Some(FailureClass::Io { kind: IoFailure::Corrupt, code: Some(code) }) = error.diagnostic().unwrap().class
     else {
@@ -169,16 +179,16 @@ async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_wo
 }
 
 #[tokio::test]
-async fn a_removed_archive_artifact_keeps_its_os_code_after_the_worker_reports_and_exits() {
-    let (error, reports) = run_worker_with_fault(WorkerFault::MissingArchiveCapture).await;
+async fn a_removed_archive_artifact_is_reported_with_its_os_code_and_the_next_capture_is_archived() {
+    let (result, reports, status) = run_worker_with_fault(WorkerFault::MissingArchiveCapture).await;
+    result.unwrap();
+    let [(false, error)] = reports.as_slice() else { panic!("expected one report without a range: {reports:?}") };
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
     assert!(matches!(
         error.diagnostic().unwrap().class,
         Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
     ));
-    let (_, reported) = reports.iter().find(|(range, _)| !*range).expect("worker-wide archive error");
-    assert_eq!(reported.detail, error.detail);
-    assert_eq!(reported.diagnostic(), error.diagnostic());
+    assert_eq!((status.held().quarantined, status.ready), (1, 0));
 }
 
 #[tokio::test]

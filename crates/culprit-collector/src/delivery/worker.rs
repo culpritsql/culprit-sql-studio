@@ -18,7 +18,7 @@ use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
 const TURN_DELAY: Duration = Duration::from_millis(250);
@@ -76,6 +76,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 contract,
                 policy,
                 delivery: analytical,
+                registered_again: BTreeMap::new(),
             },
             analytical: AnalyticalWorker {
                 journal: analytical,

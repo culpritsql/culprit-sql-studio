@@ -56,6 +56,14 @@ impl Files {
         self.retire_attempts()?;
         Ok(())
     }
+    pub(super) fn is_quarantined(&self, id: &str) -> Result<bool> {
+        match self.journal.capture(id) {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+                Ok(false)
+            }
+            capture => Ok(capture?.state == OutboxCaptureState::Quarantined),
+        }
+    }
     pub(super) fn quarantine_archive(
         &mut self,
         id: &str,

@@ -3,16 +3,17 @@ use super::archive_driver::ArchiveDriver;
 use super::archive_driver::{ArchiveProgress, ArchiveStep};
 use super::driver::DeliveryPolicy;
 use super::evidence::PreparedRange;
-use super::journal::{DeliveryJournal, HydrationPriority};
+use super::journal::{DeliveryJournal, HydrationPriority, unread};
 use super::recovery::{RecoveryStore, is_lost};
 use super::worker::Report;
 use super::worker::fatal;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{Error, ErrorDetail, Result, error_detail::DeliveryProblem};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, DeliveryEntry, DeliveryPhase};
+use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
@@ -22,6 +23,8 @@ pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub contract: Contract,
     pub policy: DeliveryPolicy,
     pub delivery: &'a DeliveryJournal,
+    /// Ranges whose row couldn't be read, each with its capture once that has been registered again.
+    pub registered_again: BTreeMap<String, Option<String>>,
 }
 impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     pub async fn work_once(
@@ -53,12 +56,49 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         if let Some(id) = pending.first() {
             return self.advance(id, now, cancellation, report).await;
         }
-        if let Some(id) = self.outbox.next_archive().await? {
-            let prepared = self.outbox.prepare_archive(&id, self.contract.clone()).await?;
-            self.journal.register(&prepared).await?;
-            return self.advance(&prepared.manifest().range_id, now, cancellation, report).await;
+        let Some(observation) = self.outbox.next_archive().await? else { return Ok(ArchiveProgress::Waiting) };
+        let prepared = match self.outbox.prepare_archive(&observation, self.contract.clone()).await {
+            Err(error) if self.outbox.is_quarantined(&observation).await? => {
+                report.emit(None, Err(error))?;
+                return Ok(ArchiveProgress::Advanced);
+            }
+            prepared => prepared?,
+        };
+        let id = &prepared.manifest().range_id;
+        if let Some(capture) = self.registered_again.get_mut(id) {
+            *capture = Some(observation);
         }
-        Ok(ArchiveProgress::Waiting)
+        match self.journal.register(&prepared).await {
+            Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)) => {
+                self.give_up_row(id, error, report).await
+            }
+            registered => {
+                registered?;
+                self.advance(id, now, cancellation, report).await
+            }
+        }
+    }
+    /// The Outbox still has the capture, so it is registered again, and the store recognizes what it already has.
+    /// When that row can't be read either, the capture is quarantined.
+    async fn give_up_row(&mut self, id: &str, error: Error, report: &Report<'_>) -> Result<ArchiveProgress> {
+        let before = unread(id, DeliveryPhase::Captured);
+        let result = match self.registered_again.insert(id.into(), None).flatten() {
+            None => Err(error),
+            Some(observation) => {
+                let quarantine_rule = crate::quarantine::code_rule(&error);
+                self.outbox.quarantine_archive(&observation, quarantine_rule.clone()).await?;
+                let phase = DeliveryPhase::Quarantined;
+                Ok(DeliveryEntry {
+                    phase,
+                    problem: Some(DeliveryProblem::Integrity),
+                    quarantine_rule,
+                    ..before.clone()
+                })
+            }
+        };
+        self.journal.forget(id).await?;
+        report.emit(Some(&before), result)?;
+        Ok(ArchiveProgress::Advanced)
     }
     async fn advance(
         &mut self,
@@ -68,14 +108,19 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         report: &Report<'_>,
     ) -> Result<ArchiveProgress> {
         let started = tokio::time::Instant::now();
-        let before = self.journal.status(id).await?;
+        let range = match self.journal.load::<D>(id).await {
+            Err(error) if !fatal(&error) => return self.give_up_row(id, error, report).await,
+            range => range?,
+        };
+        let before = range.status();
+        let observation = range.manifest.capture.observation_id.clone();
         // The archive transaction may have survived a crash before its nonfatal quarantine reached the Outbox.
-        if before.phase == DeliveryPhase::Quarantined && before.problem == Some(DeliveryProblem::Integrity) {
-            self.quarantine_capture(&before).await?;
+        if before.phase == DeliveryPhase::Quarantined {
+            self.outbox.quarantine_archive(&observation, before.quarantine_rule.clone()).await?;
             report.emit(None, Ok(before))?;
             return Ok(ArchiveProgress::Waiting);
         }
-        let result = ArchiveDriver::new(self.journal, self.store, self.policy)?.step(id, &self.fence, now).await;
+        let result = ArchiveDriver::new(self.journal, self.store, self.policy)?.step(range, &self.fence, now).await;
         match result {
             Ok(ArchiveStep { entry, progress, committed }) => {
                 if entry.phase == DeliveryPhase::Committed && !cancellation.is_cancelled() {
@@ -84,7 +129,13 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                         // The process ended between the commit and this step.
                         None => culprit_evidence::delivery::recovery::reopen(self.store, id).await?,
                     };
-                    self.outbox.mark_archived(&committed).await?;
+                    match self.outbox.mark_archived(&committed).await {
+                        // Only the files on this machine are damaged. The store has the range, so it is delivered.
+                        Err(error) if self.outbox.is_quarantined(&observation).await? => {
+                            report.emit(None, Err(error))?;
+                        }
+                        marked => marked?,
+                    }
                     self.journal.forget_archive(&committed).await?;
                     // A delivery journal that is full or broken must not hold up the archive. Delivery reports a broken
                     // one itself, and its scan of the store finds the range once there is room.
@@ -103,15 +154,11 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 }
                 let entry = self.journal.status(id).await?;
                 if entry.phase == DeliveryPhase::Quarantined {
-                    self.quarantine_capture(&entry).await?;
+                    self.outbox.quarantine_archive(&observation, entry.quarantine_rule).await?;
                 }
                 Ok(ArchiveProgress::Waiting)
             }
         }
-    }
-    async fn quarantine_capture(&self, entry: &DeliveryEntry) -> Result<()> {
-        let range = self.journal.load::<D>(&entry.range_id).await?;
-        self.outbox.quarantine_archive(&range.manifest.capture.observation_id, entry.quarantine_rule.clone()).await
     }
     async fn retire_one(&self) -> Result<bool> {
         let Some(capture) = self.outbox.next_eviction().await? else { return Ok(false) };

@@ -564,6 +564,15 @@ impl
         OutboxDelivery::quarantine_archive(self, observation, rule).await
     }
 
+    async fn is_quarantined(&self, observation: &str) -> Result<bool> {
+        self.files
+            .run(|| {
+                let id = observation.to_owned();
+                move |files| files.is_quarantined(&id)
+            })
+            .await
+    }
+
     async fn next_eviction(&self) -> Result<Option<ArchivedCapture>> {
         let work = |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction()?));
         let (retired, next) = self.files.run(|| work).await?;

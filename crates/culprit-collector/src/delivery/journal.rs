@@ -408,6 +408,13 @@ impl Journal {
         }
         Ok(next_version)
     }
+    fn forget(&mut self, id: &str) -> Result<()> {
+        let failed = |journal_error| journal_failure(locate_error!(storage()), &journal_error);
+        let tx = self.connection.transaction().map_err(failed)?;
+        tx.execute("DELETE FROM deliveries WHERE id=?1", [id]).map_err(failed)?;
+        tx.execute("DELETE FROM delivery_manifests WHERE id=?1", [id]).map_err(failed)?;
+        tx.commit().map_err(failed)
+    }
     fn quarantine_counts(&self) -> Result<QuarantineCounts> {
         let mut statement = self.connection.prepare(
             "SELECT CASE WHEN json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END FROM deliveries WHERE phase='quarantined' ORDER BY ordinal",
@@ -687,12 +694,17 @@ impl DeliveryJournal {
                     if entry.state.phase != DeliveryPhase::Committed || entry.manifest.as_ref() != range.manifest() {
                         return Err(locate_error!(integrity()));
                     }
-                    journal
-                        .connection
-                        .execute("DELETE FROM delivery_manifests WHERE id=?1", [entry.id()])
-                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                    Ok(())
+                    journal.forget(entry.id())
                 }
+            })
+            .await
+    }
+    /// Deletes a row without reading it.
+    pub(super) async fn forget(&self, id: &str) -> Result<()> {
+        self.state
+            .run(|| {
+                let id = id.to_owned();
+                move |journal| journal.forget(&id)
             })
             .await
     }

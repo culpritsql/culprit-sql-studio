@@ -2548,6 +2548,11 @@ SQLite can create empty sidecars to establish the read snapshot.
 Delivery also quarantines a range whose saved manifest or state it can no longer read. The other ranges go on, and the
 archive still has the capture.
 
+When the archive can't read the row of a capture in its journal, it reports the rule, deletes the row and registers the
+capture again from the Outbox. A commit that the store already has is recognized, so nothing is committed twice. If the
+new row can't be read either, or if the files of the capture are damaged, the capture is quarantined in the Outbox. The
+archive then goes on with the next one.
+
 A quarantined capture keeps its slot, because the archive never takes it. To give one up, stop the collector and run
 `culprit collect outbox discard DIRECTORY OBSERVATION`. The command shows the rule and since when the capture is
 quarantined, and deletes nothing. Add `--quarantined` to delete its files and the analysis it still owed. If it was the

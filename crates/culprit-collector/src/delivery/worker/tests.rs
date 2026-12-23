@@ -217,6 +217,107 @@ async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved
     assert_eq!(backlog.quarantine_rules.by_rule.values().sum::<u32>(), damages.len() as u32);
 }
 
+/// The rule of each failure and of each quarantine that is reported.
+fn rule_of(result: &Result<DeliveryEntry>) -> Option<String> {
+    match result {
+        Ok(entry) => entry.quarantine_rule.as_ref().map(|rule| rule.as_str().into()),
+        Err(error) => error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned),
+    }
+}
+/// Archives until nothing waits any more, and returns the rules that were reported.
+async fn archive(worker: &mut DeliveryWorker<'_, FixtureDomain>, outbox: &ScriptedOutbox) -> Vec<String> {
+    let rules = std::sync::Mutex::new(Vec::new());
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        rules.lock().unwrap().extend(rule_of(&result));
+        Ok(())
+    };
+    for _ in 0..40 {
+        if outbox.is_empty() {
+            break;
+        }
+        if let Err(error) = worker.archive.work_once(0, &CancellationToken::new(), &Report(&report)).await {
+            assert!(!fatal(&error), "{error:?} would end the worker");
+        }
+    }
+    assert!(outbox.is_empty(), "a capture still waits behind a damaged one");
+    rules.into_inner().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_damaged_archive_row_is_registered_again_and_keeps_its_commit() {
+    let ranges = captures(1..=2);
+    let uploads = ranges[0].payloads().count();
+    assert!(uploads > 0);
+    // One turn asks what the store has, each of the next ones uploads a file, and the last one commits.
+    for (turns, committed) in [(1, false), (1 + uploads, false), (2 + uploads, true)] {
+        for (damage, rule) in [
+            ("delivery_manifests SET sha=manifest", "delivery.journal.manifest_digest"),
+            ("deliveries SET state=json_set(state,'$.unknown',1)", "delivery.journal.state_decodes"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let store = ScriptedStore::new();
+            let outbox = ScriptedOutbox::new(&store);
+            let warehouse = ScriptedWarehouse::arriving_after(0);
+            let mut machine = Machine::new(root.path());
+            outbox.finish(ranges.clone());
+            outbox.loses_next_mark.store(committed, Ordering::SeqCst);
+            let mut worker = machine.worker(&outbox, &store, &warehouse);
+            for turn in 1..=turns {
+                let result = worker.archive_turn(0, &CancellationToken::new()).await;
+                assert_eq!(result.is_err(), committed && turn == turns);
+            }
+            assert_eq!(store.commits(), u64::from(committed));
+            let journal = rusqlite::Connection::open(root.path().join("archive/delivery.sqlite3")).unwrap();
+            assert_eq!(journal.execute(&format!("UPDATE {damage}"), []).unwrap(), 1);
+
+            assert_eq!(archive(&mut worker, &outbox).await, [rule], "after {turns} turns");
+            assert_eq!(store.commits(), 2, "each capture is committed once");
+            assert!(outbox.quarantined.lock().unwrap().is_empty());
+            let left: u32 = journal.query_row("SELECT count(*) FROM deliveries", [], |row| row.get(0)).unwrap();
+            assert_eq!(left, 0);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_capture_that_cannot_be_archived_is_quarantined_and_the_next_one_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let mut outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let ranges = captures(1..=5);
+    let id = |range: usize| ranges[range].capture.observation_id.clone();
+    outbox.damaged = [(id(1), false), (id(2), true)].into();
+    outbox.finish(ranges.clone());
+    let mut machine = Machine::new(root.path());
+    // The first row is damaged each time, and so is what the journal says about the fourth one.
+    let journal = rusqlite::Connection::open(root.path().join("archive/delivery.sqlite3")).unwrap();
+    for (name, range, damage) in [
+        ("first", 0, "delivery_manifests SET sha=''"),
+        ("fourth", 3, "deliveries SET state=json_remove(state,'$.times')"),
+    ] {
+        let range = &ranges[range].range_id;
+        let trigger = format!(
+            "CREATE TRIGGER {name} AFTER INSERT ON deliveries WHEN new.id='{range}'
+             BEGIN UPDATE {damage} WHERE id='{range}'; END"
+        );
+        journal.execute_batch(&trigger).unwrap();
+    }
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let reported = archive(&mut worker, &outbox).await;
+
+    let (digest, state) = ("delivery.journal.manifest_digest", "delivery.journal.state_decodes");
+    let files = "outbox.test.files_match";
+    assert_eq!(reported, [digest, digest, files, files, state, state]);
+    let quarantined = outbox.quarantined.lock().unwrap();
+    let expected = [(id(0), digest), (id(1), files), (id(2), files), (id(3), state)];
+    for (observation, rule) in &expected {
+        assert_eq!(quarantined[observation].as_ref().map(|rule| rule.as_str()), Some(*rule));
+    }
+    assert_eq!(quarantined.len(), expected.len());
+    assert_eq!(store.commits(), 2, "the last capture, and the one that was damaged after its commit");
+}
+
 /// Its transfer is given up after ten seconds. The next start of the loops sends the range again.
 #[tokio::test(start_paused = true)]
 async fn a_step_that_ends_halfway_gives_its_place_back() {
