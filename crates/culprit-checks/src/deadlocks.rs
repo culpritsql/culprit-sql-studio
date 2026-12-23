@@ -27,8 +27,6 @@ pub enum DeadlockCase<'s> {
     Counted(Counted<'s>),
 }
 
-/// What the source said about its report, and the recipe of a sentence the engine's profile holds.
-
 /// Deadlocks of one pattern on the same tables.
 pub struct Pattern<'s> {
     group: DeadlockGroup,

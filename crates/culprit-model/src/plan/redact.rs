@@ -1837,19 +1837,19 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
     if let Some(after) = strip_ascii_prefix(rest, "using ") {
         let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4)?;
         out.push_str(" using ");
-        out.push_str(&idx);
+        out.push_str(idx);
         rest = tail.trim_start();
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "on ") {
         let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4)?;
         out.push_str(" on ");
-        out.push_str(&rel);
+        out.push_str(rel);
         rest = tail.trim_start();
         if !rest.is_empty() {
             let (alias, alias_tail) = take_scanner_identifier_prefix(rest, grammar, 1)?;
             out.push(' ');
-            out.push_str(&alias);
+            out.push_str(alias);
             rest = alias_tail.trim_start();
         }
     }
@@ -1968,7 +1968,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         } else {
             let (rel, tail) = take_scanner_identifier_prefix(target_text, grammar, 4)?;
             out.push_str(" on ");
-            out.push_str(&rel);
+            out.push_str(rel);
             rest = tail.trim_start();
         }
     }
@@ -1976,7 +1976,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     if let Some(after) = strip_ascii_prefix(rest, "using ") {
         let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 2)?;
         out.push_str(" using ");
-        out.push_str(&idx);
+        out.push_str(idx);
         rest = tail.trim_start();
     }
 
@@ -2096,13 +2096,13 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile) -> Option
     }
     let (rel, tail) = take_scanner_identifier_prefix(rest, grammar, 3)?;
     out.push(' ');
-    out.push_str(&rel);
+    out.push_str(rel);
     rest = tail.trim_start();
 
     if let Some(after) = strip_ascii_prefix(rest, "AS ") {
         let (alias, alias_tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 1)?;
         out.push_str(" AS ");
-        out.push_str(&alias);
+        out.push_str(alias);
         rest = alias_tail.trim_start();
     }
 
@@ -2122,7 +2122,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile) -> Option
                 out.push_str(" USING ");
                 out.push_str(idx_kw.trim_end());
                 out.push(' ');
-                out.push_str(&idx);
+                out.push_str(idx);
                 rest = idx_tail.trim_start();
                 matched_using = true;
                 break;
