@@ -490,8 +490,7 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
         }
         let tree = stats.as_object_mut().unwrap().remove("tree").unwrap();
         let tree = tree.as_str().unwrap();
-        assert!(tree.contains("Join") && tree.contains("Scan"), "{tool}: {tree}");
-        assert!(!tree.contains("Nested Loops") && !tree.contains("Index Scan"), "{tool}: {tree}");
+        assert!(tree.contains("Nested Loops") && tree.contains("Index Scan"), "{tool}: {tree}");
         original.as_object_mut().unwrap().remove("tree");
         for insight in original["insights"].as_array_mut().unwrap() {
             for key in ["title", "detail", "fix", "verify"] {

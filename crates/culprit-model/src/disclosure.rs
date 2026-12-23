@@ -197,6 +197,16 @@ impl SqlDisclosure {
         crate::plan::sanitize_scanner_identifier(name, self.grammar, 2, false)
     }
 
+    /// The operator's name that the engine declares. A table or a condition that follows it isn't part of the name.
+    pub fn operator_name(self, op: &str) -> Option<&str> {
+        if self.allows_original() { Some(op) } else { crate::plan::declared_operator(op, self.plan.plan_operators) }
+    }
+
+    /// What every output calls a step of a plan: its operator's name, or its kind when the engine declares no such name.
+    pub fn plan_step(self, node: &crate::plan::PlanNode) -> &str {
+        self.operator_name(&node.op).unwrap_or_else(|| node.kind.public_operator())
+    }
+
     /// Summary views use the same validated labels as a full plan projection.
     pub fn plan_labels(self, node: &crate::plan::PlanNode) -> (Option<String>, Option<String>) {
         if self.allows_original() {
@@ -303,7 +313,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
 
 fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
     node.redact_names(policy.grammar, policy.plan);
-    node.op = node.kind.public_operator().to_owned();
+    node.op = policy.plan_step(node).to_owned();
     node.detail = node.detail.as_deref().map(|text| policy.opaque(text).into());
     node.predicate = node.predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
     node.seek_predicate = node.seek_predicate.as_deref().map(|sql| policy.expression(sql).into_owned());

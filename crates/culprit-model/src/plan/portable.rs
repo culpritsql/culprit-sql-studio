@@ -38,7 +38,7 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    /// Public operator labels in the plans that `publish_plan` masks.
+    /// What a shared plan calls a step whose engine declares no name for it.
     /// These identifiers predate the lower-case node kind used on the plan wire.
     pub const fn public_operator(self) -> &'static str {
         match self {

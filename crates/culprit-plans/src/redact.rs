@@ -3,7 +3,7 @@
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode, PlanParentRelationship,
-    PortablePlan as Plan, PropKeyRole, is_hex_hash, is_known_operator, is_server_version, is_valid_decoded_plan_ident,
+    PortablePlan as Plan, PropKeyRole, is_hex_hash, is_server_version, is_valid_decoded_plan_ident,
     is_valid_subplan_name, mask_invalid_name_parts, redact_json_prop_for_profile, redact_plan_expression_for_grammar,
     sanitize_plan_index_hint, sanitize_scanner_identifier, sanitize_sql_type_name,
 };
@@ -254,14 +254,13 @@ fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan
 }
 
 fn redact_node(n: &PlanNode, policy: PlanRedaction) -> PlanNode {
-    let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
     let mut projected = PlanNode {
         id: n.id,
         names: n.names.clone(),
         kind: n.kind,
         object: n.object.clone(),
         index: n.index.clone(),
-        op,
+        op: policy.disclosure.plan_step(n).to_owned(),
         facts: redact_node_facts(n, policy),
         detail: n.detail.as_deref().map(|text| {
             culprit_model::plan::redact_operator_description(&n.op, text, policy.grammar, policy.plan)
@@ -645,6 +644,22 @@ mod tests {
             read_per_run_key: "blocks",
             monitoring: culprit_model::MonitoringProfile::EMPTY,
             system_databases: &[],
+        }
+    }
+
+    #[test]
+    fn a_step_keeps_the_name_that_its_engine_declares_and_nothing_else() {
+        let operators = ["Filter", "Index Scan", "Sort"];
+        for (op, shown) in [
+            ("Index Scan", Some("Index Scan")),
+            ("parallel index scan", Some("parallel index scan")),
+            ("Index Scan using ix_orders on orders", Some("Index Scan")),
+            ("Filter (email = 'SECRET')", Some("Filter")),
+            ("Filtered SECRET", None),
+            ("SECRET Sort", None),
+            ("", None),
+        ] {
+            assert_eq!(culprit_model::plan::declared_operator(op, &operators), shown);
         }
     }
 
@@ -1104,7 +1119,7 @@ mod tests {
         let redacted = redact_portable_plan(&plan, test_policy());
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_"), "plan tree redaction leaked canary: {wire}");
-        assert_eq!(redacted.root.op, "…");
+        assert_eq!(redacted.root.op, "Scan", "an operator that nobody declared is called by its kind");
         assert_eq!(redacted.root.object, None);
         assert_eq!(redacted.root.index, None);
         assert_eq!(redacted.facts.virtual_indexes, vec!["good_hypo"]);

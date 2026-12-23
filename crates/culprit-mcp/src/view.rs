@@ -176,7 +176,7 @@ fn warnings(plan: &Plan) -> Vec<culprit_model::plan::PlanWarning> {
 }
 
 fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
-    let mut label = if policy.allows_original() { node.op.clone() } else { node.kind.public_operator().to_owned() };
+    let mut label = policy.plan_step(node).to_owned();
     let (object, index) = policy.plan_labels(node);
     if let Some(object) = object {
         label.push(' ');
@@ -538,7 +538,7 @@ fn index_usage<'a>(
         let mut usage = json!({
             "query_id": item.query_id,
             "db_time_share": workload.statement_share(query),
-            "ops": item.ops.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
+            "ops": item.ops.iter().map(|op| policy.operator_name(op).unwrap_or("…")).collect::<Vec<_>>(),
         });
         records::shorten(&mut usage, policy, STATEMENT);
         out.entry(&item.index).or_default().push(usage);

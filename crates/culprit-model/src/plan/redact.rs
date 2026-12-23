@@ -1046,18 +1046,20 @@ fn is_product_generated_id(value: &serde_json::Value, operators: &[&str]) -> boo
         })
 }
 
+/// The name of a plan's step as its engine declares it, in any case. A table or a condition that follows the name isn't
+/// part of it.
+pub fn declared_operator<'a>(op: &'a str, operators: &[&str]) -> Option<&'a str> {
+    let op = op.trim();
+    let starts_with = |at: usize, name: &str| op.get(at..at + name.len()).is_some_and(|s| s.eq_ignore_ascii_case(name));
+    let mode = ["Parallel ", "Async "].into_iter().find(|mode| starts_with(0, mode)).map_or(0, str::len);
+    let ends_a_word = |end: usize| !op[end..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
+    let ends = operators.iter().filter(|name| starts_with(mode, name)).map(|name| mode + name.len());
+    ends.filter(|end| ends_a_word(*end)).max().map(|end| &op[..end])
+}
+
 /// Whether the engine's profile lists this step of a plan, in any case.
-pub fn is_known_operator(op: &str, operators: &[&str]) -> bool {
-    let trimmed = op.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let prefix = |prefix: &str| {
-        let (start, rest) = trimmed.split_at_checked(prefix.len())?;
-        start.eq_ignore_ascii_case(prefix).then_some(rest)
-    };
-    let candidate = prefix("Parallel ").or_else(|| prefix("Async ")).unwrap_or(trimmed);
-    operators.iter().any(|known| known.eq_ignore_ascii_case(candidate))
+fn is_known_operator(op: &str, operators: &[&str]) -> bool {
+    declared_operator(op, operators) == Some(op.trim())
 }
 
 fn redact_json_root(value: &mut serde_json::Value, grammar: &GrammarProfile, vocab: &PlanVocab<'_>, depth: usize) {
