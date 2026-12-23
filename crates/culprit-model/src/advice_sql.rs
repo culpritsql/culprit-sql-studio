@@ -547,7 +547,7 @@ impl<'a> SettingValue<'a> {
     pub fn display_text(&self) -> Cow<'a, str> {
         match self {
             Self::Static(s) => Cow::Borrowed(s.as_str()),
-            Self::ProductNumber(n) => Cow::Owned(n.to_string()),
+            Self::ProductNumber(n) => Cow::Owned(crate::format::digits(n.to_string())),
             Self::ProductSize(v, u) => Cow::Owned(format!("{v}{}", u.suffix())),
             Self::UserDerived(s) => s.clone(),
         }

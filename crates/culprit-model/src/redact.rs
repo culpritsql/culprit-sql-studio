@@ -1439,7 +1439,16 @@ mod tests {
         assert!(is_valid_timestamp("2026-02-28T23:59:59Z"));
         assert!(is_valid_timestamp("2024-02-29T23:59:59.123456789+05:30"));
         assert!(is_valid_timestamp("2026-10-24 06:52:49.123456"));
+        assert!(is_valid_timestamp("2026-10-24 06:52"));
+        assert!(is_valid_timestamp("2026-10-24"));
+        assert!(is_valid_timestamp("06:52"));
         for bad in [
+            "2026-02-29",
+            "orders-873",
+            "2026-10-24 24:00",
+            "24:00",
+            "order",
+            "2026-10-24T06:5é",
             "9999-99-99T99:99:99Z",
             "2026-00-10T00:00:00Z",
             "2026-13-10T00:00:00Z",

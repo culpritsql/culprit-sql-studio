@@ -52,9 +52,16 @@ pub fn is_valid_digits(raw: &str) -> bool {
     }
 }
 
-/// Whether `raw` is a date and time and nothing else, with or without an offset.
+/// Whether `raw` is a date and time and nothing else, with or without an offset, or the part of one that a
+/// sentence shows: the day, the minute or the time of day.
 pub fn is_valid_timestamp(raw: &str) -> bool {
-    crate::time::parse_clock(raw).is_some()
+    let whole = match raw.len() {
+        5 => &format!("2000-01-01T{raw}:00"),
+        10 => &format!("{raw}T00:00:00"),
+        16 => &format!("{raw}:00"),
+        _ => raw,
+    };
+    crate::time::parse_clock(whole).is_some()
 }
 
 /// Shared recursive message redaction walker used by snapshot redaction (`redact_scoped_message`)
@@ -84,6 +91,26 @@ pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str,
         }
         MessageLeafMut::Argument(_, value) => redact_recorded_value(value, &|_| REDACTED_PLACEHOLDER.into()),
     });
+}
+
+/// Mask finished text by its recipe, and return the recipe of what is left. The fixed words and the measurements stay,
+/// and `mask_arg` decides about each text argument by its role. Text whose recipe is missing, or doesn't say exactly
+/// what the text says, is withheld whole.
+pub fn redact_text_with(
+    text: &mut String,
+    recipe: Option<Message>,
+    mask_arg: &mut dyn FnMut(&str, &str) -> String,
+) -> Option<Message> {
+    if text.is_empty() {
+        return None;
+    }
+    let Some(mut recipe) = recipe.filter(|recipe| recipe.matches_rendering(text)) else {
+        *text = "…".into();
+        return None;
+    };
+    redact_message_with(&mut recipe, mask_arg);
+    *text = recipe.render();
+    Some(recipe)
 }
 
 /// Redact a recorded catalog message by each argument's declared kind: unregistered catalog keys
@@ -135,6 +162,53 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
 mod tests {
     use super::*;
     use crate::message;
+
+    fn mask(text: &str, recipe: Option<Message>) -> (String, Option<Message>) {
+        let mut text = text.to_owned();
+        let left = redact_text_with(&mut text, recipe, &mut |role, value| match role {
+            "first" => value.to_owned(),
+            _ => "…".into(),
+        });
+        (text, left)
+    }
+
+    #[test]
+    fn text_keeps_its_words_and_measurements_and_hides_its_arguments() {
+        let recipe = message!("common.list.pair", first = "orders", last = "literal-873156");
+        let left = message!("common.list.pair", first = "orders", last = "…");
+        assert_eq!(mask("orders and literal-873156", Some(recipe)), ("orders and …".into(), Some(left.clone())));
+        assert_eq!(mask("orders and …", Some(left.clone())), ("orders and …".into(), Some(left)));
+        assert_eq!(mask("", None), (String::new(), None));
+    }
+
+    #[test]
+    fn text_without_a_true_recipe_is_withheld_whole() {
+        let recipe = || message!("common.list.pair", first = "orders", last = "b");
+        let withheld = || ("…".to_owned(), None);
+        assert_eq!(mask("orders and b", None), withheld());
+        assert_eq!(mask("orders and literal-873156", Some(recipe())), withheld());
+        assert_eq!(mask("orders and b", Some("orders and b".into())), withheld());
+        let mut extra = recipe();
+        extra.as_catalog_mut().unwrap().1.insert("unused".into(), "literal-873156".into());
+        assert_eq!(mask("orders and b", Some(extra)), withheld());
+        for mark in ['\u{FDD0}', '\u{FDD1}'] {
+            let value = format!("{mark}0");
+            let recipe = message!("common.list.pair", first = value.as_str(), last = "b");
+            assert_eq!(mask(&recipe.render(), Some(recipe)), withheld());
+        }
+    }
+
+    #[test]
+    fn the_items_of_a_list_have_the_role_of_the_argument_they_fill() {
+        let names: Vec<_> = ["a", "b", "c", "d"].map(String::from).into();
+        let mut seen = Vec::new();
+        let mut message = message!("common.list.pair", first = MessageValue::list(&names), last = "e");
+        redact_message_with(&mut message, &mut |role, value| {
+            seen.push(format!("{role} {value}"));
+            value.to_owned()
+        });
+        assert_eq!(seen, ["first a", "first b", "first c", "first d", "last e"]);
+    }
 
     #[test]
     fn public_plan_operators_keep_their_ordinal_and_reject_the_obsolete_node_argument() {

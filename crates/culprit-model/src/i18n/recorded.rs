@@ -47,8 +47,7 @@ impl MessageKeyword {
     }
 
     /// `text` when the catalog declares it as a branch, and the branch for everything else otherwise.
-    #[cfg(not(culprit_browser_catalog))]
-    pub(super) fn declared(text: &str, branches: &std::collections::BTreeSet<String>) -> Self {
+    fn declared(text: &str, branches: &std::collections::BTreeSet<String>) -> Self {
         Self(if branches.contains(text) { text } else { "other" }.to_owned())
     }
 
@@ -116,10 +115,18 @@ impl Message {
     }
 
     fn with_catalog_key(key: StoredCatalogKey, arguments: &[(&str, MessageValue)]) -> Self {
-        Self::Catalog {
-            key,
-            arguments: arguments.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
+        let mut arguments: BTreeMap<_, _> =
+            arguments.iter().map(|(name, value)| (name.to_string(), value.clone())).collect();
+        // What a select reads is one of the words its message declares, never a value of its own.
+        let branches = super::catalog_select_branches(super::catalog_key_text(borrow_catalog_key(&key)));
+        for (name, declared) in branches.unwrap_or_default() {
+            if let Some(value) = arguments.get_mut(&name)
+                && let MessageValue::Text(word) | MessageValue::Keyword(MessageKeyword(word)) = value
+            {
+                *value = MessageValue::Keyword(MessageKeyword::declared(word, &declared));
+            }
         }
+        Self::Catalog { key, arguments }
     }
 
     pub fn sequence(messages: Vec<Message>, separator: &str) -> Self {
@@ -294,17 +301,23 @@ impl Message {
 
     /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.
     pub(crate) fn visit_leaves_mut(&mut self, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
-        self.visit_leaves_mut_inner(None, visit);
+        self.visit_leaves_mut_inner(None, None, visit);
     }
 
     /// Sanitize message structure for redaction (unregistered catalog keys become `placeholder`,
     /// disallowed sequence separators become `" "`, unknown `Keyword` arguments clamp to `"other"`)
     /// and visit every remaining leaf `Message::Text` and non-message catalog argument.
     pub(crate) fn redact_leaves_mut(&mut self, placeholder: &str, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
-        self.visit_leaves_mut_inner(Some(placeholder), visit);
+        self.visit_leaves_mut_inner(None, Some(placeholder), visit);
     }
 
-    fn visit_leaves_mut_inner(&mut self, redact_placeholder: Option<&str>, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
+    /// `role` is the argument this message fills. The items of a list have that role, not one of their own.
+    fn visit_leaves_mut_inner(
+        &mut self,
+        role: Option<&str>,
+        redact_placeholder: Option<&str>,
+        visit: &mut dyn FnMut(MessageLeafMut<'_>),
+    ) {
         match self {
             Self::Text { text } => visit(MessageLeafMut::Text(text)),
             Self::Sequence { messages, separator } => {
@@ -312,12 +325,13 @@ impl Message {
                     *separator = " ".into();
                 }
                 for message in messages {
-                    message.visit_leaves_mut_inner(redact_placeholder, visit);
+                    message.visit_leaves_mut_inner(role, redact_placeholder, visit);
                 }
             }
             Self::Catalog { key, arguments } => {
+                let key_str = super::catalog_key_text(borrow_catalog_key(key));
+                let list = role.filter(|_| key_str.starts_with("common.list."));
                 let branches = if let Some(placeholder) = redact_placeholder {
-                    let key_str = super::catalog_key_text(borrow_catalog_key(key));
                     let Some(branches) = super::catalog_select_branches(key_str) else {
                         *self = Self::Text { text: placeholder.into() };
                         return;
@@ -327,17 +341,20 @@ impl Message {
                     None
                 };
                 for (name, value) in arguments {
+                    let role = list.unwrap_or(name);
                     // Withhold the entire identity argument before descending. Replacing a
                     // nested plural count with text would leave an invalid catalog recipe.
                     if let Some(placeholder) = redact_placeholder
-                        && crate::redact::identity_kind_for_key(name).is_some()
+                        && crate::redact::identity_kind_for_key(role).is_some()
                         && value.contains_measurement()
                     {
                         *value = MessageValue::Text(placeholder.into());
                         continue;
                     }
                     match value {
-                        MessageValue::Message(nested) => nested.visit_leaves_mut_inner(redact_placeholder, visit),
+                        MessageValue::Message(nested) => {
+                            nested.visit_leaves_mut_inner(Some(role), redact_placeholder, visit)
+                        }
                         MessageValue::Keyword(kw) if branches.is_some() => {
                             if !branches
                                 .as_ref()
@@ -357,7 +374,7 @@ impl Message {
                         | MessageValue::Bytes(_)
                         | MessageValue::Percent(_)
                         | MessageValue::Digits(_)
-                        | MessageValue::DateSpan { .. } => visit(MessageLeafMut::Argument(name, value)),
+                        | MessageValue::DateSpan { .. } => visit(MessageLeafMut::Argument(role, value)),
                     }
                 }
             }
@@ -501,7 +518,10 @@ impl From<&String> for MessageValue {
 }
 impl From<Message> for MessageValue {
     fn from(value: Message) -> Self {
-        Self::Message(Box::new(value))
+        match value {
+            Message::Text { text } => Self::Text(text),
+            message => Self::Message(Box::new(message)),
+        }
     }
 }
 impl From<&Message> for MessageValue {

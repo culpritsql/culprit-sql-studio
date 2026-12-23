@@ -1118,12 +1118,17 @@ fn is_product_generated_id(value: &serde_json::Value, operators: &[&str]) -> boo
         })
 }
 
-fn is_known_operator(op: &str, operators: &[&str]) -> bool {
+/// Whether the engine's profile lists this step of a plan, in any case.
+pub fn is_known_operator(op: &str, operators: &[&str]) -> bool {
     let trimmed = op.trim();
     if trimmed.is_empty() {
         return false;
     }
-    let candidate = trimmed.strip_prefix("Parallel ").or_else(|| trimmed.strip_prefix("Async ")).unwrap_or(trimmed);
+    let prefix = |prefix: &str| {
+        let (start, rest) = trimmed.split_at_checked(prefix.len())?;
+        start.eq_ignore_ascii_case(prefix).then_some(rest)
+    };
+    let candidate = prefix("Parallel ").or_else(|| prefix("Async ")).unwrap_or(trimmed);
     operators.iter().any(|known| known.eq_ignore_ascii_case(candidate))
 }
 

@@ -18,6 +18,11 @@ pub fn digits(fixed: String) -> String {
     if lang.decimal == "." { fixed } else { fixed.replace('.', &lang.decimal) }
 }
 
+/// A moment as its source wrote it, or a part of it: the day, the minute or the time of day.
+pub fn moment(text: &str) -> String {
+    i18n::token(|| MessageValue::Timestamp(text.to_owned())).unwrap_or_else(|| text.to_owned())
+}
+
 /// [`digits`] without a trailing ".0" ("5.0" is "5").
 fn digits_whole(fixed: String) -> String {
     digits(fixed.strip_suffix(".0").map(str::to_string).unwrap_or(fixed))
@@ -72,7 +77,7 @@ pub fn duration(ms: f64) -> String {
     }
     let m = s / 60.0;
     if m < 60.0 {
-        return t!("common.duration.min", n = format!("{:.0}", m));
+        return t!("common.duration.min", n = digits(format!("{:.0}", m)));
     }
     let h = m / 60.0;
     if h < 48.0 {
@@ -367,7 +372,7 @@ pub fn friendly_date_today(iso: &str) -> String {
 pub fn moments(from: &str, to: &str) -> Option<((String, String), (String, String))> {
     let (a, b) = (crate::format::epoch_seconds(from)?, crate::format::epoch_seconds(to)?);
     let (a, b) = (crate::format::iso_from_epoch(a), crate::format::iso_from_epoch(b));
-    let at = |iso: &str| (crate::format::friendly_date(iso, iso), iso.get(11..16).unwrap_or_default().to_string());
+    let at = |iso: &str| (crate::format::friendly_date(iso, iso), moment(iso.get(11..16).unwrap_or_default()));
     Some((at(&a), at(&b)))
 }
 

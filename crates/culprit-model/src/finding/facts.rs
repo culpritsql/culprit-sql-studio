@@ -119,7 +119,8 @@ pub struct FindingFacts {
     pub rule_id: Option<String>,
 }
 
-/// Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.
+/// The recipe behind each text of a finding: the catalog message and its typed arguments. Sharing hides private
+/// arguments and keeps the fixed words, and it withholds a text that has no recipe.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct FindingMessages {
@@ -142,6 +143,11 @@ pub struct FindingMessages {
     )]
     #[ts(as = "Option<std::collections::BTreeMap<String, crate::i18n::MessageValue>>", optional)]
     pub metric_texts: std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
+    /// Recipes of the caveats, labels, costs and notes, which refinement moves between findings. Each is found by the
+    /// text it renders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::i18n::Message>>", optional)]
+    pub other: Vec<crate::i18n::Message>,
 }
 
 fn format_canonical_u32(mut value: u32, buf: &mut [u8; 10]) -> &str {
@@ -255,6 +261,23 @@ impl FindingMessages {
             && self.fix_summary.is_none()
             && self.verify.is_empty()
             && self.metric_texts.is_empty()
+            && self.other.is_empty()
+    }
+
+    /// Keep the recipe of a caveat, label, cost or note.
+    pub fn keep(&mut self, recipe: impl IntoIterator<Item = crate::i18n::Message>) {
+        for recipe in recipe {
+            if !self.other.contains(&recipe) {
+                self.other.push(recipe);
+            }
+        }
+    }
+
+    /// Word a caveat, label, cost or note, and keep its recipe.
+    pub fn say(&mut self, message: crate::i18n::Message) -> String {
+        let text = message.render();
+        self.keep([message]);
+        text
     }
 
     /// Every recorded message must correspond to a real finding field so an orphaned payload cannot survive redaction.
@@ -443,6 +466,34 @@ pub enum CatalogObjectRef {
     Constraint { schema: String, table: String, name: String },
     Statistics { schema: String, table: String, name: String },
     Sequence { name: String },
+}
+
+impl CatalogObjectRef {
+    /// The schema and name of the table the object belongs to.
+    pub fn table(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Table { schema, table }
+            | Self::Index { schema, table, .. }
+            | Self::Column { schema, table, .. }
+            | Self::ForeignKey { schema, table, .. }
+            | Self::Constraint { schema, table, .. }
+            | Self::Statistics { schema, table, .. } => Some((schema, table)),
+            Self::Sequence { .. } => None,
+        }
+    }
+
+    /// The schema that holds the object, which some engines call a database.
+    pub fn schema_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Table { schema, .. }
+            | Self::Index { schema, .. }
+            | Self::Column { schema, .. }
+            | Self::ForeignKey { schema, .. }
+            | Self::Constraint { schema, .. }
+            | Self::Statistics { schema, .. } => Some(schema),
+            Self::Sequence { .. } => None,
+        }
+    }
 }
 
 impl From<&crate::catalog::TableStat> for CatalogObjectRef {

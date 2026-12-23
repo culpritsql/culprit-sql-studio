@@ -37,10 +37,11 @@ pub fn record<T>(word: impl FnOnce() -> T) -> (T, Recording) {
 
 /// The recipe of what `word` writes, or its plain text when it did not all come from a catalog.
 pub fn recipe(word: impl Fn() -> String) -> Message {
-    let _outer = Paused(PARTS.take());
-    let text = word();
-    let (recorded, recording) = record(&word);
-    recording.message(&recorded, &text).unwrap_or(Message::Text { text })
+    paused(|| {
+        let text = word();
+        let (recorded, recording) = record(&word);
+        recording.message(&recorded, &text).unwrap_or(Message::Text { text })
+    })
 }
 
 impl Recording {
@@ -54,18 +55,19 @@ impl Recording {
 
     /// As [`Self::message`], for text that may be one measurement on its own.
     pub fn value(&self, recorded: &str, text: &str) -> Option<MessageValue> {
-        // Text with a token's marks in it holds a database value that nothing here can tell from a token.
-        if text.contains([OPEN, CLOSE]) {
-            return None;
-        }
-        let value = resolve(&self.0, recorded);
-        let typed = match &value {
-            MessageValue::Text(_) => false,
-            MessageValue::Message(message) => message.is_catalog_message(),
-            _ => true,
-        };
-        (typed && value.render_text() == text).then_some(value)
+        Some(resolve(&self.0, recorded)).filter(|value| value.matches_rendering(text))
     }
+}
+
+/// Run `f` as if nothing were recorded, for code that compares text while wording is recorded.
+pub(super) fn paused<T>(f: impl FnOnce() -> T) -> T {
+    let _outer = Paused(PARTS.take());
+    f()
+}
+
+/// Text with a token's marks in it holds a database value that nothing can tell from a token.
+pub(super) fn holds_a_token(text: &str) -> bool {
+    text.contains([OPEN, CLOSE])
 }
 
 /// Puts back the recording it holds, also when the code in between panics.
@@ -104,15 +106,14 @@ pub(super) fn recipe_token(message: &Message) -> Option<String> {
 #[cfg(not(culprit_browser_catalog))]
 pub(super) fn message_token(key: super::CatalogKey<'_>, arguments: &[(&str, super::Arg)]) -> Option<String> {
     token_from(|parts| {
-        let branches = super::catalog_select_branches(super::catalog_key_text(key)).unwrap_or_default();
-        let value = |name: &str, argument: &super::Arg| match argument {
+        let value = |argument: &super::Arg| match argument {
             super::Arg::Number(number) => MessageValue::Number(*number),
-            super::Arg::Text(text) => match branches.get(name) {
-                Some(declared) => MessageValue::Keyword(super::MessageKeyword::declared(text, declared)),
-                None => resolve(parts, text),
-            },
+            super::Arg::Text(text) => resolve(parts, text),
         };
-        let arguments: Vec<_> = arguments.iter().map(|(name, argument)| (*name, value(name, argument))).collect();
+        // Checks that pick one of several sentences hand each the same arguments.
+        let used = super::english_argument_names(super::catalog_key_text(key)).unwrap_or_default();
+        let arguments = arguments.iter().filter(|(name, _)| used.contains(*name));
+        let arguments: Vec<_> = arguments.map(|(name, argument)| (*name, value(argument))).collect();
         Message::catalog(key, &arguments).into()
     })
 }
@@ -197,16 +198,16 @@ fn sequence(pieces: &[Piece<'_>]) -> Option<Message> {
     })?;
     let mut messages = Vec::new();
     let mut start = 0;
-    for at in 1..=pieces.len() {
-        let ends = at == pieces.len();
-        if separator.is_empty() {
-            if ends || adjacent(at) {
-                messages.push(sequence(&pieces[start..at])?);
-                start = at;
-            }
-        } else if ends || matches!(pieces[at], Piece::Text(between) if between == separator) {
+    for at in 0..=pieces.len() {
+        let splits = match pieces.get(at) {
+            None => true,
+            Some(_) if separator.is_empty() => at > 0 && adjacent(at),
+            Some(piece) => matches!(piece, Piece::Text(between) if *between == separator),
+        };
+        if splits {
+            // Nothing before the first separator or after the last one is no whole message.
             messages.push(sequence(pieces.get(start..at)?)?);
-            start = at + 1;
+            start = at + usize::from(!separator.is_empty());
         }
     }
     Some(Message::sequence(messages, separator))
@@ -239,6 +240,13 @@ mod tests {
     }
 
     #[test]
+    fn an_argument_the_sentence_does_not_use_is_no_part_of_its_recipe() {
+        let arguments = [("first", "a".into()), ("last", "b".into()), ("spare", "orders-literal-873156".into())];
+        let word = || crate::i18n::t(crate::catalog_key!("common.list.pair"), &arguments);
+        assert_eq!(recipe(word), Some(message!("common.list.pair", first = "a", last = "b")));
+    }
+
+    #[test]
     fn a_text_that_equals_a_number_beside_it_stays_text() {
         let word = |count: String, names: &str| t!("cli.findings.locked", n = 3, count = count, names = names);
         let count = MessageValue::Digits("3".into());
@@ -258,6 +266,18 @@ mod tests {
         assert_eq!(recipe(|| "a and b".into()), None);
         assert_eq!(recipe(|| format!("{} literal-873156", word())), None);
         assert_eq!(recipe(|| format!("{} - {}", word(), word())), None);
+    }
+
+    #[test]
+    fn a_separator_with_nothing_on_one_side_has_no_recipe() {
+        let word = || t!("common.list.pair", first = "a", last = "b");
+        for separator in SEPARATORS.into_iter().filter(|separator| !separator.is_empty()) {
+            assert_eq!(recipe(|| format!("{separator}{}", word())), None, "{separator:?}");
+            assert_eq!(recipe(|| format!("{}{separator}", word())), None, "{separator:?}");
+        }
+        for doubled in ["; ; ", ", , ", "  "] {
+            assert_eq!(recipe(|| format!("{}{doubled}{}", word(), word())), None, "{doubled:?}");
+        }
     }
 
     #[test]
