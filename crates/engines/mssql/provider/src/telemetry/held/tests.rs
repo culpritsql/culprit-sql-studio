@@ -5,14 +5,19 @@ use crate::{
     local_source,
     resources::test_support::FakeRead,
 };
+use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
+    activity::reads::held::telemetry::pages::{HolderRequest, WriterRequest},
     capture_recipes::{self, DECLARED, GuardedRead},
-    request_work::compiler::{CompilerLookup, reads::fixture as gateways},
+    request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
 };
 use culprit_protocol::{SourcePartition, recipes::RecipeSubject, request_work::RequestOrigin};
+use futures_util::FutureExt;
 use server::{Answer, HOST, PORT, ScriptedSession, Server};
+use std::panic::AssertUnwindSafe;
 
 mod compiler_admission;
+mod page_waits;
 mod server;
 
 struct Captured {
@@ -41,8 +46,32 @@ fn budget(read: &CaptureRead) -> CollectionBudget {
     crate::capture_budgets::bind(read.limit, &CollectionBudget::default())
 }
 
+fn row(id: &str) -> &'static CaptureRead {
+    DECLARED.iter().find(|read| read.id == id).unwrap()
+}
+
+fn bounded(id: &str, requested: &CollectionBudget) -> CollectionBudget {
+    crate::capture_budgets::bind(row(id).limit, requested)
+}
+
+/// Open a recipe as the installed provider does, on a pool that has no server.
+fn opened<D: HeldRequest + 'static>(id: &str, request: D, requested: &CollectionBudget) -> Result<DeclaredCapture<D>> {
+    let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
+    open_declared(pool, row(id), request, requested, HOST.into(), PORT, None)
+}
+
+async fn owner(server: Server) -> local_source::Context {
+    local_source::Context::read(&mut server.answering(Vec::new()), HOST, PORT).await.unwrap()
+}
+
+async fn instance(server: Server) -> (SharedResourceIdentity, SourcePartition) {
+    let instance = owner(server).await.instance.unwrap();
+    let epoch = Some(instance.capture_epoch().unwrap());
+    (instance.identity.clone(), SourcePartition::InstanceLocal { member: Some(instance.identity), epoch })
+}
+
 async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
-    let owner = local_source::Context::read(&mut server.answering(Vec::new()), HOST, PORT).await.unwrap();
+    let owner = owner(server).await;
     let read = owner.completed(&owner).unwrap();
     let original = crate::activity::rows::record(&server.reports(&waiter_row())).unwrap().unwrap().facts;
     CompilerLookup {
@@ -57,19 +86,12 @@ async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
         .into_owned(),
         epoch: read.partition.native_epoch().unwrap().to_owned(),
         query_hash: original.query_hash.clone(),
-        shared: shared.then(|| {
-            let instance = owner.instance.as_ref().unwrap();
-            let epoch = Some(instance.capture_epoch().unwrap());
-            (
-                instance.identity.clone(),
-                SourcePartition::InstanceLocal { member: Some(instance.identity.clone()), epoch },
-            )
-        }),
+        shared: if shared { Some(instance(server).await) } else { None },
     }
 }
 
 /// Each native request has its script here, so a recipe with a new one doesn't compile without it.
-async fn run(read: &CaptureRead, server: Server) -> Captured {
+async fn run(read: &CaptureRead, server: Server) -> Vec<Captured> {
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader {
         capture_recipes::Reader::CompilerAdmission => {
@@ -79,34 +101,42 @@ async fn run(read: &CaptureRead, server: Server) -> Captured {
                 (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
             ];
             let lookup = compiler_lookup(server, shared).await;
-            capture(read, lookup, server.answering(answers), |frame| vec![frame.coverage().unwrap().source]).await
+            let sources = |frame: &CompilerRead| vec![frame.coverage().unwrap().source];
+            vec![capture(read, lookup, server.answering(answers), sources).await]
         }
+        capture_recipes::Reader::PageHolders => vec![page_waits::script::page_holders(read, server).await],
+        capture_recipes::Reader::PagePopulation => page_waits::script::population(read, server).await,
+        capture_recipes::Reader::PageWriters => vec![page_waits::script::page_writers(read, server).await],
     }
 }
 
 #[tokio::test]
 async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
+    let mut wrong = Vec::new();
     for read in DECLARED {
         let declared = GuardedRead::Declared(&read.sql).templates(&budget(read)).unwrap();
         let mut sent = Vec::new();
         for &server in Server::admitted_by(read.sql.admission) {
-            let captured = run(read, server).await;
-            assert_eq!(captured.sources, read.sources, "{} on {server:?}", read.id);
-            for statement in &captured.statements {
-                assert!(
-                    declared.contains(statement),
-                    "{} sent {server:?} a statement that its row doesn't declare:\n{statement}",
-                    read.id
-                );
+            // The panic's own message says what the script lacks.
+            let Ok(captures) = AssertUnwindSafe(run(read, server)).catch_unwind().await else {
+                wrong.push(format!("{} can't be read from {server:?}", read.id));
+                continue;
+            };
+            for captured in captures {
+                if captured.sources != read.sources {
+                    wrong.push(format!("{} reports {:?} of {server:?}", read.id, captured.sources));
+                }
+                for statement in captured.statements {
+                    if !declared.contains(&statement) && !sent.contains(&statement) {
+                        wrong.push(format!("{} sent {server:?} a statement it doesn't declare:\n{statement}", read.id));
+                    }
+                    sent.push(statement);
+                }
             }
-            sent.extend(captured.statements);
         }
-        for statement in declared {
-            assert!(
-                sent.contains(&statement),
-                "{} declares a statement that no server it admits is sent:\n{statement}",
-                read.id
-            );
+        for statement in declared.iter().filter(|statement| !sent.contains(statement)) {
+            wrong.push(format!("{} declares a statement that no server it admits is sent:\n{statement}", read.id));
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }

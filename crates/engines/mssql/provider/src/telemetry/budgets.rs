@@ -8,8 +8,6 @@ pub use super::current_request_work::bounded_budget as current_request_work;
 pub use super::events::database_budget as database_deadlocks;
 pub use super::events::shared_budget as shared_deadlocks;
 pub use super::hyperscale_log_components::bounded_budget as hyperscale_log_components;
-pub use super::page_waits::bounded_budget as page_waits;
-pub use super::page_waits::focused_budget as focused_page_waits;
 pub use super::readable_secondary_recovery::bounded_budget as readable_secondary_recovery;
 pub use super::replication::bounded_budget as replication;
 pub use super::request_memory::bounded_budget as request_memory;

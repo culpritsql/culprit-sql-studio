@@ -36,7 +36,6 @@ mod tests {
         use GuardedRead::*;
         let budget = CollectionBudget::default();
         for (database, shared) in [
-            (FocusedPageWait, FocusedSharedTempDbPageWait),
             (DeadlockHistory, SystemHealthDeadlocks),
             (Operational, SharedOperational),
             (WaitCounters, InstanceWaitCounters),

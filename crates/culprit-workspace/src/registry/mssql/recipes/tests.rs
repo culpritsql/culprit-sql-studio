@@ -212,7 +212,7 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     let budget = selected[0].descriptor().budget;
     assert_eq!(budget.max_snapshot_rows, 1);
     assert_eq!(budget.page_rows, 1);
-    assert_eq!(budget.max_queries, budgets::focused_page_waits(&CollectionBudget::default()).max_queries,);
+    assert_eq!(budgets::after_setup(budget).unwrap().max_queries, 18);
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_f
 #[test]
 fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
     let page = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.page-wait-targets").unwrap();
-    assert_eq!(page.budget, budgets::page_waits(&CollectionBudget::upper_limits()));
+    assert_eq!(budgets::after_setup(page.budget).unwrap().max_queries, 18);
     let activity = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.activity").unwrap();
     assert_eq!(activity.budget, budgets::activity(&CollectionBudget::upper_limits()));
     let oom = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.memory-failures").unwrap();
@@ -352,6 +352,12 @@ fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_limit() 
     assert_eq!(source.query_count(), 0);
 }
 
+/// A resource offers a set of collections. Their order follows the recipe tables and means nothing.
+fn in_any_order(mut collections: Vec<TelemetryCollection>) -> Vec<TelemetryCollection> {
+    collections.sort_by_key(|collection| format!("{collection:?}"));
+    collections
+}
+
 #[tokio::test]
 async fn native_resource_discovery_derives_its_routes_from_registrations_and_observed_platform() {
     let CollectionSubject::Shared { resource: instance } = subject(RecipeSubject::Shared(SharedResourceKind::Instance))
@@ -369,13 +375,12 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
         ];
         if edition != culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE {
-            expected.insert(
-                4,
-                TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
-            );
+            expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::ProcessCpu,
+            ))));
         }
         if edition == culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE {
-            expected.insert(1, TelemetryCollection::ResourceHistory);
+            expected.push(TelemetryCollection::ResourceHistory);
             expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::MemoryFailures,
             ))));
@@ -384,7 +389,7 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
         expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::WaitCounters,
         ))));
-        assert_eq!(collections, expected, "native edition {edition}");
+        assert_eq!(in_any_order(collections.clone()), in_any_order(expected), "native edition {edition}");
         for collection in collections {
             let request = CollectionRequest {
                 subject: CollectionSubject::Shared { resource: instance.clone() },

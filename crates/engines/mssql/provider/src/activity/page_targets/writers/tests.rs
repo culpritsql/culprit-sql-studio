@@ -11,7 +11,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourceShutdown, TelemetryStream, batch_id,
 };
 
-const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
+pub(crate) const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
 
 fn plan_xml(statement: &str, physical: &str, logical: &str, object: &str) -> String {
     let statement_type = if logical == "Insert" { "INSERT" } else { "SELECT" };
@@ -19,7 +19,7 @@ fn plan_xml(statement: &str, physical: &str, logical: &str, object: &str) -> Str
         "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{statement}\" StatementType=\"{statement_type}\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"{physical}\" LogicalOp=\"{logical}\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[shop]\" Schema=\"[dbo]\" Table=\"[{object}]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
     )
 }
-fn write_plan() -> String {
+pub(crate) fn write_plan() -> String {
     plan_xml(STATEMENT, "Clustered Index Insert", "Insert", "orders")
 }
 
@@ -78,7 +78,7 @@ async fn writer_lookup() -> WriterLookup {
     }
 }
 
-fn metadata_point(ordinal: usize, row: &Rec) -> Rec {
+pub(crate) fn metadata_point(ordinal: usize, row: &Rec) -> Rec {
     let checked = participant(ordinal, row);
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     for (name, value) in checked.columns() {
@@ -90,7 +90,7 @@ fn metadata_point(ordinal: usize, row: &Rec) -> Rec {
     }
     Rec::of(&columns)
 }
-fn payload(statement: &str, plan: &str) -> Rec {
+pub(crate) fn payload(statement: &str, plan: &str) -> Rec {
     Rec::of(&[
         ("ordinal", Val::Int(0)),
         ("statement_bytes", Val::Int((statement.encode_utf16().count() * 2) as i64)),

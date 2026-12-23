@@ -78,7 +78,11 @@ impl Server {
         [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase]
             .into_iter()
             .any(|identity| details.into_iter().any(|detail| sql == local_source::query(identity, detail)))
-            .then(|| self.reports(&database_context::tests::row(self.edition())))
+            .then(|| {
+                let row = self.reports(&database_context::tests::row(self.edition()));
+                let columns = row.columns().map(|(name, value)| (name, value.clone()));
+                Rec::new(columns.chain([("page_info_available", Val::Int(1)), ("page_permission", Val::Int(1))]))
+            })
     }
 
     /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks.

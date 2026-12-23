@@ -46,7 +46,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, Nativ
 use rows::{HeaderRecord, PageAddress};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_PAGES: usize = 8;
+pub(crate) const MAX_PAGES: usize = 8;
 const MAX_SQL_BYTES: u32 = 16 * 1024;
 
 pub struct PageWaitCapture {

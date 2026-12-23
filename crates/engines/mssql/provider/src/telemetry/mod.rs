@@ -7,6 +7,8 @@ mod held;
 pub use cache_entry_memory::CacheEntryCapture;
 pub(crate) use cache_entry_memory::open as open_cache_entry;
 pub use held::DeclaredCapture;
+#[cfg(feature = "native-test-support")]
+pub(crate) use held::Reader as HeldReader;
 pub(crate) use held::open_declared;
 #[cfg(test)]
 mod cached_definitions;
@@ -54,18 +56,6 @@ mod full_text_populations;
 pub use full_text_populations::FullTextPopulationCapture;
 pub(crate) use full_text_populations::open as open_full_text;
 mod hyperscale_log_components;
-mod page_holders;
-pub use page_holders::PageHolderCapture;
-pub(crate) use page_holders::open as open_page_holders;
-mod page_population;
-pub use page_population::PagePopulationCapture;
-#[cfg(feature = "native-test-support")]
-pub(crate) use page_population::from_reader as page_population_from_reader;
-pub(crate) use page_population::open as open_page_population;
-mod page_waits;
-mod page_writers;
-pub use page_writers::PageWriterCapture;
-pub(crate) use page_writers::open as open_page_writers;
 mod readable_secondary_recovery;
 pub use activity::ActivityCensusCapture;
 pub use backup_history::BackupHistoryCapture;

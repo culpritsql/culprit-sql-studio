@@ -166,7 +166,7 @@ impl PageFixture<'_> {
         &self,
         population: PagePopulation,
         budget: &CollectionBudget,
-    ) -> Result<(crate::PagePopulationCapture, GateControl)> {
+    ) -> Result<(crate::DeclaredCapture<PagePopulation>, GateControl)> {
         let PagePopulation::Paired { requests, .. } = &population else {
             return Err(invalid("owned task dispatch gate received another collection"));
         };
@@ -180,7 +180,7 @@ impl PageFixture<'_> {
         };
         let options = ReadOptions { budget: budget.clone(), identity: IdentityDetail::Endpoint };
         let reader = ActivityReader::new(reader, options, "127.0.0.1".into(), self.0.port);
-        Ok((crate::telemetry::page_population_from_reader(reader, population), control))
+        Ok((Box::new(crate::telemetry::HeldReader::new(reader, population)), control))
     }
 }
 

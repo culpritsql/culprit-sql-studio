@@ -1,11 +1,11 @@
 //! Bind SQL Server page and task evidence to the host's session and lock unions.
 use super::{
-    MssqlFact, bind_activity_point,
+    CaptureBinding, MssqlFact, bind_activity_point,
     operational_capture::{native_sample, scoped_snapshot},
 };
 use crate::{
     facts::EngineFact,
-    read_adapter::{FrozenBinding, FrozenObservation},
+    read_adapter::FrozenObservation,
     telemetry::{
         ActivityObservation, CollectionRequest, CollectionSelection, NativeDataset, PageWaitObservation,
         PageWaitSnapshot, SnapshotDataset, SnapshotInput, TelemetryRecord,
@@ -13,12 +13,13 @@ use crate::{
 };
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_mssql::{
+    activity::reads::held::telemetry::pages::{HolderRequest, WriterRequest},
     facts::pages::PageSelection,
     request_work::page_waits::{
         NativePageWait, NativePageWaitSnapshot,
         capture::{PagePopulation, PagePopulationRead},
-        holders::{HolderLookup, HolderRead, NativeHolderObservation},
-        writers::{NativeWriterObservation, WriterLookup, WriterRead},
+        holders::{HolderRead, NativeHolderObservation},
+        writers::{NativeWriterObservation, WriterRead},
     },
     row::invalid_data,
 };
@@ -56,30 +57,28 @@ fn selected_page(request: &CollectionRequest) -> Option<PageSelection<'_, Activi
     }
 }
 
-pub fn page_population_request(request: &CollectionRequest) -> Result<PagePopulation> {
-    request.validate()?;
-    selected_page(request).ok_or_else(invalid_data)?.population(&request.subject)
-}
+impl CaptureBinding for PagePopulation {
+    type Frame = PagePopulationRead;
 
-pub fn prepare_page_population_capture(request: &CollectionRequest) -> Result<FrozenBinding<PagePopulationRead>> {
-    request.validate()?;
-    Ok(FrozenBinding::new(request.clone(), bind_page_population))
-}
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        selected_page(request).ok_or_else(invalid_data)?.population(&request.subject)
+    }
 
-fn bind_page_population(read: PagePopulationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let coverage = read.coverage()?;
-    let PagePopulationRead { context, snapshot, focus, .. } = read;
-    let scope = selected_page(request).ok_or_else(invalid_data)?.population_scope(&context, focus)?;
-    let description = scoped_snapshot(context, coverage, scope)?;
-    let records = snapshot
-        .observations
-        .into_iter()
-        .map(|row| {
-            native_sample(&description.source, MssqlFact::PageWait(Box::new(bind_page_wait(row))))
-                .map(TelemetryRecord::Operational)
-        })
-        .collect::<Result<_>>()?;
-    Ok(FrozenObservation { description, records })
+    fn bind(read: PagePopulationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        let coverage = read.coverage()?;
+        let PagePopulationRead { context, snapshot, focus, .. } = read;
+        let scope = selected_page(request).ok_or_else(invalid_data)?.population_scope(&context, focus)?;
+        let description = scoped_snapshot(context, coverage, scope)?;
+        let records = snapshot
+            .observations
+            .into_iter()
+            .map(|row| {
+                native_sample(&description.source, MssqlFact::PageWait(Box::new(bind_page_wait(row))))
+                    .map(TelemetryRecord::Operational)
+            })
+            .collect::<Result<_>>()?;
+        Ok(FrozenObservation { description, records })
+    }
 }
 
 fn bind_followup(
@@ -98,54 +97,50 @@ fn bind_followup(
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
-pub fn holder_request(request: &CollectionRequest) -> Result<HolderLookup> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let Some(PageSelection::Holders(focus)) = selected_page(request) else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
-    focus.lookup()
+impl CaptureBinding for HolderRequest {
+    type Frame = HolderRead;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        let Some(PageSelection::Holders(focus)) = selected_page(request) else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        Ok(Self { lookup: focus.lookup()?, wire_size: holder_wire_size })
+    }
+
+    fn bind(read: HolderRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        let coverage = read.coverage();
+        let point = MssqlFact::PageTaskHolders(Box::new(read.observation.map_requests(bind_activity_point)));
+        bind_followup(read.context, coverage, point, request)
+    }
 }
 
 /// Size the exact projected activity representation before retaining optional native text.
-pub fn holder_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<usize> {
+fn holder_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<usize> {
     let observation = row.clone().map_requests(bind_activity_point);
     culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
 }
 
-fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let coverage = read.coverage();
-    let point = MssqlFact::PageTaskHolders(Box::new(read.observation.map_requests(bind_activity_point)));
-    bind_followup(read.context, coverage, point, request)
-}
+impl CaptureBinding for WriterRequest {
+    type Frame = WriterRead;
 
-pub fn prepare_holder_capture(request: &CollectionRequest) -> Result<FrozenBinding<HolderRead>> {
-    request.validate()?;
-    Ok(FrozenBinding::new(request.clone(), bind_holder_read))
-}
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        let Some(PageSelection::Writers(focus)) = selected_page(request) else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        Ok(Self { lookup: focus.lookup()?, wire_size: writer_wire_size })
+    }
 
-pub fn writer_request(request: &CollectionRequest) -> Result<WriterLookup> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let Some(PageSelection::Writers(focus)) = selected_page(request) else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
-    focus.lookup()
+    fn bind(read: WriterRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        let coverage = read.coverage();
+        let point = MssqlFact::PageWaitWriters(Box::new(read.observation.map_requests(bind_activity_point)));
+        bind_followup(read.context, coverage, point, request)
+    }
 }
 
 /// Size the exact projected activity representation before retaining optional native text.
-pub fn writer_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
+fn writer_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
     let observation = row.clone().map_requests(bind_activity_point);
     culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
-}
-
-fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let coverage = read.coverage();
-    let point = MssqlFact::PageWaitWriters(Box::new(read.observation.map_requests(bind_activity_point)));
-    bind_followup(read.context, coverage, point, request)
-}
-
-pub fn prepare_writer_capture(request: &CollectionRequest) -> Result<FrozenBinding<WriterRead>> {
-    request.validate()?;
-    Ok(FrozenBinding::new(request.clone(), bind_writer_read))
 }

@@ -157,7 +157,7 @@ pub(crate) fn page_wait(session: i64, wait_type: &str, address: &str) -> Rec {
 fn native<'a>(row: &'a Rec, name: &str) -> &'a Val {
     row.columns().find(|(key, _)| *key == name).map(|(_, value)| value).unwrap()
 }
-fn healthy_resources() -> Rec {
+pub(crate) fn healthy_resources() -> Rec {
     replace(
         &crate::resources::test_support::latest_row("2020-01-01T05:59:59Z"),
         &[

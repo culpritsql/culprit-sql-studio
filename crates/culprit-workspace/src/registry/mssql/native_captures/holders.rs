@@ -1,14 +1,11 @@
 //! Authenticate the actual paired page-task original and its exact native holder request.
 
 use culprit_core::telemetry::MssqlDiagnosticFocus;
-use culprit_mssql::request_work::page_waits::PageWaitResolution;
+use culprit_mssql::request_work::page_waits::{PageWaitResolution, capture::PagePopulation};
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::capture_fixtures::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
-use culprit_core::{
-    facts::mssql::{page_population_request, prepare_page_population_capture},
-    telemetry::*,
-};
+use culprit_core::{facts::mssql::CaptureBinding, telemetry::*};
 use culprit_model::error::{Error, Result};
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
 use culprit_mssql_provider::native_test_support::{
@@ -37,8 +34,9 @@ async fn capture_at_gate_release(
         selection,
         budget: CollectionBudget::default(),
     })?;
-    let (native, gate) = fixture.gated_page_population(page_population_request(&request)?, &request.budget)?;
-    let source = culprit_read::FrozenSource::from_binding(native, prepare_page_population_capture(&request)?)?;
+    let (population, binding) = PagePopulation::prepare(&request)?;
+    let (native, gate) = fixture.gated_page_population(population, &request.budget)?;
+    let source = culprit_read::FrozenSource::from_binding(native, binding)?;
     let cancellation = CancellationToken::new();
     let capture = captures.capture_prepared(request, Box::new(source), &cancellation);
     let release = gate.release(&cancellation, fixture.release_holder_gate());

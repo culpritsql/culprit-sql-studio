@@ -9,7 +9,7 @@ use culprit_mssql_knowledge::request_work::page_waits::writers::{
 pub(crate) mod sql;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 pub(crate) use tests::replies as test_replies;

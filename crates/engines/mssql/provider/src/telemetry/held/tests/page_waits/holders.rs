@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     activity::page_targets::holders::test_replies,
     read::ReadError,
-    telemetry::page_holders,
     value::{Rec, Val},
 };
 use culprit_model::{
@@ -15,7 +14,7 @@ use culprit_mssql_knowledge::request_work::page_waits::{
     writers::PageWriterTargetState,
 };
 
-fn wire_size(observation: &NativeHolderObservation, limit: usize) -> culprit_model::Result<usize> {
+pub(super) fn wire_size(observation: &NativeHolderObservation, limit: usize) -> culprit_model::Result<usize> {
     let bytes = format!("{observation:?}").len();
     if bytes > limit { Err(culprit_protocol::CollectionStop::ByteLimit.error()) } else { Ok(bytes) }
 }
@@ -23,21 +22,16 @@ fn wire_size(observation: &NativeHolderObservation, limit: usize) -> culprit_mod
 async fn native_holder_lookup() -> HolderLookup {
     let mut probe_replies = test_replies();
     probe_replies[1] = Ok(vec![probe_replies[1].as_ref().unwrap()[0].clone()]);
-    let mut probe = page_population::from_reader(reader(probe_replies), PagePopulation::Database);
+    let mut probe = Reader::new(reader(probe_replies), PagePopulation::Database);
     let captured = probe.observe().await.unwrap();
     let _ = probe.close().await;
+    holder_lookup(&captured)
+}
+
+pub(super) fn holder_lookup(captured: &PagePopulationRead) -> HolderLookup {
     let page = &captured.snapshot.observations[0];
-    let origin = RequestOrigin {
-        target: &captured.context.target,
-        partition: &captured.context.partition,
-        database_writable: captured.context.database_writable,
-        observed_at: &captured.context.observed_until,
-        actor: &page.request.key,
-        statement_identity: page.request.statement_identity.as_ref().unwrap(),
-    }
-    .into_owned();
     HolderLookup {
-        origin,
+        origin: origin(captured),
         epoch: captured.context.partition.native_epoch().unwrap().to_owned(),
         query_hash: page.request.query_hash.clone(),
         participant_wait_type: page.request.wait.as_ref().and_then(|wait| wait.native_type.clone()),
@@ -70,24 +64,16 @@ async fn holder_factory_is_lazy_and_respects_every_stricter_dimension() {
         statement_timeout_ms: 20,
         total_timeout_ms: 40,
     };
-    assert_eq!(holder_budget(&strict), strict);
-    let source = page_holders::open(
-        Arc::new(Pool::new(tiberius::Config::new(), None)),
-        lookup,
-        &strict,
-        wire_size,
-        "fixture.invalid".into(),
-        1433,
-        None,
-    )
-    .unwrap();
+    assert_eq!(bounded("mssql.focused-page-task-holders", &strict), strict);
+    let request = HolderRequest { lookup, wire_size };
+    let source = opened("mssql.focused-page-task-holders", request, &strict).unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
 #[tokio::test]
 async fn one_partial_aggregate_captures_exact_task_holder_identity_and_is_verified_on_the_same_native_owner() {
     let lookup = native_holder_lookup().await;
-    let mut source = page_holders::from_reader(reader(with_verify()), lookup, wire_size);
+    let mut source = Reader::new(reader(with_verify()), HolderRequest { lookup, wire_size });
     let captured = source.observe().await.unwrap();
     assert_eq!(source.query_count(), 15);
     let point = &captured.observation;
@@ -110,7 +96,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         } else {
             Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled SQL access denial")))
         };
-        let mut source = page_holders::from_reader(reader(replies), lookup, wire_size);
+        let mut source = Reader::new(reader(replies), HolderRequest { lookup, wire_size });
         let captured = source.observe().await.unwrap();
         assert_eq!(captured.optional_sql_error, (!oversized).then_some(ErrorCode::PermissionDenied));
         let point = &captured.observation;
@@ -148,7 +134,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
             })
             .collect::<Vec<_>>(),
     );
-    let mut source = page_holders::from_reader(
+    let mut source = Reader::new(
         reader(vec![
             Ok(vec![context()]),
             Ok(vec![hidden.clone()]),
@@ -157,8 +143,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
             Ok(vec![context()]),
             Ok(vec![context()]),
         ]),
-        lookup,
-        wire_size,
+        HolderRequest { lookup, wire_size },
     );
     let captured = source.observe().await.unwrap();
     assert!(captured.task_visibility_unavailable);
@@ -180,7 +165,7 @@ async fn cancelled_or_unconfirmed_holder_source_never_verifies_after_timeout() {
     let lookup = native_holder_lookup().await;
     let mut native = FakeRead::new(with_verify()).pause_on_query(2);
     native.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = page_holders::from_reader(reader_with_native(native), lookup, wire_size);
+    let mut source = Reader::new(reader_with_native(native), HolderRequest { lookup, wire_size });
     assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 2);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);

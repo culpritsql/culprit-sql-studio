@@ -125,25 +125,6 @@ pub const BLOCKING: NativeRecipe = NativeRecipe::declared(read_sources::activity
     .on_editions(&[platform::ENGINE_EDITION_ENTERPRISE, platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(limits::BLOCKING)
     .guarded(GuardedRead::Blocking);
-pub const PAGE_WAIT_TARGETS: NativeRecipe =
-    NativeRecipe::declared(read_sources::activity::PAGE_WAIT_TARGETS_RECIPE).bounded(limits::PAGE_WAITS);
-pub const PAGE_WAIT_TASKS: NativeRecipe = NativeRecipe::declared(read_sources::activity::PAGE_WAIT_TASKS_RECIPE)
-    .bounded(limits::PAGE_WAITS)
-    .guarded(GuardedRead::PageWaitTasks);
-pub const SHARED_TEMPDB_PAGE_WAIT_TARGETS: NativeRecipe =
-    NativeRecipe::declared(read_sources::activity::SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE).bounded(limits::PAGE_WAITS);
-pub const FOCUSED_PAGE_WAIT: NativeRecipe = NativeRecipe::new("mssql.focused-page-wait", 4)
-    .bounded(limits::FOCUSED_PAGE_WAITS)
-    .guarded(GuardedRead::FocusedPageWait);
-pub const FOCUSED_PAGE_TASK_HOLDERS: NativeRecipe = NativeRecipe::new("mssql.focused-page-task-holders", 4)
-    .bounded(limits::PAGE_HOLDERS)
-    .guarded(GuardedRead::FocusedPageTaskHolders);
-pub const FOCUSED_PAGE_WAIT_WRITERS: NativeRecipe = NativeRecipe::new("mssql.focused-page-wait-writers", 5)
-    .bounded(limits::PAGE_WRITERS)
-    .guarded(GuardedRead::FocusedPageWaitWriters);
-pub const FOCUSED_SHARED_TEMPDB_PAGE_WAIT: NativeRecipe = NativeRecipe::new("mssql.focused-shared-tempdb-page-wait", 5)
-    .bounded(limits::FOCUSED_PAGE_WAITS)
-    .guarded(GuardedRead::FocusedSharedTempDbPageWait);
 pub const CURRENT_REQUEST_MEMORY: NativeRecipe = NativeRecipe::new("mssql.current-request-memory", 7)
     .bounded(limits::REQUEST_MEMORY)
     .guarded(GuardedRead::CurrentRequestMemory);

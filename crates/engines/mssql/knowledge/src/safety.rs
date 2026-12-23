@@ -72,19 +72,6 @@ impl GuardedRead {
             CurrentExecutionProfile => activity::execution_profile(budget),
             ReadableSecondaryRecovery => activity::recovery(),
             FocusedRequestMemory | CurrentRequestMemory => activity::request_memory(),
-            FocusedPageWait => {
-                let mut statements = activity::focused_pages();
-                statements.extend(activity::page_headers());
-                statements
-            }
-            FocusedSharedTempDbPageWait => {
-                let mut statements = activity::focused_pages();
-                statements.extend(activity::shared_headers());
-                statements
-            }
-            FocusedPageTaskHolders => activity::page_holders(),
-            FocusedPageWaitWriters => activity::page_writers(),
-            PageWaitTasks => activity::waiting_tasks(),
             HyperscaleLogComponents => snapshot::log_components(),
             CurrentRequestWork => activity::current_work(),
             RetainedPlans => snapshot::retained_plans(budget)?,
@@ -107,11 +94,6 @@ impl GuardedRead {
             | FocusedRequestMemory
             | CurrentExecutionProfile
             | WorkerStarvation => Detail::Activity,
-            FocusedPageWait
-            | FocusedSharedTempDbPageWait
-            | FocusedPageTaskHolders
-            | FocusedPageWaitWriters
-            | PageWaitTasks => Detail::PageLookup,
             TaskSpace => Detail::TaskSpace,
             _ => Detail::Authority,
         };

@@ -5,9 +5,9 @@ use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
 use culprit_mssql_provider::{
-    HeldRequest,
+    HeldRequest, HolderRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
-    request_work::compiler::CompilerLookup,
+    request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation},
 };
 use culprit_read::{FrozenSource, bind_profiled_source};
 
@@ -20,6 +20,9 @@ impl MssqlBinding {
     ) -> Result<Box<TelemetrySource>> {
         match read.reader {
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, admission),
+            Reader::PageHolders => self.held_source::<HolderRequest>(read, request, admission),
+            Reader::PagePopulation => self.held_source::<PagePopulation>(read, request, admission),
+            Reader::PageWriters => self.held_source::<WriterRequest>(read, request, admission),
         }
     }
 

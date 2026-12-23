@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::{LocalizedText, SourceState, i18n::Message, message};
 use culprit_protocol::SourceShutdown;
 
-pub(in crate::activity::page_targets) fn task_row(address: &str, context: i64) -> Rec {
+pub(crate) fn task_row(address: &str, context: i64) -> Rec {
     replace(
         &support::page_wait(42, "CXCONSUMER", ""),
         &[
@@ -33,7 +33,7 @@ pub(in crate::activity::page_targets) fn buffer_resource(page: u32, task: &str) 
     )
 }
 
-pub(in crate::activity::page_targets) fn checked(ordinal: usize, row: &Rec) -> Rec {
+pub(crate) fn checked(ordinal: usize, row: &Rec) -> Rec {
     let participant = support::participant(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     for (output, input) in [

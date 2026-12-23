@@ -58,8 +58,8 @@ pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CounterCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
-    MissingIndexCapture, OperationalCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture,
-    PoolSettingsCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture, SettingsCapture,
+    MissingIndexCapture, OperationalCapture, PoolSettingsCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture,
+    SettingsCapture,
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
@@ -129,7 +129,10 @@ pub use telemetry::budgets as capture_budgets;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
-    activity::reads::held::telemetry::HeldRequest,
+    activity::reads::held::telemetry::{
+        HeldRequest,
+        pages::{HolderRequest, WriterRequest},
+    },
     capture_recipes,
     catalog::capture::CatalogRead,
     local_point::LocalPoint,
@@ -321,58 +324,6 @@ impl MssqlProvider {
         telemetry::open_blocking(
             self.pool.clone(),
             lookup,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_page_writers(
-        &self,
-        lookup: culprit_mssql_knowledge::request_work::page_waits::writers::WriterLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        size: culprit_mssql_knowledge::request_work::page_waits::writers::WriterWireSize,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<PageWriterCapture> {
-        telemetry::open_page_writers(
-            self.pool.clone(),
-            lookup,
-            budget,
-            size,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_page_holders(
-        &self,
-        lookup: culprit_mssql_knowledge::request_work::page_waits::holders::HolderLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        size: culprit_mssql_knowledge::request_work::page_waits::holders::HolderWireSize,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<PageHolderCapture> {
-        telemetry::open_page_holders(
-            self.pool.clone(),
-            lookup,
-            budget,
-            size,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_page_population(
-        &self,
-        population: culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulation,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<PagePopulationCapture> {
-        telemetry::open_page_population(
-            self.pool.clone(),
-            population,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,

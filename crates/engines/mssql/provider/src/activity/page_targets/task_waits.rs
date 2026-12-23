@@ -8,7 +8,7 @@ use crate::activity::NativeStatement;
 use crate::value::{Rec, Val};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 pub(super) use tests::{

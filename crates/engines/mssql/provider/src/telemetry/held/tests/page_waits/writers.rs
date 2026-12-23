@@ -1,5 +1,5 @@
 use super::*;
-use crate::{activity::page_targets::writers::test_replies, telemetry::page_writers};
+use crate::activity::page_targets::writers::test_replies;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql_knowledge::request_work::page_waits::writers::{
     NativeWriterObservation, PageWaitWriterRequest, WriterLookup,
@@ -9,20 +9,23 @@ use culprit_protocol::{
     CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
 };
 
-fn wire_size(observation: &NativeWriterObservation, limit: usize) -> culprit_model::Result<usize> {
+pub(super) fn wire_size(observation: &NativeWriterObservation, limit: usize) -> culprit_model::Result<usize> {
     let bytes = format!("{observation:?}").len();
     if bytes > limit { Err(CollectionStop::ByteLimit.error()) } else { Ok(bytes) }
 }
 
 async fn native_writer_lookup() -> WriterLookup {
-    let mut probe = page_population::from_reader(
+    let mut probe = Reader::new(
         reader(successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")])),
         PagePopulation::Database,
     );
     let captured = probe.observe().await.unwrap();
     let _ = probe.close().await;
+    writer_lookup(&captured)
+}
+
+pub(super) fn writer_lookup(captured: &PagePopulationRead) -> WriterLookup {
     let page = &captured.snapshot.observations[0];
-    let (_, waiter) = native_wait_lookup().await;
     let mut candidate_key = page.request.key.clone();
     candidate_key.session.id = "43".into();
     let capture = CaptureIdentity {
@@ -46,7 +49,7 @@ async fn native_writer_lookup() -> WriterLookup {
         representation_version: REPRESENTATION_VERSION,
     };
     WriterLookup {
-        waiter,
+        waiter: wait_lookup(captured),
         address: page.observed_address.unwrap(),
         target: page.target.clone().unwrap(),
         key: digest(page.key().unwrap().as_bytes()),
@@ -69,7 +72,7 @@ async fn writer_source_is_lazy_and_catalog_envelope_preserves_each_stricter_call
         total_timeout_ms: 80,
         ..Default::default()
     };
-    let bounded = writer_budget(&requested);
+    let bounded = bounded("mssql.focused-page-wait-writers", &requested);
     assert_eq!(bounded.max_snapshot_rows, 1);
     assert_eq!(bounded.page_rows, 1);
     assert_eq!(bounded.max_queries, 2);
@@ -77,16 +80,8 @@ async fn writer_source_is_lazy_and_catalog_envelope_preserves_each_stricter_call
     assert_eq!(bounded.max_plan_bytes, 1024);
     assert_eq!(bounded.statement_timeout_ms, 40);
     assert_eq!(bounded.total_timeout_ms, 80);
-    let source = page_writers::open(
-        Arc::new(Pool::new(tiberius::Config::new(), None)),
-        lookup,
-        &bounded,
-        wire_size,
-        "fixture.invalid".into(),
-        1433,
-        None,
-    )
-    .unwrap();
+    let request = WriterRequest { lookup, wire_size };
+    let source = opened("mssql.focused-page-wait-writers", request, &bounded).unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
@@ -95,7 +90,7 @@ async fn writer_source_captures_one_partial_aggregate_and_verifies_the_same_owne
     let lookup = native_writer_lookup().await;
     let mut replies = test_replies();
     replies.push(Ok(vec![context()]));
-    let mut source = page_writers::from_reader(reader(replies), lookup, wire_size);
+    let mut source = Reader::new(reader(replies), WriterRequest { lookup, wire_size });
     let captured = source.observe().await.unwrap();
     assert_eq!(source.query_count(), 17);
     assert_eq!(captured.observation.candidates[0].relation, PageWriterRelation::TargetObjectWrite);

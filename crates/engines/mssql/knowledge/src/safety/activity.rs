@@ -67,18 +67,18 @@ pub(super) fn recovery() -> Vec<String> {
     vec![participants::selected_sql(), held::readable_secondary_recovery::redo::SQL.to_owned()]
 }
 
-/// Azure SQL Database is asked for the request in the plain form too. The proof around it names the database.
-pub(crate) fn compiler(admission: Admission) -> Vec<String> {
-    let page_servers: &[Availability] = match admission {
+/// What a server that owns the read can say about reads from page servers. Only Azure SQL Database has them.
+fn page_servers(admission: Admission) -> &'static [Availability] {
+    match admission {
         Admission::Endpoint(_) => &[Availability::NotApplicable],
         Admission::EndpointOrAzure(_) => {
             &[Availability::NotApplicable, Availability::Available, Availability::Unavailable, Availability::Unknown]
         }
-    };
-    let mut statements: Vec<_> = page_servers
-        .iter()
-        .map(|&availability| pages::sql::focused_observation(IdentityDetail::Endpoint, availability))
-        .collect();
+    }
+}
+
+pub(crate) fn compiler(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, pages::sql::focused_observation);
     statements.push(crate::request_work::compiler::GATEWAY_SQL.to_owned());
     statements.push(sql::details(false, QueryPolicy::Activity));
     statements
@@ -112,42 +112,78 @@ pub(super) fn worker_starvation() -> Vec<String> {
     statements
 }
 
-pub(super) fn page_headers() -> Vec<String> {
-    let mut statements =
-        vec![pages::sql::headers(), pages::participants::participants_sql(), index_operations::Layout::inventory_sql()];
-    for layout in index_operations::Layout::declared_layouts() {
-        statements.push(index_operations::targeted::query(&layout, 1));
+/// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.
+fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {
+    page_servers(admission).iter().map(|&availability| build(IdentityDetail::Endpoint, availability)).collect()
+}
+
+/// The pages of the waits it found, looked at twice around their statements and index counters.
+fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
+    let mut statements = vec![
+        pages::sql::headers(),
+        sql::details(false, QueryPolicy::SerialMetadata),
+        index_operations::Layout::inventory_sql(),
+    ];
+    let [current, _] = index_operations::Layout::declared_layouts();
+    statements.extend((1..=pages).map(|count| index_operations::targeted::query(&current, count)));
+    if matches!(admission, Admission::EndpointOrAzure(_)) {
+        statements.push(crate::resources::reads::sql::DATABASE.latest());
     }
     statements
 }
 
-pub(super) fn shared_headers() -> Vec<String> {
-    vec![
+/// Each wait it found is checked again, with its task when the server shows tasks.
+fn found_waits() -> [String; 2] {
+    [participants::participants_sql(), pages::participants::participants_sql()]
+}
+
+pub(crate) fn waiting_pages(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, pages::sql::observation);
+    statements.extend(found_waits());
+    statements.extend(mapped_pages(admission, pages::MAX_PAGES));
+    statements
+}
+
+pub(crate) fn focused_page(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, pages::sql::focused_observation);
+    statements.push(participants::participants_sql());
+    statements.extend(mapped_pages(admission, 1));
+    statements
+}
+
+pub(crate) fn page_holders(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, pages::holders::sql::point);
+    statements.push(pages::participants::participants_sql());
+    statements.extend(mapped_pages(admission, 1));
+    statements
+}
+
+pub(crate) fn page_writers(admission: Admission) -> Vec<String> {
+    let mut statements = focused_page(admission);
+    statements.extend(page_requests(admission, |_, availability| pages::writers::sql::requests(true, availability)));
+    statements.push(pages::writers::sql::requests(false, Availability::NotApplicable));
+    statements.push(pages::writers::sql::payloads());
+    statements
+}
+
+fn tempdb_pages() -> [String; 3] {
+    [
         pages::shared_tempdb::metadata_sql(),
         pages::sql::shared_tempdb_headers(),
-        pages::sql::headers_with_shared_tempdb(),
+        sql::details(false, QueryPolicy::SerialMetadata),
     ]
 }
 
-pub(super) fn focused_pages() -> Vec<String> {
-    projections(pages::sql::focused_observation)
-}
-
-pub(super) fn waiting_tasks() -> Vec<String> {
-    let mut statements = projections(pages::sql::observation);
-    statements.push(sql::details(false, QueryPolicy::SerialMetadata));
+pub(crate) fn waiting_tempdb_pages(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, pages::sql::observation);
+    statements.extend(found_waits());
+    statements.extend(tempdb_pages());
     statements
 }
 
-pub(super) fn page_holders() -> Vec<String> {
-    let mut statements = projections(pages::holders::sql::point);
-    statements.push(sql::details(false, QueryPolicy::SerialMetadata));
-    statements
-}
-
-pub(super) fn page_writers() -> Vec<String> {
-    let mut statements = projections(|_, fields| pages::writers::sql::requests(true, fields));
-    statements.push(pages::writers::sql::requests(false, Availability::NotApplicable));
-    statements.push(pages::writers::sql::payloads());
+pub(crate) fn focused_tempdb_page(admission: Admission) -> Vec<String> {
+    let mut statements = page_requests(admission, pages::sql::focused_observation);
+    statements.push(participants::participants_sql());
+    statements.extend(tempdb_pages());
     statements
 }

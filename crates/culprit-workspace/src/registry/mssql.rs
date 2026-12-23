@@ -182,47 +182,6 @@ impl MssqlBinding {
         Ok(bind_profiled_source(source, guard))
     }
 
-    fn page_writers_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{prepare_writer_capture, writer_request, writer_wire_size};
-        let guard = builtin_guard(request, admission)?;
-        let lookup = writer_request(request)?;
-        let binding = prepare_writer_capture(request)?;
-        let reader = self.0.open_page_writers(lookup, &request.budget, writer_wire_size, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn page_holders_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{holder_request, holder_wire_size, prepare_holder_capture};
-        let guard = builtin_guard(request, admission)?;
-        let lookup = holder_request(request)?;
-        let binding = prepare_holder_capture(request)?;
-        let reader = self.0.open_page_holders(lookup, &request.budget, holder_wire_size, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn page_population_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let population = culprit_core::facts::mssql::page_population_request(request)?;
-        let guard = builtin_guard(request, admission)?;
-        let binding = culprit_core::facts::mssql::prepare_page_population_capture(request)?;
-        let reader = self.0.open_page_population(population, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
     fn task_space_source(
         &self,
         request: &CollectionRequest,
@@ -481,9 +440,6 @@ impl MssqlBinding {
             Constructor::Frozen(MssqlFrozenKind::Census) => self.census_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Blocking) => self.blocking_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Cleanup) => self.cleanup_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::PageWriters) => self.page_writers_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::PageHolders) => self.page_holders_source(request, admission),
-            Constructor::Frozen(MssqlFrozenKind::PagePopulation) => self.page_population_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::TaskSpace) => self.task_space_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::WorkerStarvation) => self.worker_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery) => {

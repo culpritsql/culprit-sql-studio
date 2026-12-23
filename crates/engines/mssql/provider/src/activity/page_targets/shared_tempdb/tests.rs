@@ -29,7 +29,7 @@ fn native_reader(replies: Vec<ReadResult<Vec<Rec>>>) -> ActivityReader<FakeRead>
     )
 }
 
-pub(in crate::activity::page_targets) fn tempdb(file: Option<u32>) -> Rec {
+pub(crate) fn tempdb(file: Option<u32>) -> Rec {
     Rec::of(&[
         ("observed_at", Val::Text(AT.into())),
         ("tempdb_database_id", Val::Int(2)),
@@ -50,7 +50,7 @@ fn wait() -> Rec {
     replace(&page_wait(42, "PAGELATCH_EX", "2:1:4144"), &[("edition", Val::Int(3))])
 }
 
-pub(in crate::activity::page_targets) fn tempdb_header(ordinal: usize) -> Rec {
+pub(crate) fn tempdb_header(ordinal: usize) -> Rec {
     replace(
         &header(ordinal, 4144),
         &[

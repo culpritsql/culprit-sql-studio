@@ -21,10 +21,7 @@ pub use cleanup_capture::{
 mod agent_capture;
 pub use agent_capture::{bind_agent_inventory, prepare_agent_capture, require_agent_selection};
 mod page_capture;
-pub use page_capture::{
-    bind_page_wait, bind_page_wait_snapshot, holder_request, holder_wire_size, page_population_request,
-    prepare_holder_capture, prepare_page_population_capture, prepare_writer_capture, writer_request, writer_wire_size,
-};
+pub use page_capture::{bind_page_wait, bind_page_wait_snapshot};
 mod task_capture;
 pub use task_capture::{bind_task_space_snapshot, prepare_task_space_capture, task_space_request};
 mod capture_binding;

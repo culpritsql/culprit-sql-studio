@@ -3,9 +3,12 @@
 //! The provider's budget and SQL templates and Workspace's registration come from the row, so no other list names the
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
-use crate::activity::reads::held::telemetry::resources;
+use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
+use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
+use crate::read_sources::activity::PAGE_WAIT_TARGETS;
+use crate::request_work::page_waits::budget;
 use crate::safety::{Admission, DeclaredSql, activity};
 use crate::sources::{self, SCAN_SOURCES};
 use culprit_model::SharedResourceKind;
@@ -26,14 +29,17 @@ pub struct CaptureRead {
     /// The sources whose coverage the capture reports.
     pub sources: &'static [&'static str],
     pub limit: CaptureLimit,
-    /// The statements a built-in profile admits. A scripted server refuses a read that sends another one, and a row
-    /// with one that is never sent.
+    /// Whether the recipe comes with a built-in profile that admits its statements. Without one its cost is unqualified.
+    pub builtin_safety: bool,
+    /// Every statement the read can send. A scripted server refuses a read that sends another one, and a row with one
+    /// that is never sent.
     pub sql: DeclaredSql,
     pub reader: Reader,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Selects {
+    Dataset(MssqlDataset),
     Focused(MssqlFocusedRecipeKind),
 }
 
@@ -41,6 +47,9 @@ pub enum Selects {
 #[derive(Clone, Copy)]
 pub enum Reader {
     CompilerAdmission,
+    PageHolders,
+    PagePopulation,
+    PageWriters,
 }
 
 impl CaptureRead {
@@ -50,7 +59,7 @@ impl CaptureRead {
             version: self.version,
             editions: self.editions,
             limit: self.limit,
-            guard: Some(GuardedRead::Declared(&self.sql)),
+            guard: if self.builtin_safety { Some(GuardedRead::Declared(&self.sql)) } else { None },
         }
     }
 
@@ -76,6 +85,7 @@ pub const DECLARED: &[CaptureRead] = &[
         editions: &[],
         sources: &[sources::COMPILATION_GATEWAYS.name],
         limit: CaptureLimit::Source(resources::compiler_budget),
+        builtin_safety: true,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
             statements: |admission, _| Ok(activity::compiler(admission)),
@@ -91,11 +101,124 @@ pub const DECLARED: &[CaptureRead] = &[
         editions: &[],
         sources: &[sources::COMPILATION_GATEWAYS.name],
         limit: CaptureLimit::Source(resources::compiler_budget),
+        builtin_safety: true,
         sql: DeclaredSql {
             admission: Admission::Endpoint(Detail::Activity),
             statements: |admission, _| Ok(activity::compiler(admission)),
         },
         reader: Reader::CompilerAdmission,
+    },
+    CaptureRead {
+        id: "mssql.page-wait-targets",
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(MssqlDataset::PageWaitTargets),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(budget::bounded_budget),
+        builtin_safety: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::waiting_pages(admission)),
+        },
+        reader: Reader::PagePopulation,
+    },
+    CaptureRead {
+        id: "mssql.page-wait-tasks",
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitTasks),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(budget::bounded_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::waiting_pages(admission)),
+        },
+        reader: Reader::PagePopulation,
+    },
+    CaptureRead {
+        id: "mssql.shared-tempdb-page-wait-targets",
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Dataset(MssqlDataset::PageWaitTargets),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(budget::bounded_budget),
+        builtin_safety: false,
+        sql: DeclaredSql {
+            admission: Admission::Endpoint(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::waiting_tempdb_pages(admission)),
+        },
+        reader: Reader::PagePopulation,
+    },
+    CaptureRead {
+        id: "mssql.focused-page-wait",
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(budget::focused_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::focused_page(admission)),
+        },
+        reader: Reader::PagePopulation,
+    },
+    CaptureRead {
+        id: "mssql.focused-page-task-holders",
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::PageTaskHolders),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(holders::bounded_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::page_holders(admission)),
+        },
+        reader: Reader::PageHolders,
+    },
+    CaptureRead {
+        id: "mssql.focused-page-wait-writers",
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitWriters),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(budget::writer_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::page_writers(admission)),
+        },
+        reader: Reader::PageWriters,
+    },
+    CaptureRead {
+        id: "mssql.focused-shared-tempdb-page-wait",
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: &[],
+        sources: &[PAGE_WAIT_TARGETS.id],
+        limit: CaptureLimit::Source(budget::focused_budget),
+        builtin_safety: true,
+        sql: DeclaredSql {
+            admission: Admission::Endpoint(Detail::PageLookup),
+            statements: |admission, _| Ok(activity::focused_tempdb_page(admission)),
+        },
+        reader: Reader::PagePopulation,
     },
 ];
 
@@ -112,19 +235,21 @@ const _: () = {
             );
             source += 1;
         }
-        let Selects::Focused(kind) = read.selects;
         let mut shared = false;
         let mut other = 0;
         while other < DECLARED.len() {
             assert!(other == index || !same_id(read.id, DECLARED[other].id), "two declared recipes have the same ID");
-            let Selects::Focused(asked) = DECLARED[other].selects;
-            shared |= asked as u8 == kind as u8 && DECLARED[other].runs_on_shared_resource();
+            if let (Selects::Focused(kind), Selects::Focused(asked)) = (read.selects, DECLARED[other].selects) {
+                shared |= asked as u8 == kind as u8 && DECLARED[other].runs_on_shared_resource();
+            }
             other += 1;
         }
-        assert!(
-            shared == focused_recipe::rules(kind).shared_execution,
-            "a focused question runs on a shared resource only if both its rules and one of its recipes say so"
-        );
+        if let Selects::Focused(kind) = read.selects {
+            assert!(
+                shared == focused_recipe::rules(kind).shared_execution,
+                "a focused question runs on a shared resource only if both its rules and one of its recipes say so"
+            );
+        }
         index += 1;
     }
 };

@@ -54,9 +54,6 @@ pub(super) enum MssqlFrozenKind {
     WorkerStarvation,
     RequestMemory,
     TaskSpace,
-    PagePopulation,
-    PageHolders,
-    PageWriters,
     Census,
     Blocking,
 }
@@ -74,6 +71,9 @@ impl Registration {
             native: read.native(),
             purpose: read.purpose,
             selector: match read.selects {
+                Selects::Dataset(dataset) => RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                    SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
+                )),
                 Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
             },
             subjects: read.subjects,
@@ -265,47 +265,6 @@ const REGISTRATIONS: &[Registration] = &[
         RecipeSelector::Focused(FocusedRecipeKind::Blocking),
         Constructor::Frozen(MssqlFrozenKind::Blocking),
     ),
-    Registration::new(
-        native::PAGE_WAIT_TARGETS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::PageWaitTargets,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    ),
-    Registration::new(
-        native::PAGE_WAIT_TASKS,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
-        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    ),
-    Registration::new(
-        native::SHARED_TEMPDB_PAGE_WAIT_TARGETS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::PageWaitTargets,
-        )))),
-        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
-    Registration::new(
-        native::FOCUSED_PAGE_WAIT,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
-        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    ),
-    Registration::new(
-        native::FOCUSED_PAGE_TASK_HOLDERS,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
-        Constructor::Frozen(MssqlFrozenKind::PageHolders),
-    ),
-    Registration::new(
-        native::FOCUSED_PAGE_WAIT_WRITERS,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
-        Constructor::Frozen(MssqlFrozenKind::PageWriters),
-    ),
-    Registration::new(
-        native::FOCUSED_SHARED_TEMPDB_PAGE_WAIT,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
-        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
         native::CURRENT_REQUEST_MEMORY,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(

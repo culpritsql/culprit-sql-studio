@@ -31,8 +31,6 @@ pub const CURRENT_REQUEST_WORK: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::request_budget);
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
 pub const EXTENDED_EVENTS: CaptureLimit = CaptureLimit::Source(crate::native_failures::reads::bounded_budget);
-pub const FOCUSED_PAGE_WAITS: CaptureLimit =
-    CaptureLimit::Source(crate::request_work::page_waits::budget::focused_budget);
 pub const FULL_TEXT_POPULATIONS: CaptureLimit =
     CaptureLimit::Source(crate::catalog::reads::full_text_populations::capture::bounded_budget);
 pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
@@ -42,10 +40,6 @@ pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resour
 pub const MEMORY_FAILURE: CaptureLimit = CaptureLimit::Source(memory_failure);
 pub const NUMA_NODES: CaptureLimit = CaptureLimit::Inclusive(numa_nodes);
 pub const OPERATIONAL: CaptureLimit = CaptureLimit::Inclusive(operational);
-pub const PAGE_HOLDERS: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::page_targets::holders::bounded_budget);
-pub const PAGE_WAITS: CaptureLimit = CaptureLimit::Source(crate::request_work::page_waits::budget::bounded_budget);
-pub const PAGE_WRITERS: CaptureLimit = CaptureLimit::Source(crate::request_work::page_waits::budget::writer_budget);
 pub const POOL_CURRENT: CaptureLimit = WAIT_COUNTER;
 pub const POOL_OPERATIONAL: CaptureLimit = CaptureLimit::Source(pool_operational);
 pub const POOL_SETTINGS: CaptureLimit = CaptureLimit::Inclusive(crate::resources::pool::settings::bounded_budget);

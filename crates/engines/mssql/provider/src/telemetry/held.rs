@@ -45,9 +45,9 @@ pub(crate) fn open_declared<D: HeldRequest + 'static>(
     Ok(Box::new(Reader::new(reader, request)))
 }
 
-pub(super) struct Reader<R, D: HeldRequest>(HeldCapture<R, D>);
+pub(crate) struct Reader<R, D: HeldRequest>(HeldCapture<R, D>);
 impl<R: NativeRead, D: HeldRequest> Reader<R, D> {
-    pub(super) fn new(reader: ActivityReader<R>, request: D) -> Self {
+    pub(crate) fn new(reader: ActivityReader<R>, request: D) -> Self {
         Self(HeldCapture::new(reader, request))
     }
 }

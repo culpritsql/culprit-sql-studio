@@ -8,20 +8,11 @@ use crate::request_work::page_waits::{
 };
 use crate::row::invalid_data;
 use culprit_model::Result;
-use culprit_protocol::CollectionBudget;
 
 #[async_trait::async_trait]
 impl HeldProof for PageWaitGuard {
     async fn verify<S: SqlServerSession>(proof: Option<&Self>, reader: &mut ActivityReader<S>) -> Result<bool> {
         reader.verify_page_wait_context(proof.ok_or_else(invalid_data)?).await
-    }
-}
-
-pub fn population_budget(population: &PagePopulation, requested: &CollectionBudget) -> CollectionBudget {
-    use crate::request_work::page_waits::budget;
-    match population {
-        PagePopulation::Focused { .. } => budget::focused_budget(requested),
-        _ => budget::bounded_budget(requested),
     }
 }
 

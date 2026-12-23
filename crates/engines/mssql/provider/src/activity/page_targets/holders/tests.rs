@@ -10,7 +10,7 @@ use culprit_model::time::ObservationBounds;
 use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 use culprit_protocol::{SourceShutdown, request_work::RequestOrigin};
 
-fn task_row() -> Rec {
+pub(crate) fn task_row() -> Rec {
     replace(
         &task_waits::test_task_row("0000000000000101", 1),
         &[("task_blocking_session_id", Val::Int(43)), ("task_blocking_execution_context_id", Val::Int(0))],
@@ -72,7 +72,7 @@ fn merge(row: &Rec, extra: &Rec, additional: &[(&str, Val)]) -> Rec {
     Rec::of(&values)
 }
 
-fn point(task: &Rec, owners: &[Rec]) -> Vec<Rec> {
+pub(crate) fn point(task: &Rec, owners: &[Rec]) -> Vec<Rec> {
     let mut rows = vec![merge(task, &task_waits::test_checked(0, task), &[("actor_user_process", Val::Bool(true))])];
     rows.extend(owners.iter().map(|owner| {
         merge(
