@@ -1,12 +1,10 @@
-use super::{
-    MemoryClerkEvidence, NativeCounterSet, NativeReadContext, Snapshot, StateSourceCoverage, explain, explain_snapshot,
-};
+use super::{NativeReadContext, Snapshot, StateSourceCoverage, explain_observations, explain_snapshot};
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, MeasurementScope, SectionStatus};
 use culprit_model::{
     identity::NativeIdentity,
-    native_counters::{CounterUnit, NativeCounterSample},
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
@@ -121,38 +119,14 @@ fn body_and_native_source_bindings_cannot_be_replaced() {
     let coverage = StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 1);
     let mut row = observation(sample(0));
     row.source = "another native source".into();
-    assert!(
-        explain(MemoryClerkEvidence::Captured {
-            context: &context,
-            coverage: &coverage,
-            observations: &[&row],
-            read_complete: true
-        })
-        .is_err()
-    );
+    assert!(explain_observations(&context, &coverage, &[&row], true).is_err());
     row.source = coverage.source.clone().into();
     row.key = digest(b"a substituted row key");
-    assert!(
-        explain(MemoryClerkEvidence::Captured {
-            context: &context,
-            coverage: &coverage,
-            observations: &[&row],
-            read_complete: true
-        })
-        .is_err()
-    );
+    assert!(explain_observations(&context, &coverage, &[&row], true).is_err());
     let row = observation(sample(0));
     let mut wrong = coverage.clone();
     wrong.source = "another declared source".into();
-    assert!(
-        explain(MemoryClerkEvidence::Captured {
-            context: &context,
-            coverage: &wrong,
-            observations: &[&row],
-            read_complete: true
-        })
-        .is_err()
-    );
+    assert!(explain_observations(&context, &wrong, &[&row], true).is_err());
 }
 
 fn snapshot() -> Snapshot {

@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
+use culprit_core::analysis::memory_clerks::explain_observations;
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     error_detail::DeliveryProblem, identity::SharedResourceKind, runtime_measurement::MeasurementValue,
@@ -39,13 +39,7 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
                 (row.source == culprit_core::source_id::MEMORY_CLERKS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::memory_clerks::explain(MemoryClerkEvidence::Captured {
-            context: &context,
-            coverage,
-            observations: &rows,
-            read_complete: true,
-        })
-        .unwrap();
+        let expected = explain_observations(&context, coverage, &rows, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
         assert_eq!(analysis.report.header.sources[0].state, Some(coverage.state));
         let read = coverage.state != SourceState::Unavailable;
