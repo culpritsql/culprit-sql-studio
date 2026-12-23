@@ -8306,6 +8306,7 @@
         "table": "customers"
       }
     ],
+    "new_plans": [],
     "no_workload": null,
     "opportunities": 4,
     "storage": null,

@@ -210,7 +210,7 @@ function nextTile(all: HTMLElement[], from: HTMLElement | null, key: string): HT
 
 // ───────── database time ─────────
 
-function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
+export function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
   const w = report.snapshot.workload;
   const byId = useMemo(() => queryLookup(w?.queries), [w]);
   const compare = () => openChanges();
@@ -225,7 +225,7 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
   if (!w || tile.status === "unavailable") return <QueryHistoryFrame tile={tile} report={report} />;
   // SQLite keeps no history: a query log is one period, with nothing to compare it to.
   const periods = can(report.snapshot.server.engine, "periods");
-  const flags = planFlags(w, compareSince);
+  const flags = planFlags(report.summary.new_plans, compareSince);
   const hasTrend = !!w.timeline && w.timeline.starts.length >= 2;
   // The tile's numbers first. The period they cover is in the sentence, so it isn't a number of its own.
   const stats = tile.metrics.filter((m) => m.key !== "window-hours");

@@ -4,6 +4,7 @@ import type { CategoryCount } from "./CategoryCount";
 import type { ForeignKeyIndex } from "./ForeignKeyIndex";
 import type { IndexNote } from "./IndexNote";
 import type { Message } from "./Message";
+import type { NewPlan } from "./NewPlan";
 import type { PlanIndexUse } from "./PlanIndexUse";
 import type { SeverityCount } from "./SeverityCount";
 import type { StorageReading } from "./StorageReading";
@@ -43,6 +44,11 @@ foreign_key_indexes: Array<ForeignKeyIndex>,
  * What the recorded file timings say, as the dashboard's storage tile says it. `None` when the scan has no files.
  */
 storage: StorageReading | null, 
+/**
+ * The queries that matter which started using another plan inside the window, biggest share first: what the
+ * dashboard's database-time tile lists and the workload chart flags.
+ */
+new_plans: Array<NewPlan>, 
 /**
  * Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
  */

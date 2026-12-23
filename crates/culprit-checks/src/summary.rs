@@ -9,7 +9,7 @@ use crate::plan_catalog::{CatalogIndex, CatalogIndexes};
 use culprit_check_kit::workload_finding::summary_window_with;
 use culprit_model::catalog::{IndexStat, TableDdl};
 use culprit_model::finding::{
-    CategoryCount, Finding, ForeignKeyIndex, IndexNote, PlanIndexUse, SeverityCount, StorageReading, Summary,
+    CategoryCount, Finding, ForeignKeyIndex, IndexNote, NewPlan, PlanIndexUse, SeverityCount, StorageReading, Summary,
 };
 use culprit_model::i18n::{CatalogKey, Message, MessageValue};
 use culprit_model::plan::{NativePlanFacts, PlanWire};
@@ -32,6 +32,7 @@ pub struct SummaryInput<'a, P, C, V, W> {
     pub index_counting: String,
     pub foreign_key_indexes: Vec<ForeignKeyIndex>,
     pub storage: Option<StorageReading>,
+    pub new_plans: Vec<NewPlan>,
     pub table_ddls: Vec<TableDdl>,
     pub index_usage: Vec<PlanIndexUse>,
 }
@@ -117,6 +118,7 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
         index_counting: input.index_counting,
         foreign_key_indexes: input.foreign_key_indexes,
         storage: input.storage,
+        new_plans: input.new_plans,
         table_ddls: input.table_ddls,
         index_usage: input.index_usage,
         no_workload_capability: input.no_workload_capability,
@@ -167,6 +169,7 @@ pub fn summarize_lint<'a, Facts: 'a>(
         index_counting: String::new(),
         foreign_key_indexes: Vec::new(),
         storage: None,
+        new_plans: Vec::new(),
         table_ddls: Vec::new(),
         index_usage: Vec::new(),
         no_workload_capability: None,

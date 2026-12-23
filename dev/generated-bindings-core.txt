@@ -51,6 +51,7 @@ NativeLockEvidence.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts
+NewPlan.ts
 NothingToCheck.ts
 ObjectDefinitionFact.ts
 Observation.ts ObservationBody.ts

@@ -215,7 +215,7 @@ function Header({
     () => chartEvents(log?.events ?? [], compareRange),
     [log],
   );
-  const flags: Flag[] = w ? planFlags(w, compareSince) : [];
+  const flags: Flag[] = planFlags(summary.new_plans, compareSince);
   if (changes?.since) flags.push({ at: Date.parse(changes.since), label: t("ui.overview.since_flag"), tone: "anchor" });
   const hours = w?.window_hours ?? null;
   const daily = summary.workload_assessment?.per_day;

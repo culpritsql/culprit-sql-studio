@@ -374,6 +374,7 @@ summary.index_usage[].ops[] = "…"
 summary.index_usage[].query_id = "3c81e035bd6f73fa"
 summary.index_usage[].schema = "[redacted]"
 summary.index_usage[].table = "[redacted]"
+summary.new_plans = []
 summary.no_workload = null
 summary.opportunities = 5
 summary.storage = null

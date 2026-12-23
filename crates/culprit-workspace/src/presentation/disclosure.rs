@@ -17,7 +17,7 @@ use culprit_core::page_server_read_report::{PageServerReadEntry, PageServerReadE
 use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionSet, SharedDetail};
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, StorageReading, Summary};
+use culprit_model::finding::{ForeignKeyIndex, IndexNote, NewPlan, PlanIndexUse, StorageReading, Summary};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::redact::{public, withheld};
@@ -37,7 +37,7 @@ use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskS
 
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
-    IdentityMasker, mask_activity_key, mask_finding_id_str, mask_localized_text, mask_native_identity,
+    IdentityMasker, is_timestamp, mask_activity_key, mask_finding_id_str, mask_localized_text, mask_native_identity,
     project_generic_section, project_jobs_section, project_report_text, project_section_header,
 };
 
@@ -404,6 +404,7 @@ fn project_summary(
         index_counting,
         foreign_key_indexes,
         storage,
+        new_plans,
         table_ddls,
         index_usage,
         no_workload_capability,
@@ -444,6 +445,11 @@ fn project_summary(
         public(status);
         mask_string(text, policy);
     }
+    // A plan's time is the source's own text: only a real one goes out.
+    new_plans.retain(|NewPlan { query, plan, at, share }| {
+        public((query, plan, share));
+        is_timestamp(at)
+    });
     for TableDdl { schema, table, original, items } in table_ddls {
         public(original);
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
@@ -1826,6 +1832,22 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
         assert_eq!(published.summary.storage.unwrap().text, "…");
+    }
+
+    #[test]
+    fn a_plan_change_is_published_only_with_a_real_time() {
+        let mut report: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mssql-demo.report.json"
+        )))
+        .unwrap();
+        let new = |at: &str| NewPlan { query: "1".into(), plan: "7".into(), at: at.into(), share: 0.5 };
+        let started = new("2026-10-11T12:13:46.235+02:00");
+        report.summary.new_plans = vec![new("private.text"), started.clone()];
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
+        assert_eq!(published.summary.new_plans, [started]);
     }
 
     #[test]

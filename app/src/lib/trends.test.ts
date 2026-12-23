@@ -24,19 +24,17 @@ function flagsFor(plans: { id: string; first_seen: string | null }[], cache = fa
   });
   const chart = renderToStaticMarkup(createElement(QueryTrend, { timeline, query: workload.queries[0]! }));
   const labels = [...chart.matchAll(/class="tc-flag plan"[^>]*title="([^"]+)"/g)].map((match) => match[1]);
-  return { labels, flags: planFlags(workload) };
+  return labels;
 }
 
-test("both charts flag only later plans across offsets, mixed precision and a single millisecond", () => {
+test("a query's chart flags only later plans across offsets, mixed precision and a single millisecond", () => {
   for (const later of ["2026-12-15T11:00:00.500Z", "2026-12-15T07:00:00.000000001-04:00"]) {
-    const { labels, flags } = flagsFor([
+    const labels = flagsFor([
       { id: "later", first_seen: later },
       { id: "first", first_seen: "2026-12-15T11:00:00Z" },
       { id: "same", first_seen: "2026-12-15T12:00:00.000000+01:00" },
     ]);
     expect(labels).toEqual(["Plan later"]);
-    expect(flags).toHaveLength(1);
-    expect(flags[0]).toMatchObject({ label: "Plan later", at: Date.parse(later) });
   }
 });
 
@@ -46,10 +44,24 @@ test("undated and invalid plans cannot establish an earlier change and cache ent
     { id: "invalid", first_seen: "not a timestamp" },
     { id: "missing", first_seen: null },
   ];
-  expect(flagsFor(plans)).toEqual({ labels: [], flags: [] });
+  expect(flagsFor(plans)).toEqual([]);
   plans.push({ id: "later", first_seen: "2026-12-15T12:00:00Z" });
-  expect(flagsFor(plans).labels).toEqual(["Plan later"]);
-  expect(flagsFor(plans, true)).toEqual({ labels: [], flags: [] });
+  expect(flagsFor(plans)).toEqual(["Plan later"]);
+  expect(flagsFor(plans, true)).toEqual([]);
+});
+
+test("the workload chart flags the report's plan changes, each at its own time", () => {
+  const picked: number[] = [];
+  const flags = planFlags([
+    { query: "q1", plan: "7", at: "2026-12-15T12:00:00.5+01:00", share: 0.4 },
+    { query: "q2", plan: "9", at: "2026-12-15T11:30:00Z", share: 0.001 },
+  ], (at) => picked.push(at));
+  expect(flags.map(({ label, at }) => [label, new Date(at).toISOString()])).toEqual([
+    ["Plan 7", "2026-12-15T11:00:00.500Z"],
+    ["Plan 9", "2026-12-15T11:30:00.000Z"],
+  ]);
+  flags[1]!.onClick?.();
+  expect(picked).toEqual([Date.parse("2026-12-15T11:30:00Z")]);
 });
 
 test("a sparkline needs three buckets where the query ran", () => {

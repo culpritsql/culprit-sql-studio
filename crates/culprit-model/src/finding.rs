@@ -339,6 +339,9 @@ pub struct Summary {
     pub foreign_key_indexes: Vec<ForeignKeyIndex>,
     /// What the recorded file timings say, as the dashboard's storage tile says it. `None` when the scan has no files.
     pub storage: Option<StorageReading>,
+    /// The queries that matter which started using another plan inside the window, biggest share first: what the
+    /// dashboard's database-time tile lists and the workload chart flags.
+    pub new_plans: Vec<NewPlan>,
     /// Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_ddls: Vec<TableDdl>,
@@ -410,6 +413,19 @@ pub struct IndexNote {
 pub struct StorageReading {
     pub status: crate::reports::dashboard::TileStatus,
     pub text: String,
+}
+
+/// A plan a query started using inside the window ([`Summary::new_plans`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct NewPlan {
+    /// The statement's id in the workload.
+    pub query: String,
+    pub plan: String,
+    /// When the plan first ran (RFC 3339).
+    pub at: String,
+    /// The query's share of database time, 0..1.
+    pub share: f64,
 }
 
 /// Whether an index serves a foreign key ([`Summary::foreign_key_indexes`]).

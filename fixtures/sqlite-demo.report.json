@@ -2978,6 +2978,7 @@
         "table": "orders"
       }
     ],
+    "new_plans": [],
     "no_workload": null,
     "opportunities": 5,
     "storage": null,

@@ -290,6 +290,7 @@ summary.foreign_key_indexes = []
 summary.headline = "…"
 summary.index_counting = ""
 summary.index_notes = []
+summary.new_plans = []
 summary.no_workload = null
 summary.opportunities = 3
 summary.storage = null

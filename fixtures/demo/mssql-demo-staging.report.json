@@ -5695,6 +5695,7 @@
         "tone": "low"
       }
     ],
+    "new_plans": [],
     "no_workload": "Query Store is OFF on this database.",
     "no_workload_capability": "query-store",
     "no_workload_message": {

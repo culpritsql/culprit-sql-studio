@@ -725,6 +725,7 @@ summary.index_usage[].ops[] = "…"  (all 18)
 summary.index_usage[].query_id = "138"  (first of 17, #fd5b2649)
 summary.index_usage[].schema = "[redacted]"  (all 17)
 summary.index_usage[].table = "[redacted]"  (all 17)
+summary.new_plans = []
 summary.no_workload = null
 summary.opportunities = 22
 summary.storage.status = "info"

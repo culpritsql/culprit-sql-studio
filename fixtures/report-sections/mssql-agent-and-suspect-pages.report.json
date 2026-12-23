@@ -80,7 +80,8 @@
     "index_notes": [],
     "index_counting": "",
     "foreign_key_indexes": [],
-    "storage": null
+    "storage": null,
+    "new_plans": []
   },
   "sections": [
     {

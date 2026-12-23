@@ -4,7 +4,9 @@ use crate::views::database_time::DatabaseTime;
 use culprit_check_kit::evidence::counter_rate_per_day;
 use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
 use culprit_model::{
-    catalog_key, format, t,
+    catalog_key,
+    finding::NewPlan,
+    format, t,
     workload::{PlanVariant, QueryStat, Workload},
 };
 
@@ -135,6 +137,23 @@ fn plan_changes<'a, P, C, R, W>(
     changes
 }
 
+/// How many plan changes the tile lists and the workload chart flags.
+const SHOWN_CHANGES: usize = 5;
+
+/// The plan changes the tile lists, for the report's summary.
+pub fn new_plans<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, W>) -> Vec<NewPlan> {
+    let Some(workload) = queries.workload else { return Vec::new() };
+    let changes = plan_changes(workload, queries).into_iter().take(SHOWN_CHANGES);
+    changes
+        .map(|change| NewPlan {
+            query: change.query.id.clone(),
+            plan: change.plan.to_owned(),
+            at: change.at.to_owned(),
+            share: change.share,
+        })
+        .collect()
+}
+
 pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, W>) -> Tile {
     let Some(w) = queries.workload else {
         return no_workload(TileKey::DbTime, t!("view.dashboard.no_workload.db_time"));
@@ -256,7 +275,7 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
     };
     tile.items = changes
         .iter()
-        .take(5)
+        .take(SHOWN_CHANGES)
         .map(|c| {
             let mut item = TileItem::new(ItemKind::PlanChange, c.plan, query_handle(c.query));
             item.value = Some(format::percent(c.share));
@@ -315,8 +334,12 @@ mod tests {
         let workload = fixture.base().fields().workload.as_ref().unwrap();
         let named = |share: f64| {
             let rows = vec![Statement { query: &workload.queries[0], is_history: false, share }];
-            let changes = plan_changes(workload, &DashboardQueries { workload: Some(workload), rows });
-            changes.first().map(|change| change.plan.to_owned())
+            let queries = DashboardQueries { workload: Some(workload), rows };
+            let listed =
+                |tile: Tile| tile.items.into_iter().map(|item| (item.id, item.at.unwrap())).collect::<Vec<_>>();
+            let flagged: Vec<_> = new_plans(&queries).into_iter().map(|new| (new.plan, new.at)).collect();
+            assert_eq!(flagged, listed(db_time(&queries)), "the chart flags what the tile lists");
+            flagged.first().map(|(plan, _)| plan.clone())
         };
         assert_eq!(named(0.02).as_deref(), Some("new"));
         assert_eq!(named(0.0199), None);

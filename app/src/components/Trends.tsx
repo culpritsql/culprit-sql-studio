@@ -1,6 +1,7 @@
 import { runsSourceNote, timeSourceNote } from "../lib/timeline-source";
 import { useMemo, type ReactNode } from "react";
 import type { QueryStat, Workload } from "../lib/report-workload";
+import type { NewPlan } from "../gen/NewPlan";
 import type { Timeline } from "../gen/Timeline";
 import { count, duration } from "../lib/format";
 import { svgPoint } from "../lib/svg";
@@ -101,17 +102,13 @@ function planStarts(query: QueryStat) {
   return { plans, changes };
 }
 
-/** Plan changes worth a flag on the workload chart: new plans of the queries that matter most. */
-export function planFlags(workload: Workload, onSince?: (at: number) => void): Flag[] {
-  const total = workload.total_time_ms || 1;
-  return workload.queries
-    .filter((q) => q.plans.length >= 2 && q.total_time_ms / total >= 0.02)
-    .flatMap((q) => planStarts(q).changes.map(({ id, at }) => ({
-      at: at.milliseconds, label: t("ui.trends.plan", { id }), share: q.total_time_ms / total,
-    })))
-    .sort((a, b) => b.share - a.share)
-    .slice(0, 5)
-    .map((f) => ({ at: f.at, label: f.label, tone: "plan" as const, onClick: onSince ? () => onSince(f.at) : undefined }));
+/** The report's plan changes as flags on the workload chart. */
+export function planFlags(changes: NewPlan[], onSince?: (at: number) => void): Flag[] {
+  return changes.flatMap(({ plan, at }) => {
+    const started = recordedInstant(at)?.milliseconds;
+    if (started == null) return [];
+    return [{ at: started, label: t("ui.trends.plan", { id: plan }), tone: "plan" as const, onClick: onSince ? () => onSince(started) : undefined }];
+  });
 }
 
 type WorkloadTrendProps = {

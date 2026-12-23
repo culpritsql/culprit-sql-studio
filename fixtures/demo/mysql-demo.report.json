@@ -8535,6 +8535,7 @@
         "table": "order_items"
       }
     ],
+    "new_plans": [],
     "no_workload": null,
     "opportunities": 13,
     "storage": {

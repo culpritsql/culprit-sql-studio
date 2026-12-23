@@ -56,6 +56,15 @@ pub(crate) fn storage_reading(
     Some(readings(s, access).storage_reading(&finding_evidence(findings)))
 }
 
+/// The plan changes the database-time tile will list, for the report's summary.
+pub(crate) fn new_plans(
+    s: &crate::SnapshotDraft,
+    access: culprit_model::EngineAccess,
+) -> Vec<culprit_model::finding::NewPlan> {
+    let queries = readings(s, access).queries(s.workload.as_ref(), workload_absence_problem(s).is_none());
+    culprit_checks::views::dashboard::database_time::new_plans(&queries)
+}
+
 pub fn dashboard_in(source: &crate::ResolvedReport<'_>) -> Dashboard {
     dashboard_with_plans(source, source.snapshot().plans())
 }
