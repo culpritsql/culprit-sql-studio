@@ -1768,7 +1768,7 @@ in Core's lists. Run it with `python3 -B dev/new_engine_trial.py <scratch folder
 the Guards workflow runs it for every pull request.
 
 An engine answers a group of related questions about its facts, or none of them, and the table of answers names the
-engines of each group. Every engine says what in its facts is private through
+engines of each group. Every engine says which customer values its facts hold through
 [`RequiredAnswers`](../crates/culprit-core/src/facts/required.rs), which has no defaults.
 
 The external [seventh-engine fixture](../tests/seventh_engine_proof.rs) registers a test owner alongside

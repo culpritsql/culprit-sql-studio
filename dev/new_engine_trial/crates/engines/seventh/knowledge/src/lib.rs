@@ -1,4 +1,4 @@
-//! One read and one fact with a private name in it.
+//! One read and one fact with a customer's value in it.
 
 use culprit_check_kit::engine_policy::EngineAnalysisPolicy;
 use culprit_model::{EngineOwners, MeasurementScope, catalog_key, coverage::Source};
@@ -17,7 +17,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy =
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum SeventhFact {
-    CacheFile { path: String },
+    /// The path is shown everywhere. The sampled value comes from a customer's table.
+    CacheFile { path: String, sampled_value: String },
 }
 
 impl SeventhFact {

@@ -39,13 +39,10 @@ impl RequiredAnswers for SeventhFact {
         _: &mut SourceLabels<'_, '_>,
         _: &StampLookup<'_>,
     ) -> FactShareDisposition {
-        let Self::CacheFile { path } = self;
-        path.clear();
+        let Self::CacheFile { sampled_value, .. } = self;
+        sampled_value.clear();
         FactShareDisposition::Keep
     }
 
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        let Self::CacheFile { path } = self;
-        visit(SensitiveKind::FilePath, path);
-    }
+    fn visit_sensitive(&self, _: &mut dyn FnMut(SensitiveKind, &str)) {}
 }
