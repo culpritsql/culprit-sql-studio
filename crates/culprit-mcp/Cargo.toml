@@ -15,10 +15,11 @@ culprit-checks.workspace = true
 culprit-protocol.workspace = true
 culprit-admission = { path = "../culprit-admission" }
 culprit-core.workspace = true
+culprit-evidence.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-plans.workspace = true
-culprit-workspace = { workspace = true, features = ["evidence"] }
+culprit-workspace.workspace = true
 chrono.workspace = true
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "macros", "transport-io"] }
 schemars = "1"

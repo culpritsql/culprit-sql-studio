@@ -1,9 +1,10 @@
 //! One explicit host grant for read-only access to the injected reader's configured archive namespace.
+use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
+use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
 use culprit_model::{
     error::{Error, ErrorCode, Result},
     t,
 };
-use culprit_workspace::{WarehouseFleetReader, WarehouseIncidentReader};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -13,13 +14,13 @@ use std::sync::{
 /// incident/artifact reads inside the reader's configured warehouse/recovery namespace. Backend credentials keep
 /// their own rights. Revocation is monotonic: a host must deliberately install a new delegation to grant access again.
 pub struct WarehouseDelegation {
-    reader: Arc<dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>>,
+    reader: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
     fleet: Option<Arc<dyn WarehouseFleetReader>>,
     active: AtomicBool,
 }
 
 impl WarehouseDelegation {
-    pub fn read_only(reader: Arc<dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>>) -> Self {
+    pub fn read_only(reader: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>) -> Self {
         Self { reader, fleet: None, active: AtomicBool::new(true) }
     }
 
@@ -40,7 +41,7 @@ impl WarehouseDelegation {
         }
     }
 
-    pub(crate) fn reader(&self) -> Result<&dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>> {
+    pub(crate) fn reader(&self) -> Result<&dyn WarehouseIncidentReader<BuiltinWarehouseReplies>> {
         self.check()?;
         Ok(self.reader.as_ref())
     }
