@@ -7,6 +7,7 @@ use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogD
 use culprit_mssql_knowledge::catalog::reads::capture::{
     CatalogRecipe, columns::Columns, index_operations::IndexOperations, tables::Tables,
 };
+use culprit_mssql_knowledge::row::RowError;
 use culprit_mssql_knowledge::session::{SqlServerSession, StreamQuery};
 use culprit_protocol::SnapshotRecheck;
 use culprit_read::NativePagedCapture;
@@ -286,6 +287,71 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
     let [unread] = unread_counts.as_slice() else { panic!("one column") };
     assert_eq!((unread.column.as_str(), unread.rows, unread.rows_left_out), ("row_count", 2, false));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// A table list that leaves out a table whose row count can't be read.
+struct CountedTables;
+#[async_trait::async_trait]
+impl CatalogRecipe for CountedTables {
+    type Layout = <Tables as CatalogRecipe>::Layout;
+    const READ: CatalogRead = CatalogRead::Tables;
+    async fn layout<R: SqlServerSession>(&self, io: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
+        Tables.layout(io, budget).await
+    }
+    fn query(&self, layout: &Self::Layout) -> String {
+        Tables.query(layout)
+    }
+    fn decode(&self, row: &Rec, layout: &Self::Layout) -> Result<CatalogRow, RowError> {
+        Tables.decode(row, layout).map_err(RowError::required)
+    }
+}
+
+#[tokio::test]
+async fn a_full_page_is_followed_by_the_next_one_even_if_some_or_all_of_its_rows_were_left_out() {
+    // The page of 50 tables ends with one that is left out, or has nothing else.
+    for first_left_out in [50, 1] {
+        let page = |objects: std::ops::RangeInclusive<i64>| {
+            objects.map(|id| table(id, if id < first_left_out { "5" } else { "-5" })).collect()
+        };
+        let batches = vec![
+            Ok(ReadBatch { rows: page(1..=23), complete: false }),
+            Ok(ReadBatch { rows: page(24..=50), complete: true }),
+            batch(table(51, "5"), true),
+        ];
+        let mut replies = azure_replies(CatalogRead::Tables);
+        replies.insert(5, Ok(vec![pressure()]));
+        let mut source = reader(CountedTables, FakeRead::new(replies), batches, false, CollectionBudget::default());
+        source.describe().await.unwrap();
+        source.begin().await.unwrap();
+        let mut read = Vec::new();
+        loop {
+            let batch = source.next_batch().await.unwrap();
+            assert!(batch.complete || !batch.rows.is_empty(), "the receiver refuses an empty batch before the end");
+            read.extend(batch.rows.iter().map(|row| {
+                let CatalogRow::Table(table) = row else { panic!("decoded table") };
+                table.identity.object_id
+            }));
+            if batch.complete {
+                break;
+            }
+        }
+        assert!(read.iter().map(|id| i64::from(*id)).eq((1..first_left_out).chain([51])));
+        assert_eq!(source.io.starts, 2);
+        let next = source.io.native.calls.last().unwrap();
+        assert!(
+            matches!(next.parameters.as_slice(), [_, Parameter::Integer(51)]),
+            "it goes on after the last row sent"
+        );
+        let recheck = source.recheck().await.unwrap();
+        let [culprit_protocol::SnapshotScope::Available { complete: true, unread_counts, .. }] =
+            recheck.scopes.as_slice()
+        else {
+            panic!("one readable source")
+        };
+        let [unread] = unread_counts.as_slice() else { panic!("one column") };
+        assert_eq!((unread.rows, unread.rows_left_out), (51 - first_left_out as u32, true));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 /// Leaves out every row whose number is negative.

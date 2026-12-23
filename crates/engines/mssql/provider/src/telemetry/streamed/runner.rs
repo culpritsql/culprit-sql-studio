@@ -57,38 +57,40 @@ impl<R: NativeStreamRead, D: StreamDeclaration> NativePagedCapture for StreamRea
         Ok(())
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<D::Row>> {
-        if self.stage == Stage::BetweenStatements {
-            self.stage = Stage::Described;
-            self.begin().await?;
-            if self.stage != Stage::Active {
-                self.stage = Stage::Retired;
-                return Err(invalid_data());
+        loop {
+            if self.stage == Stage::BetweenStatements {
+                self.stage = Stage::Described;
+                self.begin().await?;
+                if self.stage != Stage::Active {
+                    self.stage = Stage::Retired;
+                    return Err(invalid_data());
+                }
             }
-        }
-        match self.stage {
-            Stage::NotApplicable => {
-                self.stage = Stage::Drained;
-                return Ok(ReadBatch { rows: vec![], complete: true });
+            match self.stage {
+                Stage::NotApplicable => {
+                    self.stage = Stage::Drained;
+                    return Ok(ReadBatch { rows: vec![], complete: true });
+                }
+                Stage::Active => self.stage = Stage::Retired,
+                _ => return Err(invalid_data()),
             }
-            Stage::Active => self.stage = Stage::Retired,
-            _ => return Err(invalid_data()),
-        }
-        // A page whose rows were all left out has nothing to hand over, so the read goes on to the next one.
-        let (rows, native_complete) = loop {
             let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
             let rows = self.declaration.decode(&batch.rows)?;
-            if batch.complete || !rows.is_empty() || batch.rows.is_empty() {
-                break (rows, batch.complete);
+            self.stage = if !batch.complete {
+                Stage::Active
+            } else if self.declaration.advance(self.began.elapsed()) {
+                Stage::BetweenStatements
+            } else {
+                Stage::Drained
+            };
+            let complete = self.stage == Stage::Drained;
+            // A batch whose rows were all left out has nothing to hand over, and neither has the empty end of a
+            // statement that another one follows. The receiver takes such a batch for a broken read, so go on.
+            let nothing_sent = batch.rows.is_empty() && !batch.complete;
+            if complete || !rows.is_empty() || nothing_sent {
+                return Ok(ReadBatch { rows, complete });
             }
-        };
-        self.stage = if !native_complete {
-            Stage::Active
-        } else if self.declaration.advance(self.began.elapsed()) {
-            Stage::BetweenStatements
-        } else {
-            Stage::Drained
-        };
-        Ok(ReadBatch { rows, complete: self.stage == Stage::Drained })
+        }
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
         if self.stage != Stage::Drained {
