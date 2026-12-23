@@ -2938,7 +2938,6 @@
   "ui.what_changed.count_faster": "{n, plural, one {{count} faster} other {{count} faster}}",
   "ui.what_changed.count_new": "{n, plural, one {{count} new} other {{count} new}}",
   "ui.what_changed.count_slower": "{n, plural, one {{count} slower} other {{count} slower}}",
-  "ui.what_changed.coverage": "the source covers {share} of the baseline",
   "ui.what_changed.database_time": "Database time",
   "ui.what_changed.database_time_per_hour": "Database time per hour",
   "ui.what_changed.fastest": "Fastest",

@@ -28,3 +28,8 @@ test("the existing Query Store comparison retains its reader wording", () => {
   expect(html).toContain(renderToStaticMarkup(t("ui.what_changed.source_query_store")));
   expect(html).not.toContain(t("ui.what_changed.source_native_intervals"));
 });
+
+test("the summary leaves an incomplete baseline to the comparison's own note", () => {
+  const summary = (baseline_coverage: number) => renderToStaticMarkup(<ChangesSummary changes={{ ...comparison("query-store"), baseline_coverage }} />);
+  expect(summary(0.4)).toBe(summary(1));
+});

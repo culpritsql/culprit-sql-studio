@@ -406,7 +406,6 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
       </div>
       <p className="wc-source">
         {changesSourceNote(changes.source)}
-        {changes.baseline_coverage < 0.99 && <span className="medium"> · {t("ui.what_changed.coverage", { share: percent(changes.baseline_coverage) })}</span>}
       </p>
     </div>
   );
