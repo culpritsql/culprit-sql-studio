@@ -258,7 +258,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let first = rows.first().ok_or_else(invalid_data)?;
         let (context, database_wide) = ActivityContext::observed(first, &self.host, self.port, self.options.identity)?;
         let restriction = (!database_wide).then(|| ActivityContext::visibility_error(first, &context)).transpose()?;
-        let mut records = Vec::new();
+        let mut represented_rows = Vec::new();
         let mut native_rows = 0u32;
         let mut represented = true;
         for row in &rows {
@@ -281,10 +281,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 represented = false;
                 continue;
             }
-            if let Some(record) = rows::record_in(row, self.io.engine())? {
-                records.push(record);
-            }
+            represented_rows.push(row);
         }
+        let engine = self.io.engine();
+        let mut unread_counts = Vec::new();
+        let records: Vec<_> =
+            crate::row::decode_rows(represented_rows, &mut unread_counts, |row| rows::record_in(row, engine))?
+                .into_iter()
+                .flatten()
+                .collect();
         self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let frame = ActivityFrame { context, records };
         frame.validate()?;
@@ -294,7 +299,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
             complete,
-        );
+        )
+        .with_unread_counts(unread_counts);
         if !database_wide {
             coverage.error_code = Some(ErrorCode::PermissionDenied);
         }

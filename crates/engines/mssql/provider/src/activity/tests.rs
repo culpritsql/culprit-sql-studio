@@ -171,6 +171,20 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     assert!(xml_parameter(&interactive.session().calls[1]).contains("session=\"99\""));
 }
 #[tokio::test]
+async fn a_session_whose_cpu_time_overflowed_stays_in_the_list_without_it() {
+    let overflowed = replace(&metadata(42), &[("request_cpu_ms", Val::Int(-2_147_483_000))]);
+    let mut exporting = baseline_reader(vec![overflowed, healthy(99)]);
+    let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    let row = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
+    let counters = row.request_counters.as_ref().unwrap();
+    assert!(counters.cpu_ms.is_none() && counters.logical_reads.is_some());
+    let coverage = &frame.snapshot.coverage;
+    assert!(coverage.complete_scope, "every session is listed, so what isn't there is really absent");
+    let [gap] = coverage.unread_counts.as_slice() else { panic!("{:?}", coverage.unread_counts) };
+    assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("request_cpu_ms", 1, false));
+}
+#[tokio::test]
 async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     let last = "UPDATE dbo.orders SET status=N'previous-batch-canary'";
     let rows = vec![metadata(42), idle(55)];

@@ -2,7 +2,7 @@
 use super::{ActivityRecord, NativeStatement, PreviousBatchLocator, RequestLocator, resources};
 use crate::activity::MssqlActivityPoint;
 use crate::row::{NativeRow, Val};
-use crate::row::{boolean, integer, invalid_data, optional_counter, optional_text, text};
+use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optional_counter, optional_text, text};
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ActivityScopeBasis, Engine, NativeActivityIdentity, Result};
@@ -14,26 +14,30 @@ pub use crate::activity::reads::fields::{age, value};
 fn generation(row: &NativeRow, name: &str) -> Result<String> {
     native_time(&text(row, name)?)
 }
-fn counters(row: &NativeRow, prefix: &str) -> Result<ActivityCounters> {
+/// A counter as the observation keeps it. IDs go through `optional_counter`, which stays strict.
+fn measured(row: &NativeRow, name: &str) -> Result<Option<String>, RowError> {
+    Ok(optional_count(row, name)?.map(String::from))
+}
+fn counters(row: &NativeRow, prefix: &str) -> Result<ActivityCounters, RowError> {
     Ok(ActivityCounters {
-        cpu_ms: optional_counter(row, &format!("{prefix}_cpu_ms"))?,
-        logical_reads: optional_counter(row, &format!("{prefix}_logical_reads"))?,
-        physical_reads: optional_counter(row, &format!("{prefix}_physical_reads"))?,
-        writes: optional_counter(row, &format!("{prefix}_writes"))?,
+        cpu_ms: measured(row, &format!("{prefix}_cpu_ms"))?,
+        logical_reads: measured(row, &format!("{prefix}_logical_reads"))?,
+        physical_reads: measured(row, &format!("{prefix}_physical_reads"))?,
+        writes: measured(row, &format!("{prefix}_writes"))?,
         ..Default::default()
     })
 }
-pub fn record(row: &NativeRow) -> Result<Option<ActivityRecord>> {
+pub fn record(row: &NativeRow) -> Result<Option<ActivityRecord>, RowError> {
     record_using(row, &culprit_mssql_portable::GRAMMAR)
 }
 
-pub fn record_in(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>> {
+pub fn record_in(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>, RowError> {
     record_using(row, engine.grammar())
 }
 fn record_using(
     row: &NativeRow,
     grammar: &'static culprit_model::dialect::GrammarProfile,
-) -> Result<Option<ActivityRecord>> {
+) -> Result<Option<ActivityRecord>, RowError> {
     let Some(session) = optional_counter(row, "session_id")? else {
         return Ok(None);
     };
@@ -62,7 +66,7 @@ fn record_using(
             ),
             resources: None,
             native_type,
-            elapsed_ms: optional_counter(row, "wait_ms")?,
+            elapsed_ms: measured(row, "wait_ms")?,
             owners: owner.into_iter().collect(),
         })
     } else {
@@ -88,7 +92,7 @@ fn record_using(
             4 => ActivityScopeBasis::BlockingReference,
             5 => ActivityScopeBasis::OtherDatabase,
             6 => ActivityScopeBasis::InstanceMember,
-            _ => return Err(invalid_data()),
+            _ => return Err(invalid_data().into()),
         },
         state: text(row, "state")?,
         database: optional_text(row, "session_database")?,
@@ -97,7 +101,7 @@ fn record_using(
         open_transactions: optional_counter(row, "open_transaction_count")?
             .map(|value| value.parse::<u32>().map_err(|_| invalid_data()))
             .transpose()?,
-        elapsed_ms: optional_counter(row, "elapsed_ms")?,
+        elapsed_ms: measured(row, "elapsed_ms")?,
         transaction_age_ms: age(row, "transaction_start")?,
         session_counters: counters(row, "session")?,
         request_counters: if request.is_some() { Some(request_counters(row)?) } else { None },
@@ -114,7 +118,7 @@ fn record_using(
     };
     super::blocking::output_context::attach(row, &mut observation)?;
     if !observation.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let previous_locator = if observation.idle && request.is_none() { previous_locator(row)? } else { None };
     Ok(Some(ActivityRecord {
@@ -130,7 +134,7 @@ fn record_using(
         previous_locator,
     }))
 }
-fn request_counters(row: &NativeRow) -> Result<ActivityCounters> {
+fn request_counters(row: &NativeRow) -> Result<ActivityCounters, RowError> {
     let mut counters = counters(row, "request")?;
     counters.page_server_reads = super::page_server_reads::count(row)?;
     Ok(counters)

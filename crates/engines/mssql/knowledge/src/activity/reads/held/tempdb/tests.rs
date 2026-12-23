@@ -44,7 +44,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
     let captured = reader.capture_task_space().await.unwrap();
     let released = captured.snapshot.observations.iter().map(|row| row.user_deallocated_pages).collect::<Vec<_>>();
     assert_eq!(released, [Some(Counter::new(0)), None]);
-    let read = culprit_mssql_knowledge::request_work::task_space::TaskSpaceRead {
+    let read = crate::request_work::task_space::TaskSpaceRead {
         context: culprit_protocol::NativeReadContext {
             target: captured.context.activity.database.clone().into(),
             partition: captured.context.source_partition().unwrap(),
@@ -136,10 +136,8 @@ async fn terminal_errors_do_not_trigger_later_check_enrichment_or_identity_queri
 }
 
 #[tokio::test]
-async fn negative_counters_duplicate_task_tuples_and_changed_source_are_rejected() {
-    for native in [vec![replace(&task(0), &[("user_allocated_pages", Val::Int(-1))])], vec![task(0), task(0)]] {
-        assert!(reader(replies(native)).capture_task_space().await.is_err());
-    }
+async fn duplicate_task_tuples_and_changed_source_are_rejected() {
+    assert!(reader(replies(vec![task(0), task(0)])).capture_task_space().await.is_err());
     let mut sequence = replies(vec![task(0)]);
     sequence[5] = Ok(vec![replace(&context(), &[("physical_incarnation", Val::Text("replacement".into()))])]);
     assert_eq!(
