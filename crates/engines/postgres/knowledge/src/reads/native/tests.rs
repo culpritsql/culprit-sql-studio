@@ -1,15 +1,21 @@
 use super::*;
 use crate::catalog_scan::{SizeRead, table_query};
+use crate::maintenance::{OPTIONS_SQL, heap_storage_sql};
 use culprit_protocol::text_query::Row;
 use serde_json::json;
 
 /// No option set and options nobody read are different answers: only the first says that autovacuum is on.
 #[test]
 fn a_table_keeps_its_own_storage_options_through_the_table_read() {
-    for sizes in [SizeRead::Physical, SizeRead::CatalogEstimate] {
-        let sql = table_query(170_000, sizes, None);
-        assert!(sql.contains("coalesce(array_to_string(c.reloptions, ','), '') AS options"), "{sql}");
+    for sql in [
+        table_query(170_000, SizeRead::Physical, None),
+        table_query(170_000, SizeRead::CatalogEstimate, None),
+        heap_storage_sql(170_000),
+    ] {
+        assert!(sql.contains(&format!("{OPTIONS_SQL} AS options")), "{sql}");
     }
+    // The TOAST table's own row has these settings, and nothing there says whose they are.
+    assert!(OPTIONS_SQL.contains("'toast.' || o") && OPTIONS_SQL.contains("t.oid = c.reltoastrelid"));
     let options = |recorded: Option<Option<&str>>| {
         let row = Row::from_fields(
             [
@@ -29,8 +35,8 @@ fn a_table_keeps_its_own_storage_options_through_the_table_read() {
         })
     };
     assert_eq!(
-        options(Some(Some("autovacuum_enabled=off,fillfactor=70"))).unwrap(),
-        ["autovacuum_enabled=off", "fillfactor=70"]
+        options(Some(Some("fillfactor=70,toast.autovacuum_enabled=off"))).unwrap(),
+        ["fillfactor=70", "toast.autovacuum_enabled=off"]
     );
     assert_eq!(options(Some(Some(""))).unwrap(), [""; 0]);
     let endless = format!("fillfactor={}", "7".repeat(3_000));

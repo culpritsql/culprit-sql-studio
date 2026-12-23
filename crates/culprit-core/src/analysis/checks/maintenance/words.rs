@@ -598,8 +598,8 @@ verify: Scan again and check that the autovacuum threshold for public.events has
     (
         "disabled",
         r#"dead-rows:autovacuum-disabled:public.customers · High · High · NeedsAttention · score 45.00
-title: Autovacuum is disabled on customers (toast.autovacuum_enabled = false)
-summary: public.customers has `toast.autovacuum_enabled=off` set in its table storage parameters (`reloptions`). While `toast.autovacuum_enabled` is disabled, PostgreSQL never automatically vacuums dead tuples or updates planner statistics on its TOAST table, allowing bloat to accumulate until transaction ID wraparound forces an emergency anti-wraparound vacuum.
+title: Autovacuum is disabled on the TOAST table of customers (toast.autovacuum_enabled = false)
+summary: public.customers has `toast.autovacuum_enabled=off` set. It applies only to its TOAST table, where PostgreSQL keeps large values. While `toast.autovacuum_enabled` is disabled, autovacuum never removes dead rows from the TOAST table, so it grows until someone vacuums it or transaction ID wraparound forces a vacuum. The setting doesn't change how the table's own rows are vacuumed.
 impact: toast.autovacuum_enabled = false
 metric: Live rows
 metric: Dead rows

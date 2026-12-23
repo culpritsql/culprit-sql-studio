@@ -115,7 +115,7 @@ reads! {
     "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], false, PAGES, paged::statements;
     "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], false, PAGES, paged::statements;
     "postgres.settings", 2, Baseline, Database, [Route::Snapshot(Settings)], true, paged::SETTINGS_LIMIT, paged::statements;
-    "postgres.tables", 2, Baseline, Database, [Route::Snapshot(Tables)], false, PAGES, paged::statements;
+    "postgres.tables", 3, Baseline, Database, [Route::Snapshot(Tables)], false, PAGES, paged::statements;
     "postgres.indexes", 1, Baseline, Database, [Route::Snapshot(Indexes)], false, PAGES, paged::statements;
     "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], false, PAGES, paged::statements;
     "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], false, PAGES, paged::statements;

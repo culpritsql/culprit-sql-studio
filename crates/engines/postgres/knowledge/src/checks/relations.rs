@@ -82,17 +82,22 @@ impl DisabledAutovacuum<'_> {
 
     pub fn words(&self, table: &TableStat) -> Words {
         let param = self.parameter();
-        let title = t!("check.dead_rows.disabled.title", table = &table.name, param = param);
         let name = table.qualified();
-        let summary = if self.toast {
-            t!("check.dead_rows.disabled.summary_toast", table = name, option = self.option, param = param)
+        let (title, summary) = if self.toast {
+            (
+                t!("check.dead_rows.disabled.title_toast", table = &table.name, param = param),
+                t!("check.dead_rows.disabled.summary_toast", table = name, option = self.option, param = param),
+            )
         } else {
-            t!(
-                "check.dead_rows.disabled.summary",
-                table = name,
-                option = self.option,
-                param = param,
-                name = &table.name
+            (
+                t!("check.dead_rows.disabled.title", table = &table.name, param = param),
+                t!(
+                    "check.dead_rows.disabled.summary",
+                    table = name,
+                    option = self.option,
+                    param = param,
+                    name = &table.name
+                ),
             )
         };
         Words { title, summary, ..Default::default() }

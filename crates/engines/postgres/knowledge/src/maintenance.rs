@@ -88,6 +88,10 @@ pub struct CronJob {
     pub active: bool,
 }
 
+/// What `ALTER TABLE … SET` stored for the table `c`. PostgreSQL keeps the settings of its TOAST table with that table and
+/// without their prefix, so they get it back here.
+pub(crate) const OPTIONS_SQL: &str = "array_to_string(c.reloptions || ARRAY(SELECT 'toast.' || o FROM pg_class t, unnest(t.reloptions) AS o WHERE t.oid = c.reltoastrelid), ',')";
+
 /// The scan keeps heap options, partition bounds, triggers and the database reset clock.
 pub fn heap_storage_sql(version_num: u32) -> String {
     let new_page = if version_num >= 160_000 { "s.n_tup_newpage_upd" } else { "NULL::float8" };
@@ -105,7 +109,7 @@ pub fn heap_storage_sql(version_num: u32) -> String {
                 CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
                 (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
                   WHERE d.datname = current_database()) AS counter_hours,
-                array_to_string(c.reloptions, ',') AS options,
+                {OPTIONS_SQL} AS options,
                 {partition_bound} AS partition_bound,
                 (SELECT string_agg(
                             tg.tgname || ':' ||

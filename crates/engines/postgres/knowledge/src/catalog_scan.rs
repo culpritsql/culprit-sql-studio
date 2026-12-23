@@ -3,7 +3,7 @@ pub mod archive;
 
 use std::collections::BTreeMap;
 
-use crate::maintenance::storage_options;
+use crate::maintenance::{OPTIONS_SQL, storage_options};
 use culprit_model::catalog::{IndexStat, TableStat, TableStorage};
 
 /// Projects a PostgreSQL table `NativeCounterSet` into `TableStat`, keeping negative/uncounted row estimates as `None`.
@@ -83,7 +83,7 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
                     {analyze} AS last_analyze,
                     CASE WHEN c.relkind = 'p' THEN NULL ELSE age(c.relfrozenxid) END AS xid_age,
                     {partition_of} AS partition_of,
-                    coalesce(array_to_string(c.reloptions, ','), '') AS options,
+                    {OPTIONS_SQL} AS options,
                     s.relid::text AS relation_id, c.relkind::text AS relation_kind,
                     pg_catalog.to_jsonb(s)::text AS native_stats,
                     (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AS database_oid,
