@@ -239,6 +239,22 @@ impl PlanNode {
         }
     }
 
+    /// The rows the plan estimates for one run, or `None` where it states none.
+    pub fn stated_rows(&self) -> Option<f64> {
+        (!self.facts.estimated_rows_unavailable).then_some(self.est_rows)
+    }
+
+    /// The same across all estimated executions.
+    pub fn stated_rows_total(&self) -> Option<f64> {
+        self.stated_rows().map(|_| self.est_rows_total())
+    }
+
+    /// A codec's estimate for one run. Without one, the zero that is stored must not read as "no rows".
+    pub fn set_stated_rows(&mut self, rows: Option<f64>) {
+        self.est_rows = rows.unwrap_or(0.0);
+        self.facts.estimated_rows_unavailable = rows.is_none();
+    }
+
     /// Estimated rows across all estimated executions of the operator. Compare actual rows with
     /// [`PlanNode::est_rows_for_runs`], which scales the estimate to the executions that happened.
     pub fn est_rows_total(&self) -> f64 {

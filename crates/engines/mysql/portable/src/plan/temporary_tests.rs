@@ -140,3 +140,14 @@ fn mysql_tree_native_operators_keep_temporary_use_separate_from_sorting_and_disk
     assert!(plan.root.facts().sort_on_disk.is_none());
     assert!(!plan.has_warning(PlanWarning::Spill));
 }
+
+#[test]
+fn a_tree_step_without_rows_has_an_unknown_estimate() {
+    let text = "-> Table scan on <temporary>  (actual time=1.1..1.9 rows=5000 loops=1)\n    \
+                -> Aggregate using temporary table  (actual time=1.1..1.1 rows=5000 loops=1)\n        \
+                -> Table scan on o  (cost=50.2 rows=4972) (actual time=0.1..0.9 rows=5000 loops=1)\n";
+    let plan = super::tree::parse(text, None, Some("shop")).unwrap();
+    let steps = plan.nodes();
+    assert_eq!(steps.iter().map(|n| n.facts().estimated_rows_unavailable).collect::<Vec<_>>(), [true, true, false]);
+    assert_eq!(plan.root.misestimate(), None);
+}

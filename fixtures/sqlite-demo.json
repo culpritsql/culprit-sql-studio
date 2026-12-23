@@ -146,6 +146,7 @@
             "warnings": [],
             "props": {},
             "facts": {
+              "estimated_rows_unavailable": true,
               "columns_without_statistics": [],
               "conditions": [],
               "conversions": [],
@@ -176,6 +177,7 @@
                 "warnings": [],
                 "props": {},
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -215,6 +217,7 @@
                   "Temp B-Tree": "FOR ORDER BY"
                 },
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -295,6 +298,7 @@
             "warnings": [],
             "props": {},
             "facts": {
+              "estimated_rows_unavailable": true,
               "columns_without_statistics": [],
               "conditions": [],
               "conversions": [],
@@ -327,6 +331,7 @@
                   "Index Kind": "btree"
                 },
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -368,6 +373,7 @@
                   "Temp B-Tree": "FOR ORDER BY"
                 },
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -448,6 +454,7 @@
             "warnings": [],
             "props": {},
             "facts": {
+              "estimated_rows_unavailable": true,
               "columns_without_statistics": [],
               "conditions": [],
               "conversions": [],
@@ -478,6 +485,7 @@
                 "warnings": [],
                 "props": {},
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -515,6 +523,7 @@
                 "warnings": [],
                 "props": {},
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -555,6 +564,7 @@
                   "Join": "left"
                 },
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "automatic_index": {
                     "columns": [
                       "customer_id"
@@ -647,6 +657,7 @@
             "warnings": [],
             "props": {},
             "facts": {
+              "estimated_rows_unavailable": true,
               "columns_without_statistics": [],
               "conditions": [],
               "conversions": [],
@@ -677,6 +688,7 @@
                 "warnings": [],
                 "props": {},
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],
@@ -763,6 +775,7 @@
             "warnings": [],
             "props": {},
             "facts": {
+              "estimated_rows_unavailable": true,
               "columns_without_statistics": [],
               "conditions": [],
               "conversions": [],
@@ -793,6 +806,7 @@
                 "warnings": [],
                 "props": {},
                 "facts": {
+                  "estimated_rows_unavailable": true,
                   "columns_without_statistics": [],
                   "conditions": [],
                   "conversions": [],

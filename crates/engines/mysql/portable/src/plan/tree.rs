@@ -102,7 +102,7 @@ fn build(
 }
 
 fn blank(id: u32, op: &str, kind: NodeKind) -> PlanNode {
-    PlanNode {
+    let mut node = PlanNode {
         names: Default::default(),
         facts: Default::default(),
         id,
@@ -126,7 +126,9 @@ fn blank(id: u32, op: &str, kind: NodeKind) -> PlanNode {
         warnings: Vec::new(),
         props: Properties::new(),
         children: Vec::new(),
-    }
+    };
+    node.set_stated_rows(None);
+    node
 }
 
 fn node_from(text: &str, context: &Context, id: u32) -> PlanNode {
@@ -166,7 +168,7 @@ fn node_from(text: &str, context: &Context, id: u32) -> PlanNode {
         let fields = fields(group);
         if group.starts_with("cost=") || group.starts_with("rows=") {
             node.subtree_cost = fields.get("cost").copied().unwrap_or(0.0);
-            node.est_rows = fields.get("rows").copied().unwrap_or(0.0);
+            node.set_stated_rows(fields.get("rows").copied());
         } else if group.starts_with("actual time=") {
             let loops = fields.get("loops").copied().unwrap_or(1.0).max(1.0);
             node.act_executions = Some(loops);

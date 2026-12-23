@@ -465,6 +465,28 @@ fn a_measured_zero_rows_read_is_kept() {
 }
 
 #[test]
+fn an_operator_without_estimated_rows_has_an_unknown_estimate() {
+    let scan = |estimate: &str| {
+        parse(&format!(
+            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 1" StatementSubTreeCost="4">
+              <QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" {estimate}
+                EstimatedTotalSubtreeCost="4"><RunTimeInformation><RunTimeCountersPerThread Thread="0"
+                ActualRows="5000" ActualExecutions="1" /></RunTimeInformation><TableScan /></RelOp></QueryPlan>
+            </StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
+        ))
+        .unwrap()
+        .root
+        .clone()
+    };
+    let unknown = scan("");
+    assert!(unknown.facts().estimated_rows_unavailable);
+    assert_eq!(unknown.misestimate(), None);
+    let zero = scan(r#"EstimateRows="0""#);
+    assert!(!zero.facts().estimated_rows_unavailable);
+    assert_eq!(zero.misestimate(), Some(5000.0));
+}
+
+#[test]
 fn picks_the_statement_a_query_hash_names() {
     let batch = r#"<ShowPlanXML><BatchSequence><Batch><Statements>
       <StmtSimple StatementText="SELECT big" StatementSubTreeCost="9" QueryHash="0x01">

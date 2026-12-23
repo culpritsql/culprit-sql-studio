@@ -144,8 +144,8 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
             .map(|s| format!("{:>4}", culprit_model::format::percent(s)))
             .unwrap_or_else(|| "   -".into());
         let mut line = format!("{cost}  {}{}", "  ".repeat(depth), tree_node_label_for_grammar(node, grammar));
-        if plan.weighed() {
-            line.push_str(&format!("  rows est {}", culprit_model::format::count(node.est_rows_total())));
+        if let Some(estimate) = node.stated_rows_total().filter(|_| plan.weighed()) {
+            line.push_str(&format!("  rows est {}", culprit_model::format::count(estimate)));
         }
         if let Some(actual) = node.act_rows {
             line.push_str(&format!(" actual {}", culprit_model::format::count(actual)));
@@ -178,7 +178,7 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
 }
 
 pub fn rows_out(node: &PlanNode) -> Option<f64> {
-    node.act_rows.or_else(|| (!node.facts().estimated_rows_unavailable).then(|| node.est_rows_total()))
+    node.act_rows.or_else(|| node.stated_rows_total())
 }
 
 pub fn estimated_cost(plan: &Plan) -> String {
@@ -218,16 +218,10 @@ pub fn where_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfil
 }
 
 pub fn rows_text(node: &PlanNode) -> String {
-    if node.facts().estimated_rows_unavailable {
-        return node.act_rows.map_or_else(
-            || t!("engine.export.unavailable"),
-            |act| format!("{} → {}", t!("engine.export.unavailable"), culprit_model::format::count(act)),
-        );
-    }
-    let est = node.est_rows_total();
+    let est = node.stated_rows_total().map_or_else(|| t!("engine.export.unavailable"), culprit_model::format::count);
     match node.act_rows {
-        Some(act) => format!("{} → {}", culprit_model::format::count(est), culprit_model::format::count(act)),
-        None => culprit_model::format::count(est),
+        Some(act) => format!("{est} → {}", culprit_model::format::count(act)),
+        None => est,
     }
 }
 

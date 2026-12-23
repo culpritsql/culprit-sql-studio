@@ -310,7 +310,7 @@ fn children(
 }
 
 fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
-    PlanNode {
+    let mut node = PlanNode {
         names: Default::default(),
         facts: Default::default(),
         id: id.max(0) as u32,
@@ -334,7 +334,9 @@ fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
         warnings: Vec::new(),
         props: Default::default(),
         children: Vec::new(),
-    }
+    };
+    node.set_stated_rows(None);
+    node
 }
 
 /// One `EXPLAIN QUERY PLAN` line as a step.
@@ -896,6 +898,7 @@ mod tests {
         assert!(is_text_plan(tree));
         let plan = parse_text(tree).unwrap();
         assert!(plan.facts.estimated_cost_unavailable);
+        assert!(plan.nodes().iter().all(|step| step.facts().estimated_rows_unavailable), "SQLite estimates no rows");
         let kids = &plan.root.children;
         assert_eq!(kids.len(), 2);
         assert_eq!((kids[0].kind, kids[0].object.as_deref()), (NodeKind::Scan, Some("c")));

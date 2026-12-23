@@ -137,8 +137,7 @@ fn query_block(block: &Map<String, Value>, cx: &Context, id: &mut u32, costed: b
     root.subtree_cost = number_field(block, "cost").filter(|_| costed).unwrap_or(0.0).max(children);
     // MariaDB reports no rows for a query block itself. Like MySQL's reader, estimate from the last step's output;
     // never borrow a child's actual rows (rows a scan examined aren't rows the query returned: COUNT(*) returns one).
-    root.est_rows =
-        number_field(block, "rows").unwrap_or_else(|| root.children.last().map(|c| c.est_rows).unwrap_or(0.0));
+    root.set_stated_rows(number_field(block, "rows").or_else(|| root.children.last().and_then(PlanNode::stated_rows)));
     measured(block, &mut root);
     root.act_time_ms = number_field(block, "r_total_time_ms");
     if root.act_rows.is_none() {
@@ -239,7 +238,7 @@ fn nested_loop(value: &Value, cx: &Context, id: &mut u32, costed: bool) -> Vec<P
     let mut join = new_node(id, "Nested loop", NodeKind::Join);
     join.children = children;
     finish_wrapper(&mut join);
-    join.est_rows = joined_rows.unwrap_or_else(|| join.children.last().map(|c| c.est_rows_total()).unwrap_or(0.0));
+    join.set_stated_rows(joined_rows.or_else(|| join.children.last().and_then(PlanNode::stated_rows_total)));
     join.act_rows = join.children.last().and_then(|c| c.act_rows);
     vec![join]
 }
@@ -272,7 +271,7 @@ fn wrapper(op: &str, kind: NodeKind, map: &Map<String, Value>, cx: &Context, id:
 
 fn finish_wrapper(node: &mut PlanNode) {
     node.subtree_cost = node.children.iter().map(|c| c.subtree_cost).sum();
-    node.est_rows = node.children.first().map(|c| c.est_rows_total()).unwrap_or(0.0);
+    node.set_stated_rows(node.children.first().and_then(PlanNode::stated_rows_total));
 }
 
 fn union_result(map: &Map<String, Value>, cx: &Context, id: &mut u32, costed: bool) -> PlanNode {
@@ -286,7 +285,7 @@ fn union_result(map: &Map<String, Value>, cx: &Context, id: &mut u32, costed: bo
         .map(|block| query_block(block, cx, id, costed))
         .collect();
     node.subtree_cost = node.children.iter().map(|c| c.subtree_cost).sum();
-    node.est_rows = node.children.iter().map(|c| c.est_rows).sum();
+    node.set_stated_rows(node.children.iter().map(PlanNode::stated_rows).sum());
     measured(map, &mut node);
     node
 }
@@ -390,7 +389,7 @@ fn table_node(
     let read_once = buffer.is_some_and(|b| !text(b, "join_type").is_some_and(|j| j.starts_with("BKA")));
     node.rows_read = read.map(|r| if read_once { r } else { r * loops });
     node.est_executions = loops;
-    node.est_rows = read.map(|r| r * filtered / 100.0).unwrap_or(0.0);
+    node.set_stated_rows(read.map(|r| r * filtered / 100.0));
     // A fixed guess for a condition without statistics says nothing about how much the filter keeps.
     let conditions = node.predicate.as_deref().map_or(1, condition_count);
     if (kind == NodeKind::Scan || (kind == NodeKind::Seek && node.predicate.is_some()))
@@ -483,6 +482,22 @@ fn fill_times(node: &mut PlanNode) {
 mod tests {
     use super::super::is_mariadb;
     use super::*;
+
+    #[test]
+    fn a_step_without_rows_has_an_unknown_estimate() {
+        let json = r#"{"query_block": {"union_result": {"table_name": "<union1,2>", "query_specifications": [
+            {"query_block": {"select_id": 1, "r_loops": 1, "table": {"table_name": "orders", "access_type": "ALL",
+                "r_loops": 1, "rows": 1000, "r_rows": 1000, "filtered": 100, "r_filtered": 100}}},
+            {"query_block": {"select_id": 2, "operation": "UNION", "table": {"message": "No tables used"}}}
+        ]}}}"#;
+        let plan = super::super::json::read_mysql_fixture(json, PlanKind::Actual, None, Some("shop")).unwrap();
+        let unknown = |node: &PlanNode| node.facts().estimated_rows_unavailable;
+        let union = &plan.root.children[0];
+        assert!(unknown(union), "a UNION returns its parts' rows, and one part's are unknown");
+        let [read, message] = union.children.as_slice() else { panic!("{union:?}") };
+        assert!(!unknown(read) && !unknown(&read.children[0]));
+        assert!(unknown(message) && unknown(&message.children[0]));
+    }
 
     #[test]
     fn the_query_block_keeps_its_own_rows() {

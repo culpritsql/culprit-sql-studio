@@ -88,6 +88,10 @@ fn statement_facts(top: &Map<String, Value>) -> PlanFacts {
         query_identifier: top.get("Query Identifier").and_then(prop_text),
         elapsed_ms: number(top, "Execution Time").and_then(nonnegative),
         planning_ms: number(top, "Planning Time").and_then(nonnegative),
+        estimated_cost_unavailable: top
+            .get("Plan")
+            .and_then(Value::as_object)
+            .is_none_or(|plan| number(plan, "Total Cost").is_none()),
         jit_time_ms: top
             .get("JIT")
             .and_then(|v| v.pointer("/Timing/Total"))
@@ -305,14 +309,14 @@ fn node(
     let partial = !gather
         && divisor.is_some()
         && (map.get("Parallel Aware").and_then(Value::as_bool) == Some(true) || outer_partial == Some(true));
-    let plan_rows = number(map, "Plan Rows").unwrap_or(0.0);
-    let est_rows = match divisor {
-        Some(d) if partial && !analyzed => plan_rows * d,
-        _ => plan_rows,
-    };
+    let plan_rows = number(map, "Plan Rows");
+    let est_rows = plan_rows.map(|rows| match divisor {
+        Some(d) if partial && !analyzed => rows * d,
+        _ => rows,
+    });
 
-    if partial && !analyzed {
-        props.insert("Plan Rows per process".into(), plan_rows.to_string());
+    if let Some(rows) = plan_rows.filter(|_| partial && !analyzed) {
+        props.insert("Plan Rows per process".into(), rows.to_string());
     }
     let total_cost = number(map, "Total Cost").unwrap_or(0.0);
     if op == "Nested Loop" {
@@ -327,7 +331,7 @@ fn node(
         "Anti" => Some(PlanJoinKind::Anti),
         _ => None,
     });
-    let result = PlanNode {
+    let mut result = PlanNode {
         facts: PlanNodeFacts {
             locks_rows: (native_type == Some("LockRows")).then_some(true),
             join_kind,
@@ -343,7 +347,7 @@ fn node(
             subplan_name: text(map, "Subplan Name"),
             aggregate_strategy: text(map, "Strategy"),
             parent_relationship: text(map, "Parent Relationship").as_deref().map(PlanParentRelationship::from_source),
-            estimated_rows_per_process: number(map, "Plan Rows").filter(|_| partial && !analyzed).and_then(nonnegative),
+            estimated_rows_per_process: plan_rows.filter(|_| partial && !analyzed).and_then(nonnegative),
             disk_usage_kb: number(map, "Disk Usage").and_then(nonnegative),
             sort_space_kb: number(map, "Sort Space Used").and_then(nonnegative),
             hash_batches: number(map, "Hash Batches").and_then(count),
@@ -374,7 +378,7 @@ fn node(
         index: text(map, "Index Name"),
         seek_predicate,
         predicate,
-        est_rows,
+        est_rows: 0.0,
         est_executions: if analyzed { loops_or_one } else { 1.0 },
         act_rows,
         act_executions: loops,
@@ -388,6 +392,7 @@ fn node(
         props,
         children,
     };
+    result.set_stated_rows(est_rows);
     (result, partial)
 }
 
@@ -527,6 +532,19 @@ mod tests {
 
     fn operator(value: Value) -> PlanNode {
         node(value.as_object().unwrap(), &mut 0, 1.0, None, None).0
+    }
+
+    #[test]
+    fn a_plan_without_costs_has_unknown_estimates() {
+        // EXPLAIN (ANALYZE, COSTS OFF)
+        let value = json!([{"Plan": {"Node Type": "Seq Scan", "Actual Rows": 5000, "Actual Loops": 1}}]);
+        let plan = from_value(&value, EngineId::from_static("postgres"), PlanKind::Actual, None, None).unwrap();
+        assert!(plan.facts.estimated_cost_unavailable);
+        assert!(plan.root.facts().estimated_rows_unavailable);
+        assert_eq!(plan.root.misestimate(), None);
+
+        let stated = operator(json!({"Node Type": "ModifyTable", "Plan Rows": 0}));
+        assert!(!stated.facts().estimated_rows_unavailable, "the planner's own zero is an estimate");
     }
 
     #[test]

@@ -382,6 +382,10 @@ pub fn change_word(kind: ChangeKind) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::plan::{
+        ExportOptions, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
+    };
+
     use super::{cell, code, diff_markdown_for, text};
 
     #[test]
@@ -395,15 +399,9 @@ mod tests {
         assert_eq!(code("`a``b`"), "``` `a``b` ```");
     }
 
-    #[test]
-    fn compare_headlines_escape_only_names_not_structural_markdown() {
-        use culprit_model::plan::{
-            ExportOptions, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
-        };
-
-        let policy = crate::redact::test_plan_policy();
-        let make_plan = || PortablePlan {
-            engine: policy.id().clone(),
+    fn plan() -> PortablePlan {
+        PortablePlan {
+            engine: crate::redact::test_plan_policy().id().clone(),
             kind: PlanKind::Estimated,
             statement: None,
             total_cost: 1.0,
@@ -439,9 +437,27 @@ mod tests {
             raw: None,
             insights: None,
             view: None,
+        }
+    }
+
+    #[test]
+    fn a_step_without_an_estimate_isnt_said_to_return_no_rows() {
+        let mut plan = plan();
+        let tree = |plan: &PortablePlan| {
+            crate::export::format_plan_tree_in(
+                crate::insights::PlanInput::for_policy(plan, crate::redact::test_plan_policy()).unwrap(),
+            )
         };
-        let a = make_plan();
-        let b = make_plan();
+        assert!(tree(&plan).contains("rows est 1"), "{}", tree(&plan));
+        plan.root.set_stated_rows(None);
+        assert!(!tree(&plan).contains("rows est"), "{}", tree(&plan));
+    }
+
+    #[test]
+    fn compare_headlines_escape_only_names_not_structural_markdown() {
+        let policy = crate::redact::test_plan_policy();
+        let a = plan();
+        let b = plan();
         let diff = crate::PlanDiff {
             headlines: vec![
                 "Plan 69 scans _hyper_1_14_chunk where Plan 68 seeks ix_customers_email.".into(),

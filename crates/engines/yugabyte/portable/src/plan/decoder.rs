@@ -44,7 +44,6 @@ pub fn from_value(
 ) -> Result<ParsedPlan<YugabytePlanFacts>> {
     let mut plan = family::from_value(value, crate::ID, kind, statement, raw)?;
     let top = family::top(value);
-    plan.facts.estimated_cost_unavailable = number(&top["Plan"], "Total Cost").is_none();
     let mut facts = YugabytePlanFacts { docdb: metrics(top, false), nodes: BTreeMap::new() };
     enrich(&mut plan.root, &top["Plan"], &mut facts.nodes);
     if kind == PlanKind::Generic {
@@ -100,7 +99,6 @@ fn metrics(v: &Value, node: bool) -> Option<DocdbMetrics> {
 }
 
 fn enrich(node: &mut PlanNode, v: &Value, nodes: &mut BTreeMap<u32, DocdbMetrics>) {
-    node.facts_mut().estimated_rows_unavailable = number(v, "Plan Rows").is_none();
     if let Some(metrics) = metrics(v, true) {
         // DIST node counters are per-loop averages. The normalized PlanNode row fields are execution totals.
         if let Some(rows) = metrics.rows_scanned {
