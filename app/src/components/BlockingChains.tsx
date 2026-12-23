@@ -149,9 +149,25 @@ function maintenanceLabel(kind: MaintenanceKind): string {
   }
 }
 
+/** What blocks when no session does. The engine's marker for it, such as PostgreSQL's 0, would read as a session. */
+function transactionLabel(owner: BlockNode["owner"]): string | null {
+  if (owner?.kind !== "transaction") return null;
+  switch (owner.owner) {
+    case "active":
+      return t("ui.blocking_chains.transaction.active", { id: owner.native_id });
+    case "prepared":
+      return t("ui.blocking_chains.transaction.prepared");
+    case "orphaned":
+      return t("ui.blocking_chains.transaction.orphaned");
+    case "recovery":
+      return t("ui.blocking_chains.transaction.recovery");
+  }
+}
+
 function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; depth: number; onLocate: (id: string) => void; isHead?: boolean }) {
   const s = node.context;
-  const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : t("ui.blocking_chains.not_visible");
+  const transaction = transactionLabel(node.owner);
+  const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : (transaction ?? t("ui.blocking_chains.not_visible"));
   const waited = s?.wait_ms ?? s?.elapsed_ms ?? null;
   return (
     <>
@@ -167,7 +183,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
         title={s ? t("ui.blocking_chains.locate") : undefined}
       >
         <span className="block-indent" aria-hidden />
-        <span className="block-session">{node.session}</span>
+        <span className="block-session">{transaction ? null : node.session}</span>
         <span className="block-state">
           {s && (isHead ? (
             <span className="pill head">{s.state}</span>
@@ -176,7 +192,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           ))}
         </span>
         <span className="block-what">
-          <span className="block-who">{who}</span>
+          <span className="block-who" title={transaction ?? undefined}>{who}</span>
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}

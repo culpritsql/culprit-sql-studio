@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BlockingChains } from "../components/BlockingChains";
 import type { LiveState } from "../gen/LiveState";
+import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import { blockingEvidence } from "../test/blocking";
 import { t } from "./i18n";
 
@@ -49,6 +50,23 @@ test("an unqualified head retains native topology without SQL, client details, i
   expect(html).not.toContain(t("ui.blocking_chains.cancel.button"));
   expect(html).not.toContain(t("ui.blocking_chains.terminate.button"));
   expect(live.sessions[0]!.sql).toBe("SELECT original_request_30");
+});
+
+test("a transaction that blocks without a session is named, and its marker is not shown as a session", () => {
+  const live = blockingEvidence();
+  const { tree } = live.blocking!.chains[0]!;
+  tree.context = null;
+  const row = (native_id: string, owner: TransactionWaitOwner) => {
+    tree.session = native_id;
+    tree.owner = { kind: "transaction", native_id, owner };
+    const html = markup(live);
+    expect(html).toContain('<span class="block-session"></span>');
+    return html;
+  };
+  expect(row("0", "prepared")).toContain(">Prepared transaction<");
+  expect(row("-2", "orphaned")).toContain(">Orphaned transaction<");
+  expect(row("-3", "recovery")).toContain(">Recovery transaction<");
+  expect(row("3d2d9e10555b4ae2", "active")).toContain(">Transaction 3d2d9e10555b4ae2<");
 });
 
 test("a qualified head cannot authorize the context of an unqualified intermediate owner", () => {
