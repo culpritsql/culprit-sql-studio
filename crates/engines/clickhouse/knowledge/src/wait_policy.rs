@@ -9,6 +9,5 @@ pub static WAITS: WaitPolicy = WaitPolicy {
     dashboard: DashboardWaitPolicy::Unavailable { explanation: crate::guidance::MISSING_WAIT_EVIDENCE, source: None },
     history: IntervalHistoryPolicy::NONE,
     local_words: None,
-    display_labels: &[],
     report_notes: |_| Vec::new(),
 };

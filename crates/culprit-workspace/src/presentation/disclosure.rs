@@ -692,7 +692,8 @@ pub fn drift(
 
         let side_val = |text: &str, policy: SqlDisclosure, side_ver: &str, side_label: &str| match item.kind {
             DriftKind::Index | DriftKind::Table => policy.sql(text).into_owned(),
-            DriftKind::Setting | DriftKind::Column => policy.project(SqlFragment::Literal(text)).into_owned(),
+            DriftKind::Column => text.to_owned(),
+            DriftKind::Setting => culprit_model::without_secrets(text).into_owned(),
             DriftKind::Version => {
                 if item.subject == "engine" {
                     side_label.to_owned()

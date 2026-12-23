@@ -23,6 +23,5 @@ pub static WAITS: WaitPolicy = WaitPolicy {
     },
     history: IntervalHistoryPolicy::NONE,
     local_words: None,
-    display_labels: &[],
     report_notes: |input| crate::checks::wait_report_notes(input.server),
 };

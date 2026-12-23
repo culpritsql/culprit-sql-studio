@@ -729,9 +729,6 @@ impl<'a> LiveSample<'a> {
         for note in &mut sample.notes {
             *note = policy.opaque(note).to_owned();
         }
-        for wait in &mut sample.categories {
-            culprit_core::redact::redact_wait_stat(wait, owner.spec());
-        }
         let lookup = culprit_model::StampLookup::unstamped();
         for signal in &mut sample.signals {
             culprit_core::redact::redact_pressure_signal(signal, owner.spec(), &lookup);

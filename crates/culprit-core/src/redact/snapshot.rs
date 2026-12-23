@@ -1,6 +1,6 @@
 //! A single projection keeps source ordinals, coverage and native policy consistent across the snapshot.
 
-use super::{Snapshot, SourceLabels, wait_counters::WaitVocabulary};
+use super::{Snapshot, SourceLabels};
 use crate::{NativeSnapshotRedaction, NativeSourceVocabulary};
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_model::sql::redact_sql_for_grammar;
@@ -30,7 +30,7 @@ struct SnapshotShare<'a, 's> {
     profile: &'static culprit_model::Profile,
     redaction: &'a dyn NativeSnapshotRedaction,
     vocabulary: &'static dyn NativeSourceVocabulary,
-    waits: WaitVocabulary,
+    wait_rules: &'static culprit_protocol::wait_semantics::WaitRules,
     partition: Option<PartitionPolicy>,
     lookup: &'a StampLookup<'s>,
     labels: SourceLabels<'a, 's>,
@@ -46,7 +46,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
             profile,
             redaction: native.snapshot_redaction(),
             vocabulary,
-            waits: WaitVocabulary::new(native.wait_rules(), native.waits()),
+            wait_rules: native.wait_rules(),
             partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
             lookup,
             labels: SourceLabels::new(profile, vocabulary, native.samples(), native.record_profile(), lookup),

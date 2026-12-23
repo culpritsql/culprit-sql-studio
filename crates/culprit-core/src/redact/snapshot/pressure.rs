@@ -1,4 +1,5 @@
 use super::{Snapshot, SnapshotShare};
+use crate::redact::wait_counters::redact_counters;
 use crate::redact::{connection_outcomes, pressure, redact_activity_context_for_sharing, replication, resources};
 use crate::waits::PressureNative;
 use culprit_model::{SensitiveKind, error::Result, i18n::Message};
@@ -40,7 +41,8 @@ impl SnapshotShare<'_, '_> {
             crate::source_id::WAITS,
             culprit_model::message!("view.wait_counters.invalid"),
             |read| {
-                self.labels.try_read(|labels| self.waits.redact_counters(read, self.profile.id, self.lookup, labels))
+                self.labels
+                    .try_read(|labels| redact_counters(read, self.profile.id, self.wait_rules, self.lookup, labels))
             },
         );
     }

@@ -18,6 +18,5 @@ pub static WAITS: WaitPolicy = WaitPolicy {
     },
     history: IntervalHistoryPolicy::NONE,
     local_words: None,
-    display_labels: &[],
     report_notes: |_| vec![culprit_model::t!("view.waits.note.yugabyte")],
 };

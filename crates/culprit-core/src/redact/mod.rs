@@ -34,7 +34,6 @@ use snapshot::redact_snapshot_with;
 pub(crate) use sources::SourceLabels;
 pub use sources::public_source_name;
 pub use visit::visit_snapshot_sensitive;
-pub use wait_counters::redact_wait_stat;
 
 /// Validate a live `QueryProgress::wait` token against the owner's `wait_rules()` and closed public progress wait set.
 /// Prefix-wildcard wait classes in `wait_rules()` cannot admit open database, relation, or file identifiers unless the

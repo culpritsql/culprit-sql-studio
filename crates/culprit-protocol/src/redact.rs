@@ -419,23 +419,6 @@ impl<'a, 's, P: SourceLabelPolicy> SourceLabels<'a, 's, P> {
     }
 }
 
-pub fn redact_wait_stat(
-    wait: &mut culprit_model::waits::NamedWait,
-    wait_rules: &crate::wait_semantics::WaitRules,
-    matches_display_label: impl Fn(&str) -> bool,
-) {
-    if culprit_model::wait_categories::known_category_class(&wait.category).is_none() {
-        wait.category = culprit_model::REDACTED_PLACEHOLDER.into();
-    }
-    if let Some(name) = &wait.wait_type
-        && culprit_model::wait_categories::known_category_class(name).is_none()
-        && wait_rules.mechanism(name).is_none()
-        && !matches_display_label(name)
-    {
-        wait.wait_type = None;
-    }
-}
-
 pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCounterAuthority>(
     mut read: Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Authority>>,
     engine: &culprit_model::EngineId,

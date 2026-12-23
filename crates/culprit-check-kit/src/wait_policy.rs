@@ -4,7 +4,6 @@ use crate::recorded_waits::IntervalHistoryPolicy;
 use culprit_model::ServerInfo;
 use culprit_model::catalog::Setting;
 use culprit_model::coverage::SourceOutcome;
-use culprit_model::i18n::CatalogKey;
 use culprit_model::waits::{NamedWait, WaitScope};
 
 /// The denominator of measured database waits. A missing duration never turns a short
@@ -86,8 +85,6 @@ pub struct WaitPolicy {
     pub dashboard: DashboardWaitPolicy,
     pub history: IntervalHistoryPolicy,
     pub local_words: Option<fn() -> String>,
-    /// Exact saved catalog phrases can be displayed, but cannot select a mechanism.
-    pub display_labels: &'static [CatalogKey<'static>],
     pub report_notes: fn(WaitReportInput<'_>) -> Vec<String>,
 }
 
@@ -99,7 +96,6 @@ impl WaitPolicy {
         },
         history: IntervalHistoryPolicy::NONE,
         local_words: None,
-        display_labels: &[],
         report_notes: |_| Vec::new(),
     };
 }

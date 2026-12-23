@@ -1,4 +1,4 @@
-use super::WaitVocabulary;
+use super::redact_counters;
 use crate::SnapshotDraft as Snapshot;
 use crate::redact::SourceLabels;
 use crate::telemetry::NativeDataset;
@@ -56,15 +56,14 @@ fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let stamps = snapshot.redaction_stamps.unwrap();
     let spec = crate::engines::native_spec_for_id(&snapshot.server.engine);
-    let vocabulary = WaitVocabulary::new(spec.wait_rules(), spec.waits());
-    let shared = vocabulary
-        .redact_counters(
-            original,
-            &snapshot.server.engine,
-            &stamps.lookup(),
-            &mut SourceLabels::for_test(&snapshot.server.engine, &stamps.lookup()),
-        )
-        .unwrap();
+    let shared = redact_counters(
+        original,
+        &snapshot.server.engine,
+        spec.wait_rules(),
+        &stamps.lookup(),
+        &mut SourceLabels::for_test(&snapshot.server.engine, &stamps.lookup()),
+    )
+    .unwrap();
     assert!(crate::telemetry::checked_wait_counters(&shared, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
@@ -81,14 +80,14 @@ fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
     assert_eq!(
         serde_json::to_string(
-            &vocabulary
-                .redact_counters(
-                    shared,
-                    &snapshot.server.engine,
-                    &StampLookup::shared(),
-                    &mut SourceLabels::for_test(&snapshot.server.engine, &StampLookup::shared())
-                )
-                .unwrap()
+            &redact_counters(
+                shared,
+                &snapshot.server.engine,
+                spec.wait_rules(),
+                &StampLookup::shared(),
+                &mut SourceLabels::for_test(&snapshot.server.engine, &StampLookup::shared())
+            )
+            .unwrap()
         )
         .unwrap(),
         encoded
@@ -173,60 +172,19 @@ fn shared_waits_name_their_source_and_the_server_they_were_read_from() {
 }
 
 #[test]
-fn wait_rows_keep_only_declared_category_and_native_names_in_shared_snapshots() {
+fn a_shared_scan_keeps_a_wait_that_culprit_does_not_know() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    let unknown = crate::WaitStat {
+    snapshot.waits = vec![crate::WaitStat {
         mechanism: None,
-        category: "private-category-canary".into(),
-        wait_type: Some("LCK_M_private-type-canary".into()),
+        category: "A new category".into(),
+        wait_type: Some("A_NEW_WAIT".into()),
         wait_ms: Some(11.25),
         tasks: Some(5.0),
-    };
-    let known =
-        crate::WaitStat { category: "Network".into(), wait_type: Some("ASYNC_NETWORK_IO".into()), ..unknown.clone() };
-    snapshot.waits = vec![unknown.clone(), known.clone()];
+    }];
     snapshot.workload.as_mut().unwrap().queries[0].waits = snapshot.waits.clone();
-    let share =
-        |source: &Snapshot| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, source)).unwrap();
-    let shared = share(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     for rows in [&shared.waits, &shared.queries()[0].waits] {
-        assert_eq!(rows[0].category, culprit_model::REDACTED_PLACEHOLDER);
-        assert!(rows[0].wait_type.is_none());
-        assert_eq!(rows[0].wait_ms, unknown.wait_ms);
-        assert_eq!(rows[0].tasks, unknown.tasks);
-        assert_eq!(rows[1].category, known.category);
-        assert_eq!(rows[1].wait_type, known.wait_type);
-    }
-    assert_eq!(snapshot.waits[0].wait_type, unknown.wait_type);
-    assert_eq!(serde_json::to_value(&shared.waits).unwrap(), serde_json::to_value(&share(&shared).waits).unwrap());
-    let mut foreign = known;
-    super::redact_wait_stat(&mut foreign, &culprit_postgres_portable::PROFILE);
-    assert!(foreign.wait_type.is_none());
-}
-
-#[test]
-fn wait_display_labels_are_exact_localized_and_owned_but_never_mechanisms() {
-    let postgres = &culprit_postgres_portable::PROFILE;
-    let native = crate::engines::native_spec_for_id(postgres.id);
-    for language in ["en", "de"] {
-        let label = culprit_model::i18n::scope(language, || culprit_model::t!("provider.postgres.wait.data_files"));
-        let mut row = crate::WaitStat {
-            category: "IO".into(),
-            wait_type: Some(label.clone()),
-            wait_ms: Some(11.25),
-            tasks: None,
-            mechanism: None,
-        };
-        super::redact_wait_stat(&mut row, postgres);
-        assert_eq!(row.wait_type.as_deref(), Some(label.as_str()));
-        assert!(native.wait_rules().mechanism(&label).is_none());
-        assert!(row.mechanism.is_none());
-        super::redact_wait_stat(&mut row, &culprit_mssql_portable::PROFILE);
-        assert!(row.wait_type.is_none());
-        row.wait_type = Some(format!("{label} private-suffix"));
-        super::redact_wait_stat(&mut row, postgres);
-        assert!(row.wait_type.is_none());
-        assert_eq!(row.wait_ms, Some(11.25));
+        assert_eq!(serde_json::to_value(rows).unwrap(), serde_json::to_value(&snapshot.waits).unwrap());
     }
 }
