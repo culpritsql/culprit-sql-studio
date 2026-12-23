@@ -1,11 +1,12 @@
 //! Recognize requested checkpoints without attributing them to WAL volume.
 
+use crate::PostgresCheck;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, MetricEvidence, MetricValue, Scan, Verdict, Wording,
     Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
-use culprit_model::{CheckId, Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
+use culprit_model::{Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
 use std::sync::LazyLock;
 
 const WAL_SIZE: &str = "max_wal_size";
@@ -112,7 +113,7 @@ fn words(c: &RequestedCheckpoints<'_>, how: String) -> Words {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("checkpoint-pressure").expect("declared check ID"),
+        PostgresCheck::CheckpointPressure,
         Category::Configuration,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::CHECKPOINTS_REQUESTED),

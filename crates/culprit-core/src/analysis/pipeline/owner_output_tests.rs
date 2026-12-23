@@ -11,8 +11,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
 
+culprit_check_kit::check_list! {
+    enum FixtureCheck {
+        Fixture = "fixture-check",
+    }
+}
+
 fn fixture_id() -> culprit_model::CheckId {
-    culprit_model::CheckId::parse("fixture-check").unwrap()
+    culprit_check_kit::ListedCheck::id(FixtureCheck::Fixture)
 }
 
 impl Check for FixedFinding {
@@ -136,7 +142,7 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
     // A finding family may deliberately differ from the owning check. Its family never proves check ownership.
     let mut plugin = Portable {
         declaration: CheckDecl::new(
-            fixture_id(),
+            FixtureCheck::Fixture,
             Category::Queries,
             &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
             || CheckText { title: "Test".into(), description: "Test".into() },

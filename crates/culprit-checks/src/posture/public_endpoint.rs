@@ -4,9 +4,9 @@ use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
-    applicability: Applicability::OptIn(OptInCheck::PublicEndpoint),
+    applicability: Applicability::OptIn,
     ..CheckDecl::new(
-        CheckId::parse("public-endpoint").expect("declared check ID"),
+        SharedCheck::PublicEndpoint,
         Category::Posture,
         &[Requirement::Posture(PostureMeasure::PublicEndpoint)],
         || culprit_check_kit::CheckText {

@@ -3,16 +3,14 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, OptInCheck, Scan, Verdict, Wording,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, SharedCheck, Verdict, Wording,
     Words, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
 };
 use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
-use culprit_model::{
-    CheckId, Engine, EngineRefusal, Fix, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key, t,
-};
+use culprit_model::{Engine, EngineRefusal, Fix, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -26,7 +24,7 @@ pub struct NativeAdvice {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("replica-lag").expect("declared check ID"),
+        SharedCheck::ReplicaLag,
         Category::Configuration,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
@@ -34,7 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.replica_lag.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::ReplicaLag);
+    declaration.applicability = Applicability::OptIn;
     declaration.refine_role = Some(FindingRole::ReplicaLag);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
     // Normalized rows alone cannot qualify complete native replication coverage.

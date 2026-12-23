@@ -1,7 +1,7 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
-use culprit_check_kit::OptInCheck;
+use culprit_check_kit::SharedCheck;
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::{FileKind, resources::FileScope};
 
@@ -1430,7 +1430,7 @@ fn failure_counts_without_an_owner_policy_cannot_borrow_another_engines_error_ad
             ..Default::default()
         },
     );
-    let findings = super::run_opted_in("failing-query", &source, OptInCheck::FailingQuery);
+    let findings = super::run_opted_in("failing-query", &source, SharedCheck::FailingQuery);
     assert!(findings.is_empty(), "opting in does not declare a native failure source");
 }
 

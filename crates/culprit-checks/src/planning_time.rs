@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, OptInCheck, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -21,11 +21,11 @@ use culprit_model::finding::{
 };
 use culprit_model::resources::CompilationMemory;
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("planning-time").expect("declared check ID"),
+        SharedCheck::PlanningTime,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Planning)],
         || culprit_check_kit::CheckText {
@@ -33,7 +33,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.planning_time.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::PlanningTime);
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });

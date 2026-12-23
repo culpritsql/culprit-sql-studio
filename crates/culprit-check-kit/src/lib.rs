@@ -58,15 +58,17 @@ pub mod workload_family;
 pub mod workload_finding;
 
 mod check;
+mod check_list;
 pub mod recipes;
 mod scan;
 mod wording;
 
 pub use check::{
     Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, GradedSignal, ImpactEvidence,
-    MetricEvidence, MetricValue, OptInCheck, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, run_diagnosis,
-    run_diagnosis_with, severity_score, share_score, word_decision,
+    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, run_diagnosis, run_diagnosis_with,
+    severity_score, share_score, word_decision,
 };
+pub use check_list::{ListedCheck, SharedCheck};
 pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
 pub use wording::{IndexTarget, Wording};
 

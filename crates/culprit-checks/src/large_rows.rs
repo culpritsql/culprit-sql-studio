@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use crate::refine::{MAX_REFINE_SQL_BYTES, RefineTable, admitted_query_plan};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, OptInCheck, Scan, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, SharedCheck,
+    Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::requirements::{Requirement, TableMeasure},
     statement_handle::{TableTarget, is_write_statement},
@@ -14,7 +14,7 @@ use culprit_check_kit::{
 };
 use culprit_model::waits::WaitStat;
 use culprit_model::{
-    CheckId, CheckPlans, Fix, Profile, Result, SectionProvenance, ServerInfo, Severity, Unit, UtcInstant,
+    CheckPlans, Fix, Profile, Result, SectionProvenance, ServerInfo, Severity, Unit, UtcInstant,
     catalog::{ColumnInfo, TableStat},
     finding::{
         Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, FindingLargeRows,
@@ -40,7 +40,7 @@ pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCost
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("large-rows").expect("declared check ID"),
+        SharedCheck::LargeRows,
         Category::Maintenance,
         &[Requirement::Tables(TableMeasure::RowSize)],
         || culprit_check_kit::CheckText {
@@ -48,7 +48,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.large_rows.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::LargeRows);
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });

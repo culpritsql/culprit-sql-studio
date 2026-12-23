@@ -1,0 +1,94 @@
+//! The checks an owner ships, each named once.
+//!
+//! A declaration takes its ID from its owner's list, and the host's table has a row for each entry. So a check that was
+//! written but never registered doesn't compile.
+
+/// An entry of a list that [`check_list!`](macro@crate::check_list) made.
+pub trait ListedCheck: Copy {
+    /// The check's ID in reports, commands and dismissals.
+    fn name(self) -> &'static str;
+
+    fn id(self) -> culprit_model::CheckId {
+        culprit_model::CheckId::parse(self.name()).expect("a listed check has a valid ID")
+    }
+}
+
+/// Name the checks of one owner. A declaration accepts only an entry of such a list.
+#[macro_export]
+macro_rules! check_list {
+    ($(#[$doc:meta])* $vis:vis enum $list:ident { $($check:ident = $name:literal,)+ }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        $vis enum $list {
+            $($check,)+
+        }
+
+        // A list needs neither of these when nobody asks for them.
+        #[allow(dead_code)]
+        impl $list {
+            pub const ALL: &'static [Self] = &[$(Self::$check,)+];
+
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$check => $name,)+
+                }
+            }
+        }
+
+        impl $crate::ListedCheck for $list {
+            fn name(self) -> &'static str {
+                Self::name(self)
+            }
+        }
+    };
+}
+
+check_list! {
+    /// The checks that more than one engine can run. Some of them wait until an engine's
+    /// [analysis policy](crate::engine_policy::EngineAnalysisPolicy) lists them, because not every engine has the
+    /// evidence they need.
+    pub enum SharedCheck {
+        AuditDisabled = "audit-disabled",
+        BackupRetentionShort = "backup-retention-short",
+        BigResult = "big-result",
+        ChattyQuery = "chatty-query",
+        Config = "config",
+        ConnectionChurn = "connection-churn",
+        Deadlocks = "deadlocks",
+        DuplicateIndex = "duplicate-index",
+        FailingQuery = "failing-query",
+        FilteredScan = "filtered-scan",
+        HeavyQuery = "heavy-query",
+        HeldCleanup = "held-cleanup",
+        IntegrityCheckOverdue = "integrity-check-overdue",
+        LargeRows = "large-rows",
+        LockTime = "lock-time",
+        LogVolume = "log-volume",
+        NetworkWait = "network-wait",
+        OperationalErrors = "operational-errors",
+        OverIndexed = "over-indexed",
+        OverlappingIndex = "overlapping-index",
+        ParameterSensitive = "parameter-sensitive",
+        PasswordAuthEnabled = "password-auth-enabled",
+        PlanInsights = "plan-insights",
+        PlanWarnings = "plan-warnings",
+        PlanningTime = "planning-time",
+        PublicEndpoint = "public-endpoint",
+        QueryFamily = "query-family",
+        Regression = "regression",
+        RepeatedRequest = "repeated-request",
+        ReplicaLag = "replica-lag",
+        ScanHeavy = "scan-heavy",
+        SequenceCapacity = "sequence-capacity",
+        SlowStorage = "slow-storage",
+        StaleStatistics = "stale-stats",
+        TableBloat = "table-bloat",
+        TempSpill = "temp-spill",
+        UnencryptedConnections = "unencrypted-connections",
+        UnindexedForeignKey = "unindexed-fk",
+        UnstableQuery = "unstable-query",
+        UntrustedConstraint = "untrusted-constraint",
+        UnusedIndex = "unused-index",
+        WorkerPressure = "worker-pressure",
+    }
+}

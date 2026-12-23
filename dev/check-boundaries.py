@@ -27,7 +27,7 @@ from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
     RustNames, RustSources, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
-    import_paths, item_end, manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file,
+    import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
@@ -1394,6 +1394,8 @@ CHECK_REGISTRATION = re.compile(
 )
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
+CHECK_LIST = re.compile(r"\bcheck_list\s*!\s*\{")
+LISTED_CHECK = re.compile(r"\b(\w+)\s*::\s*(\w+)\s*,")
 
 
 CHECK_REQUIREMENTS = re.compile(r",\s*&\s*\[\s*Requirement\s*::\s*\w+")
@@ -1402,8 +1404,6 @@ ADDITIONAL_OBSERVATION = re.compile(r"\bRequirement\s*::\s*Additional\s*\(")
 
 class RegisteredCheckDeclaration(NamedTuple):
     identity: str
-    path: Path
-    id_argument: int | None
     observation: bool
 
 
@@ -1412,17 +1412,6 @@ def lazy_check_initializer(syntax, declaration):
     if not init:
         return None
     return init.end(), after_balanced(syntax, init.end(), PARENTHESES, "(")
-
-
-def declared_check_id(body, constant_value):
-    ids = re.findall(
-        r'\bCheckId::parse\(\s*(?:"([a-z0-9_-]+)"|(\w+))\s*\)',
-        body,
-    )
-    if len(ids) != 1:
-        return None
-    literal, constant = ids[0]
-    return literal or constant_value(constant)
 
 
 def analysis_sources(crates):
@@ -1455,93 +1444,61 @@ def check_registrations(path, syntax, *, source=None, offset=0):
     return registered
 
 
-# Only an ID immediately consumed by the declaration itself is a construction site.
-# Keep the registration path as the owner of all other ID operations.
-DECLARED_ID_ARGUMENT = re.compile(
-    r"\bCheckDecl\s*::\s*new\s*\(\s*(?:\w+::)*(?P<parse>CheckId::parse)\(\s*\w*\s*\)"
-    r"\s*\.\s*(?:expect|unwrap)\s*\(\s*\)\s*,"
-)
-
-
-TYPED_CHECK_FAMILY = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckId\s*>")
-TYPED_CHECK_ARGUMENT = re.compile(
-    rf"\bCheckDecl\s*::\s*new\s*\(\s*({PATH.pattern})\s*\.\s*clone\s*\(\s*\)\s*,"
-)
-
-
 def declaration_crate(manifest):
     data = tomllib.loads(manifest.read_text())
     return data.get("lib", {}).get("name") or data["package"]["name"].replace("-", "_")
 
 
-def check_kit_families(crates, rust):
-    """Shared finding namespaces are typed IDs, distinct from an engine's check policy."""
-    families = {}
-    manifest = crates / "culprit-check-kit/Cargo.toml"
-    if not manifest.is_file():
-        return families
-    package = declaration_crate(manifest)
-    for path, code in rust.under(manifest.parent / "src"):
-        if "CheckId" not in code:
-            continue
-        for module in rust.modules[path]:
-            for family in TYPED_CHECK_FAMILY.finditer(module.surface):
-                initializer = lazy_check_initializer(module.syntax, family)
-                if not initializer:
-                    continue
-                start, end = initializer
-                body = module.body[start:end - 1]
-                identity = re.fullmatch(
-                    r'\s*\|\s*\|\s*CheckId::parse\(\s*"([a-z0-9_-]+)"\s*\)\s*\.\s*'
-                    r'(?:unwrap\(\)|expect\("[^"]*"\))\s*', body,
-                )
-                key = (package, *module.name, family[1])
-                families[key] = identity[1] if identity and key not in families else None
-    return families
+def listed_checks(manifests, rust):
+    """The ID of each entry in the owners' lists. The compiler proves that a declaration takes such an entry."""
+    identities = {}
+    for manifest in manifests:
+        for path, code in rust.under(manifest.parent / "src"):
+            if "check_list!" not in code:
+                continue
+            for module in rust.modules[path]:
+                for call in CHECK_LIST.finditer(module.syntax):
+                    end = after_balanced(module.syntax, call.end(), BRACES, "{")
+                    if name := re.search(r"\benum\s+(\w+)", module.syntax[call.end():end]):
+                        for entry, identity in re.findall(r'\b(\w+)\s*=\s*"([a-z0-9_-]+)"', module.body[call.end():end]):
+                            identities[name[1], entry] = identity
+    return identities
 
 
 def check_declarations(crates, rust):
     """Only direct owner statics in Kit, Checks and Knowledge declare shipped checks."""
     declarations = {}
-    families = check_kit_families(crates, rust)
     manifests = [
         *(crates / "culprit-check-kit").glob("Cargo.toml"),
         *(crates / "culprit-checks").glob("Cargo.toml"),
         *(crates / "engines").glob("*/knowledge/Cargo.toml"),
     ]
+    identities = listed_checks(manifests, rust)
     for manifest in sorted(manifests):
         package = declaration_crate(manifest)
         for path, code in rust.under(manifest.parent / "src"):
             if "CheckDecl" not in code:
                 continue
             for module in rust.modules[path]:
-                constants = {}
-                for _, _, name, value in string_constants(module.body, module_item_surface(module.surface)):
-                    constants[name] = value if name not in constants else None
                 for declaration in CHECK_DECLARATION.finditer(module.surface):
                     key = (package, *module.name, declaration[1])
                     if key in declarations:
                         declarations[key] = None
                         continue
-                    declarations[key] = registered_declaration(module, declaration, constants, families)
-    return declarations
+                    declarations[key] = registered_declaration(module, declaration, identities)
+    return declarations, identities
 
 
-def registered_declaration(module, declaration, constants, families):
+def registered_declaration(module, declaration, identities):
     initializer = lazy_check_initializer(module.syntax, declaration)
     if not initializer:
         return None
     body, end = initializer
-    identity = declared_check_id(module.body[body:end], constants.get)
-    shared = TYPED_CHECK_ARGUMENT.findall(module.syntax, body, end)
-    if shared:
-        identity = families.get(path_parts(shared[0])) if len(shared) == 1 and not identity else None
-    if not identity or not CHECK_REQUIREMENTS.search(module.syntax, body, end):
+    listed = [identities[entry] for entry in LISTED_CHECK.findall(module.syntax, body, end) if entry in identities]
+    if len(listed) != 1 or not CHECK_REQUIREMENTS.search(module.syntax, body, end):
         return None
     additional = ADDITIONAL_OBSERVATION.search(module.syntax, body, end)
-    constructor = DECLARED_ID_ARGUMENT.search(module.syntax, body, end)
-    site = module.offset + constructor.start("parse") if constructor else None
-    return RegisteredCheckDeclaration(identity, module.path, site, additional is not None)
+    return RegisteredCheckDeclaration(listed[0], additional is not None)
 
 
 def imported_check_values(module, values):
@@ -1558,10 +1515,10 @@ def imported_check_values(module, values):
     return resolved
 
 
-def check_owners(crates, rust, declaration_sites=None):
+def check_owners(crates, rust):
     """Follow each registered path to its unique declaration in the actual import scope."""
     owners = {}
-    declarations = check_declarations(crates, rust)
+    declarations, identities = check_declarations(crates, rust)
     for source in analysis_sources(crates):
         for path, body in rust.under(source / "checks"):
             for module in rust.modules[path]:
@@ -1577,11 +1534,13 @@ def check_owners(crates, rust, declaration_sites=None):
                         raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
                     if declared.identity in owners:
                         raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
-                    if declaration_sites is not None and declared.id_argument is not None:
-                        declaration_sites.add((declared.path, declared.id_argument))
                     owners[declared.identity] = {path}
     if rust.strict and not owners:
         raise RuntimeError("no production check IDs found in analysis checks")
+    # The compiler proves this for the lists that Core's table names, but not for the list of a new engine.
+    for (owner, entry), identity in identities.items() if rust.strict else ():
+        if identity not in owners:
+            raise RuntimeError(f"{owner}::{entry} ({identity}) is listed, but Core doesn't register it")
     return owners
 
 
@@ -1738,16 +1697,13 @@ def legacy_switch_sites(root, rust):
 def check_id_ceilings(root, rust):
     # ID registrations and operations only in files reached through include! escape this module walk.
     crates = root / "crates"
-    declaration_sites = set()
-    owners = check_owners(crates, rust, declaration_sites)
+    owners = check_owners(crates, rust)
     for scope, (comparison_ceiling, operation_ceiling) in CHECK_ID_CEILINGS.items():
         comparisons, operations = [], []
         directories = analysis_sources(crates) if scope == "culprit-checks" else (crates / scope,)
         for directory in directories:
             for path, body in rust.under(directory):
                 for field, offset, excerpt in check_id_operations(body, owners, path):
-                    if field == "check_id" and (path, offset) in declaration_sites:
-                        continue
                     site = location(path.relative_to(root), body, offset, excerpt)
                     if field == "comparison":
                         comparisons.append(site)

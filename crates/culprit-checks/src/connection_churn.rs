@@ -4,19 +4,19 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    OptInCheck, Scan, Verdict, Wording, Words,
+    Scan, SharedCheck, Verdict, Wording, Words,
     connection_churn::{ConnectionChurnRule, ConnectionEvidence},
     evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::{ConnectionOutcomeRate, signal_id};
-use culprit_model::{CheckId, Engine, MeasurementScope, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, MeasurementScope, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("connection-churn").expect("declared check ID"),
+        SharedCheck::ConnectionChurn,
         Category::Configuration,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
@@ -24,7 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.connection_churn.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::ConnectionChurn);
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
     declaration
 });

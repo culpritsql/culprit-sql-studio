@@ -2,7 +2,7 @@ use super::{Finding, LockTimeCheck, QueryStat, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::WaitStat;
 use culprit_check_kit::{
-    OptInCheck,
+    SharedCheck,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
 };
 use culprit_model::waits::{QueryWaitCoverage, WaitClass};
@@ -73,7 +73,7 @@ fn the_pipeline_uses_one_policy_registry_for_failures_and_lock_exclusions() {
     let analyze = |pipeline: Pipeline| pipeline.run_admitted(snapshot.clone(), &roster, owner).unwrap();
     static OWNER_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::MYSQL;
     static WITHOUT_ERRORS: EngineAnalysisPolicy = EngineAnalysisPolicy {
-        opt_in_checks: &[OptInCheck::FailingQuery],
+        opt_in_checks: &[SharedCheck::FailingQuery],
         ..EngineAnalysisPolicy::default_for(&OWNER_ID)
     };
     let native = analyze(Pipeline::builtin());

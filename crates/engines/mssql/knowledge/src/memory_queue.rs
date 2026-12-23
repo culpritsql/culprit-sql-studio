@@ -1,5 +1,6 @@
 //! Interpret SQL Server's measured memory queue and qualified native grant points independently.
 
+use crate::MssqlCheck;
 use culprit_check_kit::wait_policy::DatabaseWaitWindow;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
@@ -24,7 +25,7 @@ const MINUTE_MS: f64 = 60_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
-        culprit_model::CheckId::parse("memory-queue").expect("declared check ID"),
+        MssqlCheck::MemoryQueue,
         Category::Configuration,
         &[Requirement::CurrentDatabaseQueue(signal_id::MEMORY_GRANTS_PENDING)],
         || culprit_check_kit::CheckText {

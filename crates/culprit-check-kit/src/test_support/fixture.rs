@@ -12,7 +12,7 @@ use culprit_model::{
 };
 
 use super::profile;
-use crate::{Contributed, Contributions, OptInCheck, Scan, engine_policy::AnalysisPolicies};
+use crate::{Contributed, Contributions, Scan, SharedCheck, engine_policy::AnalysisPolicies};
 
 /// Where every table lives unless a test says otherwise.
 pub(super) const SCHEMA: &str = "app";
@@ -288,11 +288,11 @@ impl FixtureScan {
 
     /// Open the scan through the same admission a check gets in production, on an engine that opted in to every check.
     pub fn scan(&self) -> Scan<'_> {
-        self.scan_opted_in(OptInCheck::ALL)
+        self.scan_opted_in(SharedCheck::ALL)
     }
 
     /// The scan on an engine that opted in to only these checks.
-    pub fn scan_opted_in(&self, checks: &'static [OptInCheck]) -> Scan<'_> {
+    pub fn scan_opted_in(&self, checks: &'static [SharedCheck]) -> Scan<'_> {
         self.roster.admit_value(&self.base).unwrap();
         let mut scan = Scan::open(&self.base, self.engine, &self.contributions, &self.policies).unwrap();
         scan.opt_in_checks = checks;

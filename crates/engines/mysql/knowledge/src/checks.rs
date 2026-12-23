@@ -1,6 +1,7 @@
 //! MySQL and MariaDB checks over qualified catalog and measured evidence. Selection of plan and
 //! workload ownership happens at admission. Wording reads the selected case, not a Core snapshot.
 
+use crate::MysqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -9,7 +10,7 @@ use culprit_check_kit::{
 };
 
 use culprit_model::{
-    CheckId, Fix, Result, Severity, Unit, catalog_key,
+    Fix, Result, Severity, Unit, catalog_key,
     finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
     format, t,
 };
@@ -54,7 +55,7 @@ fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
 
 pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("cluster-health").expect("declared check ID"),
+        MysqlCheck::ClusterHealth,
         Category::Configuration,
         &[Requirement::Additional(&[crate::reads::sources::CLUSTER_HEALTH.name])],
         || culprit_check_kit::CheckText {
@@ -259,7 +260,7 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
     use culprit_model::resources::signal_id;
     let mut declaration = CheckDecl::new(
-        CheckId::parse("row-lock-waits").expect("declared check ID"),
+        MysqlCheck::RowLockWaits,
         Category::Queries,
         &[Requirement::Pressure { signal: Some(signal_id::ROW_LOCK_AVG), timed_files: false, complete: true }],
         || culprit_check_kit::CheckText {

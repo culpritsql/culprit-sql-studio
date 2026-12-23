@@ -1,5 +1,6 @@
 //! Match measured optimizer guesses to known histogram and index catalogs.
 
+use crate::MysqlCheck;
 use crate::index_advice::table_statement;
 use culprit_model::{AdviceIdentifierQuote, SuggestedSql};
 use culprit_mysql_portable::advice_fragments as sql;
@@ -14,7 +15,7 @@ use culprit_check_kit::{
     workload_finding::{query_impact, severity_for_statement_share},
 };
 use culprit_model::{
-    CheckId, EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, SnapshotBase, Unit,
+    EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, SnapshotBase, Unit,
     catalog::{ColumnHistogram, IndexStat},
     finding::{Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind},
     format, key,
@@ -102,7 +103,7 @@ pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) ->
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("missing-histogram").expect("declared check ID"),
+        MysqlCheck::MissingHistogram,
         Category::Maintenance,
         &[Requirement::Query(QueryMeasure::Histograms)],
         || culprit_check_kit::CheckText {

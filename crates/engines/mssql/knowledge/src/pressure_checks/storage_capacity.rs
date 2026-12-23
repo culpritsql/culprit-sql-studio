@@ -1,5 +1,6 @@
 //! Decide storage capacity from exact native measurements or independently supported chart data.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
@@ -12,7 +13,7 @@ use culprit_check_kit::{
 use culprit_model::file_kind::FileKind;
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::FileScope;
-use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{i18n::MessageValue, message};
 
 pub const CAPACITY_WARNING_PERCENT: u32 = 90;
@@ -20,7 +21,7 @@ pub const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("storage-capacity").expect("declared check ID"),
+        MssqlCheck::StorageCapacity,
         Category::Configuration,
         &[Requirement::Observed(Observation::Spaces, &CAPACITY_SOURCES)],
         || culprit_check_kit::CheckText {

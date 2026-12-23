@@ -235,7 +235,7 @@ pub struct FilteredScan<'s> {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("filtered-scan").expect("declared check ID"),
+        SharedCheck::FilteredScan,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::FilteredScans)],
         || culprit_check_kit::CheckText {
@@ -243,7 +243,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.filtered_scan.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::FilteredScan);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::FilteredScan);
     declaration.index_advice = Some(IndexAdviceRole::Add);

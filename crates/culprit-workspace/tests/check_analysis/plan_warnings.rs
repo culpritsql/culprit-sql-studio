@@ -1,6 +1,6 @@
 //! Which of SQL Server's conversion warnings are a type mismatch worth a finding.
 
-use culprit_check_kit::OptInCheck;
+use culprit_check_kit::SharedCheck;
 use culprit_core::SnapshotDraft as Snapshot;
 
 fn snapshot() -> Snapshot {
@@ -194,7 +194,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
     );
     let said = |s: Snapshot| {
         let findings = if s.server.engine == culprit_portable_roster::engine_ids::SQLITE {
-            super::run_opted_in("plan-warnings", &s, OptInCheck::PlanWarnings)
+            super::run_opted_in("plan-warnings", &s, SharedCheck::PlanWarnings)
         } else {
             super::run("plan-warnings", &s)
         };

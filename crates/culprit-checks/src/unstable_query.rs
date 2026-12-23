@@ -6,7 +6,7 @@ use crate::refine::WriteSuccessorIndex;
 use crate::table_catalog::TableCatalogIndex;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -18,7 +18,7 @@ use culprit_check_kit::{
     workload_finding::{number, query_impact, rate_per_day_of},
 };
 use culprit_model::{
-    CheckId, EngineId, EngineRefusal, Fix, Profile, Result, Severity, Unit, WorkloadKind,
+    EngineId, EngineRefusal, Fix, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::{ForeignKey, Setting},
     finding::{Category, Confidence, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
@@ -37,7 +37,7 @@ type PlanOwners = BTreeMap<usize, EngineId>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse("unstable-query").expect("declared check ID"),
+        SharedCheck::UnstableQuery,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Variance)],
         || culprit_check_kit::CheckText {

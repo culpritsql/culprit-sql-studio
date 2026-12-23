@@ -1,5 +1,6 @@
 //! SQL Server lock escalations over admitted index and statement evidence.
 
+use crate::MssqlCheck;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::requirements::Requirement,
@@ -9,7 +10,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
-    CheckId, EngineOwners, EngineRefusal, Fix, Platform, ResetMarker, Result, ServerInfo, Severity, Unit,
+    EngineOwners, EngineRefusal, Fix, Platform, ResetMarker, Result, ServerInfo, Severity, Unit,
     finding::{Actionability, Category, Confidence, FindingRole, QueryRef, SubjectKind, VerificationBasis},
     format,
     i18n::{Message, MessageValue},
@@ -26,7 +27,7 @@ use crate::catalog::index_operations::contention::history::events::ESCALATIONS_M
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
-        CheckId::parse("lock-escalations").expect("declared check ID"),
+        MssqlCheck::LockEscalations,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {

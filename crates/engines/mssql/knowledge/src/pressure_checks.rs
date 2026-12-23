@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Verdict};
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
-use culprit_model::{CheckId, EngineId, MetricKey, Severity, Unit, format, t};
+use culprit_model::{EngineId, MetricKey, Severity, Unit, format, t};
 
 pub mod compile_pressure;
 pub mod sync_stats_refresh;
@@ -12,12 +12,12 @@ pub mod utilization;
 static OWNERS: &[EngineId] = &[culprit_mssql_portable::ID];
 
 pub(super) fn declaration(
-    id: CheckId,
+    check: crate::MssqlCheck,
     category: Category,
     requires: &'static [culprit_check_kit::evidence::requirements::Requirement<'static>],
     text: fn() -> culprit_check_kit::CheckText,
 ) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, category, requires, text);
+    let mut declaration = CheckDecl::new(check, category, requires, text);
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration
 }

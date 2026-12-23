@@ -1,5 +1,6 @@
 //! SQL Server's pure read declarations and native authority checks.
 
+pub use check_list::MssqlCheck;
 pub use culprit_mssql_portable::ID;
 pub use culprit_mssql_portable::mssql_statistics_target as statistics_maintenance_table;
 
@@ -17,6 +18,7 @@ pub mod backup_history;
 #[cfg(feature = "native-reads")]
 pub mod capture_recipes;
 pub mod catalog;
+mod check_list;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;
 pub mod config_check;

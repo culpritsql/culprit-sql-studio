@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
-    Verdict, Wording, Words, evidence::requirements::Requirement,
+    SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, Setting};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::i18n;
 use culprit_model::profile::{ConstraintContext, ConstraintGuidance};
 use culprit_model::{
-    CheckId, ConstraintValidation, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
+    ConstraintValidation, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
 };
 
 const METRIC: &str = key!("check.untrusted_constraint.metric.constraints");
@@ -32,7 +32,7 @@ fn applies(engine: Engine) -> bool {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("untrusted-constraint").expect("declared check ID"),
+        SharedCheck::UntrustedConstraint,
         Category::Maintenance,
         &[Requirement::Source(culprit_model::coverage::sources::CONSTRAINTS)],
         || culprit_check_kit::CheckText {

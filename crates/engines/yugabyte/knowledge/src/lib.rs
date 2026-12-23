@@ -3,9 +3,11 @@
 #[cfg(test)]
 mod bindings;
 
+pub use check_list::YugabyteCheck;
 pub use family_knowledge as family;
 pub mod activity;
 pub mod analysis_policy;
+mod check_list;
 pub mod cluster_waits;
 pub mod dashboard;
 pub mod diagnostic_incident;

@@ -1,4 +1,4 @@
-use culprit_check_kit::{Applicability, OptInCheck};
+use culprit_check_kit::{Applicability, SharedCheck};
 use culprit_checks::pipeline::detect;
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 use culprit_model::finding::{Category, CheckInfo};
@@ -83,6 +83,12 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
     assert!(result.is_err());
 }
 
+culprit_check_kit::check_list! {
+    enum ObservedCheck {
+        Any = "test-observer",
+    }
+}
+
 #[test]
 fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_in_order() {
     use culprit_check_kit::{Check, CheckDecl, Contributions, Scan};
@@ -112,15 +118,18 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
     let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let calls = Mutex::new(Vec::new());
     let observe = |id, name| Observer {
-        declaration: CheckDecl::new(
+        declaration: CheckDecl {
             id,
-            Category::Queries,
-            &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
-            || culprit_check_kit::CheckText {
-                title: "Observer".into(),
-                description: "Records which check was selected.".into(),
-            },
-        ),
+            ..CheckDecl::new(
+                ObservedCheck::Any,
+                Category::Queries,
+                &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
+                || culprit_check_kit::CheckText {
+                    title: "Observer".into(),
+                    description: "Records which check was selected.".into(),
+                },
+            )
+        },
         calls: &calls,
         name,
     };
@@ -395,17 +404,19 @@ fn every_check_runs_on_the_engines_in_the_table() {
     assert_eq!(runs, table);
 }
 
-/// A policy that lists a check would otherwise ask for nothing, or for two.
+/// Listing a check that runs everywhere anyway would look like a decision of that engine.
 #[test]
-fn each_opt_in_belongs_to_one_check() {
-    let mut asked: Vec<_> = crate::analysis::checks::builtins()
-        .filter_map(|check| match check.declaration().applicability {
-            Applicability::OptIn(check) => Some(check),
-            _ => None,
-        })
+fn a_policy_lists_only_checks_that_wait_for_it() {
+    let waiting: Vec<_> = crate::analysis::checks::builtins()
+        .map(|check| check.declaration())
+        .filter(|declaration| matches!(declaration.applicability, Applicability::OptIn))
         .collect();
-    asked.sort();
-    assert_eq!(asked, OptInCheck::ALL);
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let listed = crate::engines::builtin_analysis_policies().opt_in_checks(engine);
+        let others: Vec<_> =
+            listed.iter().filter(|check| !waiting.iter().any(|declared| declared.id == check.name())).collect();
+        assert!(others.is_empty(), "{} lists {others:?}", engine.id());
+    }
 }
 
 #[test]
@@ -447,7 +458,7 @@ fn an_engine_that_runs_the_connection_check_says_how_to_judge_connections() {
     for engine in culprit_portable_roster::builtin_roster().engines() {
         let policy = policies.get(engine).unwrap();
         assert_eq!(
-            policy.opt_in_checks.contains(&OptInCheck::ConnectionChurn),
+            policy.opt_in_checks.contains(&SharedCheck::ConnectionChurn),
             policy.connection_churn.is_some(),
             "{}",
             engine.id()

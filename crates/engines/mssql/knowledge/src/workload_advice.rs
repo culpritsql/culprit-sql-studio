@@ -1,7 +1,7 @@
 //! SQL Server Query Store diagnoses over owner-qualified scan evidence.
 use culprit_check_kit::{Applicability, CheckDecl, Decision, MetricEvidence, MetricValue, Verdict};
 use culprit_model::finding::{Category, Confidence, ElapsedTimeExplanation, FindingRole, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, MetricKey, Unit};
+use culprit_model::{Capability, MetricKey, Unit};
 
 pub mod capture;
 mod native;
@@ -18,12 +18,12 @@ pub(crate) fn handle(query: &culprit_model::workload::QueryStat) -> culprit_chec
 }
 
 fn declaration(
-    id: CheckId,
+    check: crate::MssqlCheck,
     role: FindingRole,
     requires: &'static [culprit_check_kit::evidence::requirements::Requirement<'static>],
     text: fn() -> culprit_check_kit::CheckText,
 ) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Queries, requires, text);
+    let mut declaration = CheckDecl::new(check, Category::Queries, requires, text);
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::IntervalHistory];
     declaration.refine_role = Some(role);

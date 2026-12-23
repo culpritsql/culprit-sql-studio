@@ -9,7 +9,7 @@ use culprit_model::finding::BriefRules;
 use culprit_model::plan::{PlanRuleId, PortablePlan};
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
-use crate::OptInCheck;
+use crate::SharedCheck;
 use crate::connection_churn::ConnectionChurnRule;
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_catalog::PlanCatalog;
@@ -110,7 +110,7 @@ impl PlanAnalysisPolicy {
 pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
     /// The shared checks whose evidence this engine collects.
-    pub opt_in_checks: &'static [OptInCheck],
+    pub opt_in_checks: &'static [SharedCheck],
     /// How the engine judges new connections, if it runs that check.
     pub connection_churn: Option<&'static ConnectionChurnRule>,
     pub statements: StatementPolicy,
@@ -184,7 +184,7 @@ impl AnalysisPolicies {
         self.entries.get(engine.id().as_str()).copied()
     }
 
-    pub fn opt_in_checks(&self, engine: Engine) -> &'static [OptInCheck] {
+    pub fn opt_in_checks(&self, engine: Engine) -> &'static [SharedCheck] {
         self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.opt_in_checks)
     }
 

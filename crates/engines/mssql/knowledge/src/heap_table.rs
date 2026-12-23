@@ -1,5 +1,6 @@
 //! The cost of SQL Server heap tables from their observed forwarded reads.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -13,20 +14,22 @@ use culprit_check_kit::{
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{Category, Confidence, FindingFacts, FindingRole, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, SectionProvenance, Severity, Unit, format, key, t};
+use culprit_model::{Capability, Fix, MetricKey, Result, SectionProvenance, Severity, Unit, format, key, t};
 
 const MIN_HEAP_ROWS: f64 = 100_000.0;
 const TITLE_FORWARDED_PER_DAY: f64 = 1_000.0;
 const MEDIUM_FORWARDED_PER_DAY: f64 = 100_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("heap-table").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance, &[Requirement::Tables(TableMeasure::Heap)], || {
-        culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(
+        MssqlCheck::HeapTable,
+        Category::Maintenance,
+        &[Requirement::Tables(TableMeasure::Heap)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.heap_table.info.title"),
             description: culprit_model::t!("check.heap_table.info.description"),
-        }
-    });
+        },
+    );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::HeapTable);

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    OptInCheck, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -15,7 +15,7 @@ use culprit_check_kit::{
     workload_finding::{QueryImpact, number, query_impact, severity_for_statement_share},
 };
 use culprit_model::{
-    Capability, CheckId, EngineOwners, EngineRefusal, Fix, MetricKey, Result, Severity, Unit, WorkloadKind,
+    Capability, EngineOwners, EngineRefusal, Fix, MetricKey, Result, Severity, Unit, WorkloadKind,
     engine_owners::SharedEvidence,
     finding::{
         Actionability, AdviceDisposition, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts,
@@ -121,7 +121,7 @@ impl WarningEvidence {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse("plan-warnings").expect("declared check ID"),
+        SharedCheck::PlanWarnings,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::CapturedPlans)],
         || culprit_check_kit::CheckText {
@@ -129,7 +129,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_warnings.info.description"),
         },
     );
-    decl.applicability = Applicability::OptIn(OptInCheck::PlanWarnings);
+    decl.applicability = Applicability::OptIn;
     decl.capabilities = &[Capability::QueryPlans];
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
     decl

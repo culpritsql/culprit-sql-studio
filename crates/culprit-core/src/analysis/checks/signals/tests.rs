@@ -9,7 +9,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, WaitStat};
 use culprit_check_kit::{
-    OptInCheck,
+    SharedCheck,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
 };
 use culprit_model::SignalScope;
@@ -1711,7 +1711,7 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
     let roster = culprit_portable_roster::builtin_roster();
     static OWNER_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
     static NO_ADVICE: EngineAnalysisPolicy = EngineAnalysisPolicy {
-        opt_in_checks: &[OptInCheck::LargeRows],
+        opt_in_checks: &[SharedCheck::LargeRows],
         ..EngineAnalysisPolicy::default_for(&OWNER_ID)
     };
     let no_advice = AnalysisPolicies::default().with_entry(&NO_ADVICE).unwrap();

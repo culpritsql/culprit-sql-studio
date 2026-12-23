@@ -2081,11 +2081,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
         """One typed declaration per owner, addressable by testdb_knowledge::NAME."""
         root = "crates/engines/testdb/knowledge"
         self.write(f"{root}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        return self.write(f"{root}/src/lib.rs", "".join(
+        return self.write(f"{root}/src/lib.rs", self.check_list(**identities) + "".join(
             f'pub static {name}: LazyLock<CheckDecl> = LazyLock::new(|| '
-            f'CheckDecl::new(CheckId::parse("{identity}").unwrap(), category, &[Requirement::Settings], text));\n'
-            for name, identity in identities.items()
+            f'CheckDecl::new(TestCheck::{name}, category, &[Requirement::Settings], text));\n'
+            for name in identities
         ))
+
+    def check_list(self, **identities):
+        entries = "".join(f'{name} = "{identity}", ' for name, identity in identities.items())
+        return f"culprit_check_kit::check_list! {{ pub enum TestCheck {{ {entries}}} }}\n"
 
     def check_owners(self):
         return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
@@ -3249,55 +3253,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
-    def test_native_declaration_can_share_a_typed_family_only_through_its_declared_kit_owner(self):
-        kit = "crates/culprit-check-kit"
-        native = "crates/engines/testdb/knowledge"
-        self.write(f"{kit}/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
-        self.write(f"{native}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        family = self.write(f"{kit}/src/lib.rs", """
-            pub mod capacity {
-                pub static FAMILY: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("finite-table").unwrap());
-            }
-        """)
-        native_owner = self.write(f"{native}/src/lib.rs", """
-            pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                CheckDecl::new(culprit_check_kit::capacity::FAMILY.clone(), category, &[Requirement::Settings], text)
-            });
-        """)
-        registration = self.write("crates/culprit-core/src/analysis/checks/capacity.rs", """
-            check!(CapacityCheck: testdb_knowledge::POLICY, kit = run);
-        """)
-
-        self.assertEqual(self.check_owners(), {"finite-table": {registration}})
-        for source, before, replacement in (
-            (family, "pub mod capacity", "pub mod other"),
-            (family, "LazyLock<CheckId>", "LazyLock<String>"),
-            (family, "pub static FAMILY", "#[cfg(test)] pub static FAMILY"),
-            (family, "CheckId::parse", "arbitrary"),
-            (native_owner, "culprit_check_kit::", "another_crate::"),
-            (native_owner, ".clone()", ".other()"),
-            (native_owner, "CheckDecl::new", "select"),
-        ):
-            with self.subTest(replacement=replacement):
-                original = source.read_text()
-                self.assertIn(before, original)
-                source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
-                    self.check_owners()
-                source.write_text(original)
-
     def test_graded_signals_follow_only_the_imported_static_check_declaration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
+        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/lib.rs", self.check_list(CHURN="portable-churn", QUEUE="queue"))
         owner = self.write("crates/culprit-checks/src/lib.rs", """
             pub mod rates {
-                const ID: &str = "portable-churn";
                 pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                    CheckDecl::new(CheckId::parse(ID).expect("catalog"), category, &[Requirement::Settings], text)
+                    CheckDecl::new(TestCheck::CHURN, category, &[Requirement::Settings], text)
                 });
             }
             pub mod queue {
                 pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                    CheckDecl::new(CheckId::parse("queue").expect("catalog"), category, &[Requirement::Settings], text)
+                    CheckDecl::new(TestCheck::QUEUE, category, &[Requirement::Settings], text)
                 });
             }
         """)
@@ -3326,9 +3294,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_registrations_share_kit_declarations_without_accepting_other_crates(self):
         self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/check_list.rs", self.check_list(CONFIG="config"))
         owner = self.write("crates/culprit-check-kit/src/settings.rs", """
             pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-                CheckDecl::new(CheckId::parse("config").unwrap(), Category::Configuration, &[Requirement::Settings], text)
+                CheckDecl::new(TestCheck::CONFIG, Category::Configuration, &[Requirement::Settings], text)
             });
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/config.rs", """
@@ -3350,59 +3319,39 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     self.check_owners()
                 source.write_text(original)
 
-    def test_only_the_registered_constructor_argument_can_parse_a_declared_check_id(self):
+    def test_a_declared_check_id_is_not_parsed_or_compared_outside_its_registration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
-        owner = self.write("crates/culprit-checks/src/lib.rs", """
-            pub mod rates {
-                const ID: &str = "portable-churn";
-                pub struct Churn;
-                pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                    let mut policy = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), category, &[Requirement::Settings], text);
-                    policy.requires = &[Requirement::Rates];
-                    policy
-                });
-            }
-        """)
-        self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
-            use culprit_checks::rates::POLICY;
-            check!(PortableCheck: POLICY, kit = run);
-        """)
-        original = owner.read_text()
+        self.native_declarations(POLICY="portable-churn")
+        owner = self.write("crates/culprit-checks/src/lib.rs", "pub struct Churn;")
+        self.write("crates/culprit-core/src/analysis/checks/rates.rs",
+                   "check!(PortableCheck: testdb_knowledge::POLICY, kit = run);")
         BOUNDARIES.verify_ceilings(self.root)
         for operand in ('ID', '"portable-churn"'):
-            for operation in (
-                f'fn choose() {{ CheckId::parse({operand}); }}',
-                f'fn other() -> CheckDecl {{ CheckDecl::new(CheckId::parse({operand}).unwrap(), category, &[Requirement::Settings], text) }}',
-                f'fn choose() {{ finding.id == {operand}; }}',
-            ):
+            for operation in (f"CheckId::parse({operand});", f"finding.id == {operand};"):
                 with self.subTest(operation=operation):
-                    owner.write_text(original.replace("pub struct Churn;", f"pub struct Churn; {operation}"))
+                    owner.write_text(f'const ID: &str = "portable-churn"; fn choose() {{ {operation} }}')
                     with self.assertRaisesRegex(RuntimeError, r"1 other check-ID or rule operation"):
                         BOUNDARIES.verify_ceilings(self.root)
-        for expression in ("other", "CheckDecl::new_with_extra_rule"):
-            with self.subTest(expression=expression):
-                owner.write_text(original.replace("CheckDecl::new", expression))
-                with self.assertRaisesRegex(RuntimeError, r"1 other check-ID or rule operation"):
-                    BOUNDARIES.verify_ceilings(self.root)
 
     def test_check_registration_follows_only_the_imported_portable_or_native_declaration(self):
         checks = "crates/culprit-checks"
         native = "crates/engines/testdb/knowledge"
         self.write(f"{checks}/Cargo.toml", '[package]\nname = "culprit-checks"\n')
         self.write(f"{native}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/lib.rs", self.check_list(CHURN="portable-churn").replace("TestCheck", "SharedCheck"))
         portable = self.write(f"{checks}/src/lib.rs", """
             pub mod rates {
-                const ID: &str = "portable-churn";
                 pub static CHURN: LazyLock<CheckDecl> =
-                    LazyLock::new(|| CheckDecl::new(CheckId::parse(ID).unwrap(), category, &[Requirement::Settings], text));
+                    LazyLock::new(|| CheckDecl::new(SharedCheck::CHURN, category, &[Requirement::Settings], text));
             }
         """)
-        native_owner = self.write(f"{native}/src/lib.rs", """
+        native_owner = self.write(f"{native}/src/lib.rs", self.check_list(CHURN="native-churn", QUEUE="native-queue") + """
             pub mod rates {
                 pub static CHURN: LazyLock<CheckDecl> =
-                    LazyLock::new(|| CheckDecl::new(CheckId::parse("native-churn").unwrap(), category, &[Requirement::Settings], text));
+                    LazyLock::new(|| CheckDecl::new(crate::check_list::TestCheck::CHURN, category, &[Requirement::Settings], text));
                 pub static QUEUE: LazyLock<CheckDecl> =
-                    LazyLock::new(|| CheckDecl::new(CheckId::parse("native-queue").unwrap(), category, &[Requirement::Settings], text));
+                    LazyLock::new(|| CheckDecl::new(TestCheck::QUEUE, category, &[Requirement::Settings], text));
             }
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
@@ -3464,6 +3413,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "observation binding disagrees"):
             self.check_owners()
 
+    def test_a_listed_check_that_core_does_not_register_is_reported(self):
+        self.native_declarations(READ="catalog-read", WRITE="catalog-write")
+        registrations = self.write("crates/culprit-core/src/analysis/checks/catalog.rs",
+                                   "check!(Read: testdb_knowledge::READ, kit = run);")
+        self.write("crates/culprit-core/Cargo.toml", '[package]\nname = "culprit-core"\n')
+        self.write("crates/culprit-core/src/lib.rs", "mod analysis;")
+        self.write("crates/culprit-core/src/analysis/mod.rs", "mod checks;")
+        self.write("crates/culprit-core/src/analysis/checks/mod.rs", "mod catalog;")
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root, strict=True))
+
+        with self.assertRaisesRegex(RuntimeError, r"TestCheck::WRITE \(catalog-write\) is listed, but Core"):
+            owners()
+        registrations.write_text(registrations.read_text() + "check!(Write: testdb_knowledge::WRITE, kit = run);")
+        self.assertEqual(owners(), {"catalog-read": {registrations}, "catalog-write": {registrations}})
+
     def test_same_alias_in_inline_modules_selects_only_its_registered_owner(self):
         self.native_declarations(READ="catalog-read", WRITE="catalog-write")
         bindings = self.write("crates/culprit-core/src/analysis/checks/catalog.rs", """
@@ -3509,33 +3475,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_native_registration_follows_only_the_imported_constant_in_its_declaring_module(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        self.write(f"{knowledge}/src/lib.rs", 'pub mod queries; pub mod locks;')
-        policy = (
-            "pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| "
-            "CheckDecl::new(CheckId::parse(ID).unwrap(), category, &[Requirement::Settings], text));"
-        )
-        owner = self.write(f"{knowledge}/src/queries.rs", 'pub const ID: &str = "query-regression";' + policy)
-        self.write(f"{knowledge}/src/locks.rs", 'pub const ID: &str = "lock-delay";' + policy)
+        listed = {"QUERIES": "query-regression", "LOCKS": "lock-delay"}
+        library = self.write(f"{knowledge}/src/lib.rs", "pub mod queries; pub mod locks;" + self.check_list(**listed))
+        for module in ("queries", "locks"):
+            self.write(f"{knowledge}/src/{module}.rs",
+                       f"pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| "
+                       f"CheckDecl::new(TestCheck::{module.upper()}, category, &[Requirement::Settings], text));")
         registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
             use testdb_knowledge::{queries::{POLICY as REGRESSION, Other}, locks as waits};
             check!(QueryCheck: REGRESSION, kit = run);
             check!(LockCheck: waits::POLICY, kit = run);
         """)
         self.assertEqual(self.check_owners(), {"query-regression": {registered}, "lock-delay": {registered}})
-        owner.write_text('pub const ID: &str = "slow-plan";' + policy)
+        library.write_text(library.read_text().replace("query-regression", "slow-plan"))
         self.assertEqual(self.check_owners(), {"slow-plan": {registered}, "lock-delay": {registered}})
-        owner.write_text('pub fn unrelated() { const ID: &str = "decoy"; }' + policy)
+        library.write_text(library.read_text().replace('QUERIES = "slow-plan", ', ""))
         with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
             self.check_owners()
 
     def test_native_registration_refuses_ambiguous_imports_of_one_policy(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        self.write(f"{knowledge}/src/lib.rs", 'pub mod first; pub mod second;')
+        self.write(f"{knowledge}/src/lib.rs", "pub mod first; pub mod second;" + self.check_list(first="first", second="second"))
         for module in ("first", "second"):
             self.write(f"{knowledge}/src/{module}.rs",
                        f'pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| '
-                       f'CheckDecl::new(CheckId::parse("{module}").unwrap(), category, &[Requirement::Settings], text));')
+                       f'CheckDecl::new(TestCheck::{module}, category, &[Requirement::Settings], text));')
         self.write("crates/culprit-core/src/analysis/checks/native.rs", """
             use testdb_knowledge::{first::POLICY, second::POLICY};
             check!(NativeCheck: POLICY, kit = run);
@@ -4002,15 +3967,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
                                 "check!(Detector: testdb_knowledge::POLICY, kit = run);")
         for form in (
             declaration,
-            'const ID: &str = "owned-check";' + declaration.replace('parse("owned-check")', 'parse(ID)'),
-            declaration.replace("CheckId::parse", "culprit_model::CheckId::parse"),
+            declaration.replace("new(TestCheck::", "new(crate::check_list::TestCheck::"),
+            declaration.replace("CheckDecl::new(", "super::declaration("),
         ):
             with self.subTest(declaration=form):
                 owner.write_text(form)
                 self.assertEqual(self.check_owners(), {"owned-check": {registered}})
         for legacy_callback in (
             'fn POLICY() -> CheckInfo { CheckInfo { id: CheckId::parse("owned-check").unwrap() } }',
-            'fn POLICY() -> CheckDecl { CheckDecl::new(CheckId::parse("owned-check").unwrap(), category, &[Requirement::Settings], text) }',
+            'fn POLICY() -> CheckDecl { CheckDecl::new(TestCheck::POLICY, category, &[Requirement::Settings], text) }',
             'fn POLICY() -> CheckInfo { DIFFERENT.info(roster) }',
         ):
             with self.subTest(callback=legacy_callback):
@@ -4042,14 +4007,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_check_registered_with_shared_id_still_counts_external_string_links(self):
         source = "crates/culprit-core/src/analysis"
-        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
-        self.write("crates/culprit-check-kit/src/lib.rs", """
-            pub static ID: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("owned-check").unwrap());
-        """)
-        native = self.native_declarations(POLICY="owned-check")
-        native.write_text(native.read_text().replace(
-            'CheckId::parse("owned-check").unwrap()', 'culprit_check_kit::ID.clone()'
-        ))
+        self.native_declarations(POLICY="owned-check")
         self.write(f"{source}/checks/example.rs",
                    "check!(Detector: testdb_knowledge::POLICY, kit = run);")
         view = self.write(f"{source}/views/example.rs",

@@ -1,13 +1,12 @@
 //! Evaluate measured control-plane posture without native capture or Core state.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, OptInCheck, Scan, Verdict,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict,
     Wording, Words,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
 use culprit_model::{
-    CheckId, Engine, EngineRefusal, Fix, MetricKey, PostureSnapshot, Result, ServerInfo, Severity, SnapshotBase, Unit,
-    format, t,
+    Engine, EngineRefusal, Fix, MetricKey, PostureSnapshot, Result, ServerInfo, Severity, SnapshotBase, Unit, format, t,
 };
 use std::sync::LazyLock;
 

@@ -1,4 +1,5 @@
 //! A replacement that did more work than a proven earlier plan for the same query.
+use crate::MssqlCheck;
 use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -24,10 +25,10 @@ use culprit_model::plan::NodeKind;
 use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::workload::{PlanVariant, QueryStat, Workload};
 
-pub const ID: &str = "plan-regression";
+pub const ID: &str = MssqlCheck::PlanRegression.name();
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::PlanRegression,
         FindingRole::PlanRegression,
         &[Requirement::Query(QueryMeasure::PlanVariants)],
         || culprit_check_kit::CheckText {

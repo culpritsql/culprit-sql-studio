@@ -2,13 +2,13 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
-    OptInCheck, Scan, Verdict, Wording, Words,
+    Scan, SharedCheck, Verdict, Wording, Words,
     evidence::requirements::Requirement,
     worker_queue::{WorkerQueue, uptime_words},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::{Pressure as PortablePressure, signal_id};
-use culprit_model::{CheckId, Engine, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
 use std::sync::LazyLock;
 
 const CONNECTIONS_METRIC: &str = key!("check.worker_pressure.metric.connections");
@@ -18,7 +18,7 @@ const NEAR_CONNECTION_LIMIT: f64 = 85.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("worker-pressure").expect("declared check ID"),
+        SharedCheck::WorkerPressure,
         Category::Configuration,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
@@ -30,7 +30,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.worker_pressure.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::WorkerPressure);
+    declaration.applicability = Applicability::OptIn;
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::THREADPOOL_WAITING).expect("a valid signal key") });
     declaration

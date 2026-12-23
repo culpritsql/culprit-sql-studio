@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, OptInCheck, Scan, Tense, Verdict,
+    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, SharedCheck, Tense, Verdict,
     Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{
@@ -15,7 +15,7 @@ use culprit_check_kit::{
     workload_finding::{number, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::{
-    CheckId, Fix, MetricKey, Profile, Result, ServerInfo, Severity, Unit,
+    Fix, MetricKey, Profile, Result, ServerInfo, Severity, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Subject, SubjectKind},
     format, key, t,
     workload::{QueryCosts, QueryStat},
@@ -26,7 +26,7 @@ const MIN_UNFINISHED_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("failing-query").expect("declared check ID"),
+        SharedCheck::FailingQuery,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Failures)],
         || culprit_check_kit::CheckText {
@@ -34,7 +34,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.failing_query.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::FailingQuery);
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

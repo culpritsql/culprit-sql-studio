@@ -1,5 +1,6 @@
 //! A requested worker that did not launch is evidence of a shortfall, independent of elapsed time.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -12,17 +13,18 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, Fix, Result, Severity, format, t};
+use culprit_model::{Fix, Result, Severity, format, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
-    let mut declaration =
-        CheckDecl::new(id, Category::Queries, &[Requirement::Query(QueryMeasure::ParallelWorkers)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.worker_shortfall.info.title"),
-                description: culprit_model::t!("check.worker_shortfall.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        PostgresCheck::ParallelWorkerShortfall,
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::ParallelWorkers)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.worker_shortfall.info.title"),
+            description: culprit_model::t!("check.worker_shortfall.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration
 });

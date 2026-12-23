@@ -1,9 +1,9 @@
 use crate::evidence::requirements::Requirement;
 use std::sync::LazyLock;
 
-use crate::{Applicability, CheckDecl, Decision, Evidence, OptInCheck, ScoreBasis, Tense, Words, severity_score};
+use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, SharedCheck, Tense, Words, severity_score};
 use culprit_model::{
-    AdviceSql, CheckId, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
+    AdviceSql, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
     SourceState, WorkloadKind,
     counter_rates::{AdmittedCounterRate, counter_span_seconds},
     coverage::source_outcome,
@@ -16,7 +16,7 @@ use culprit_model::{
 /// further restricts it to the owner and the settings source it actually reads.
 pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("config").expect("registered check id"),
+        SharedCheck::Config,
         Category::Configuration,
         &[Requirement::Settings, Requirement::ConfigurationApplicability],
         || crate::CheckText {
@@ -24,7 +24,7 @@ pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.config.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::Config);
+    declaration.applicability = Applicability::OptIn;
     declaration
 });
 

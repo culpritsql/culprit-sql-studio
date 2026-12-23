@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 pub mod incident;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, OptInCheck, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
+    SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
 };
 use culprit_model::finding::{
@@ -17,9 +17,7 @@ use culprit_model::format::friendly_date;
 use culprit_model::i18n::Message;
 use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
 use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{
-    CheckId, Fix, MetricKey, Profile, Result, Severity, TextSpec, Unit, UtcInstant, format, message, t,
-};
+use culprit_model::{Fix, MetricKey, Profile, Result, Severity, TextSpec, Unit, UtcInstant, format, message, t};
 
 /// What the deadlock report establishes about this database.
 pub enum DeadlockCase<'s> {
@@ -165,16 +163,13 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("deadlocks").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Deadlocks],
-        || culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(SharedCheck::Deadlocks, Category::Queries, &[Requirement::Deadlocks], || {
+        culprit_check_kit::CheckText {
             title: culprit_model::t!("check.deadlocks.info.title"),
             description: culprit_model::t!("check.deadlocks.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::OptIn(OptInCheck::Deadlocks);
+        }
+    });
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
     declaration
 });

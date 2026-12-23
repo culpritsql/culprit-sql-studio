@@ -1,5 +1,6 @@
 //! PostgreSQL's transaction age, freeze threshold, and the qualified holder of the data horizon.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -13,12 +14,11 @@ use culprit_model::catalog::TableStat;
 use culprit_model::coverage::sources;
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::OpenTransaction;
-use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
+use culprit_model::{Capability, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("xid-age").expect("declared check ID");
     let mut declaration = CheckDecl::new(
-        id,
+        PostgresCheck::XidAge,
         Category::Maintenance,
         &[Requirement::Tables(TableMeasure::Xid), Requirement::Source(sources::SETTINGS)],
         || culprit_check_kit::CheckText {

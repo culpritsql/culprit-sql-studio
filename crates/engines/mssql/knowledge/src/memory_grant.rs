@@ -1,5 +1,6 @@
 //! Decide whether a qualified SQL Server cache entry records disproportionate memory grants.
 
+use crate::MssqlCheck;
 use crate::plan_cache::{
     grants::{
         GrantEntry, RetainedGrantRead, StatementGrantSnapshot, StatementGrantStatistics, snapshot::retained_reads,
@@ -14,7 +15,7 @@ use culprit_check_kit::{
     Verdict, Wording, Words, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::{
-    CaptureIdentity, CheckId, Counter, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
+    CaptureIdentity, Counter, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
     finding::{
         Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
     },
@@ -61,7 +62,7 @@ pub(crate) struct GrantWords {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("memory-grant").expect("declared check ID"),
+        MssqlCheck::MemoryGrant,
         Category::Queries,
         &[
             Requirement::Source(crate::read_sources::activity::STATEMENT_GRANTS.id),

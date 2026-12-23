@@ -1,5 +1,5 @@
 use crate::{
-    CheckDecl, OptInCheck,
+    CheckDecl, SharedCheck,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
 };
 use culprit_model::finding::DashboardSignalSlot;
@@ -134,7 +134,7 @@ pub struct Scan<'s> {
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
     policy: Option<&'static EngineAnalysisPolicy>,
-    pub(crate) opt_in_checks: &'static [OptInCheck],
+    pub(crate) opt_in_checks: &'static [SharedCheck],
 }
 
 impl<'s> Scan<'s> {

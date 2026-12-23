@@ -1,6 +1,6 @@
 //! YugabyteDB plan, statement, and evidence analysis policies.
 
-use culprit_check_kit::OptInCheck;
+use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
 use culprit_check_kit::query_health::StatementPolicy;
 use culprit_yugabyte_portable as portable;
@@ -12,20 +12,20 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
     opt_in_checks: &[
-        OptInCheck::BackupRetentionShort,
-        OptInCheck::BigResult,
-        OptInCheck::ChattyQuery,
-        OptInCheck::DuplicateIndex,
-        OptInCheck::FilteredScan,
-        OptInCheck::OverlappingIndex,
-        OptInCheck::PlanInsights,
-        OptInCheck::PlanWarnings,
-        OptInCheck::PublicEndpoint,
-        OptInCheck::Regression,
-        OptInCheck::RepeatedRequest,
-        OptInCheck::UnencryptedConnections,
-        OptInCheck::UnindexedForeignKey,
-        OptInCheck::UnusedIndex,
+        SharedCheck::BackupRetentionShort,
+        SharedCheck::BigResult,
+        SharedCheck::ChattyQuery,
+        SharedCheck::DuplicateIndex,
+        SharedCheck::FilteredScan,
+        SharedCheck::OverlappingIndex,
+        SharedCheck::PlanInsights,
+        SharedCheck::PlanWarnings,
+        SharedCheck::PublicEndpoint,
+        SharedCheck::Regression,
+        SharedCheck::RepeatedRequest,
+        SharedCheck::UnencryptedConnections,
+        SharedCheck::UnindexedForeignKey,
+        SharedCheck::UnusedIndex,
     ],
     connection_churn: None,
     statements: StatementPolicy { family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY },

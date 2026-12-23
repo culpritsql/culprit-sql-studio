@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
-    Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
+    SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -16,14 +16,14 @@ use culprit_check_kit::{
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::waits::WaitClass;
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
+use culprit_model::{Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
 
 const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
-        CheckId::parse("network-wait").expect("declared check ID"),
+        SharedCheck::NetworkWait,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Network))],
         || culprit_check_kit::CheckText {

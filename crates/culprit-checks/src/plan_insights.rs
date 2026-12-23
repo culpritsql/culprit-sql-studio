@@ -11,8 +11,8 @@ use culprit_model::catalog::TableStat;
 use culprit_model::dialect::GrammarProfile;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, OptInCheck, Scan, ScoreBasis,
-    Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis,
+    SharedCheck, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{severity_for_amount, severity_for_share, severity_for_workload_time},
     plan_rule_labels::InsightRole,
@@ -26,7 +26,7 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{PlanInsight, PlanKind, PortablePlan};
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{Capability, CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Capability, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{Engine, EngineId, i18n};
 
 /// Queries below this share of database time aren't worth a finding, however odd their plan.
@@ -116,7 +116,7 @@ impl PlanInsightReading {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("plan-insights").expect("declared check ID"),
+        SharedCheck::PlanInsights,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::CapturedPlans)],
         || culprit_check_kit::CheckText {
@@ -124,7 +124,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_insights.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::PlanInsights);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::PlanInsights);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);

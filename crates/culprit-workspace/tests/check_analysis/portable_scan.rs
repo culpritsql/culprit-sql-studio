@@ -1,11 +1,17 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use culprit_check_kit::CheckDecl;
-use culprit_model::{CheckId, finding::Category};
+use culprit_model::finding::Category;
 
 use culprit_check_kit::{Check, Contributions, Scan};
 use culprit_checks::{analyze, open_scan};
 use culprit_model::{Result, Roster, finding::Finding};
+
+culprit_check_kit::check_list! {
+    enum ReplayCheck {
+        Counted = "test-replay",
+    }
+}
 
 struct CountedCheck {
     declaration: CheckDecl,
@@ -16,7 +22,7 @@ impl CountedCheck {
     fn new() -> Self {
         CountedCheck {
             declaration: CheckDecl::new(
-                CheckId::parse("test-replay").unwrap(),
+                ReplayCheck::Counted,
                 Category::Queries,
                 &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
                 || culprit_check_kit::CheckText {

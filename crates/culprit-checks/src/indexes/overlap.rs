@@ -3,7 +3,7 @@ use culprit_check_kit::evidence::requirements::Requirement;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("overlapping-index").expect("declared check ID"),
+        SharedCheck::OverlappingIndex,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::IndexHistory],
         || culprit_check_kit::CheckText {
@@ -11,7 +11,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.overlapping_index.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::OverlappingIndex);
+    declaration.applicability = Applicability::OptIn;
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::IndexUsage];
     declaration

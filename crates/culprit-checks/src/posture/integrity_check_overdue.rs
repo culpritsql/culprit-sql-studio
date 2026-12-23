@@ -4,9 +4,9 @@ use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
-    applicability: Applicability::OptIn(OptInCheck::IntegrityCheckOverdue),
+    applicability: Applicability::OptIn,
     ..CheckDecl::new(
-        CheckId::parse("integrity-check-overdue").expect("declared check ID"),
+        SharedCheck::IntegrityCheckOverdue,
         Category::Posture,
         &[Requirement::Posture(PostureMeasure::IntegrityCheck)],
         || culprit_check_kit::CheckText {

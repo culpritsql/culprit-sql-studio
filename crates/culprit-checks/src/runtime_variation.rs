@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::requirements::{QueryMeasure, Requirement},
     share_score,
@@ -18,7 +18,7 @@ use culprit_model::finding::{
 use culprit_model::workload::{
     DistributionPopulation, PlanVariant, QueryStat, RuntimeDistribution, RuntimeQuantile, Workload,
 };
-use culprit_model::{CheckId, EngineRefusal, Fix, MetricKey, Result, SnapshotBase, Unit, format, key, t};
+use culprit_model::{EngineRefusal, Fix, MetricKey, Result, SnapshotBase, Unit, format, key, t};
 
 const MIN_RUNS: f64 = 50.0;
 const MIN_PLAN_RUNS: f64 = 10.0;
@@ -146,7 +146,7 @@ type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send 
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
-        CheckId::parse("parameter-sensitive").expect("declared check ID"),
+        SharedCheck::ParameterSensitive,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::ParameterSpread)],
         || culprit_check_kit::CheckText {

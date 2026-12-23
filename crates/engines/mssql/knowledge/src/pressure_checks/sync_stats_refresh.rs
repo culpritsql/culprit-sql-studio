@@ -1,5 +1,6 @@
 //! Interpret native synchronous statistics waits against their selected database and time window.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -8,7 +9,7 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, SubjectKind};
 use culprit_model::workload::QueryStat;
-use culprit_model::{CheckId, Fix, Result, SectionProvenance, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, SectionProvenance, Severity, Unit, format, key, t};
 
 use crate::activity::waits::SYNC_STATS_WAIT;
 const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
@@ -16,9 +17,8 @@ const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
 const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("sync-stats-refresh").expect("declared check ID");
     super::declaration(
-        id,
+        MssqlCheck::SyncStatsRefresh,
         Category::Configuration,
         &[Requirement::Observed(
             Observation::SyncStatsWaits,

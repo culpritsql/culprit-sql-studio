@@ -3,7 +3,7 @@
 mod brin;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, SharedCheck, Verdict, Wording, Words,
     evidence::requirements::{Requirement, TableMeasure},
     partition_tail::ExpiringPartition,
     severity_score as base_score,
@@ -22,7 +22,7 @@ const GB: f64 = 1024.0 * MB;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY.clone(),
+        SharedCheck::TableBloat,
         Category::Maintenance,
         &[Requirement::Tables(TableMeasure::Bloat)],
         || culprit_check_kit::CheckText {

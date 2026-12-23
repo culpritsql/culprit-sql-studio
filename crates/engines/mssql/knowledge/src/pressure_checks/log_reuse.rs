@@ -1,5 +1,6 @@
 //! Diagnose a filling transaction log from its selected capacity evidence and reuse reason.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use super::allocation::{AllocationReading, LOG_CAPACITY_SOURCE};
@@ -9,7 +10,7 @@ use culprit_check_kit::{
     workload_finding::number,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
-use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{file_kind::FileKind, resources::FileScope};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -21,7 +22,7 @@ const LOG_REUSE_HIGH_PERCENT: u32 = 85;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("log-reuse-blocked").expect("declared check ID"),
+        MssqlCheck::LogReuseBlocked,
         Category::Configuration,
         &[Requirement::Observed(Observation::Spaces, &[LOG_CAPACITY_SOURCE])],
         || culprit_check_kit::CheckText {

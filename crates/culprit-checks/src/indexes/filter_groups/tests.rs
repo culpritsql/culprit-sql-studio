@@ -309,16 +309,16 @@ fn a_run_says_what_it_read_and_what_it_kept() {
 /// A statement whose plan wasn't captured may still read a table in full.
 #[test]
 fn full_reads_are_collected_for_the_checks_that_run() {
-    use culprit_check_kit::OptInCheck;
+    use culprit_check_kit::SharedCheck;
     let fixture = full_read(FILTER, |_| {}).query("q2", "SELECT id FROM app.orders", |_| {}).admit();
-    let of = |checks: &'static [OptInCheck]| {
+    let of = |checks: &'static [SharedCheck]| {
         let scan = fixture.scan_opted_in(checks);
         let catalog = crate::tests::admitted_catalog(&fixture, 10.0);
         let prepared = PreparedScans::admit(catalog, &scan, fixture.roster(), |_, _| true).unwrap();
         (prepared.groups().len(), prepared.full_scan_queries().map(|query| query.id.clone()).collect::<Vec<_>>())
     };
-    assert_eq!(of(&[OptInCheck::FilteredScan]), (1, vec![]));
-    assert_eq!(of(&[OptInCheck::ScanHeavy]), (0, vec!["q1".into(), "q2".into()]));
+    assert_eq!(of(&[SharedCheck::FilteredScan]), (1, vec![]));
+    assert_eq!(of(&[SharedCheck::ScanHeavy]), (0, vec!["q1".into(), "q2".into()]));
     assert_eq!(of(&[]), (0, vec![]));
 }
 

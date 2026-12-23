@@ -1,4 +1,5 @@
 //! Qualify exact retry counters against the captured statement and local member.
+use crate::YugabyteCheck;
 use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
@@ -13,7 +14,7 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    CheckId, Counter, EngineRefusal, Fix, NativeQueryIdentity, Result, SharedResourceIdentity, i18n::Message, t,
+    Counter, EngineRefusal, Fix, NativeQueryIdentity, Result, SharedResourceIdentity, i18n::Message, t,
 };
 
 static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_yugabyte_portable::ID];
@@ -29,14 +30,15 @@ pub struct RetryReading {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("internal-retries").expect("declared check ID");
-    let mut declaration =
-        CheckDecl::new(id, Category::Queries, &[Requirement::Query(QueryMeasure::InternalRetries)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.internal_retries.info.title"),
-                description: culprit_model::t!("check.internal_retries.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        YugabyteCheck::InternalRetries,
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::InternalRetries)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.internal_retries.info.title"),
+            description: culprit_model::t!("check.internal_retries.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
     declaration
 });

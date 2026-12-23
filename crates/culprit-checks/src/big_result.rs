@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, OptInCheck, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -20,23 +20,21 @@ use culprit_model::finding::{
 use culprit_model::span::span_words;
 use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryStat, Workload};
-use culprit_model::{CheckId, Engine, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const ROWS: &str = key!("check.big_result.metric.rows_per_run");
 const RUNS: &str = key!("common.metric.runs");
 const BYTES: &str = key!("check.big_result.metric.bytes_per_run");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("big-result").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Query(QueryMeasure::Rows)],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.big_result.info.title"),
-            description: culprit_model::t!("check.big_result.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::OptIn(OptInCheck::BigResult);
+    let mut declaration =
+        CheckDecl::new(SharedCheck::BigResult, Category::Queries, &[Requirement::Query(QueryMeasure::Rows)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.big_result.info.title"),
+                description: culprit_model::t!("check.big_result.info.description"),
+            }
+        });
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });

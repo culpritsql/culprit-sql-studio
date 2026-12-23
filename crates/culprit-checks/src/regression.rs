@@ -9,8 +9,8 @@ use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS};
 use culprit_check_kit::workload_finding::query_refs;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, OptInCheck,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingPlanChange, FindingRole,
@@ -20,7 +20,7 @@ pub use culprit_model::format::{short_when, when_phrase};
 use culprit_model::workload::{
     PER_DAY_MIN_HOURS, PlanVariant, QueryStat, QueryTrend, Timeline, TimelineSource, VariantIdentity, Workload,
 };
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format, key, t};
+use culprit_model::{Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format, key, t};
 
 /// A bucket counts as slow at 1.5× the old average; most buckets after the change must be slow, few before it.
 const SLOW_BUCKET: f64 = 1.5;
@@ -242,7 +242,7 @@ fn regression_verdict<P, C, V, W>(case: &Regression<'_, P, C, V, W>) -> Verdict 
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("regression").expect("declared check ID"),
+        SharedCheck::Regression,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Timeline)],
         || culprit_check_kit::CheckText {
@@ -250,7 +250,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.regression.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::Regression);
+    declaration.applicability = Applicability::OptIn;
     declaration.refine_role = Some(FindingRole::Regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

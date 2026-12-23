@@ -45,7 +45,7 @@ mod waits_words;
 
 use crate::fixture_admission::granted_suggested;
 use culprit_check_kit::{
-    OptInCheck,
+    SharedCheck,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
 };
 
@@ -156,7 +156,7 @@ pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Findi
 }
 
 /// What a check says about an engine that would opt in to it. The shipped one doesn't.
-fn run_opted_in(id: &str, s: &culprit_core::SnapshotDraft, check: OptInCheck) -> Vec<culprit_core::Finding> {
+fn run_opted_in(id: &str, s: &culprit_core::SnapshotDraft, check: SharedCheck) -> Vec<culprit_core::Finding> {
     assert!(run(id, s).is_empty(), "the shipped engine runs {id}");
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let engine = roster.require(&s.server.engine).unwrap().spec().id;

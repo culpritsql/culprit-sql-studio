@@ -1,5 +1,6 @@
 //! PostgreSQL autovacuum findings grounded in table measurements and qualified cleanup horizons.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use crate::autovacuum::{self, VacuumAdjustment, VacuumBacklog, VacuumDecision, VacuumPolicy};
@@ -17,13 +18,12 @@ use culprit_model::finding::{
     Actionability, CatalogObjectRef, Category, Confidence, FindingCause, Subject, SubjectKind,
 };
 use culprit_model::resources::OpenTransaction;
-use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
+use culprit_model::{Capability, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 use culprit_postgres_portable::advice_fragments as sql;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("dead-rows").expect("declared check ID");
     let mut declaration = CheckDecl::new(
-        id,
+        PostgresCheck::DeadRows,
         Category::Maintenance,
         &[Requirement::Tables(TableMeasure::DeadRows), Requirement::Settings],
         || culprit_check_kit::CheckText {

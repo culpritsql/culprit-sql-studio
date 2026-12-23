@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, OptInCheck,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         MEDIUM_MS_A_DAY, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -13,7 +13,7 @@ use culprit_check_kit::{
     workload_finding::{QueryImpact, at_least_per_day, number, query_impact, runs_of},
 };
 use culprit_model::{
-    CheckId, CheckPlans, Fix, GrammarProfile, Profile, Result, SectionProvenance, SequenceAllocationAdvice, ServerInfo,
+    CheckPlans, Fix, GrammarProfile, Profile, Result, SectionProvenance, SequenceAllocationAdvice, ServerInfo,
     Severity, Unit, WorkloadKind,
     finding::{
         Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind,
@@ -27,7 +27,7 @@ use culprit_model::i18n::CatalogKey;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse("chatty-query").expect("declared check ID"),
+        SharedCheck::ChattyQuery,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::RoundTrips)],
         || culprit_check_kit::CheckText {
@@ -35,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.chatty_query.info.description"),
         },
     );
-    decl.applicability = Applicability::OptIn(OptInCheck::ChattyQuery);
+    decl.applicability = Applicability::OptIn;
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl.refine_role = Some(FindingRole::ChattyQuery);
     decl

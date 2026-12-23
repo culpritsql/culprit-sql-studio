@@ -126,7 +126,7 @@ pub enum UnindexedFk<'s> {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("unindexed-fk").expect("declared check ID"),
+        SharedCheck::UnindexedForeignKey,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::ForeignKeys],
         || culprit_check_kit::CheckText {
@@ -134,7 +134,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.unindexed_fk.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::UnindexedForeignKey);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::UnindexedForeignKey);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

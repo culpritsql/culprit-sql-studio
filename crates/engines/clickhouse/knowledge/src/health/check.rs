@@ -1,5 +1,6 @@
 //! Check cases bound to the measured incident, statement and supporting observations.
 
+use crate::ClickhouseCheck;
 use std::sync::{Arc, LazyLock};
 
 use culprit_check_kit::{
@@ -7,7 +8,7 @@ use culprit_check_kit::{
     ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
 };
 use culprit_model::{
-    CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
+    EngineId, Fix, Result, SectionProvenance, Severity,
     finding::{
         Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
         SubjectKind,
@@ -21,7 +22,7 @@ use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHouseParts
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("clickhouse-health").expect("a valid check id"),
+        ClickhouseCheck::ClickhouseHealth,
         Category::Maintenance,
         &[Requirement::Additional(crate::evidence::CLICKHOUSE_INCIDENT_SOURCES)],
         || culprit_check_kit::CheckText {

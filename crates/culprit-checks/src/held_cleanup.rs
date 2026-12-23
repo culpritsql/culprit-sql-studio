@@ -1,8 +1,8 @@
 //! Interpret cleanup evidence on the holding mechanism declared by the admitted engine.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, OptInCheck,
-    Scan, SignalGradeKind, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, Scan,
+    SharedCheck, SignalGradeKind, Verdict, Wording, Words,
     evidence::requirements::Requirement,
     maintenance::{CleanupWords, RetainedCleanup},
     workload_finding::number,
@@ -15,8 +15,8 @@ use culprit_model::resources::{
     Pressure as PortablePressure, TransactionActivity,
 };
 use culprit_model::{
-    CheckId, CleanupEvidence, ClientName, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit,
-    format, key, t,
+    CleanupEvidence, ClientName, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format,
+    key, t,
 };
 use std::sync::LazyLock;
 
@@ -27,7 +27,7 @@ const BEHIND: &str = key!("check.held_cleanup.metric.behind");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("held-cleanup").expect("declared check ID"),
+        SharedCheck::HeldCleanup,
         Category::Maintenance,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
@@ -35,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.held_cleanup.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::HeldCleanup);
+    declaration.applicability = Applicability::OptIn;
     // A selected holder does not establish that the holder population was fully measured.
     declaration.dashboard_slot = Some(DashboardSignalSlot::HeldCleanup);
     declaration.refine_role = Some(FindingRole::HeldCleanup);

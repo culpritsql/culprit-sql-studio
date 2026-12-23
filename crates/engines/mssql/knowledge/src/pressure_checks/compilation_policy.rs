@@ -1,5 +1,6 @@
 //! Select and explain observed statement recompilation policy without attributing current pressure.
 
+use crate::MssqlCheck;
 use crate::query_store::compilation::{
     MssqlQueryCompilation,
     report::BoundCompilationCase,
@@ -16,15 +17,14 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind, VerificationBasis,
     WorkloadDependency,
 };
-use culprit_model::{CheckId, EngineOwners, Fix, MetricKey, Result, SectionProvenance, Severity, key, t};
+use culprit_model::{EngineOwners, Fix, MetricKey, Result, SectionProvenance, Severity, key, t};
 use std::sync::LazyLock;
 
-pub const ID: &str = "compilation-policy";
 const MAX_POLICY_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::CompilationPolicy,
         Category::Queries,
         &[
             Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),

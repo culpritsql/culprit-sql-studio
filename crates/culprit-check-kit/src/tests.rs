@@ -1,9 +1,9 @@
 use std::sync::Mutex;
 
 use culprit_model::{
-    CheckId, Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody,
-    SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source,
-    SourceId, SourceState, Unit, UtcInstant, catalog_key,
+    Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody, SectionCell,
+    SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source, SourceId,
+    SourceState, Unit, UtcInstant, catalog_key,
     finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingRole},
 };
 
@@ -220,21 +220,26 @@ mod external_consumer {
     check!(Detector);
 }
 
+crate::check_list! {
+    /// The list of an application that embeds Culprit.
+    enum ExternalCheck {
+        Example = "external-example",
+    }
+}
+
 #[test]
 fn external_check_preserves_decision_verdict_and_wording_order() {
     let fixture = ScanFixture::healthy().admit();
     let base = fixture.base();
     let slots = Contributions::default();
     let scan = Scan::open(base, profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("external-example").unwrap(),
-        Category::Queries,
-        &[Requirement::Source(SOURCE.name)],
-        || crate::CheckText {
-            title: "External example".into(),
-            description: "External diagnosis used by the embedding application.".into(),
-        },
-    );
+    let mut declaration =
+        CheckDecl::new(ExternalCheck::Example, Category::Queries, &[Requirement::Source(SOURCE.name)], || {
+            crate::CheckText {
+                title: "External example".into(),
+                description: "External diagnosis used by the embedding application.".into(),
+            }
+        });
     declaration.refine_role = Some(FindingRole::HeavyQuery);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

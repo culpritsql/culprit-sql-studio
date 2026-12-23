@@ -287,7 +287,7 @@ mod evidence {
     use culprit_model::{EngineOwners, Severity, catalog_key};
 
     use culprit_check_kit::{
-        Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, OptInCheck, Scan,
+        Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck,
         Tense, Verdict, Wording, Words, check,
         engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
         evidence::RateBasis,
@@ -295,7 +295,7 @@ mod evidence {
     };
     use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
     use culprit_model::{
-        Capability, CheckId, Coverage, DatabaseIdentity, Environment, LocalizedText, SectionBody, SectionCell,
+        Capability, Coverage, DatabaseIdentity, Environment, LocalizedText, SectionBody, SectionCell,
         SectionProvenance, SectionStatus, SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId,
         SourceState, Unit, UtcInstant, WorkloadKind,
         coverage::StateSourceCoverage,
@@ -315,9 +315,16 @@ mod evidence {
     const SOURCE: Source =
         Source { name: "fixture count", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
     const MEASUREMENT: &str = "rows_read";
+    culprit_check_kit::check_list! {
+        /// The checks that only this engine needs. Core doesn't know it, so it has no row for them.
+        enum SeventhCheck {
+            MeasuredAccess = "fixture-measured-access",
+        }
+    }
+
     /// The owner asks for the shared check it has evidence for, without a change to any shared package.
     static POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
-        opt_in_checks: &[OptInCheck::RepeatedRequest],
+        opt_in_checks: &[SharedCheck::RepeatedRequest],
         ..EngineAnalysisPolicy::default_for(&OWNER)
     };
 
@@ -627,7 +634,7 @@ mod evidence {
         assert!(culprit_checks::open_scan(&other, &base, &contributions, &policies).is_err());
 
         let measured = MeasuredAccessCheck(CheckDecl::new(
-            CheckId::parse("fixture-measured-access").unwrap(),
+            SeventhCheck::MeasuredAccess,
             Category::Queries,
             &[culprit_check_kit::evidence::requirements::Requirement::Source(SOURCE.name)],
             || culprit_check_kit::CheckText {

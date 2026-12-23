@@ -2,7 +2,7 @@
 //! the rows a write changed apart from rows returned, and returns none for a write, so a busy INSERT must not read as a
 //! poll.
 
-use culprit_check_kit::OptInCheck;
+use culprit_check_kit::SharedCheck;
 use culprit_core::SnapshotDraft as Snapshot;
 
 fn snapshot() -> Snapshot {
@@ -376,7 +376,7 @@ fn said(
     tweak(q);
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
     let found = if s.server.engine == culprit_portable_roster::engine_ids::SQLITE {
-        super::run_opted_in("chatty-query", &s, OptInCheck::ChattyQuery)
+        super::run_opted_in("chatty-query", &s, SharedCheck::ChattyQuery)
     } else {
         super::run("chatty-query", &s)
     };

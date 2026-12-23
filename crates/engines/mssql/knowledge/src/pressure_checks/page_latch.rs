@@ -1,5 +1,6 @@
 //! Interpret recorded index page-latch waits without assigning them to a particular page.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use std::collections::BTreeMap;
@@ -10,7 +11,7 @@ use culprit_check_kit::{
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
-use culprit_model::{CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
 
 const MIN_PAGE_LATCH_WAITS: f64 = 1_000.0;
 const MIN_PAGE_LATCH_WAIT_MS: f64 = 10_000.0;
@@ -50,7 +51,7 @@ impl PageLatchReading {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("last-page-insert").expect("declared check ID"),
+        MssqlCheck::LastPageInsert,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {

@@ -4,9 +4,9 @@ use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
-    applicability: Applicability::OptIn(OptInCheck::UnencryptedConnections),
+    applicability: Applicability::OptIn,
     ..CheckDecl::new(
-        CheckId::parse("unencrypted-connections").expect("declared check ID"),
+        SharedCheck::UnencryptedConnections,
         Category::Posture,
         &[Requirement::Posture(PostureMeasure::TransportEncryption)],
         || culprit_check_kit::CheckText {

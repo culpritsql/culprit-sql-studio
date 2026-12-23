@@ -1,17 +1,18 @@
 //! The instance-wide compilation ratio qualifies context for this database's statement families.
 
+use crate::MssqlCheck;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{CheckId, Fix, Platform, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Platform, Result, Severity, Unit, format, key, t};
 use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = super::declaration(
-        CheckId::parse("compile-pressure").expect("declared check ID"),
+        MssqlCheck::CompilePressure,
         Category::Configuration,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),

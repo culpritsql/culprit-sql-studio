@@ -27,7 +27,7 @@ impl IndexWrites {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("over-indexed").expect("declared check ID"),
+        SharedCheck::OverIndexed,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Tables(TableMeasure::Writes)],
         || culprit_check_kit::CheckText {
@@ -35,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.over_indexed.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::OverIndexed);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(culprit_model::finding::FindingRole::OverIndexed);
     declaration

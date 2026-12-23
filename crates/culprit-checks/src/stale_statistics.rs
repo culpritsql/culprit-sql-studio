@@ -11,7 +11,7 @@ use culprit_check_kit::statement_handle::{TableTarget, first_verb};
 use culprit_check_kit::workload_finding::{amount_severity_of, query_impact};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    OptInCheck, Scan, ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
+    Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
     statistics::StaleStatistics,
 };
 use culprit_model::finding::{
@@ -20,8 +20,8 @@ use culprit_model::finding::{
 use culprit_model::plan::{NodeKind, PortablePlan};
 use culprit_model::sql::main_statement;
 use culprit_model::{
-    Capability, CheckId, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit,
-    format, key, t,
+    Capability, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit, format,
+    key, t,
 };
 use std::collections::BTreeMap;
 
@@ -74,16 +74,14 @@ const MAX_TABLES: usize = 8;
 pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a SqlIdent)>>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("stale-stats").expect("declared check ID"),
-        Category::Maintenance,
-        &[Requirement::Statistics],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.stale_stats.info.title"),
-            description: culprit_model::t!("check.stale_stats.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::OptIn(OptInCheck::StaleStatistics);
+    let mut declaration =
+        CheckDecl::new(SharedCheck::StaleStatistics, Category::Maintenance, &[Requirement::Statistics], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.stale_stats.info.title"),
+                description: culprit_model::t!("check.stale_stats.info.description"),
+            }
+        });
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::Statistics];
     declaration.refine_role = Some(FindingRole::StaleStats);
     declaration

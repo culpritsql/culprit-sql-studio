@@ -9,7 +9,7 @@ pub fn unread_subject_key(schema: &str, table: &str) -> String {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("unused-index").expect("declared check ID"),
+        SharedCheck::UnusedIndex,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::IndexHistory],
         || culprit_check_kit::CheckText {
@@ -17,7 +17,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.unused_index.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::UnusedIndex);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::IndexUsage];
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration

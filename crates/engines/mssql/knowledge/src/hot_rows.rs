@@ -1,5 +1,6 @@
 //! Interpret SQL Server row and page lock counters within their proved reset population.
 
+use crate::MssqlCheck;
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use super::pressure_checks as kit;
@@ -12,7 +13,7 @@ use culprit_check_kit::{
     query_health::per_execution, workload_finding::total_wait,
 };
 use culprit_model::{
-    CheckId, EngineOwners, Fix, Result, Severity, Unit,
+    EngineOwners, Fix, Result, Severity, Unit,
     finding::{
         Actionability, CatalogObjectRef, Category, Confidence, FindingCause, QueryRef, SubjectKind, VerificationBasis,
         WorkloadDependency,
@@ -23,7 +24,7 @@ use culprit_model::{
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     kit::declaration(
-        CheckId::parse("hot-rows").expect("declared check ID"),
+        MssqlCheck::HotRows,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {

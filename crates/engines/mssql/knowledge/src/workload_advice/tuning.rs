@@ -1,4 +1,5 @@
 //! Automatic tuning, forced plans and Azure index advice from one admitted SQL Server scan.
+use crate::MssqlCheck;
 use crate::optimizer_requests::observations::{OptimizerInputs, RecordedAdvice};
 use crate::workload_advice::{QueryStorePolicy, handle, native::ScopeManagement};
 use culprit_check_kit::statement_handle::TableTarget;
@@ -35,19 +36,16 @@ pub mod report;
 use forced_plans::{FailureHint, Forced, ForcedPlans, ForcedScan, Forcing};
 use index_advice::{CreateIndex, DropIndex};
 
-pub const ID: &str = "tuning-advice";
+pub const ID: &str = MssqlCheck::TuningAdvice.name();
 pub const SOURCE: &str = "tuning";
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    declaration(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        FindingRole::TuningAdvice,
-        &[Requirement::Source(SOURCE)],
-        || culprit_check_kit::CheckText {
+    declaration(MssqlCheck::TuningAdvice, FindingRole::TuningAdvice, &[Requirement::Source(SOURCE)], || {
+        culprit_check_kit::CheckText {
             title: culprit_model::t!("check.tuning_advice.info.title"),
             description: culprit_model::t!("check.tuning_advice.info.description"),
-        },
-    )
+        }
+    })
 });
 
 struct QueryImpact {

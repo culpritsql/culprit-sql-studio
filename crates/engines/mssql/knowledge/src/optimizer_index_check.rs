@@ -1,4 +1,5 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
+use crate::MssqlCheck;
 use crate::included_columns::LargeIncludes;
 use crate::optimizer_requests::{Candidate, observations::OptimizerInputs, workload::RequestWorkload};
 use crate::workload_advice::TuningAdvice;
@@ -18,8 +19,7 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    Capability, CheckId, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format,
-    key, t,
+    Capability, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format, key, t,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -27,10 +27,9 @@ const DAYS_WITHOUT_WORKLOAD: f64 = 7.0;
 const SCAN_ROWS: f64 = culprit_model::plan::SCAN_ROWS;
 const MEASURED_READS: f64 = 100.0;
 
-pub const ID: &str = "missing-index";
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::MissingIndex,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id)],
         || culprit_check_kit::CheckText {

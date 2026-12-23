@@ -10,7 +10,7 @@ use culprit_model::sql::main_statement;
 use std::cell::OnceCell;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, OptInCheck, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{
         RateBasis, complete_workload, query_stopped,
@@ -30,7 +30,7 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    CheckId, CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
+    CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
 };
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -42,7 +42,7 @@ const DOMINANT_LOG_SHARE: f64 = 0.5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("log-volume").expect("declared check ID"),
+        SharedCheck::LogVolume,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::LogBytes)],
         || culprit_check_kit::CheckText {
@@ -50,7 +50,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.log_volume.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::LogVolume);
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.refine_role = Some(FindingRole::LogVolume);
     declaration

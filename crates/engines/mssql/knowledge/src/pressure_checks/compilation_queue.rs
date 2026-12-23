@@ -1,5 +1,6 @@
 //! Compiler admission pressure and suitably recent compiler-memory observations.
 
+use crate::MssqlCheck;
 use crate::query_store::compilation::report::BoundCompilationCase;
 use std::{sync::LazyLock, time::Duration};
 
@@ -10,17 +11,16 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::{
-    CheckId, EngineOwners, Fix, MetricKey, ObservationBounds, Result, SectionProvenance, Severity, Unit, format, key, t,
+    EngineOwners, Fix, MetricKey, ObservationBounds, Result, SectionProvenance, Severity, Unit, format, key, t,
 };
 
-pub const ID: &str = "compile-queue";
 const RECENT_COMPILE_LOOKBACK: Duration = Duration::from_secs(5 * 60);
 const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::CompileQueue,
         Category::Queries,
         &[Requirement::CurrentDatabaseQueue(signal_id::COMPILATION_WAITING)],
         || culprit_check_kit::CheckText {

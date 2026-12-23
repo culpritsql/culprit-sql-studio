@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -12,7 +12,7 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, StatementTemporaryWork, Workload};
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, format, t};
+use culprit_model::{Fix, MetricKey, Result, Severity, format, t};
 
 use crate::temporary_work_evidence::{self, Measurement, TemporaryWorkEvidence};
 
@@ -20,7 +20,7 @@ const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
-        CheckId::parse("temp-spill").expect("declared check ID"),
+        SharedCheck::TempSpill,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::TemporaryWork)],
         || culprit_check_kit::CheckText {

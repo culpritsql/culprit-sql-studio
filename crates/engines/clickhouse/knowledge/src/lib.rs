@@ -3,7 +3,10 @@
 #[cfg(test)]
 mod bindings;
 
+pub use check_list::ClickhouseCheck;
+
 pub mod analysis_policy;
+mod check_list;
 pub mod evidence;
 pub mod guidance;
 pub mod health;

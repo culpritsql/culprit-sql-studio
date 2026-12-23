@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording,
+    Words,
     engine_policy::AnalysisPolicies,
     evidence::{
         LockAdvice, complete_workload, lock_advice, query_stopped, rate_per_day,
@@ -15,7 +16,7 @@ use culprit_check_kit::{
     workload_finding::number,
 };
 use culprit_model::{
-    CheckId, Fix, ResolvedServer, Result, SectionProvenance, Severity, Unit, UtcInstant,
+    Fix, ResolvedServer, Result, SectionProvenance, Severity, Unit, UtcInstant,
     finding::{Category, Confidence, FindingFacts, FindingLockWait, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
     waits::WaitClass,
@@ -30,7 +31,7 @@ const MAX_LOCK_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("lock-time").expect("declared check ID"),
+        SharedCheck::LockTime,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Lock))],
         || culprit_check_kit::CheckText {

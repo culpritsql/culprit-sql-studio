@@ -47,7 +47,7 @@ pub(crate) fn worker_pressure(snapshot: &Snapshot) -> Vec<Finding> {
 mod tests {
     use super::{CheckContext, run};
     use culprit_check_kit::{
-        OptInCheck,
+        SharedCheck,
         engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     };
     use culprit_model::{
@@ -90,7 +90,7 @@ mod tests {
         }];
 
         static POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
-            opt_in_checks: &[OptInCheck::WorkerPressure],
+            opt_in_checks: &[SharedCheck::WorkerPressure],
             ..EngineAnalysisPolicy::default_for(&SYNTHETIC_ID)
         };
         let policies = AnalysisPolicies::default().with_entry(&POLICY).unwrap();

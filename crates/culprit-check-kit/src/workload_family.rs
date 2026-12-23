@@ -3,17 +3,14 @@
 use crate::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
-use crate::{Applicability, CheckDecl};
-use culprit_model::{
-    CheckId,
-    finding::{Category, ElapsedTimeExplanation},
-};
+use crate::{Applicability, CheckDecl, SharedCheck};
+use culprit_model::finding::{Category, ElapsedTimeExplanation};
 
 /// The optional native cache diagnosis contributes to the same family as
 /// the portable statement diagnosis, restricted to its own engine.
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("query-family").expect("declared check ID"),
+        SharedCheck::QueryFamily,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::FamiliesOrPlanCache)],
         || crate::CheckText {

@@ -1,5 +1,6 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
 use crate::Words;
+use crate::{ListedCheck, SharedCheck};
 use culprit_model::catalog::{PartitionExpiryFacts, TableStat};
 use culprit_model::time::{parse_clock, seconds};
 use culprit_model::{CheckId, Fix, Severity, format, t};
@@ -10,8 +11,7 @@ const EXPIRY_WINDOW_DAYS: f64 = 7.0;
 const URGENT_WITHIN_DAYS: f64 = 2.0;
 
 /// The stable family for catalog space and partition findings, shared by checks that identify an expiring tail.
-pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> =
-    LazyLock::new(|| CheckId::parse("table-bloat").expect("declared table capacity finding family"));
+pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> = LazyLock::new(|| SharedCheck::TableBloat.id());
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.

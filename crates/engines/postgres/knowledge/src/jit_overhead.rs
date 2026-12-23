@@ -1,5 +1,6 @@
 //! Qualify observed JIT work and the settings advice those readings permit.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -15,18 +16,16 @@ use culprit_model::finding::{
     Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
 };
 use culprit_model::workload::{Cadence, QueryStat, Workload};
-use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("jit-overhead").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Query(QueryMeasure::Jit)],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.jit_overhead.info.title"),
-            description: culprit_model::t!("check.jit_overhead.info.description"),
-        },
-    );
+    let mut declaration =
+        CheckDecl::new(PostgresCheck::JitOverhead, Category::Queries, &[Requirement::Query(QueryMeasure::Jit)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.jit_overhead.info.title"),
+                description: culprit_model::t!("check.jit_overhead.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

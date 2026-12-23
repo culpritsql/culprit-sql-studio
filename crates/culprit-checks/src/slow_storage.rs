@@ -5,13 +5,13 @@ use std::sync::LazyLock;
 use std::collections::BTreeSet;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording, Words,
     evidence::{MEDIUM_MS_A_DAY, requirements::Requirement},
     settings::counter_rate_per_day_since,
     storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
 };
 use culprit_model::{
-    CheckId, FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
+    FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
     format, key,
     resources::{FileIo, FileReference, FileScope, FileWriteOperation},
@@ -20,7 +20,7 @@ use culprit_model::{
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("slow-storage").expect("declared check ID"),
+        SharedCheck::SlowStorage,
         Category::Configuration,
         &[Requirement::Pressure { signal: None, timed_files: true, complete: true }],
         || culprit_check_kit::CheckText {

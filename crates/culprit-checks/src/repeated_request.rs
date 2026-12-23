@@ -3,12 +3,12 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, OptInCheck,
-    Scan, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
+    SharedCheck, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, t};
+use culprit_model::{Capability, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, t};
 
 const MIN_REPEATED_REQUESTS: u32 = 3;
 
@@ -18,7 +18,7 @@ fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workl
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("repeated-request").expect("declared check ID"),
+        SharedCheck::RepeatedRequest,
         Category::Queries,
         &[Requirement::Observed(Observation::RequestCounts, &[])],
         || culprit_check_kit::CheckText {
@@ -26,7 +26,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.repeated_request.info.description"),
         },
     );
-    declaration.applicability = Applicability::OptIn(OptInCheck::RepeatedRequest);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::QueryLog];
     declaration
 });

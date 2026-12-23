@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod bindings;
 
+pub use check_list::PostgresCheck;
 pub use culprit_postgres_portable::ID;
 
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
@@ -20,6 +21,7 @@ pub mod wait_policy;
 pub mod analysis_policy;
 pub mod autovacuum;
 pub mod backend_activity;
+mod check_list;
 pub mod checkpoint_pressure;
 pub mod checks;
 pub mod commit_evidence;

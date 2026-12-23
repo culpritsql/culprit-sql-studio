@@ -9,7 +9,7 @@ use culprit_model::{
 };
 
 use crate::{
-    Scan, Wording,
+    ListedCheck, Scan, SharedCheck, Wording,
     engine_policy::AnalysisPolicies,
     evidence::{
         RateBasis,
@@ -23,84 +23,7 @@ pub enum Applicability {
     Engines(&'static [EngineId]),
     Where(fn(Engine) -> bool),
     /// The engines whose policy lists this check run it.
-    OptIn(OptInCheck),
-}
-
-/// The shared checks that rely on evidence not every engine has. Each engine's Knowledge package lists the ones it
-/// runs in its [analysis policy](crate::engine_policy::EngineAnalysisPolicy), and says nothing about the others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum OptInCheck {
-    AuditDisabled,
-    BackupRetentionShort,
-    BigResult,
-    ChattyQuery,
-    Config,
-    ConnectionChurn,
-    Deadlocks,
-    DuplicateIndex,
-    FailingQuery,
-    FilteredScan,
-    HeldCleanup,
-    IntegrityCheckOverdue,
-    LargeRows,
-    LogVolume,
-    OperationalErrors,
-    OverIndexed,
-    OverlappingIndex,
-    PasswordAuthEnabled,
-    PlanInsights,
-    PlanWarnings,
-    PlanningTime,
-    PublicEndpoint,
-    Regression,
-    RepeatedRequest,
-    ReplicaLag,
-    ScanHeavy,
-    SequenceCapacity,
-    StaleStatistics,
-    UnencryptedConnections,
-    UnindexedForeignKey,
-    UnusedIndex,
-    WorkerPressure,
-}
-
-impl OptInCheck {
-    /// Every one, for the test engine: it has all the evidence a test gives it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub const ALL: &'static [Self] = &[
-        Self::AuditDisabled,
-        Self::BackupRetentionShort,
-        Self::BigResult,
-        Self::ChattyQuery,
-        Self::Config,
-        Self::ConnectionChurn,
-        Self::Deadlocks,
-        Self::DuplicateIndex,
-        Self::FailingQuery,
-        Self::FilteredScan,
-        Self::HeldCleanup,
-        Self::IntegrityCheckOverdue,
-        Self::LargeRows,
-        Self::LogVolume,
-        Self::OperationalErrors,
-        Self::OverIndexed,
-        Self::OverlappingIndex,
-        Self::PasswordAuthEnabled,
-        Self::PlanInsights,
-        Self::PlanWarnings,
-        Self::PlanningTime,
-        Self::PublicEndpoint,
-        Self::Regression,
-        Self::RepeatedRequest,
-        Self::ReplicaLag,
-        Self::ScanHeavy,
-        Self::SequenceCapacity,
-        Self::StaleStatistics,
-        Self::UnencryptedConnections,
-        Self::UnindexedForeignKey,
-        Self::UnusedIndex,
-        Self::WorkerPressure,
-    ];
+    OptIn,
 }
 
 /// Grading rule for a check-owned pressure signal tile.
@@ -143,13 +66,13 @@ pub struct CheckDecl {
 
 impl CheckDecl {
     pub fn new(
-        id: CheckId,
+        check: impl ListedCheck,
         category: Category,
         requires: &'static [Requirement<'static>],
         text: fn() -> CheckText,
     ) -> Self {
         Self {
-            id,
+            id: check.id(),
             category,
             text,
             applicability: Applicability::All,
@@ -172,12 +95,12 @@ impl CheckDecl {
     }
 
     /// Whether the check runs on an engine that opted in to these checks.
-    pub fn applies(&self, engine: Engine, opted_in: &[OptInCheck]) -> bool {
+    pub fn applies(&self, engine: Engine, opted_in: &[SharedCheck]) -> bool {
         match self.applicability {
             Applicability::All => true,
             Applicability::Engines(ids) => ids.contains(&engine.id()),
             Applicability::Where(applies) => applies(engine),
-            Applicability::OptIn(check) => opted_in.contains(&check),
+            Applicability::OptIn => opted_in.iter().any(|check| self.id == check.name()),
         }
     }
 
@@ -520,7 +443,7 @@ mod tests {
     #[test]
     fn a_check_is_assessed_only_when_all_it_needs_was_read() {
         let mut declaration = CheckDecl::new(
-            CheckId::parse("example").unwrap(),
+            SharedCheck::HeavyQuery,
             Category::Queries,
             &[Requirement::Query(QueryMeasure::Work), Requirement::Settings],
             || CheckText { title: String::new(), description: String::new() },

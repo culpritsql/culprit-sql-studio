@@ -1,5 +1,6 @@
 //! Interpret heap update counters where index maintenance is measured.
 
+use crate::PostgresCheck;
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use std::sync::LazyLock;
 
@@ -10,12 +11,11 @@ use culprit_check_kit::{
 };
 use culprit_model::catalog::{ForeignKey, IndexStat, TableStat};
 use culprit_model::finding::{Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
-use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("hot-updates").expect("declared check ID");
     let mut declaration = CheckDecl::new(
-        id,
+        PostgresCheck::HotUpdates,
         Category::Maintenance,
         &[Requirement::IndexCatalog, Requirement::Tables(TableMeasure::HotUpdates)],
         || culprit_check_kit::CheckText {
