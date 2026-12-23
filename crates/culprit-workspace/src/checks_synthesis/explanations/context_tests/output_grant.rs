@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::output_grant::OutputGrantCase as Case;
 use crate::capture_fixtures::output_grant::output_grant_original;
 use crate::capture_fixtures::output_grant::output_grant_result;
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
@@ -216,7 +217,7 @@ async fn an_output_wait_peer_needs_a_measured_reservation_and_its_own_statement_
             };
             assert!(grant.request.as_ref().unwrap().statement.is_available());
             grant.statement_relationship = relationship;
-            grant.granted_kibibytes = granted.map(str::to_owned);
+            grant.granted_kibibytes = granted.and_then(Counter::from_native_decimal);
             if granted.is_none() {
                 grant.native_null_columns.push("granted_memory_kb".into());
             }

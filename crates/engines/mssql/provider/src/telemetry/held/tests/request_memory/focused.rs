@@ -1,5 +1,6 @@
 use super::*;
 use crate::activity::memory::focus::tests::{native_row, replies};
+use culprit_model::Counter;
 
 pub(super) async fn native_lookup(row: &Rec, with_execution: bool) -> GrantLookup {
     let mut probe =
@@ -29,7 +30,7 @@ async fn focused_memory_captures_exact_native_participation_once_with_final_owne
     assert!(matches!(captured.participants, Some(GrantParticipants::Observed { .. })));
     assert_eq!(captured.grants.len(), 1);
     let grant = &captured.grants[0];
-    assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(grant.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert!(grant.request.as_ref().unwrap().statement.is_available());
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);

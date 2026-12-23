@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     investigations::memory::request_memory_investigation_fixture, observations::request_memory_evidence,
 };
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -146,7 +147,7 @@ pub fn output_grant_result(
     grant.native_null_columns.retain(|column| column != "pool_id");
     grant.native_properties.insert("pool_id".into(), "2".into());
     if case == OutputGrantCase::Zero {
-        grant.granted_kibibytes = Some("0".into());
+        grant.granted_kibibytes = Some(Counter::new(0));
     }
     if case == OutputGrantCase::Null {
         grant.granted_kibibytes = None;

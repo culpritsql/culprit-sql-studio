@@ -1,5 +1,6 @@
 use super::{ExecutionGrantObservation, NativeReadContext, RequestMemorySnapshot};
 use crate::telemetry::TelemetryRecord;
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
@@ -48,15 +49,15 @@ pub(crate) fn grant() -> ExecutionGrantObservation {
         scope: Some(MeasurementScope::Database),
         requested_without_offset: "2020-01-01T10:00:00.003".into(),
         granted_without_offset: Some("2020-01-01T10:00:00.006".into()),
-        requested_kibibytes: Some("9007199254740993".into()),
-        required_kibibytes: Some("64".into()),
-        granted_kibibytes: Some("1024".into()),
-        used_kibibytes: Some("0".into()),
-        maximum_used_kibibytes: Some("16".into()),
+        requested_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        required_kibibytes: Some(Counter::new(64)),
+        granted_kibibytes: Some(Counter::new(1024)),
+        used_kibibytes: Some(Counter::new(0)),
+        maximum_used_kibibytes: Some(Counter::new(16)),
         ideal_kibibytes: None,
         wait_ms: None,
-        timeout_seconds: Some("25".into()),
-        degree_of_parallelism: Some("1".into()),
+        timeout_seconds: Some(Counter::new(25)),
+        degree_of_parallelism: Some(Counter::new(1)),
         reserved_workers: None,
         used_workers: None,
         maximum_used_workers: None,
@@ -76,11 +77,11 @@ fn current_grants_preserve_exact_native_values_and_keep_lifetime_identity_indepe
     let mut value = grant();
     assert!(value.is_valid());
     let key = value.key().unwrap();
-    assert_eq!(value.requested_kibibytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(value.used_kibibytes.as_deref(), Some("0"));
+    assert_eq!(value.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(value.used_kibibytes, Some(Counter::new(0)));
     assert_eq!(value.ideal_kibibytes, None);
-    value.used_kibibytes = Some("512".into());
-    value.maximum_used_kibibytes = Some("1024".into());
+    value.used_kibibytes = Some(Counter::new(512));
+    value.maximum_used_kibibytes = Some(Counter::new(1024));
     value.granted_without_offset = None;
     value.granted_kibibytes = None;
     value.state = ExecutionGrantState::Waiting;
@@ -107,12 +108,7 @@ fn unknown_request_and_masked_resources_never_become_healthy_zero_or_an_invented
 }
 
 #[test]
-fn grant_context_validation_rejects_invalid_scope_counts_time_and_column_presence() {
-    for invalid in ["-1", "NaN", "18446744073709551616"] {
-        let mut value = grant();
-        value.used_kibibytes = Some(invalid.into());
-        assert!(!value.is_valid());
-    }
+fn grant_context_validation_rejects_invalid_scope_time_and_column_presence() {
     let mut value = grant();
     value.native_null_columns.push("unreported_column".into());
     assert!(!value.is_valid());
@@ -179,7 +175,7 @@ fn request_memory_capture_binds_associated_database_context_without_assigning_un
     unresolved.request_association = RequestGrantAssociation::MissingRequest;
     unresolved.statement_relationship = GrantStatementRelationship::Unresolved;
     assert!(captured.is_valid(), "an unresolved reservation remains a native positive, without database ownership");
-    assert_eq!(captured.observations[0].requested_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(captured.observations[0].requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
 
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &captured.context.partition else { panic!() };
     captured.context.target = CollectionTarget::Shared(member.clone());
@@ -315,8 +311,8 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
 fn resource_observation() -> ExecutionGrantResourceObservation {
     ExecutionGrantResourceObservation {
         available_kibibytes: Some("-64".into()),
-        granted_kibibytes: Some("9007199254740993".into()),
-        grantee_count: Some("0".into()),
+        granted_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        grantee_count: Some(Counter::new(0)),
         waiter_count: None,
     }
 }
@@ -337,15 +333,6 @@ fn shared_resource_counters_preserve_signed_availability_exact_integers_zero_and
         let mut observed = observed.clone();
         observed.available_kibibytes = Some(value.into());
         assert!(!observed.is_valid(), "{value}");
-    }
-    for field in ["granted", "grantees", "waiters"] {
-        let mut observed = observed.clone();
-        match field {
-            "granted" => observed.granted_kibibytes = Some("-1".into()),
-            "grantees" => observed.grantee_count = Some("-1".into()),
-            _ => observed.waiter_count = Some("-1".into()),
-        }
-        assert!(!observed.is_valid(), "{field}");
     }
 }
 

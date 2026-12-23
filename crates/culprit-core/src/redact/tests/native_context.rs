@@ -3,6 +3,7 @@ use crate::SnapshotDraft;
 use crate::redact::redact_activity_context_for_sharing;
 use crate::telemetry::NativeDataset;
 use crate::{PlanVariant, source_id, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -136,13 +137,13 @@ fn current_grant(context: &NativeReadContext) -> RequestMemorySnapshot {
             scope: None,
             requested_without_offset: "2026-11-01T04:00:00.001".into(),
             granted_without_offset: Some("2026-11-01T04:00:00.002".into()),
-            requested_kibibytes: Some("4096".into()),
-            required_kibibytes: Some("1024".into()),
-            granted_kibibytes: Some("4096".into()),
-            used_kibibytes: Some("1024".into()),
-            maximum_used_kibibytes: Some("2048".into()),
+            requested_kibibytes: Some(Counter::new(4096)),
+            required_kibibytes: Some(Counter::new(1024)),
+            granted_kibibytes: Some(Counter::new(4096)),
+            used_kibibytes: Some(Counter::new(1024)),
+            maximum_used_kibibytes: Some(Counter::new(2048)),
             ideal_kibibytes: None,
-            wait_ms: Some("0".into()),
+            wait_ms: Some(Counter::new(0)),
             timeout_seconds: None,
             degree_of_parallelism: None,
             reserved_workers: None,
@@ -282,7 +283,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     );
     let current = pressure.native.request_memory.as_ref().unwrap();
     assert!(!current.context.has_qualified_local_owner());
-    assert_eq!(current.observations[0].granted_kibibytes.as_deref(), Some("4096"));
+    assert_eq!(current.observations[0].granted_kibibytes, Some(Counter::new(4096)));
     assert_eq!(current.observations[0].scope, None);
     assert!(pressure.native.grants[0].is_valid() && current.is_valid());
 }

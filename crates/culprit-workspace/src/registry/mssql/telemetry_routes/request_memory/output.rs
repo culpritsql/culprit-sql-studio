@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::Counter;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::GrantRequest;
@@ -72,7 +73,7 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
         panic!("expected execution grant")
     };
     assert_eq!(grant.request.as_ref().unwrap().wait.as_ref().unwrap().native_type.as_deref(), Some("ASYNC_NETWORK_IO"));
-    assert_eq!(grant.granted_kibibytes.as_deref(), Some("65536"));
+    assert_eq!(grant.granted_kibibytes, Some(Counter::new(65_536)));
     assert!(grant.request.as_ref().unwrap().client.is_some());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 6);

@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_model::Counter;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
@@ -51,7 +52,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
     grant.state = ExecutionGrantState::Waiting;
     grant.granted_without_offset = None;
     grant.granted_kibibytes = None;
-    grant.wait_ms = Some("40000".into());
+    grant.wait_ms = Some(Counter::new(40_000));
     grant.native_null_columns.retain(|name| name != "wait_time_ms");
     grant.native_null_columns.extend(["grant_time".into(), "granted_memory_kb".into()]);
     grant.request = Some(focus.original.clone());
@@ -166,7 +167,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
         panic!()
     };
     assert!(result.accepts_observation(grant));
-    assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(grant.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     runtime.reconcile().await;
     assert!(

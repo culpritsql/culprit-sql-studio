@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
 use culprit_model::{error::ErrorCode, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -75,7 +76,7 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
         assert!(description.partition.is_qualified());
         assert_eq!(source.query_count(), 6);
         let grant = grant(source.as_mut(), &description).await;
-        assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(grant.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
         assert!(grant.request.as_ref().unwrap().statement.is_available());
         assert!(grant.workload_group_tempdb.is_none());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

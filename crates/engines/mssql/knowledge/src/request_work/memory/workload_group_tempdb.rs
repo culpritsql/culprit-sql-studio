@@ -13,11 +13,11 @@ pub struct MssqlWorkloadGroupTempdbObservation {
     #[serde(deserialize_with = "Option::deserialize")]
     pub statistics_started_without_offset: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub current_kibibytes: Option<String>,
+    pub current_kibibytes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub peak_kibibytes: Option<String>,
+    pub peak_kibibytes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub limit_violations: Option<String>,
+    pub limit_violations: Option<Counter>,
     /// None is unavailable catalog evidence. Some with both native NULLs means no stored group limits.
     #[serde(deserialize_with = "Option::deserialize")]
     pub stored_limits: Option<MssqlStoredTempdbDataLimits>,
@@ -60,10 +60,6 @@ impl MssqlWorkloadGroupTempdbObservation {
         native_id(&self.group_id)
             && native_id(&self.pool_id)
             && self.statistics_started_without_offset.as_deref().is_none_or(valid_local_time)
-            && [&self.current_kibibytes, &self.peak_kibibytes, &self.limit_violations]
-                .into_iter()
-                .flatten()
-                .all(|value| valid_counter(value))
             && self.stored_limits.as_ref().is_none_or(MssqlStoredTempdbDataLimits::is_valid)
     }
 

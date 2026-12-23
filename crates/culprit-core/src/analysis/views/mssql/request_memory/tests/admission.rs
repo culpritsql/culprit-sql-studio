@@ -2,6 +2,7 @@ use super::{
     ActivitySessionContext, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence, Result,
     SourceOutcome, SourceState, associated, context, coverage, observation, t,
 };
+use culprit_model::Counter;
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
@@ -18,14 +19,14 @@ fn waiter(available: Option<&str>) -> ExecutionGrantObservation {
     associated(&mut row);
     row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
     row.granted_kibibytes = None;
-    row.required_kibibytes = Some("64".into());
-    row.requested_kibibytes = Some("1024".into());
+    row.required_kibibytes = Some(Counter::new(64));
+    row.requested_kibibytes = Some(Counter::new(1024));
     row.queue.next_candidate = Some(true);
     row.resource_observation = Some(ExecutionGrantResourceObservation {
         available_kibibytes: available.map(str::to_owned),
-        granted_kibibytes: Some("9007199254740993".into()),
-        grantee_count: Some("2".into()),
-        waiter_count: Some("1".into()),
+        granted_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        grantee_count: Some(Counter::new(2)),
+        waiter_count: Some(Counter::new(1)),
     });
     assert!(row.is_valid());
     row
@@ -91,8 +92,8 @@ fn native_available_memory_distinguishes_required_and_requested_without_an_admis
 #[test]
 fn native_bounds_are_compared_as_exact_integers_beyond_binary64_and_without_capacity_sums() {
     let mut row = waiter(Some("9007199254740992"));
-    row.required_kibibytes = Some("9007199254740993".into());
-    row.requested_kibibytes = Some("9007199254740994".into());
+    row.required_kibibytes = Some(Counter::new(9_007_199_254_740_993));
+    row.requested_kibibytes = Some(Counter::new(9_007_199_254_740_994));
     let report = explain_resource_read(&[&row], None).unwrap();
     assert!(report.entries[0].explanation.contains(&t!(
         "view.request_memory.resource.below_required",
@@ -133,8 +134,8 @@ fn missing_zero_inconsistent_or_satisfied_bounds_do_not_establish_a_waiting_reso
             "available" => row.resource_observation.as_mut().unwrap().available_kibibytes = None,
             "required" => row.required_kibibytes = None,
             "requested" => row.requested_kibibytes = None,
-            "zero-required" => row.required_kibibytes = Some("0".into()),
-            "inconsistent" => row.required_kibibytes = Some("1025".into()),
+            "zero-required" => row.required_kibibytes = Some(Counter::new(0)),
+            "inconsistent" => row.required_kibibytes = Some(Counter::new(1025)),
             "equal" => row.resource_observation.as_mut().unwrap().available_kibibytes = Some("1024".into()),
             "above" => row.resource_observation.as_mut().unwrap().available_kibibytes = Some("1025".into()),
             "not-next" => row.queue.next_candidate = Some(false),
@@ -142,9 +143,9 @@ fn missing_zero_inconsistent_or_satisfied_bounds_do_not_establish_a_waiting_reso
             "granted" => {
                 row.state = ExecutionGrantState::Granted;
                 row.granted_without_offset = Some("2020-01-01T10:00:00.006".into());
-                row.granted_kibibytes = Some("1024".into());
+                row.granted_kibibytes = Some(Counter::new(1024));
             }
-            "positive-waiting-grant" => row.granted_kibibytes = Some("1".into()),
+            "positive-waiting-grant" => row.granted_kibibytes = Some(Counter::new(1)),
             _ => unreachable!(),
         }
         assert!(row.is_valid(), "{change}: raw values remain available");
@@ -241,9 +242,9 @@ fn independent_resource_samples_and_existing_output_reservations_keep_their_own_
     holder.resource = row.resource.clone();
     holder.resource_observation = Some(ExecutionGrantResourceObservation {
         available_kibibytes: Some("2048".into()),
-        granted_kibibytes: Some("1024".into()),
-        grantee_count: Some("2".into()),
-        waiter_count: Some("1".into()),
+        granted_kibibytes: Some(Counter::new(1024)),
+        grantee_count: Some(Counter::new(2)),
+        waiter_count: Some(Counter::new(1)),
     });
     for rows in [[&row, &holder], [&holder, &row]] {
         let report = explain_resource_read(&rows, None).unwrap();

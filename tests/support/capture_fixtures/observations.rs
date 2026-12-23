@@ -4,6 +4,7 @@ use super::{
 };
 use crate::capture_fixtures::{activity_sample, fixture};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -114,15 +115,15 @@ pub fn request_memory_evidence(
         scope: associated.then_some(culprit_model::MeasurementScope::Database),
         requested_without_offset: "2020-01-01T10:00:00.003".into(),
         granted_without_offset: Some("2020-01-01T10:00:00.006".into()),
-        requested_kibibytes: Some("9007199254740993".into()),
-        required_kibibytes: Some("64".into()),
-        granted_kibibytes: Some("1024".into()),
-        used_kibibytes: Some("0".into()),
+        requested_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        required_kibibytes: Some(Counter::new(64)),
+        granted_kibibytes: Some(Counter::new(1024)),
+        used_kibibytes: Some(Counter::new(0)),
         maximum_used_kibibytes: None,
         ideal_kibibytes: None,
         wait_ms: None,
-        timeout_seconds: Some("25".into()),
-        degree_of_parallelism: Some("1".into()),
+        timeout_seconds: Some(Counter::new(25)),
+        degree_of_parallelism: Some(Counter::new(1)),
         reserved_workers: None,
         used_workers: None,
         maximum_used_workers: None,

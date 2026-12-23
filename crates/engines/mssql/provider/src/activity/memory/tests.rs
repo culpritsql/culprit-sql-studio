@@ -8,6 +8,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{Error, ErrorCode, plan::PayloadUnavailable};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -121,8 +122,8 @@ async fn shared_resource_projection_preserves_native_units_and_uses_the_original
     let rows = captured.unwrap().into_observations().unwrap();
     let resource = rows[0].resource_observation.as_ref().unwrap();
     assert_eq!(resource.available_kibibytes.as_deref(), Some("-64"));
-    assert_eq!(resource.granted_kibibytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(resource.grantee_count.as_deref(), Some("0"));
+    assert_eq!(resource.granted_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(resource.grantee_count, Some(Counter::new(0)));
     assert!(resource.waiter_count.is_none());
     assert!(rows[0].native_null_columns.iter().any(|name| name == "resource.waiter_count"));
     assert_eq!(reader.query_count(), 5);
@@ -148,7 +149,7 @@ async fn unavailable_or_incomplete_semaphore_capability_preserves_original_grant
         let shutdown = reader.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         let rows = captured.unwrap().into_observations().unwrap();
-        assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
+        assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
         assert!(rows[0].resource_observation.is_none());
         assert!(!reader.session().calls[4].sql.contains("JOIN sys.dm_exec_query_resource_semaphores"));
         assert!(reader.session().calls[4].sql.contains("CAST(NULL AS bigint) AS resource_available_memory_kb"));
@@ -245,7 +246,7 @@ async fn tenant_authority_and_zero_resource_identifiers_do_not_qualify_shared_in
     assert!(frame.complete_scope, "the original Azure grant qualification remains intact");
     let rows = frame.into_observations().unwrap();
     assert!(rows[0].resource_observation.is_none());
-    assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
+    assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
     assert!(!reader.session().calls[3].sql.contains("JOIN sys.dm_exec_query_resource_semaphores"));
     assert!(!reader.session().calls[2].sql.contains("dm_exec_query_resource_semaphores"));
     assert!(!reader.session().calls[2].sql.contains("resource_governor_workload_groups"));
@@ -260,8 +261,8 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     let [grant] = captured.observations.as_slice() else { panic!() };
     assert_eq!(grant.state, ExecutionGrantState::Granted);
     assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked);
-    assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(grant.used_kibibytes.as_deref(), Some("0"));
+    assert_eq!(grant.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(grant.used_kibibytes, Some(Counter::new(0)));
     assert_eq!(grant.ideal_kibibytes, None);
     assert_eq!(grant.queue.small, Some(false));
     assert_eq!(grant.queue.next_candidate, None);
@@ -317,7 +318,7 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
     assert!(grant.resource.is_none() && grant.workload_group.is_none());
     assert_eq!(grant.granted_kibibytes, None);
     assert_eq!(grant.used_kibibytes, None);
-    assert_eq!(grant.wait_ms.as_deref(), Some("40000"));
+    assert_eq!(grant.wait_ms, Some(Counter::new(40_000)));
     assert!(grant.native_null_columns.contains(&"pool_id".into()));
     assert_eq!(grant.native_properties["resource_semaphore_id"], "0");
     assert!(!grant.native_properties.contains_key("pool_id"));
@@ -328,7 +329,7 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
 
 #[tokio::test]
 async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_granted_metrics_in_the_view() {
-    for (native_amount, expected) in [(Val::Null, None), (Val::Int(0), Some("0"))] {
+    for (native_amount, expected) in [(Val::Null, None), (Val::Int(0), Some(Counter::new(0)))] {
         let native = replace(
             &row(),
             &[
@@ -363,8 +364,8 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
         let grant = &captured.observations[0];
         assert_eq!(grant.state, ExecutionGrantState::Waiting);
         assert!(grant.granted_without_offset.is_none());
-        assert_eq!(grant.granted_kibibytes.as_deref(), expected);
-        assert_eq!(grant.wait_ms.as_deref(), Some("40000"));
+        assert_eq!(grant.granted_kibibytes, expected);
+        assert_eq!(grant.wait_ms, Some(Counter::new(40_000)));
         assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked);
         assert_eq!(grant.statement_relationship, GrantStatementRelationship::ObservedCurrentStatement);
         assert_eq!(grant.native_null_columns.iter().any(|name| name == "granted_memory_kb"), expected.is_none());
@@ -393,7 +394,7 @@ async fn queue_fields_keep_exact_zero_large_order_false_and_native_null_without_
         let observations = reader.observe_memory().await.unwrap().into_observations().unwrap();
         let observed = &observations[0];
         assert_eq!(observed.queue.identity, Some(NativeIdentity::new("0")));
-        assert_eq!(observed.queue.position.as_deref(), Some("9007199254740993"));
+        assert_eq!(observed.queue.position, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(
             observed.queue.next_candidate,
             match next {
@@ -443,7 +444,7 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
         assert_eq!(rows[0].request_association, expected);
         assert!(rows[0].request.is_none() && rows[0].scope.is_none());
         assert_eq!(rows[0].state, ExecutionGrantState::Granted);
-        assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
+        assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
         assert_eq!(reader.query_count(), 4, "unknown ownership never probes a previous batch or broadens the source");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }

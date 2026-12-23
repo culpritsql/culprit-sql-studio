@@ -2,9 +2,8 @@
 //! A generation-checked request is an observed participant. Its current statement is context, not proof of which
 //! statement acquired the reservation, and a waiting participant is affected rather than a memory owner.
 use super::participant::{RequestCapture, RequestObservation};
-use crate::row::valid_counter;
 use culprit_model::{
-    ActivityScopeBasis, MeasurementScope, NativeIdentity, Result,
+    ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, Result,
     dialect::GrammarProfile,
     identity::native_properties_valid,
     ids::valid_evidence_key as valid_key,
@@ -91,14 +90,13 @@ pub use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct ExecutionGrantQueue {
     pub identity: Option<NativeIdentity>,
-    pub position: Option<String>,
+    pub position: Option<Counter>,
     pub next_candidate: Option<bool>,
     pub small: Option<bool>,
 }
 impl ExecutionGrantQueue {
     pub fn is_valid(&self) -> bool {
         self.identity.as_ref().is_none_or(NativeIdentity::is_valid)
-            && self.position.as_deref().is_none_or(valid_counter)
     }
 }
 
@@ -110,11 +108,11 @@ pub struct ExecutionGrantResourceObservation {
     #[serde(deserialize_with = "Option::deserialize")]
     pub available_kibibytes: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub granted_kibibytes: Option<String>,
+    pub granted_kibibytes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub grantee_count: Option<String>,
+    pub grantee_count: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub waiter_count: Option<String>,
+    pub waiter_count: Option<Counter>,
 }
 
 impl ExecutionGrantResourceObservation {
@@ -122,10 +120,6 @@ impl ExecutionGrantResourceObservation {
         self.available_kibibytes
             .as_deref()
             .is_none_or(|value| value.parse::<i64>().is_ok_and(|parsed| parsed.to_string() == value))
-            && [&self.granted_kibibytes, &self.grantee_count, &self.waiter_count]
-                .into_iter()
-                .flatten()
-                .all(|value| valid_counter(value))
     }
 }
 
@@ -145,18 +139,18 @@ pub struct ExecutionGrantObservation<Request> {
     /// A source-local native time is not silently assigned a UTC offset.
     pub requested_without_offset: String,
     pub granted_without_offset: Option<String>,
-    pub requested_kibibytes: Option<String>,
-    pub required_kibibytes: Option<String>,
-    pub granted_kibibytes: Option<String>,
-    pub used_kibibytes: Option<String>,
-    pub maximum_used_kibibytes: Option<String>,
-    pub ideal_kibibytes: Option<String>,
-    pub wait_ms: Option<String>,
-    pub timeout_seconds: Option<String>,
-    pub degree_of_parallelism: Option<String>,
-    pub reserved_workers: Option<String>,
-    pub used_workers: Option<String>,
-    pub maximum_used_workers: Option<String>,
+    pub requested_kibibytes: Option<Counter>,
+    pub required_kibibytes: Option<Counter>,
+    pub granted_kibibytes: Option<Counter>,
+    pub used_kibibytes: Option<Counter>,
+    pub maximum_used_kibibytes: Option<Counter>,
+    pub ideal_kibibytes: Option<Counter>,
+    pub wait_ms: Option<Counter>,
+    pub timeout_seconds: Option<Counter>,
+    pub degree_of_parallelism: Option<Counter>,
+    pub reserved_workers: Option<Counter>,
+    pub used_workers: Option<Counter>,
+    pub maximum_used_workers: Option<Counter>,
     /// Native resource identifiers, such as Resource Governor pools, are not cloud elastic-pool identities.
     pub resource: Option<NativeIdentity>,
     /// Nullable but required in the serialized contract. A missing acquisition never becomes zero capacity.
@@ -180,7 +174,7 @@ pub type NativeRequestMemory = RequestMemorySnapshot<crate::activity::MssqlActiv
 impl<Request> ExecutionGrantObservation<Request> {
     /// A zero or unknown grant never establishes a reservation.
     fn positive_granted_kibibytes(&self) -> Option<u64> {
-        self.granted_kibibytes.as_deref()?.parse::<u64>().ok().filter(|amount| *amount > 0)
+        self.granted_kibibytes.map(Counter::get).filter(|amount| *amount > 0)
     }
 
     pub(crate) fn has_positive_reservation(&self) -> bool {
@@ -307,23 +301,6 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
                         || request.scope() == ActivityScopeBasis::RequestDatabase)
             })
             && (self.statement_relationship != GrantStatementRelationship::ObservedCurrentStatement || associated)
-            && [
-                &self.requested_kibibytes,
-                &self.required_kibibytes,
-                &self.granted_kibibytes,
-                &self.used_kibibytes,
-                &self.maximum_used_kibibytes,
-                &self.ideal_kibibytes,
-                &self.wait_ms,
-                &self.timeout_seconds,
-                &self.degree_of_parallelism,
-                &self.reserved_workers,
-                &self.used_workers,
-                &self.maximum_used_workers,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| valid_counter(value))
             && self.available_columns.len() <= 64
             && self.available_columns.iter().all(|name| valid_key(name) && columns.insert(name))
             && self.native_null_columns.len() <= self.available_columns.len()

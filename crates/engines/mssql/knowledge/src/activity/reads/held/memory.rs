@@ -16,7 +16,7 @@ use crate::request_work::memory::{
     RequestGrantAssociation,
 };
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_counter, optional_text, text};
+use crate::row::{integer, invalid_data, optional_count, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::DefinitionPayload;

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 use culprit_model::{
     error_detail::DeliveryProblem,
     waits::{LogRateGovernanceReason, WaitMechanism},
@@ -137,7 +138,7 @@ async fn missing_output_counter_or_grant_holder_remains_an_original_counted_gap_
                 panic!("retained native waiter")
             };
             assert_eq!(waiter.state, ExecutionGrantState::Waiting);
-            assert_eq!(waiter.granted_kibibytes.as_deref(), Some("0"));
+            assert_eq!(waiter.granted_kibibytes, Some(Counter::new(0)));
             let wait = waiter.request.as_ref().unwrap().wait.as_ref().unwrap();
             assert_eq!(wait.native_type.as_deref(), Some("RESOURCE_SEMAPHORE"));
             assert!(wait.owners.is_empty());

@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
@@ -78,7 +79,7 @@ async fn focused_memory_exports_exact_native_participation_once_with_the_origina
         panic!("expected execution grant")
     };
     assert!(result.accepts_observation(&grant));
-    assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(grant.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert!(grant.request.as_ref().unwrap().statement.is_available());
     assert!(
         !result.focus.original.statement.is_available(),

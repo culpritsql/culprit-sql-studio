@@ -1,6 +1,7 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::RequestMemoryEvidence;
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::identity::{NativeIdentity, SessionLifecycle, SharedResourceKind};
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
@@ -19,24 +20,24 @@ fn rows(amounts: &[u64], total: u64, grantees: u64) -> Vec<ExecutionGrantObserva
     let mut waiter = observation("waiter", ExecutionGrantState::Waiting);
     associated(&mut waiter);
     waiter.granted_kibibytes = None;
-    waiter.required_kibibytes = Some("64".into());
-    waiter.requested_kibibytes = Some("1024".into());
+    waiter.required_kibibytes = Some(Counter::new(64));
+    waiter.requested_kibibytes = Some(Counter::new(1024));
     waiter.queue.next_candidate = Some(true);
     let mut rows = vec![waiter];
     for (index, amount) in amounts.iter().enumerate() {
         let mut grant = observation(&format!("granted-{index}"), ExecutionGrantState::Granted);
         associated(&mut grant);
-        grant.granted_kibibytes = Some(amount.to_string());
-        grant.maximum_used_kibibytes = Some("18446744073709551615".into());
+        grant.granted_kibibytes = Some(Counter::new(*amount));
+        grant.maximum_used_kibibytes = Some(Counter::new(u64::MAX));
         rows.push(grant);
     }
     for row in &mut rows {
         row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
         row.resource_observation = Some(ExecutionGrantResourceObservation {
             available_kibibytes: Some("-64".into()),
-            granted_kibibytes: Some(total.to_string()),
-            grantee_count: Some(grantees.to_string()),
-            waiter_count: Some("1".into()),
+            granted_kibibytes: Some(Counter::new(total)),
+            grantee_count: Some(Counter::new(grantees)),
+            waiter_count: Some(Counter::new(1)),
         });
         assert!(row.is_valid());
     }
@@ -157,9 +158,9 @@ fn contradicted_native_totals_or_counts_withdraw_the_comparison_without_repairin
         let native = rows[1].resource_observation.as_mut().unwrap();
         match field {
             "available" => native.available_kibibytes = Some("0".into()),
-            "total" => native.granted_kibibytes = Some("16385".into()),
-            "grantees" => native.grantee_count = Some("5".into()),
-            "waiters" => native.waiter_count = Some("2".into()),
+            "total" => native.granted_kibibytes = Some(Counter::new(16_385)),
+            "grantees" => native.grantee_count = Some(Counter::new(5)),
+            "waiters" => native.waiter_count = Some(Counter::new(2)),
             _ => unreachable!(),
         }
         assert!(!has_demand(&report(&rows, SourceState::Collected)), "{field}");
@@ -179,11 +180,11 @@ fn zero_missing_and_healthy_observations_do_not_become_concurrent_demand_from_hi
             "waiters" => rows[0].resource_observation.as_mut().unwrap().waiter_count = None,
             "zero-waiters" => {
                 for row in &mut rows {
-                    row.resource_observation.as_mut().unwrap().waiter_count = Some("0".into());
+                    row.resource_observation.as_mut().unwrap().waiter_count = Some(Counter::new(0));
                 }
             }
             "grant" => rows[1].granted_kibibytes = None,
-            "zero-grant" => rows[1].granted_kibibytes = Some("0".into()),
+            "zero-grant" => rows[1].granted_kibibytes = Some(Counter::new(0)),
             "healthy" => {
                 for row in &mut rows {
                     row.resource_observation.as_mut().unwrap().available_kibibytes = Some("1024".into());

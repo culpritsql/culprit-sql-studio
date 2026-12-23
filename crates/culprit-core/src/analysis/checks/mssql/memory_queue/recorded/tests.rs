@@ -2,6 +2,7 @@ use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
 use crate::telemetry::{ActivitySessionContext, ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::{Finding, SnapshotDraft as Snapshot};
+use culprit_model::Counter;
 use culprit_model::finding::Actionability;
 use culprit_model::plan_leaves::Severity;
 use culprit_model::t;
@@ -128,7 +129,7 @@ fn partial_native_reads_preserve_positive_requests_as_a_lower_bound_without_coun
         rows.push(grant("51", ExecutionGrantState::Granted));
         for id in 81..85 {
             let mut unknown = unassociated(grant(&id.to_string(), ExecutionGrantState::Waiting));
-            unknown.queue.position = Some("9007199254740997".into());
+            unknown.queue.position = Some(Counter::new(9_007_199_254_740_997));
             rows.push(unknown);
         }
         let collected = finding_at_point(&snapshot(rows.clone())).unwrap();
@@ -441,7 +442,7 @@ fn unrelated_memory_resources_and_unqualified_reservations_keep_the_waiting_requ
         match change {
             "foreign-resource" => holder.resource = Some(NativeIdentity::new("foreign-pool")),
             "missing-resource" => holder.resource = None,
-            "zero-grant" => holder.granted_kibibytes = Some("0".into()),
+            "zero-grant" => holder.granted_kibibytes = Some(Counter::new(0)),
             "unresolved-request" => holder = unassociated(holder),
             _ => unreachable!(),
         }
@@ -466,10 +467,10 @@ fn duplicate_full_request_identity_withdraws_the_recorded_case() {
 #[test]
 fn temporary_allocations_version_retainers_and_historical_peaks_are_not_reservation_ownership() {
     let allocation_canary = "9007199254740995";
-    let peak_canary = u64::MAX.to_string();
+    let peak_canary = Counter::new(u64::MAX);
     let mut holder = grant("42", ExecutionGrantState::Granted);
-    holder.granted_kibibytes = Some("0".into());
-    holder.maximum_used_kibibytes = Some(peak_canary.clone());
+    holder.granted_kibibytes = Some(Counter::new(0));
+    holder.maximum_used_kibibytes = Some(peak_canary);
     let mut snapshot = snapshot(vec![grant("41", ExecutionGrantState::Waiting), holder]);
     snapshot.pressure.as_mut().unwrap().oldest_transaction = Some(OpenTransaction {
         session: "retainer-canary".into(),
@@ -490,7 +491,7 @@ fn temporary_allocations_version_retainers_and_historical_peaks_are_not_reservat
     assert!(!text.contains("retainer-canary"));
     assert!(!text.contains("output_marker"));
     assert!(!text.contains(allocation_canary));
-    assert!(!text.contains(&peak_canary));
+    assert!(!text.contains(&peak_canary.to_string()));
 }
 
 #[test]
@@ -561,7 +562,7 @@ fn display_redaction_removes_private_literals_without_rewriting_original_native_
 
 fn ordinary_reservation(id: &str, granted: Option<&str>) -> ExecutionGrantObservation {
     let mut row = grant(id, ExecutionGrantState::Granted);
-    row.granted_kibibytes = granted.map(str::to_owned);
+    row.granted_kibibytes = granted.and_then(Counter::from_native_decimal);
     let request = row.request.as_mut().unwrap();
     request.wait = None;
     request.statement = {
@@ -658,7 +659,7 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
 fn ordinary_reservations_require_positive_current_grants_without_borrowing_waiting_or_peak_values() {
     for missing in [None, Some("0")] {
         let mut unknown = ordinary_reservation("43", missing);
-        unknown.maximum_used_kibibytes = Some(u64::MAX.to_string());
+        unknown.maximum_used_kibibytes = Some(Counter::new(u64::MAX));
         let snapshot = snapshot(vec![
             grant("41", ExecutionGrantState::Waiting),
             grant("44", ExecutionGrantState::Waiting),

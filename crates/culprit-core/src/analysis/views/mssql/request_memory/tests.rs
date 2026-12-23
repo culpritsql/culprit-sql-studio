@@ -1,5 +1,6 @@
 use super::RequestMemoryEvidence;
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::{MeasurementScope, t};
 use culprit_model::{Result, SourceOutcome, reports::memory_participants::MemoryParticipantsReport};
@@ -99,7 +100,7 @@ fn waiting_and_reserved_participants_keep_exact_native_values_without_a_waste_or
     let mut waiter = observation("waiter", ExecutionGrantState::Waiting);
     waiter.granted_kibibytes = None;
     waiter.used_kibibytes = None;
-    waiter.wait_ms = Some("9007199254740993".into());
+    waiter.wait_ms = Some(Counter::new(9_007_199_254_740_993));
     associated(&mut waiter);
     let holder = observation("holder", ExecutionGrantState::Granted);
     let report = explain_read(&[&holder, &waiter], Some(&coverage(SourceState::Partial))).unwrap();
@@ -163,15 +164,13 @@ fn empty_partial_unavailable_and_unknown_source_do_not_claim_healthy_history() {
 fn conflicting_sources_duplicate_grants_and_invalid_native_values_are_rejected() {
     let row = observation("same-native-grant", ExecutionGrantState::Granted);
     let mut changed = row.clone();
-    changed.used_kibibytes = Some("512".into());
+    changed.used_kibibytes = Some(Counter::new(512));
     assert!(explain_read(&[&row, &changed], None).is_err(), "mutable counters cannot invent a second grant identity");
     let mut foreign = row.clone();
     foreign.source = "another native source".into();
     assert!(explain_read(&[&row, &foreign], None).is_err());
     assert!(explain_read(&[&row], Some(&coverage(SourceState::Empty))).is_err());
     assert!(explain_read(&[], Some(&coverage(SourceState::Collected))).is_err());
-    changed.used_kibibytes = Some("-1".into());
-    assert!(explain_read(&[&changed], None).is_err());
     let mut source = coverage(SourceState::Collected);
     source.source = culprit_model::SourceId::parse("wrong source").expect("valid fixture identifier");
     assert!(explain_read(&[&row], Some(&source)).is_err());
@@ -181,8 +180,8 @@ fn conflicting_sources_duplicate_grants_and_invalid_native_values_are_rejected()
 fn native_grant_order_is_deterministic_and_peak_memory_never_becomes_current_usage() {
     let first = observation("first", ExecutionGrantState::Granted);
     let mut second = observation("second", ExecutionGrantState::Granted);
-    second.requested_kibibytes = Some("2048".into());
-    second.maximum_used_kibibytes = Some("9007199254740993".into());
+    second.requested_kibibytes = Some(Counter::new(2048));
+    second.maximum_used_kibibytes = Some(Counter::new(9_007_199_254_740_993));
     second.used_kibibytes = None;
     let forward = explain_read(&[&first, &second], None).unwrap();
     let reverse = explain_read(&[&second, &first], None).unwrap();
@@ -200,7 +199,7 @@ fn verified_resources_retain_one_exact_roster_without_turning_reservations_into_
     waiter.resource = Some(resource.clone());
     waiter.queue = ExecutionGrantQueue {
         identity: Some(NativeIdentity::new("queue-1")),
-        position: Some("9007199254740993".into()),
+        position: Some(Counter::new(9_007_199_254_740_993)),
         next_candidate: Some(false),
         small: Some(true),
     };
@@ -208,7 +207,7 @@ fn verified_resources_retain_one_exact_roster_without_turning_reservations_into_
     associated(&mut reservation);
     reservation.resource = Some(resource.clone());
     reservation.queue.identity = Some(NativeIdentity::new("different-queue"));
-    reservation.maximum_used_kibibytes = Some("18446744073709551615".into());
+    reservation.maximum_used_kibibytes = Some(Counter::new(u64::MAX));
     let mut other = observation("another-semaphore", ExecutionGrantState::Granted);
     associated(&mut other);
     other.resource = Some(resource.qualified("semaphore", "1"));
@@ -296,7 +295,7 @@ fn all_native_candidate_states_remain_distinct_and_do_not_compare_queue_position
     ] {
         let mut row = observation("waiting", ExecutionGrantState::Waiting);
         row.queue.next_candidate = next;
-        row.queue.position = Some("0".into());
+        row.queue.position = Some(Counter::new(0));
         let explained = explain_read(&[&row], None).unwrap();
         assert!(explained.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert!(explained.entries[0].explanation.contains(&t!("view.request_memory.queue.position", position = "0")));

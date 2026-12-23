@@ -8,6 +8,7 @@ use crate::request_work::{
     },
     participant::RequestObservation,
 };
+use culprit_model::Counter;
 use culprit_model::finding::{Actionability, WorkloadDependency};
 use culprit_model::{
     EngineOwners, SourceOutcome, SourceState,
@@ -46,7 +47,7 @@ struct QueueParticipant {
     request: ActivityKey,
     statement: Option<DefinitionPayload>,
     role: ContextRole,
-    kibibytes: Option<String>,
+    kibibytes: Option<Counter>,
 }
 
 impl QueueParticipant {
@@ -56,15 +57,15 @@ impl QueueParticipant {
     ) -> Option<Self> {
         let observation = participant.observation();
         let kibibytes = match role {
-            ContextRole::Waiting => &observation.requested_kibibytes,
-            ContextRole::Reservation | ContextRole::OutputReservation => &observation.granted_kibibytes,
+            ContextRole::Waiting => observation.requested_kibibytes,
+            ContextRole::Reservation | ContextRole::OutputReservation => observation.granted_kibibytes,
         };
         Some(Self {
             key: participant.key().to_owned(),
             request: participant.qualified_request()?.clone(),
             statement: participant.current_statement().cloned(),
             role,
-            kibibytes: kibibytes.clone(),
+            kibibytes,
         })
     }
 }
@@ -274,7 +275,7 @@ fn context_metrics(participant: &QueueParticipant) -> Vec<culprit_check_kit::Met
     let native = request.request.as_ref().expect("an admitted request has its native identity");
     // Word supplies the bounded, grammar-masked preview, or the localized unavailable value.
     let mut metrics = vec![text_metric(&format!("request-context:{}", participant.key), String::new())];
-    if let Some(memory) = &participant.kibibytes {
+    if let Some(memory) = participant.kibibytes {
         metrics.push(text_metric(&format!("request-memory:{}", participant.key), memory));
     }
     metrics.push(text_metric(&format!("request-identity:{}", participant.key), &native.id));
@@ -297,13 +298,13 @@ fn word_context(finding: &mut Words, participant: &QueueParticipant, grammar: &c
     };
     finding.metric_labels.push(label);
     finding.metric_texts.push(Some(statement_preview(participant.statement.as_ref(), grammar)));
-    if let Some(memory) = &participant.kibibytes {
+    if let Some(memory) = participant.kibibytes {
         let label = match participant.role {
             ContextRole::Waiting => t!("check.memory_queue.recorded.requested"),
             ContextRole::Reservation | ContextRole::OutputReservation => t!("check.memory_queue.recorded.granted"),
         };
         finding.metric_labels.push(label);
-        finding.metric_texts.push(Some(format::digits(memory.clone())));
+        finding.metric_texts.push(Some(format::digits(memory.into())));
     }
     finding.metric_labels.push(t!("check.memory_queue.recorded.identity"));
     finding.metric_texts.push(Some(t!(

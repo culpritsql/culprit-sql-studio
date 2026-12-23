@@ -1,6 +1,7 @@
 use super::*;
 use crate::{activity::ActivityReader, value::Rec};
 use crate::{resources::test_support::replace, value::Val};
+use culprit_model::Counter;
 use culprit_protocol::SourceShutdown;
 
 pub(crate) fn columns(stored: bool) -> Vec<Rec> {
@@ -55,9 +56,9 @@ async fn selected_original_group_keeps_exact_current_peak_rejections_and_stored_
     let rows = result.unwrap().into_observations().unwrap();
     let group = rows[0].workload_group_tempdb.as_ref().unwrap();
     assert_eq!((&group.group_id, &group.pool_id), (&"7".to_owned(), &"2".to_owned()));
-    assert_eq!(group.current_kibibytes.as_deref(), Some("0"));
-    assert_eq!(group.peak_kibibytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(group.limit_violations.as_deref(), Some("3"));
+    assert_eq!(group.current_kibibytes, Some(Counter::new(0)));
+    assert_eq!(group.peak_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(group.limit_violations, Some(Counter::new(3)));
     assert_eq!(group.statistics_started_without_offset.as_deref(), Some("2020-01-01T05:59:00.003"));
     assert_eq!(group.stored_limits.as_ref().unwrap().fixed_mebibytes.as_deref(), Some("0.5"));
     assert_eq!(group.stored_limits.as_ref().unwrap().percent.as_deref(), Some("10.25"));
@@ -90,7 +91,7 @@ async fn sql_server_2022_and_unavailable_optional_group_layout_preserve_existing
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let rows = result.unwrap().into_observations().unwrap();
         assert!(rows[0].workload_group_tempdb.is_none());
-        assert_eq!(rows[0].requested_kibibytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(rows[0].requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(reader.query_count(), 5);
         assert!(!reader.session().calls[4].sql.contains("JOIN sys.dm_resource_governor_workload_groups"));
     }
@@ -108,7 +109,7 @@ async fn denied_stored_catalog_preserves_counters_and_native_null_limits_remain_
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let rows = result.unwrap().into_observations().unwrap();
         let group = rows[0].workload_group_tempdb.as_ref().unwrap();
-        assert_eq!(group.limit_violations.as_deref(), Some("3"));
+        assert_eq!(group.limit_violations, Some(Counter::new(3)));
         assert_eq!(group.stored_limits.is_some(), stored);
         if let Some(limits) = &group.stored_limits {
             assert_eq!(limits.fixed_mebibytes, None);
@@ -164,5 +165,5 @@ async fn masked_group_ids_do_not_attach_shared_tempdb_context_or_drop_native_mem
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let rows = result.unwrap().into_observations().unwrap();
     assert!(rows[0].workload_group_tempdb.is_none());
-    assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
+    assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
 }

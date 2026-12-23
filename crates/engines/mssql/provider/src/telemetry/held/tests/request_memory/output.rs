@@ -1,5 +1,6 @@
 use super::*;
 use crate::{activity::memory::focus::tests::replies, read::ReadError};
+use culprit_model::Counter;
 
 fn output() -> Rec {
     replace(&row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])
@@ -22,7 +23,7 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
     assert_eq!(source.query_count(), 5);
     let grant = &captured.grants[0];
     assert_eq!(grant.request.as_ref().unwrap().wait.as_ref().unwrap().native_type.as_deref(), Some("ASYNC_NETWORK_IO"));
-    assert_eq!(grant.granted_kibibytes.as_deref(), Some("65536"));
+    assert_eq!(grant.granted_kibibytes, Some(Counter::new(65_536)));
     assert!(grant.request.as_ref().unwrap().client.is_some());
     assert!(source.verify().await.unwrap());
     assert_eq!(

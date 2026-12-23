@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 use culprit_model::{coverage::StateSourceCoverage, identity::FocusedRequestBinding, plan::DefinitionPayload};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
@@ -21,7 +22,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
         panic!()
     };
     grant.statement_relationship = GrantStatementRelationship::Unresolved;
-    grant.requested_kibibytes = Some("9007199254740993".into());
+    grant.requested_kibibytes = Some(Counter::new(9_007_199_254_740_993));
     cases.push((source, rows));
     for (source, rows) in cases {
         let expected = rows.clone();

@@ -1,5 +1,6 @@
 use super::*;
 use crate::instance::test_support::{epoch, metadata};
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, SharedResourceKind};
 
 fn budget() -> CollectionBudget {
@@ -57,7 +58,7 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
         assert_eq!(source.query_count(), 6);
         assert_eq!(captured.grants.len(), 1);
         let grant = &captured.grants[0];
-        assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(grant.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
         assert!(grant.request.as_ref().unwrap().statement.is_available());
         assert!(grant.workload_group_tempdb.is_none());
         assert!(source.verify().await.unwrap());

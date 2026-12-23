@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
 use culprit_model::{
@@ -93,8 +94,8 @@ fn compact_shared_admission_resource_keeps_signed_exact_zero_and_unknown_values_
     grant.resource = Some(NativeIdentity::new("private-resource-id"));
     grant.resource_observation = Some(ExecutionGrantResourceObservation {
         available_kibibytes: Some("-64".into()),
-        granted_kibibytes: Some("9007199254740993".into()),
-        grantee_count: Some("0".into()),
+        granted_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        grantee_count: Some(Counter::new(0)),
         waiter_count: None,
     });
     assert!(grant.is_valid());
@@ -128,9 +129,9 @@ fn compact_group_tempdb_keeps_shared_current_peak_reset_and_abort_history_withou
         group_id: "7".into(),
         pool_id: "2".into(),
         statistics_started_without_offset: Some("2020-01-01T10:00:00.003".into()),
-        current_kibibytes: Some("0".into()),
-        peak_kibibytes: Some("9007199254740993".into()),
-        limit_violations: Some("3".into()),
+        current_kibibytes: Some(Counter::new(0)),
+        peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        limit_violations: Some(Counter::new(3)),
         stored_limits: Some(MssqlStoredTempdbDataLimits { fixed_mebibytes: None, percent: None }),
     });
     assert!(grant.is_valid());

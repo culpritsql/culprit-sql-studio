@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     assert_memory_participants_capture, request_memory::request_memory_evidence_cases, resource_io::rbio_wait_evidence,
 };
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SessionLifecycle},
@@ -67,7 +68,7 @@ pub fn output_wait_grant_evidence() -> (CollectionDescription, Vec<TelemetryReco
             resources: None,
         });
         if grant.state == ExecutionGrantState::Granted {
-            grant.granted_kibibytes = Some("9007199254740993".into());
+            grant.granted_kibibytes = Some(Counter::new(9_007_199_254_740_993));
         }
         assert!(grant.is_valid());
     }
@@ -131,9 +132,9 @@ pub fn assert_grant_output_capture(
             let waiter = grants[1];
             assert_eq!(holder.state, ExecutionGrantState::Granted);
             assert_eq!(waiter.state, ExecutionGrantState::Waiting);
-            assert_eq!(holder.granted_kibibytes.as_deref(), Some("9007199254740993"));
-            assert_eq!(waiter.requested_kibibytes.as_deref(), Some("9007199254740993"));
-            assert_eq!(waiter.granted_kibibytes.as_deref(), Some("0"));
+            assert_eq!(holder.granted_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+            assert_eq!(waiter.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+            assert_eq!(waiter.granted_kibibytes, Some(Counter::new(0)));
             assert!(holder.shares_admission_resource(waiter, "db"));
             assert_ne!(holder.identity, waiter.identity);
             for (grant, expected_wait) in [(holder, "ASYNC_NETWORK_IO"), (waiter, "RESOURCE_SEMAPHORE")] {

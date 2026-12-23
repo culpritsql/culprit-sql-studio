@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::replace,
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::SourceState;
 
 fn state(coverage: &Coverage) -> SourceState {
@@ -88,7 +89,7 @@ async fn unassigned_grants_remain_visible_as_partial_evidence_without_a_database
     let rows = rows.unwrap().observations;
     assert_eq!(rows.len(), 1);
     assert!(rows[0].request.is_none() && rows[0].scope.is_none());
-    assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
+    assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
     assert_eq!(state(&coverage), SourceState::Partial);
     assert_eq!(reader.query_count(), 5);
 }

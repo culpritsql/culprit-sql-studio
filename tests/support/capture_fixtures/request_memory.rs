@@ -6,6 +6,7 @@ use crate::capture_fixtures::{
     object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence},
     observations::request_memory_evidence,
 };
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceKind},
@@ -42,9 +43,9 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     waiter.request.as_mut().unwrap().key.session.id = "62".into();
     waiter.state = ExecutionGrantState::Waiting;
     waiter.granted_without_offset = None;
-    waiter.granted_kibibytes = Some("0".into());
-    waiter.used_kibibytes = Some("0".into());
-    waiter.wait_ms = Some("42000".into());
+    waiter.granted_kibibytes = Some(Counter::new(0));
+    waiter.used_kibibytes = Some(Counter::new(0));
+    waiter.wait_ms = Some(Counter::new(42_000));
     let mut unowned = holder.as_ref().clone();
     unowned.identity.id = "63:0".into();
     unowned.request = None;
@@ -95,12 +96,12 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         grant.request.as_mut().unwrap().statement_identity =
             Some(NativeIdentity::new(format!("native-statement-{}", grant.identity.id)));
         grant.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
-        grant.required_kibibytes = Some("64".into());
-        grant.requested_kibibytes = Some("1024".into());
+        grant.required_kibibytes = Some(Counter::new(64));
+        grant.requested_kibibytes = Some(Counter::new(1024));
         grant.resource_observation = Some(ExecutionGrantResourceObservation {
             available_kibibytes: Some(if grant.state == ExecutionGrantState::Waiting { "-64" } else { "1024" }.into()),
-            granted_kibibytes: Some("9007199254740993".into()),
-            grantee_count: Some("0".into()),
+            granted_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+            grantee_count: Some(Counter::new(0)),
             waiter_count: None,
         });
         if grant.state == ExecutionGrantState::Waiting {
@@ -127,9 +128,9 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             group_id: "7".into(),
             pool_id: "2".into(),
             statistics_started_without_offset: Some("2020-01-01T10:00:00.003".into()),
-            current_kibibytes: Some("0".into()),
-            peak_kibibytes: Some("9007199254740993".into()),
-            limit_violations: Some("3".into()),
+            current_kibibytes: Some(Counter::new(0)),
+            peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+            limit_violations: Some(Counter::new(3)),
             stored_limits: Some(MssqlStoredTempdbDataLimits {
                 fixed_mebibytes: Some("0.5".into()),
                 percent: Some("10.25".into()),
@@ -185,8 +186,8 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 let request = grant.request.as_mut().unwrap();
                 request.key.session.id = session.clone();
                 request.statement_identity = Some(NativeIdentity::new(format!("native-statement-{session}")));
-                grant.granted_kibibytes = Some(amount.to_string());
-                grant.maximum_used_kibibytes = Some("9007199254740993".into());
+                grant.granted_kibibytes = Some(Counter::new(amount));
+                grant.maximum_used_kibibytes = Some(Counter::new(9_007_199_254_740_993));
                 grants.push(grant);
             }
             for grant in &mut grants {
@@ -197,9 +198,9 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 );
                 grant.resource_observation = Some(ExecutionGrantResourceObservation {
                     available_kibibytes: Some("-64".into()),
-                    granted_kibibytes: Some("16384".into()),
-                    grantee_count: Some("4".into()),
-                    waiter_count: Some("1".into()),
+                    granted_kibibytes: Some(Counter::new(16_384)),
+                    grantee_count: Some(Counter::new(4)),
+                    waiter_count: Some(Counter::new(1)),
                 });
             }
             let records = grants.into_iter().map(record).collect::<Vec<_>>();

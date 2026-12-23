@@ -1,12 +1,12 @@
 //! One native field table drives optional-column selection, SQL projection, decoding and NULL metadata.
 use super::*;
-use crate::row::optional_counter;
+use culprit_model::Counter;
 
 const OBJECT: &str = "sys.dm_exec_query_memory_grants";
 struct Field {
     name: &'static str,
     optional: bool,
-    assign: fn(&mut NativeExecutionGrant, Option<String>),
+    assign: fn(&mut NativeExecutionGrant, Option<Counter>),
 }
 const FIELDS: &[Field] = &[
     Field { name: "requested_memory_kb", optional: false, assign: |row, value| row.requested_kibibytes = value },
@@ -24,42 +24,42 @@ const FIELDS: &[Field] = &[
 ];
 struct Property {
     name: &'static str,
-    read: fn(&NativeRow, &str) -> Result<Option<String>>,
-    assign: fn(&mut NativeExecutionGrant, String),
+    /// Returns whether the server had a value.
+    read: fn(&mut NativeExecutionGrant, &NativeRow, &str) -> Result<bool>,
 }
 const PROPERTIES: &[Property] = &[
     Property {
         name: "queue_id",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.queue.identity = Some(NativeIdentity::new(value)),
+        read: |grant, row, name| set(&mut grant.queue.identity, optional_counter(row, name)?.map(NativeIdentity::new)),
     },
     Property {
         name: "wait_order",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.queue.position = Some(value),
+        read: |grant, row, name| set(&mut grant.queue.position, optional_count(row, name)?),
     },
     Property {
         name: "is_next_candidate",
-        read: read_boolean,
-        assign: |row, value| row.queue.next_candidate = Some(value == "1"),
+        read: |grant, row, name| set(&mut grant.queue.next_candidate, crate::row::optional_boolean(row, name)?),
     },
-    Property { name: "is_small", read: read_boolean, assign: |row, value| row.queue.small = Some(value == "1") },
+    Property {
+        name: "is_small",
+        read: |grant, row, name| set(&mut grant.queue.small, crate::row::optional_boolean(row, name)?),
+    },
     Property {
         name: "query_cost",
-        read: read_cost,
-        assign: |row, value| {
-            row.native_properties.insert("query_cost".into(), value);
+        read: |grant, row, name| {
+            let cost = crate::row::optional_nonnegative_number(row, name)?.map(|value| value.to_string());
+            let known = cost.is_some();
+            grant.native_properties.extend(cost.map(|cost| ("query_cost".into(), cost)));
+            Ok(known)
         },
     },
 ];
 fn names() -> impl Iterator<Item = &'static str> {
     FIELDS.iter().map(|field| field.name).chain(PROPERTIES.iter().map(|field| field.name))
 }
-fn read_boolean(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(crate::row::optional_boolean(row, name)?.map(|value| u8::from(value).to_string()))
-}
-fn read_cost(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(crate::row::optional_nonnegative_number(row, name)?.map(|value| value.to_string()))
+pub(super) fn set<T>(slot: &mut Option<T>, value: Option<T>) -> Result<bool> {
+    *slot = value;
+    Ok(slot.is_some())
 }
 
 pub struct Layout {
@@ -159,7 +159,7 @@ impl Layout {
                 continue;
             }
             grant.available_columns.push(field.name.into());
-            let value = optional_counter(row, &format!("grant_{}", field.name))?;
+            let value = optional_count(row, &format!("grant_{}", field.name))?;
             if value.is_none() {
                 grant.native_null_columns.push(field.name.into());
             }
@@ -167,9 +167,8 @@ impl Layout {
         }
         for field in PROPERTIES {
             grant.available_columns.push(field.name.into());
-            match (field.read)(row, &format!("grant_{}", field.name))? {
-                Some(value) => (field.assign)(grant, value),
-                None => grant.native_null_columns.push(field.name.into()),
+            if !(field.read)(grant, row, &format!("grant_{}", field.name))? {
+                grant.native_null_columns.push(field.name.into());
             }
         }
         for (name, alias) in [

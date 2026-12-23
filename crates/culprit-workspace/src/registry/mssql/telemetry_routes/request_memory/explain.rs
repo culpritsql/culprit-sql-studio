@@ -1,6 +1,7 @@
 //! Composed request-memory explanation and focused grant participation tests routed through `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
 
@@ -66,7 +67,7 @@ fn waiting_row() -> NativeRow {
 
 #[tokio::test]
 async fn bound_ungranted_native_null_and_zero_keep_distinct_granted_metrics_in_report() {
-    for (native_amount, expected) in [(Val::Null, None), (Val::Int(0), Some("0"))] {
+    for (native_amount, expected) in [(Val::Null, None), (Val::Int(0), Some(Counter::new(0)))] {
         let native =
             replace(&waiting_row(), &[("grant_granted_memory_kb", native_amount), ("grant_used_memory_kb", Val::Null)]);
         let request = plain_request();
@@ -81,7 +82,7 @@ async fn bound_ungranted_native_null_and_zero_keep_distinct_granted_metrics_in_r
 
         let grants = extract_grants(records);
         let [grant] = grants.as_slice() else { panic!("one decoded native waiter") };
-        assert_eq!(grant.granted_kibibytes.as_deref(), expected);
+        assert_eq!(grant.granted_kibibytes, expected);
         let original = grant.clone();
         let context = description.snapshot_read_context().unwrap();
         let report = RequestMemoryEvidence { context: &context, observations: &[grant] }
@@ -92,7 +93,7 @@ async fn bound_ungranted_native_null_and_zero_keep_distinct_granted_metrics_in_r
         assert_eq!(entry.observation_identity, grant.identity);
         assert!(entry.explanation.contains(&culprit_model::t!("view.request_memory.waiting.explanation")));
         let known_zero_granted = culprit_model::t!("view.request_memory.metric.granted", n = "0");
-        assert_eq!(entry.explanation.contains(&known_zero_granted), expected == Some("0"));
+        assert_eq!(entry.explanation.contains(&known_zero_granted), expected == Some(Counter::new(0)));
         assert_eq!(grant, &original, "rendering never normalizes native NULL into zero");
     }
 }

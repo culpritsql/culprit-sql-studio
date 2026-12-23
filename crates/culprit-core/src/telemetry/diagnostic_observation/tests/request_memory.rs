@@ -13,6 +13,7 @@ use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticOriginalRow, DiagnosticReport,
     ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
 };
+use culprit_model::Counter;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -87,14 +88,14 @@ fn grant(focus: &ActivityRequestFocus) -> ExecutionGrantObservation {
         scope: Some(MeasurementScope::Database),
         requested_without_offset: "2020-01-01T00:01:01".into(),
         granted_without_offset: None,
-        requested_kibibytes: Some("9007199254740993".into()),
-        required_kibibytes: Some("64".into()),
+        requested_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        required_kibibytes: Some(Counter::new(64)),
         granted_kibibytes: None,
         used_kibibytes: None,
         maximum_used_kibibytes: None,
         ideal_kibibytes: None,
-        wait_ms: Some("40000".into()),
-        timeout_seconds: Some("25".into()),
+        wait_ms: Some(Counter::new(40_000)),
+        timeout_seconds: Some(Counter::new(25)),
         degree_of_parallelism: None,
         reserved_workers: None,
         used_workers: None,
@@ -229,7 +230,7 @@ fn with_peers(
             request.statement_identity = Some(NativeIdentity::new(format!("native-statement-{index}")));
             peer.state = ExecutionGrantState::Granted;
             peer.granted_without_offset = Some("2020-01-01T00:01:01.003".into());
-            peer.granted_kibibytes = Some("64".into());
+            peer.granted_kibibytes = Some(Counter::new(64));
             peer
         })
         .collect::<Vec<_>>();
@@ -379,7 +380,7 @@ fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order
     reversed.reverse();
     assert!(source.matches_request_memory_input(&report, &reversed));
     let mut changed = rows[0].1.clone();
-    changed.wait_ms = Some("10000".into());
+    changed.wait_ms = Some(Counter::new(10_000));
     assert!(changed.is_valid());
     assert_eq!(changed.key().unwrap(), rows[0].1.key().unwrap());
     for (first, second) in [(&rows[1].1, &rows[0].1), (&changed, &rows[1].1)] {

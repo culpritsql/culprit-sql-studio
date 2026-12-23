@@ -11,6 +11,7 @@ use culprit_core::telemetry::{
     ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
     ExecutionGrantObservation,
 };
+use culprit_model::Counter;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::ActivityClient;
 use culprit_model::{
@@ -150,7 +151,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     grant.state = ExecutionGrantState::Waiting;
     grant.granted_without_offset = None;
     grant.granted_kibibytes = None;
-    grant.wait_ms = Some("40000".into());
+    grant.wait_ms = Some(Counter::new(40_000));
     grant.native_null_columns.retain(|column| column != "wait_time_ms");
     grant.native_null_columns.extend(["grant_time".into(), "granted_memory_kb".into()]);
     grant.request = Some(focus.original.clone());
@@ -236,9 +237,9 @@ fn peer(original: &TelemetryRecord, index: usize) -> TelemetryRecord {
     grant.identity = NativeIdentity::new(identity).qualified("request-generation", format!("peer-request-{index}"));
     grant.state = ExecutionGrantState::Granted;
     grant.granted_without_offset = Some("2020-01-01T11:59:59.003".into());
-    grant.granted_kibibytes = Some("64".into());
-    grant.requested_kibibytes = Some("64".into());
-    grant.required_kibibytes = Some("64".into());
+    grant.granted_kibibytes = Some(Counter::new(64));
+    grant.requested_kibibytes = Some(Counter::new(64));
+    grant.required_kibibytes = Some(Counter::new(64));
     grant.wait_ms = None;
     grant.native_null_columns.retain(|name| !matches!(name.as_str(), "grant_time" | "granted_memory_kb"));
     if !grant.native_null_columns.iter().any(|name| name == "wait_time_ms") {

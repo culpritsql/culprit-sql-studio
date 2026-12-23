@@ -2,6 +2,7 @@ use super::{
     ActivitySessionContext, ActivityWait, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence,
     SourceState, associated, context, coverage, explain_read, observation, t,
 };
+use culprit_model::Counter;
 use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
 use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{
@@ -50,7 +51,7 @@ fn entry_for<'a>(
 #[test]
 fn a_positive_reservation_and_same_request_output_wait_have_one_typed_explanation_without_blaming_a_peer() {
     let mut holder = output_wait_holder("holder");
-    holder.granted_kibibytes = Some("9007199254740993".into());
+    holder.granted_kibibytes = Some(Counter::new(9_007_199_254_740_993));
     let waiter = bound_grant("waiter", ExecutionGrantState::Waiting);
     let before = [holder.clone(), waiter.clone()];
     let report = explain_read(&[&holder, &waiter], Some(&coverage(SourceState::Collected))).unwrap();
@@ -102,7 +103,7 @@ fn another_wait_or_unmeasured_reservation_does_not_acquire_the_output_wait_mecha
     }
     for granted in [None, Some("0")] {
         let mut holder = output_wait_holder("holder");
-        holder.granted_kibibytes = granted.map(str::to_owned);
+        holder.granted_kibibytes = granted.and_then(Counter::from_native_decimal);
         let report = explain_read(&[&holder], None).unwrap();
         assert_eq!(report.entries[0].mechanism, None);
     }

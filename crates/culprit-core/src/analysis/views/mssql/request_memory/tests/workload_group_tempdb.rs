@@ -2,6 +2,7 @@ use super::{associated, observation};
 use crate::analysis::views::mssql::request_memory::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::NativeIdentity;
@@ -26,9 +27,9 @@ fn row(id: &str) -> ExecutionGrantObservation {
         group_id: "7".into(),
         pool_id: "2".into(),
         statistics_started_without_offset: Some("2020-01-01T10:00:00.003".into()),
-        current_kibibytes: Some("0".into()),
-        peak_kibibytes: Some("9007199254740993".into()),
-        limit_violations: Some("3".into()),
+        current_kibibytes: Some(Counter::new(0)),
+        peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        limit_violations: Some(Counter::new(3)),
         stored_limits: Some(MssqlStoredTempdbDataLimits {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),
@@ -91,7 +92,7 @@ fn zero_unknown_lifetime_and_stored_null_or_unavailable_are_explicit_without_eff
         let group = row.workload_group_tempdb.as_mut().unwrap();
         group.current_kibibytes = None;
         group.statistics_started_without_offset = None;
-        group.limit_violations = violations.map(str::to_owned);
+        group.limit_violations = violations.and_then(Counter::from_native_decimal);
         group.stored_limits = stored.clone();
         let report = report(&[&row]);
         let text = &report.entries[0].explanation;
@@ -112,7 +113,7 @@ fn zero_unknown_lifetime_and_stored_null_or_unavailable_are_explicit_without_eff
 fn repeated_group_rows_are_not_summed_and_different_reset_contexts_do_not_become_one_lifetime() {
     let one = row("one");
     let mut two = row("two");
-    two.workload_group_tempdb.as_mut().unwrap().limit_violations = Some("7".into());
+    two.workload_group_tempdb.as_mut().unwrap().limit_violations = Some(Counter::new(7));
     two.workload_group_tempdb.as_mut().unwrap().statistics_started_without_offset =
         Some("2020-01-02T12:00:00.007".into());
     let report = report(&[&one, &two]);

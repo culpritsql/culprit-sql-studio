@@ -179,12 +179,12 @@ fn participant_words<Request>(
     let observation = participant.observation();
     if let Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait) = participant.mechanism() {
         return ParticipantWords {
-            title: observation.granted_kibibytes.as_ref().map_or_else(
+            title: observation.granted_kibibytes.map_or_else(
                 || message!("view.request_memory.output_wait.title"),
                 |value| {
                     message!(
                         "view.request_memory.output_wait.title.amount",
-                        granted = MessageValue::Digits(value.clone())
+                        granted = MessageValue::Digits(value.into())
                     )
                 },
             ),
@@ -195,23 +195,20 @@ fn participant_words<Request>(
     }
     let (title, explanation, investigation) = match observation.state {
         ExecutionGrantState::Waiting => (
-            observation.requested_kibibytes.as_ref().map_or_else(
+            observation.requested_kibibytes.map_or_else(
                 || message!("view.request_memory.waiting.title"),
                 |value| {
-                    message!(
-                        "view.request_memory.waiting.title.amount",
-                        requested = MessageValue::Digits(value.clone())
-                    )
+                    message!("view.request_memory.waiting.title.amount", requested = MessageValue::Digits(value.into()))
                 },
             ),
             message!("view.request_memory.waiting.explanation"),
             message!("view.request_memory.waiting.investigation"),
         ),
         ExecutionGrantState::Granted => (
-            observation.granted_kibibytes.as_ref().map_or_else(
+            observation.granted_kibibytes.map_or_else(
                 || message!("view.request_memory.granted.title"),
                 |value| {
-                    message!("view.request_memory.granted.title.amount", granted = MessageValue::Digits(value.clone()))
+                    message!("view.request_memory.granted.title.amount", granted = MessageValue::Digits(value.into()))
                 },
             ),
             message!("view.request_memory.granted.explanation"),
@@ -275,13 +272,13 @@ fn render<Request: RequestObservation>(
     }
     queue_details(observation, &mut details);
     for (value, metric_key) in [
-        (&observation.requested_kibibytes, key!("view.request_memory.metric.requested")),
-        (&observation.granted_kibibytes, key!("view.request_memory.metric.granted")),
-        (&observation.used_kibibytes, key!("view.request_memory.metric.used")),
-        (&observation.wait_ms, key!("view.request_memory.metric.wait")),
+        (observation.requested_kibibytes, key!("view.request_memory.metric.requested")),
+        (observation.granted_kibibytes, key!("view.request_memory.metric.granted")),
+        (observation.used_kibibytes, key!("view.request_memory.metric.used")),
+        (observation.wait_ms, key!("view.request_memory.metric.wait")),
     ] {
         if let Some(value) = value {
-            details.push(Message::catalog(metric_key, &[("n", MessageValue::Digits(value.clone()))]));
+            details.push(Message::catalog(metric_key, &[("n", MessageValue::Digits(value.into()))]));
         }
     }
     MemoryParticipantExplanation {
@@ -306,8 +303,8 @@ fn queue_details<Request>(observation: &ExecutionGrantObservation<Request>, deta
         Some(false) => message!("view.request_memory.queue.not_next"),
         None => message!("view.request_memory.queue.unknown"),
     });
-    if let Some(position) = &observation.queue.position {
-        details.push(message!("view.request_memory.queue.position", position = MessageValue::Digits(position.clone())));
+    if let Some(position) = observation.queue.position {
+        details.push(message!("view.request_memory.queue.position", position = MessageValue::Digits(position.into())));
     }
     if let Some(small) = observation.queue.small {
         details.push(if small {
@@ -355,9 +352,9 @@ impl ReservationDemand {
             return None;
         }
         let native = first.observation().resource_observation.as_ref()?;
-        let native_count = native.grantee_count.as_deref()?.parse::<u64>().ok()?;
-        let native_reserved = native.granted_kibibytes.as_deref()?.parse::<u64>().ok()?;
-        let native_waiting = native.waiter_count.as_deref()?.parse::<u64>().ok()?;
+        let native_count = native.grantee_count?.get();
+        let native_reserved = native.granted_kibibytes?.get();
+        let native_waiting = native.waiter_count?.get();
         if native_count == 0 || native_reserved == 0 || native_waiting == 0 {
             return None;
         }
@@ -519,15 +516,15 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
     let group = participant.observation().workload_group_tempdb.as_ref()?;
     let mut words =
         vec![message!("view.request_memory.tempdb.context", group = MessageValue::Digits(group.group_id.clone()))];
-    words.push(group.current_kibibytes.as_ref().map_or_else(
+    words.push(group.current_kibibytes.map_or_else(
         || message!("view.request_memory.tempdb.current_unknown"),
-        |value| message!("view.request_memory.tempdb.current", value = MessageValue::Digits(value.clone())),
+        |value| message!("view.request_memory.tempdb.current", value = MessageValue::Digits(value.into())),
     ));
-    if let Some(value) = &group.peak_kibibytes {
-        words.push(message!("view.request_memory.tempdb.peak", value = MessageValue::Digits(value.clone())));
+    if let Some(value) = group.peak_kibibytes {
+        words.push(message!("view.request_memory.tempdb.peak", value = MessageValue::Digits(value.into())));
     }
-    if let Some(count) = &group.limit_violations {
-        words.push(message!("view.request_memory.tempdb.violations", count = MessageValue::Digits(count.clone())));
+    if let Some(count) = group.limit_violations {
+        words.push(message!("view.request_memory.tempdb.violations", count = MessageValue::Digits(count.into())));
     }
     words.push(group.statistics_started_without_offset.as_ref().map_or_else(
         || message!("view.request_memory.tempdb.statistics_unknown"),
@@ -555,6 +552,7 @@ mod tests {
     use super::super::GrantStatementRelationship;
     use super::*;
     use crate::request_work::memory::ExecutionGrantQueue;
+    use culprit_model::Counter;
     use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, t};
     use culprit_protocol::SourcePartition;
 
@@ -591,10 +589,10 @@ mod tests {
             statement_relationship: GrantStatementRelationship::Unresolved,
             requested_without_offset: "2020-01-01T10:00:00.003".into(),
             granted_without_offset: (state == ExecutionGrantState::Granted).then_some("2020-01-01T10:00:00.006".into()),
-            requested_kibibytes: Some("2048".into()),
-            granted_kibibytes: (state == ExecutionGrantState::Granted).then_some("1024".into()),
+            requested_kibibytes: Some(Counter::new(2048)),
+            granted_kibibytes: (state == ExecutionGrantState::Granted).then_some(Counter::new(1024)),
             required_kibibytes: None,
-            used_kibibytes: Some("0".into()),
+            used_kibibytes: Some(Counter::new(0)),
             maximum_used_kibibytes: None,
             ideal_kibibytes: None,
             wait_ms: None,
@@ -606,7 +604,7 @@ mod tests {
             workload_group: None,
             queue: ExecutionGrantQueue {
                 identity: None,
-                position: (state == ExecutionGrantState::Waiting).then_some("2".into()),
+                position: (state == ExecutionGrantState::Waiting).then_some(Counter::new(2)),
                 next_candidate: (state == ExecutionGrantState::Waiting).then_some(true),
                 small: (state == ExecutionGrantState::Waiting).then_some(false),
             },
@@ -684,10 +682,10 @@ mod tests {
                 statement_relationship: GrantStatementRelationship::Unresolved,
                 requested_without_offset: "2020-01-01T10:00:00.003".into(),
                 granted_without_offset: Some("2020-01-01T10:00:00.006".into()),
-                requested_kibibytes: Some("2048".into()),
-                granted_kibibytes: Some("1024".into()),
+                requested_kibibytes: Some(Counter::new(2048)),
+                granted_kibibytes: Some(Counter::new(1024)),
                 required_kibibytes: None,
-                used_kibibytes: Some("0".into()),
+                used_kibibytes: Some(Counter::new(0)),
                 maximum_used_kibibytes: None,
                 ideal_kibibytes: None,
                 wait_ms: None,

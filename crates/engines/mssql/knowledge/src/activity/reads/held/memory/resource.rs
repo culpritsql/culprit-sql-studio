@@ -1,32 +1,37 @@
 //! Optional shared semaphore counters use this grant acquisition, never an independent capacity scan.
 use super::*;
-use crate::row::{optional_counter, optional_signed_integer};
+use crate::row::optional_signed_integer;
 
 const OBJECT: &str = "sys.dm_exec_query_resource_semaphores";
 const KEYS: &[&str] = &["pool_id", "resource_semaphore_id"];
 
 struct Field {
     name: &'static str,
-    read: fn(&NativeRow, &str) -> Result<Option<String>>,
-    assign: fn(&mut ExecutionGrantResourceObservation, Option<String>),
+    /// Returns whether the server had a value.
+    read: fn(&mut ExecutionGrantResourceObservation, &NativeRow, &str) -> Result<bool>,
 }
 
 const FIELDS: &[Field] = &[
-    Field { name: "available_memory_kb", read: signed, assign: |row, value| row.available_kibibytes = value },
+    Field {
+        name: "available_memory_kb",
+        read: |resource, row, name| {
+            fields::set(
+                &mut resource.available_kibibytes,
+                optional_signed_integer(row, name)?.map(|value| value.to_string()),
+            )
+        },
+    },
     Field {
         name: "granted_memory_kb",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.granted_kibibytes = value,
+        read: |resource, row, name| fields::set(&mut resource.granted_kibibytes, optional_count(row, name)?),
     },
     Field {
         name: "grantee_count",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.grantee_count = value,
+        read: |resource, row, name| fields::set(&mut resource.grantee_count, optional_count(row, name)?),
     },
     Field {
         name: "waiter_count",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.waiter_count = value,
+        read: |resource, row, name| fields::set(&mut resource.waiter_count, optional_count(row, name)?),
     },
 ];
 
@@ -42,10 +47,6 @@ pub(super) fn inventory_name(name: &str) -> String {
 
 fn alias(name: &str) -> String {
     format!("resource_{name}")
-}
-
-fn signed(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(optional_signed_integer(row, name)?.map(|value| value.to_string()))
 }
 
 pub fn qualified_scope(owner: &crate::local_source::Context) -> bool {
@@ -106,10 +107,9 @@ impl Layout {
         };
         let mut has_value = false;
         for field in FIELDS {
-            let value = (field.read)(row, &alias(field.name))?;
-            has_value |= value.is_some();
-            record_column(grant, field.name, value.is_none());
-            (field.assign)(&mut observed, value);
+            let known = (field.read)(&mut observed, row, &alias(field.name))?;
+            has_value |= known;
+            record_column(grant, field.name, !known);
         }
         for (name, value) in [("pool_id", &pool), ("resource_semaphore_id", &semaphore)] {
             record_column(grant, name, value.is_none());

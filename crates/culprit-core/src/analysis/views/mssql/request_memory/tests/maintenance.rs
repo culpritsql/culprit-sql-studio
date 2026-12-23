@@ -1,6 +1,7 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::RequestMemoryEvidence;
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::reports::memory_participants::{
     MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
@@ -39,8 +40,8 @@ fn rows() -> Vec<ExecutionGrantObservation> {
     associated(&mut waiter);
     waiter.granted_kibibytes = None;
     waiter.used_kibibytes = None;
-    waiter.required_kibibytes = Some("64".into());
-    waiter.requested_kibibytes = Some("1024".into());
+    waiter.required_kibibytes = Some(Counter::new(64));
+    waiter.requested_kibibytes = Some(Counter::new(1024));
     waiter.queue.next_candidate = Some(true);
     let mut rebuild = observation("rebuild", ExecutionGrantState::Granted);
     associated(&mut rebuild);
@@ -50,9 +51,9 @@ fn rows() -> Vec<ExecutionGrantObservation> {
         row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
         row.resource_observation = Some(ExecutionGrantResourceObservation {
             available_kibibytes: Some("0".into()),
-            granted_kibibytes: Some("8192".into()),
-            grantee_count: Some("4".into()),
-            waiter_count: Some("1".into()),
+            granted_kibibytes: Some(Counter::new(8192)),
+            grantee_count: Some(Counter::new(4)),
+            waiter_count: Some(Counter::new(1)),
         });
         assert!(row.is_valid());
     }
@@ -126,7 +127,7 @@ fn healthy_maintenance_and_unmeasured_or_zero_reservations_do_not_create_a_queue
     for row in &mut healthy_rows {
         let sample = row.resource_observation.as_mut().unwrap();
         sample.available_kibibytes = Some("8192".into());
-        sample.waiter_count = Some("0".into());
+        sample.waiter_count = Some(Counter::new(0));
     }
     let healthy = report(&healthy_rows[1..], SourceState::Collected);
     assert!(healthy.entries[0].explanation.contains(&t!("view.request_memory.maintenance.reserved")));
@@ -134,7 +135,7 @@ fn healthy_maintenance_and_unmeasured_or_zero_reservations_do_not_create_a_queue
     assert!(!healthy.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
     for grant in [None, Some("0")] {
         let mut rows = rows();
-        rows[1].granted_kibibytes = grant.map(str::to_owned);
+        rows[1].granted_kibibytes = grant.and_then(Counter::from_native_decimal);
         let report = report(&rows, SourceState::Collected);
         assert!(
             report

@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::replace,
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_protocol::{CollectionBudget, SourceShutdown, activity::ActivityWaitClass};
 
 pub(crate) fn native_row() -> Rec {
@@ -74,7 +75,7 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     let mut reader = reader_with_identity(replies(vec![native_row(), other], true), IdentityDetail::AzureDatabase);
     let (capture, participants) = reader.capture_grant_participants(&lookup).await.unwrap();
     assert_eq!(capture.observations.len(), 2);
-    assert_eq!(capture.observations[0].requested_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(capture.observations[0].requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     let GrantParticipants::Observed { subject, resource, peers } = participants else { panic!() };
     assert_eq!(subject, capture.observations[0].identity);
     assert_eq!(resource, capture.observations[0].resource);

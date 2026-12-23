@@ -1,5 +1,6 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
+use culprit_model::Counter;
 use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind};
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_protocol::ActivityWaitOwner;
@@ -162,7 +163,7 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         let sql = holder.request.as_ref().unwrap().statement.clone();
         assert!(sql.is_available());
         holder.statement_relationship = relationship;
-        holder.granted_kibibytes = granted.map(str::to_owned);
+        holder.granted_kibibytes = granted.and_then(Counter::from_native_decimal);
         if granted.is_none() {
             holder.native_null_columns.push("granted_memory_kb".into());
         }
