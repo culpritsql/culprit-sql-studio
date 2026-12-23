@@ -82,7 +82,7 @@ export function NodeIoDetails({ node, engine }: { node: MeasuredNode; engine?: E
         )}
         {io.spillPages != null && (
           <Measurement label={t("ui.node_details.spill_pages")}>
-            <span className="nd-ratio bad">{formatPages(viewer, io.spillPages, engine)}</span>
+            {formatPages(viewer, io.spillPages, engine)}
           </Measurement>
         )}
         {io.sortSpaceKb != null && <Measurement label={t("ui.node_details.sort_memory")}>{dataSize(io.sortSpaceKb, "kb")}</Measurement>}

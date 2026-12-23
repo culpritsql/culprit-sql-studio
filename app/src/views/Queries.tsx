@@ -23,6 +23,7 @@ import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
 import { OpenQueryInEditor } from "../components/OpenQueryInEditor";
 import { regressedQueryIds } from "../lib/findings";
+import { slowerPlan } from "../lib/health";
 import { count, duration, oneLine, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
@@ -547,11 +548,10 @@ function VariantSeen({ variant }: { variant: PlanVariant }) {
 }
 
 /** The plans a query used, one button each; the one that took the most time first. */
-function PlanVariants({ query, planId, onChoose }: { query: QueryStat; planId: string | null; onChoose: (id: string | null) => void }) {
+export function PlanVariants({ report, query, planId, onChoose }: { report: Report; query: QueryStat; planId: string | null; onChoose: (id: string | null) => void }) {
   const variants = query.plans;
   const cachedHistory = query.plan_history?.kind === "cache";
   if (variants.length < 2 && !(cachedHistory && variants.length > 0)) return null;
-  const best = variants.length > 1 ? Math.min(...variants.map((v) => v.mean_time_ms)) : null;
   return (
     <div className="plan-variants" role="group" aria-label={t("ui.queries.plans")}>
       {cachedHistory && <button type="button" className={`variant ${planId === null ? "on" : ""}`} aria-pressed={planId === null} onClick={() => onChoose(null)}>
@@ -567,7 +567,7 @@ function PlanVariants({ query, planId, onChoose }: { query: QueryStat; planId: s
           </span>
           <span className="v-stats">
             {withElements(t("ui.queries.variant_stats", { duration: slot(0), n: v.executions, runs: count(v.executions) }), [
-              <b key="avg" className={!cachedHistory && best != null && v.mean_time_ms > best * 2 ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
+              <b key="avg" className={slowerPlan(report, query.id, v.id) ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
             ])}
             <VariantSeen variant={v} />
           </span>
@@ -748,7 +748,7 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
 
   return (
     <section className="query-plans">
-      <PlanVariants query={query} planId={planId} onChoose={requestPlan} />
+      <PlanVariants report={report} query={query} planId={planId} onChoose={requestPlan} />
       {source === "actual" && <LastActualRun connection={connection} engine={report.snapshot.server.engine} query={query} planId={planId} reportId={report.snapshot.id} look={look} actions={controls} />}
       {ready && <PlanSurface key={`${query.id}-${planId}`} plan={ready} query={planQuery ? { ...planQuery, plan_id: planId } : undefined} focus={planId === capturedId ? focus : null} look={look} actions={controls} kindLabel={sourceLabel} />}
       {source === "plan" && !ready && <PlanHead kindLabel={sourceLabel} actions={controls} />}

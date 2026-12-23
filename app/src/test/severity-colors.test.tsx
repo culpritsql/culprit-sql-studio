@@ -1,10 +1,11 @@
 // The checks decide what is a problem. The app shows every measurement, and colors it only by the finding about it.
 import { expect, test } from "bun:test";
-import { ExtendedEventsViewer, PlanObjects, type ExtendedEventsBatch } from "@culpritsql/plan-viewer";
+import { ExtendedEventsViewer, NodeDetails, PlanObjects, type ExtendedEventsBatch } from "@culpritsql/plan-viewer";
 import { renderToStaticMarkup } from "react-dom/server";
 import plans from "../../../fixtures/plan-view.sample.json";
 import { TableSignalFacts } from "../components/BeyondTime";
 import { CleanupRow } from "../components/IndexAdvisor";
+import { OperationalHealth } from "../components/OperationalHealth";
 import type { Finding } from "../gen/Finding";
 import type { FindingFacts } from "../gen/FindingFacts";
 import type { ForeignKey } from "../gen/ForeignKey";
@@ -13,7 +14,9 @@ import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import type { Severity } from "../gen/Severity";
 import type { TableStat } from "../gen/TableStat";
+import type { QueryStat } from "../lib/report-workload";
 import { relations } from "../lib/schema-model";
+import { PlanVariants } from "../views/Queries";
 import { Header } from "../views/schema-table/Header";
 import { Relations } from "../views/schema-table/Relations";
 import { fromRust, partial } from "./fixtures";
@@ -121,6 +124,49 @@ test("a plan's cache hit share is a plain number: the ratio alone establishes no
     scan.runtime = partial<NonNullable<typeof scan.runtime>>({ logical_reads: 100, physical_reads });
     expect(renderToStaticMarkup(<PlanObjects plan={plan} selectedId={null} onSelect={() => {}} />)).toContain(`<td class="r num">${share}</td>`);
   }
+});
+
+test("a plan's average is red only when a finding names that plan as the slower one", () => {
+  const query = partial<QueryStat>({ id: "q1", plans: [
+    { id: "fast", mean_time_ms: 1, executions: 1_000, is_forced: false },
+    { id: "slow", mean_time_ms: 50, executions: 2, is_forced: false },
+  ] });
+  const averages = (severity: Severity, facts: Partial<FindingFacts>, about = "q1") => {
+    const value = report([{ ...finding(severity, facts), queries: partial<Finding["queries"]>([{ id: about }]) }]);
+    const html = renderToStaticMarkup(<PlanVariants report={value} query={query} planId="fast" onChoose={() => {}} />);
+    return [...html.matchAll(/<b class="([^"]*)">/g)].map((match) => match[1]);
+  };
+  const slower = { plan_change: { from: "fast", to: "slow" } };
+  expect(averages("high", {})).toEqual(["", ""]);
+  expect(averages("low", slower)).toEqual(["", ""]);
+  expect(averages("high", slower, "q2")).toEqual(["", ""]);
+  expect(averages("medium", slower)).toEqual(["", "slow"]);
+  expect(averages("medium", { runtime_variation: { kind: "plan-averages", faster_plan: "slow", slower_plan: "fast" } })).toEqual(["slow", ""]);
+});
+
+test("the tag of a panel's findings has the colour of the worst one that calls for attention", () => {
+  const facts = { signal_slot: "operational-health" as const };
+  const tag = (findings: Finding[], assessments: Report["assessments"] = []) => {
+    const value = { ...report(findings), assessments };
+    value.snapshot.observations = partial<Report["snapshot"]["observations"]>([{ source: "sequence catalog", scope: "database",
+      body: { kind: "sequence", data: { name: "order_number", current: "1", increment: "1", minimum: "1", maximum: "100", cycles: false } } }]);
+    return [...renderToStaticMarkup(<OperationalHealth report={value} />).matchAll(/<span class="(tag[^"]*)">([^<]*)/g)].map((match) => [match[1], match[2]]);
+  };
+  const noted = { ...finding("high", facts), actionability: "information" as const };
+  expect(tag([noted])).toEqual([["tag", "Related findings · 1"]]);
+  expect(tag([finding("low", facts), noted])).toEqual([["tag", "Related findings · 2"]]);
+  expect(tag([finding("low", facts), finding("medium", facts)])).toEqual([["tag medium", "Related findings · 2"]]);
+  expect(tag([finding("medium", facts), finding("high", facts)])).toEqual([["tag high", "Related findings · 2"]]);
+  // A check that couldn't look leaves no finding: the panel says nothing about its result, good or bad.
+  expect(tag([], [{ check: "any", title: "Identity close to its limit", status: "unavailable", reason: "No permission" }])).toEqual([]);
+});
+
+test("spilled pages are a measurement: the plan's warnings and insights judge the spill", () => {
+  const plan = fromRust<Plan>(plans.find(({ name }) => name === "small-scan")!.plan);
+  const node = { ...plan.root, runtime: { ...plan.root.runtime!, spill_pages: 64 } };
+  const html = renderToStaticMarkup(<NodeDetails plan={plan} node={node} share={null} />);
+  expect(html).toContain("<dt>Temp spill pages</dt><dd>64 (512 KB)</dd>");
+  expect(html).not.toContain("nd-ratio bad");
 });
 
 test("a table read without an index is said in gray: the plan's insights judge scans", () => {
