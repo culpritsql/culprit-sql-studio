@@ -101,6 +101,58 @@ async fn a_steady_stream_of_commits_never_holds_back_an_older_range() {
     }
 }
 
+/// Each turn commits more ranges than it has steps.
+#[tokio::test(start_paused = true)]
+async fn a_flood_of_new_ranges_waits_behind_what_was_due_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let ranges = captures(1..=401);
+    let (old, flood) = ranges.split_first().unwrap();
+    outbox.finish([old.clone()]);
+    archive_all(&mut worker, &outbox, TURN_MS).await;
+    deliver(&mut worker, &warehouse, TURN_MS).await;
+    let mut now = TURN_MS;
+    for commits in flood.chunks(40) {
+        now += TURN_MS;
+        outbox.finish(commits.to_vec());
+        archive_all(&mut worker, &outbox, now).await;
+        deliver(&mut worker, &warehouse, now).await;
+    }
+    assert_eq!(warehouse.sent(&old.range_id), [2 * TURN_MS]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_keeps_the_place_of_a_range_that_had_no_turn_yet() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+    let mut machine = Machine::new(root.path());
+    let ranges = captures(1..=40);
+    // One turn steps the 16 newest and the 16 oldest, so this one still waits.
+    let waiting = &ranges[20];
+    outbox.finish(ranges.clone());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    archive_all(&mut worker, &outbox, TURN_MS).await;
+    deliver(&mut worker, &warehouse, TURN_MS).await;
+    drop(worker);
+    let before = machine.analytical.status(&waiting.range_id).await.unwrap();
+    assert_eq!((before.phase, before.retry_at_ms.as_str()), (DeliveryPhase::Committed, "250"));
+
+    machine = machine.restarted(root.path());
+    worker = machine.worker(&outbox, &store, &warehouse);
+    // A crash can make the archive hand over a range that delivery already has.
+    outbox.finish([waiting.clone()]);
+    archive_all(&mut worker, &outbox, 2 * TURN_MS).await;
+    deliver(&mut worker, &warehouse, 2 * TURN_MS).await;
+    drop(worker);
+    assert_eq!(machine.analytical.status(&waiting.range_id).await.unwrap(), before);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_range_that_never_reached_delivery_is_found_by_a_scan_and_sent_once() {
     for restart in [false, true] {

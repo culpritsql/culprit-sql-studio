@@ -231,7 +231,7 @@ impl Journal {
         }
         self.bind_store(range.store_id())?;
         let times = DeliveryTimes { admitted_ms: Some(now), ..DeliveryTimes::default() };
-        let state = State { phase: DeliveryPhase::Committed, times, ..State::default() };
+        let state = State { phase: DeliveryPhase::Committed, times, retry_at_ms: now, ..State::default() };
         self.insert_range(range.manifest(), Path::new(""), &state, priority)?;
         let existing = self.load::<D>(&range.manifest().range_id)?;
         if existing.state.phase == DeliveryPhase::Captured {
