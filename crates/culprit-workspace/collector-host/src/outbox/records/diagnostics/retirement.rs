@@ -16,17 +16,17 @@ pub fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
         "UPDATE diagnostic_steps SET archived=1,update_json=NULL WHERE observation_id=?1 AND result_json IS NOT NULL",
         [observation_id],
     )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    .map_err(failed_here!())?;
     let groups = {
         let mut remove = tx
             .db()
             .prepare("DELETE FROM diagnostic_original_groups WHERE observation_id=?1 RETURNING group_key")
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         remove
             .query_map([observation_id], |row| row.get::<_, String>(0))
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?
+            .map_err(failed_here!())?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?
+            .map_err(failed_here!())?
     };
     if !groups.is_empty() {
         for key in groups {
@@ -44,12 +44,12 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
         let mut query = tx
             .db()
             .prepare("SELECT observation_id FROM diagnostic_steps WHERE archived=1 AND result_json IS NOT NULL")
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(failed_here!())?;
         query
             .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .map_err(failed_here!())?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .map_err(failed_here!())?
     };
     let mut changed = 0;
     for id in steps {
@@ -57,7 +57,7 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
             changed += tx
                 .db()
                 .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                .map_err(failed_here!())?;
         }
     }
     protected.extend(capture_journal::retention::originals_requiring_inputs(tx)?);
@@ -69,12 +69,12 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
                  WHERE i.acknowledged=1
                    AND NOT EXISTS(SELECT 1 FROM diagnostic_steps s WHERE s.input_id=i.observation_id)",
             )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(failed_here!())?;
         query
             .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .map_err(failed_here!())?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .map_err(failed_here!())?
     };
     for id in inputs {
         if !protected.contains(&id) {
@@ -82,7 +82,7 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
             changed += tx
                 .db()
                 .execute("DELETE FROM diagnostic_inputs WHERE observation_id=?1", [&id])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                .map_err(failed_here!())?;
         }
     }
     if changed > 0 {

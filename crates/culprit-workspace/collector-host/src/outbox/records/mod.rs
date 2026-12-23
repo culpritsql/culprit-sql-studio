@@ -8,8 +8,7 @@ pub mod qualifications;
 pub mod queue;
 pub mod registration;
 
-use super::{problem, repository, storage};
-use crate::failure::journal_failure;
+use super::{problem, repository};
 use culprit_model::{
     Result,
     error_detail::{DeliveryProblem, OutboxProblem},

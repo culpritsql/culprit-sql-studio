@@ -30,7 +30,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
             [],
             |row| row.get(0),
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     input_bytes(conn)?
         .checked_add(capture_journal::bytes_from_sql(payloads)?)
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
@@ -39,7 +39,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
 pub fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let value: i64 = conn.db()
         .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     capture_journal::bytes_from_sql(value)
 }
 

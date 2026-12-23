@@ -13,14 +13,12 @@ pub fn lookup(conn: &JournalRead<'_>, connection: &str, recipe_id: &str) -> Resu
             |row| row.get(0),
         )
         .optional()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn save(tx: &CaptureTx<'_>, connection: &str, recipe_id: &str, json: &str) -> Result<()> {
-    let count: u32 = tx
-        .db()
-        .query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let count: u32 =
+        tx.db().query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0)).map_err(failed_here!())?;
     if json.len() > MAX_BINDING_BYTES
         || (count >= MAX_QUALIFICATION_BINDINGS && lookup(tx, connection, recipe_id)?.is_none())
     {
@@ -32,7 +30,7 @@ pub fn save(tx: &CaptureTx<'_>, connection: &str, recipe_id: &str, json: &str) -
         "INSERT INTO qualifications VALUES(?1,?2,?3,?4)
          ON CONFLICT(connection,recipe_id) DO UPDATE SET binding_json=excluded.binding_json,charged_bytes=excluded.charged_bytes",
         params![connection, recipe_id, json, repository::bytes_to_sql(charge)?],
-    ).map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    ).map_err(failed_here!())?;
     Ok(())
 }
 
@@ -43,18 +41,13 @@ pub fn issued(
 ) -> Result<(Vec<String>, u64)> {
     let mut select = conn.db()
                 .prepare("SELECT length(CAST(binding_json AS BLOB)),binding_json FROM qualifications ORDER BY connection,recipe_id LIMIT ?1")
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let mut rows = select
-        .query([MAX_QUALIFICATION_BINDINGS + 1])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                .map_err(failed_here!())?;
+    let mut rows = select.query([MAX_QUALIFICATION_BINDINGS + 1]).map_err(failed_here!())?;
     let mut json = Vec::new();
     let mut bytes = 0u64;
-    while let Some(row) =
-        rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-    {
+    while let Some(row) = rows.next().map_err(failed_here!())? {
         control.check()?;
-        let signed_length: i64 =
-            row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let signed_length: i64 = row.get(0).map_err(failed_here!())?;
         let length = u64::try_from(signed_length).map_err(|_| locate_error!(integrity()))?;
         if length > MAX_BINDING_BYTES as u64 || json.len() >= MAX_QUALIFICATION_BINDINGS as usize {
             return Err(locate_error!(integrity()));
@@ -63,10 +56,7 @@ pub fn issued(
         if bytes > budget.max_bytes || json.len() >= budget.max_rows as usize {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        json.push(
-            row.get::<_, String>(1)
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
-        );
+        json.push(row.get::<_, String>(1).map_err(failed_here!())?);
     }
     Ok((json, bytes))
 }
@@ -75,7 +65,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn
         .db()
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM qualifications", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     repository::bytes_from_sql(bytes)
 }
 pub(crate) const SCHEMA: &str = "

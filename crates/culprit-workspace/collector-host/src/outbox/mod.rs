@@ -1,4 +1,15 @@
 //! Capture identity, private transaction scopes and durable lifecycle.
+
+/// Turns a journal's SQL error into ours. It's a macro because `locate_error!` records the line that it stands on:
+/// each statement keeps its own, where a function would give them all the same one.
+macro_rules! failed_here {
+    ($($rule:literal)?) => {
+        |cause: rusqlite::Error| {
+            $crate::failure::journal_failure(culprit_model::locate_error!($crate::outbox::storage() $(, $rule)?), &cause)
+        }
+    };
+}
+
 #[cfg(test)]
 mod fixture;
 mod lifecycle;

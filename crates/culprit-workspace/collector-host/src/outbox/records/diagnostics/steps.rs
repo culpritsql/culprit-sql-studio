@@ -25,7 +25,7 @@ pub fn enroll_step(
         let removed = tx
             .db()
             .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1 AND result_json IS NULL", [id])
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         if removed != 1 {
             return Err(locate_error!(integrity()));
         }
@@ -43,7 +43,7 @@ pub fn enroll_step(
             step.replay_digest
         ],
     )
-    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -55,7 +55,7 @@ pub fn existing_step(conn: &JournalRead<'_>, input_id: &str, step_id: &str) -> R
             |row| Ok(StoredDiagnosticStep { id: row.get(0)?, update_digest: row.get(1)?, result: row.get(2)? }),
         )
         .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 pub fn acknowledged(conn: &JournalRead<'_>, input_id: &str, version: u32) -> Result<bool> {
     conn.db()
@@ -64,7 +64,7 @@ pub fn acknowledged(conn: &JournalRead<'_>, input_id: &str, version: u32) -> Res
             params![input_id, version],
             |row| row.get(0),
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 pub struct NewInput<'a> {
     pub observation_id: &'a str,
@@ -101,7 +101,7 @@ pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Opt
                 local_manifest
             ],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     capture_journal::pin(tx, &format!("input:{observation_id}"), observation_id)
 }
 pub struct PendingStep {
@@ -119,7 +119,7 @@ pub fn pending_step(conn: &JournalRead<'_>, id: &str) -> Result<PendingStep> {
             [id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     Ok(PendingStep { input_id, scope, expected, update, update_digest })
 }
 pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &DiagnosticCaptureRef) -> Result<()> {
@@ -128,7 +128,7 @@ pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &
             "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0 WHERE observation_id=?1 AND controller_version=?2",
             params![input_id, version],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if acknowledged != 1 {
         return Err(locate_error!(integrity()));
     }
@@ -139,7 +139,7 @@ pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &
             "UPDATE diagnostic_steps SET result_json=?1 WHERE observation_id=?2 AND result_json IS NULL",
             params![encode(result)?, result.capture.observation_id],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if completed != 1 {
         return Err(locate_error!(integrity()));
     }

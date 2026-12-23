@@ -102,3 +102,19 @@ fn an_archived_position_restores_an_empty_feed_and_never_moves_a_local_one_back(
     let diverged = journal.with_tx(|tx| file_feeds::restore(tx, feed, &ahead, 1 << 30)).unwrap_err();
     assert_eq!(diverged.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
 }
+
+#[test]
+fn a_journal_error_names_the_statement_that_failed() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = journal(root.path(), 1 << 30);
+    journal.conn.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE captures").unwrap();
+    let step = |error: culprit_model::Error| error.diagnostic().unwrap().locator().unwrap().to_owned();
+    let [count, next] = [
+        step(journal.with_conn(connection_control::pending_count).unwrap_err()),
+        step(journal.with_conn(connection_control::next).unwrap_err()),
+    ];
+    assert!(count.starts_with("culprit_collector_host::outbox::records::connection_control:"), "{count}");
+    assert_ne!(count, next);
+    let seal = step(journal.manifest_seal(&"b".repeat(32)).unwrap_err());
+    assert_eq!(seal, "outbox.receipt.manifest_digest_read");
+}

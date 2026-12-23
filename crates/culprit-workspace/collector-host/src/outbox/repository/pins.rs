@@ -1,6 +1,6 @@
 //! Pin lifetimes belong to the domain that requested them. All changes join its transaction.
-use super::{CaptureTx, JournalRead, journal_failure, storage};
-use culprit_model::{Result, locate_error};
+use super::{CaptureTx, JournalRead};
+use culprit_model::Result;
 use rusqlite::params;
 use std::collections::BTreeSet;
 
@@ -11,7 +11,7 @@ pub fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> 
          ON CONFLICT(owner,observation_id) DO NOTHING",
             params![owner, observation_id],
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -19,7 +19,7 @@ pub fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> 
 pub fn pin_new(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute("INSERT INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)", params![owner, observation_id])
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -34,21 +34,19 @@ pub fn transfer(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
          ON CONFLICT(owner,observation_id) DO NOTHING",
             params![to, from],
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     unpin_owner(tx, from)
 }
 
 pub fn unpin_owner(tx: &CaptureTx<'_>, owner: &str) -> Result<()> {
-    tx.db()
-        .execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner])
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    tx.db().execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner]).map_err(failed_here!())?;
     Ok(())
 }
 
 pub(in crate::outbox) fn unpin_pair(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2", params![owner, observation_id])
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -57,7 +55,7 @@ pub fn is_pinned(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
         .query_row("SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE observation_id=?1)", [observation_id], |row| {
             row.get(0)
         })
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn owns_pin(conn: &JournalRead<'_>, owner: &str, observation_id: &str) -> Result<bool> {
@@ -67,7 +65,7 @@ pub fn owns_pin(conn: &JournalRead<'_>, owner: &str, observation_id: &str) -> Re
             params![owner, observation_id],
             |row| row.get(0),
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn targets(conn: &JournalRead<'_>, owner: &str, exclude: Option<&str>, limit: u32) -> Result<Vec<String>> {
@@ -77,12 +75,12 @@ pub fn targets(conn: &JournalRead<'_>, owner: &str, exclude: Option<&str>, limit
             "SELECT observation_id FROM diagnostic_pins WHERE owner=?1 AND (?2 IS NULL OR observation_id<>?2)
          ORDER BY observation_id LIMIT ?3",
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     query
         .query_map(params![owner, exclude, limit], |row| row.get(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?
+        .map_err(failed_here!())?
         .collect::<rusqlite::Result<_>>()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn count_owners(conn: &JournalRead<'_>, prefix: &str) -> Result<u32> {
@@ -92,7 +90,7 @@ pub fn count_owners(conn: &JournalRead<'_>, prefix: &str) -> Result<u32> {
             [prefix],
             |row| row.get(0),
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn owners(conn: &JournalRead<'_>, prefix: &str, limit: u32) -> Result<Vec<String>> {
@@ -102,24 +100,21 @@ pub fn owners(conn: &JournalRead<'_>, prefix: &str, limit: u32) -> Result<Vec<St
             "SELECT DISTINCT owner FROM diagnostic_pins WHERE substr(owner,1,length(?1))=?1 COLLATE NOCASE
          ORDER BY owner LIMIT ?2",
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     query
         .query_map(params![prefix, limit], |row| row.get(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?
+        .map_err(failed_here!())?
         .collect::<rusqlite::Result<_>>()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub(crate) fn pinned_ids(conn: &JournalRead<'_>) -> Result<BTreeSet<String>> {
-    let mut query = conn
-        .db()
-        .prepare("SELECT DISTINCT observation_id FROM diagnostic_pins")
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let mut query = conn.db().prepare("SELECT DISTINCT observation_id FROM diagnostic_pins").map_err(failed_here!())?;
     query
         .query_map([], |row| row.get(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?
+        .map_err(failed_here!())?
         .collect::<rusqlite::Result<_>>()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 #[cfg(test)]

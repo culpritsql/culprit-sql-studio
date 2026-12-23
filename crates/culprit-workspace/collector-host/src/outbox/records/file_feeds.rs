@@ -15,7 +15,7 @@ pub fn position(conn: &JournalRead<'_>, feed_id: &str) -> Result<Option<FileFeed
         .db()
         .query_row("SELECT position FROM file_feed_heads WHERE feed_id=?1", [feed_id], |row| row.get(0))
         .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     let position: Option<FileFeedPosition> = encoded.flatten().map(|value| decode(&value)).transpose()?;
     if position.as_ref().is_some_and(|position| !position.is_valid()) {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -40,7 +40,7 @@ pub fn restore(tx: &CaptureTx<'_>, id: &str, archived: &FileFeedPosition, max_by
     }
     tx.db()
         .execute("INSERT INTO file_feed_heads(feed_id,position) VALUES(?1,?2)", params![id, encode(archived)?])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if used_bytes(tx)? > max_bytes {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
@@ -63,7 +63,7 @@ pub fn reserve(
              ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture WHERE pending_capture IS NULL",
             params![feed_id, observation_id],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if registered != 1 || !settle_file_capture(tx, observation_id)? {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
@@ -75,7 +75,7 @@ pub fn accept(tx: &CaptureTx<'_>, capture_id: &str, range: Option<&FileFeedRange
         .db()
         .query_row("SELECT feed_id FROM file_feed_heads WHERE pending_capture=?1", [capture_id], |row| row.get(0))
         .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     let range = match (reserved_feed, range) {
         (None, None) => return Ok(()),
         (Some(id), Some(range)) if id == range.feed_id => range,
@@ -90,7 +90,7 @@ pub fn accept(tx: &CaptureTx<'_>, capture_id: &str, range: Option<&FileFeedRange
             "UPDATE file_feed_heads SET position=?1,pending_capture=NULL WHERE feed_id=?2 AND pending_capture=?3",
             params![encode(&range.end)?, range.feed_id, capture_id],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if updated != 1 {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
@@ -100,10 +100,10 @@ pub fn accept(tx: &CaptureTx<'_>, capture_id: &str, range: Option<&FileFeedRange
 pub fn abandon(tx: &CaptureTx<'_>, capture_id: &str) -> Result<()> {
     tx.db()
         .execute("DELETE FROM file_feed_heads WHERE position IS NULL AND pending_capture=?1", [capture_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     tx.db()
         .execute("UPDATE file_feed_heads SET pending_capture=NULL WHERE pending_capture=?1", [capture_id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -115,6 +115,6 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
             [],
             |row| row.get(0),
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     bytes_from_sql(bytes)
 }

@@ -12,14 +12,14 @@ fn pin_owner(id: &str) -> String {
 pub fn enroll(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
     tx.db()
         .execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2", params![encoded, id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     pins::pin_new(tx, &pin_owner(id), id)
 }
 
 pub fn pending(conn: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
     conn.db()
         .query_row("SELECT connection_pending_json FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 
 pub fn save_pending(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
@@ -29,7 +29,7 @@ pub fn save_pending(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
             "UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2 AND connection_result_json IS NULL AND connection_pending_json IS NOT NULL",
             params![encoded, id],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if updated != 1 {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
@@ -39,7 +39,7 @@ pub fn save_pending(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
 pub fn pending_count(conn: &JournalRead<'_>) -> Result<u32> {
     conn.db()
         .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 
 pub fn next(conn: &JournalRead<'_>) -> Result<Option<String>> {
@@ -50,7 +50,7 @@ pub fn next(conn: &JournalRead<'_>) -> Result<Option<String>> {
             |row| row.get(0),
         )
         .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 
 pub fn is_enrolled(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
@@ -60,7 +60,7 @@ pub fn is_enrolled(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
             [id],
             |row| row.get(0),
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 
 pub fn complete(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
@@ -70,7 +70,7 @@ pub fn complete(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
             "UPDATE captures SET connection_result_json=?1,connection_pending_json=NULL WHERE observation_id=?2 AND connection_pending_json IS NOT NULL AND connection_result_json IS NULL",
             params![encoded, id],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     if updated != 1 {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
@@ -83,20 +83,20 @@ pub fn receipt(conn: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
         .query_row("SELECT connection_result_json FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
         .optional()
         .map(Option::flatten)
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 
 pub fn save_receipt(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
     tx.db()
         .execute("UPDATE captures SET connection_result_json=?1 WHERE observation_id=?2", params![encoded, id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
 pub fn mark_empty(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     tx.db()
         .execute("UPDATE captures SET connection_empty_original=1 WHERE observation_id=?1", [id])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -104,7 +104,7 @@ pub fn mark_empty(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
 pub fn is_empty(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
     conn.db()
         .query_row("SELECT connection_empty_original FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
@@ -115,6 +115,6 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
             [],
             |row| row.get(0),
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     bytes_from_sql(bytes)
 }

@@ -76,7 +76,7 @@ pub fn saved_input_manifest(conn: &JournalRead<'_>, id: &str) -> Result<Option<S
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
         )
         .optional()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     let Some((parent, bytes)) = row else { return Ok(None) };
     if bytes.len() > MAX_MANIFEST_BYTES {
         return Err(locate_error!(integrity()));
@@ -99,7 +99,7 @@ pub fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<Stored
                 }),
             )
             .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+            .map_err(failed_here!())
 }
 pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
     conn.db().query_row(
@@ -108,7 +108,7 @@ pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Opt
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+            .map_err(failed_here!())
 }
 pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInputContents>> {
     conn.db().query_row(
@@ -120,7 +120,7 @@ pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInp
                     }),
                 )
                 .optional()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+                .map_err(failed_here!())
 }
 fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticInput>> {
     conn.db().query_row(
@@ -145,7 +145,7 @@ fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagn
         },
     )
     .optional()
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    .map_err(failed_here!())
 }
 pub struct RestoredBody<'a> {
     pub metadata: NewInput<'a>,
@@ -188,7 +188,7 @@ pub fn restore_input(
              WHERE observation_id=?4 AND controller_version=?5 AND restored_json IS NULL",
                 params![encoded, capture_journal::bytes_to_sql(charge)?, checksum, id, metadata.version],
             )
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         if updated != 1 {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
@@ -201,7 +201,7 @@ pub fn restore_input(
              WHERE observation_id=?1 AND controller_version=?2 AND evidence_only=1",
                 params![id, metadata.version],
             )
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         if updated != 1 {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
@@ -238,6 +238,6 @@ fn insert_restored(
                 investigation
             ],
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
