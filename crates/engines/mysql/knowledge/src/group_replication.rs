@@ -23,13 +23,8 @@ pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uuid AS server_uuid,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
-    AvailabilityRule::GroupReplication.available(ServerFeatures {
-        flavor,
-        version,
-        performance_schema,
-        slow_log_table: false,
-        quantile_columns: false,
-    }) == Availability::Available
+    AvailabilityRule::GroupReplication.available(ServerFeatures { flavor, version, performance_schema })
+        == Availability::Available
 }
 
 pub fn unsupported() -> Error {

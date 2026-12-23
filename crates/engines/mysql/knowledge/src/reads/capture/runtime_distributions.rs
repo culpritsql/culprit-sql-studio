@@ -81,8 +81,6 @@ impl DatabaseQuery for RuntimeDistributions {
             flavor: before.flavor,
             version: &before.version,
             performance_schema: before.performance_schema,
-            slow_log_table: false,
-            quantile_columns: summary_supported,
         };
         use crate::reads::{Availability, AvailabilityRule};
         let histogram_supported = AvailabilityRule::StatementHistogram.available(features) == Availability::Available;

@@ -4,7 +4,7 @@ use culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Counter, EngineOwners, MeasurementScope, Result, UtcInstant,
+    Counter, EngineOwners, MeasurementScope, Result,
     measurement::CounterUnit as MeasurementUnit,
     native_counters::{CounterNature as MeasurementNature, NativeCounterSet},
     resources::{
@@ -101,10 +101,6 @@ fn show_global(kind: &str, names: impl Iterator<Item = &'static str>) -> String 
         .collect::<Vec<_>>()
         .join(", ");
     format!("/* culprit */ SHOW GLOBAL {kind} WHERE Variable_name IN ({names})")
-}
-
-pub fn settings_query(flavor: Flavor) -> String {
-    show_global("VARIABLES", setting_names(flavor))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -361,53 +357,6 @@ pub fn status_counter_set(
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct StatusRow {
-    pub name: String,
-    pub value: Counter,
-}
-impl StatusRow {
-    pub fn spec(&self) -> Option<&'static Status> {
-        status_spec(&self.name)
-    }
-    pub fn scope(&self) -> MeasurementScope {
-        MeasurementScope::Server
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct InnoDbMetricRow {
-    pub name: String,
-    pub enabled: bool,
-    pub value: Option<Counter>,
-    pub reset_value: Option<Counter>,
-    pub enabled_at: Option<UtcInstant>,
-    pub reset_at: Option<UtcInstant>,
-    pub observed_at: UtcInstant,
-    pub purge_limit: Option<Counter>,
-}
-impl InnoDbMetricRow {
-    pub fn measurement(&self) -> Option<(Counter, CounterNature)> {
-        let nature = match self.name.as_str() {
-            INNODB_HISTORY_LENGTH => CounterNature::Gauge,
-            "lock_deadlocks" | "lock_timeouts" | "log_waits" | "buffer_pool_wait_free" => CounterNature::Cumulative,
-            _ => return None,
-        };
-        self.value.filter(|_| self.enabled).map(|value| (value, nature))
-    }
-
-    pub fn is_valid(&self) -> bool {
-        matches!(
-            self.name.as_str(),
-            INNODB_HISTORY_LENGTH | "lock_deadlocks" | "lock_timeouts" | "log_waits" | "buffer_pool_wait_free"
-        ) && (self.purge_limit.is_none() || self.name == INNODB_HISTORY_LENGTH)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct WaitRow {
     pub event: String,
     pub tasks: Counter,
@@ -472,24 +421,6 @@ pub struct TransactionRow {
     pub age_ms: Option<Counter>,
     pub rows_locked: Option<Counter>,
     pub rows_modified: Option<Counter>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct SettingRow {
-    pub name: String,
-    pub value: Option<String>,
-}
-
-impl SettingRow {
-    pub fn valid_for(&self, flavor: Flavor) -> bool {
-        setting_names(flavor).any(|name| name.eq_ignore_ascii_case(&self.name))
-    }
-
-    pub fn compiled_default(&self, flavor: Flavor) -> Option<&'static str> {
-        global_variables(flavor).find(|field| field.name.eq_ignore_ascii_case(&self.name))?.compiled_default
-    }
 }
 
 pub use crate::replication::ReplicationRow;

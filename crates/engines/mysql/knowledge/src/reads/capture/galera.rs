@@ -2,8 +2,16 @@ use culprit_protocol::CollectionBudget;
 
 // Existing seven setup statements + three native three-query contexts + one fixed SHOW status query.
 pub fn budget() -> CollectionBudget {
-    use crate::reads::{DeclaredRead, Galera};
-    (Galera::READ.budget)()
+    CollectionBudget {
+        max_queries: 17,
+        max_snapshot_rows: 1,
+        page_rows: 1,
+        page_bytes: 32 * 1024,
+        total_bytes: 32 * 1024,
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 5_000,
+        ..CollectionBudget::default()
+    }
 }
 pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())

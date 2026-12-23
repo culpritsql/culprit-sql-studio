@@ -1,8 +1,7 @@
 //! Recorded event-catalog population and its typed live/retained read.
 use super::*;
-use crate::reads::Flavor;
-use culprit_model::{ObservationBounds, SharedResourceKind, SourceContinuity, SourceId, StateSourceCoverage};
-use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, NativeReadContext, Sample};
+use culprit_model::{ObservationBounds, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionDescriptionFields, NativeReadContext, Sample};
 use culprit_protocol::{DatasetFields, StateSnapshotDescription, source_observation::CollectionSource};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -130,7 +129,7 @@ impl<Row: ScheduledEventRecord> culprit_protocol::scheduler::SchedulerMetadata<R
 pub fn declared_event_read<Row: ScheduledEventRecord>(
     snapshot: &MysqlEventsSnapshot<Row>,
     read_complete: bool,
-) -> Result<CapturedRead<ScheduledEvents>> {
+) -> Result<EventsRead> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(invalid());
     }
@@ -171,7 +170,7 @@ pub fn capture_events(
     sources: &[StateSourceCoverage],
     events: Vec<MysqlScheduledEvent>,
     budget: &CollectionBudget,
-) -> Result<CapturedRead<ScheduledEvents>> {
+) -> Result<EventsRead> {
     let description = description(context, metadata, sources)?;
     let rows = events
         .into_iter()
@@ -194,18 +193,16 @@ fn description(
     metadata: &MysqlEventsMetadata,
     sources: &[StateSourceCoverage],
 ) -> Result<CollectionDescriptionFields<JobsScope>> {
-    let database = context.target.database().ok_or_else(invalid)?.clone();
+    let database = context.target.database().ok_or_else(invalid)?;
     let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &context.partition else {
         return Err(invalid());
     };
     if member.kind != SharedResourceKind::Instance || context.database_writable != Some(metadata.database_writable) {
         return Err(invalid());
     }
-    let flavor = match member.namespace.id.as_str() {
-        "mysql-server" => Flavor::Mysql,
-        crate::galera::MARIADB_SERVER_UID_NAMESPACE => Flavor::Mariadb,
-        _ => return Err(invalid()),
-    };
+    if !matches!(member.namespace.id.as_str(), "mysql-server" | crate::galera::MARIADB_SERVER_UID_NAMESPACE) {
+        return Err(invalid());
+    }
     let [coverage] = sources else { return Err(invalid()) };
     let observation = ObservationFrame::Snapshot {
         observed_from: UtcInstant::parse(&context.observed_from)?,
@@ -216,11 +213,10 @@ fn description(
     Ok(CollectionDescriptionFields {
         target: database.clone().into(),
         partition: context.partition.clone(),
-        source: ScheduledEvents::READ.source_id()?,
+        source: SourceId::parse(SOURCE)?,
         observation,
         continuity: SourceContinuity::Unverified,
         scope: JobsScope {
-            native: ReadScope { database: Some(database), member: Some(member.clone()), flavor, group_id: None },
             scheduler_setting: metadata.scheduler_setting,
             scheduler_observed_at: UtcInstant::parse(&metadata.scheduler_observed_at)?,
             database_event_visibility: metadata.database_event_visibility,

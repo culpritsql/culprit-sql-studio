@@ -1,10 +1,7 @@
 //! Server totals, InnoDB trouble and native I/O. Shared scope and reset uncertainty remain explicit.
 use super::*;
+use crate::operations as owner;
 use crate::reads::Flavor;
-use crate::{
-    operations as owner,
-    reads::{self, DeclaredRead, Read},
-};
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
@@ -28,25 +25,21 @@ pub enum Kind {
 }
 pub const ALL: &[Kind] = &[Kind::Status, Kind::InnoDb, Kind::Waits, Kind::Files, Kind::Tables];
 impl Kind {
-    pub fn declaration(self) -> Read {
+    pub fn source(self) -> &'static str {
         match self {
-            Self::Status => reads::Status::READ,
-            Self::InnoDb => reads::InnoDbMetrics::READ,
-            Self::Waits => reads::Waits::READ,
-            Self::Files => reads::FileIo::READ,
-            Self::Tables => reads::TableIo::READ,
-            Self::Transactions => reads::OpenTransactions::READ,
+            Self::Status => owner::GLOBAL_STATUS,
+            Self::InnoDb => owner::INNODB_METRICS,
+            Self::Waits => owner::WAITS,
+            Self::Files => owner::FILES,
+            Self::Tables => owner::TABLE_IO,
+            Self::Transactions => owner::TRANSACTIONS,
         }
     }
-
-    pub fn source(self) -> &'static str {
-        self.declaration().source
-    }
     pub fn requires_instrumentation(self) -> bool {
-        matches!(self.declaration().availability, reads::AvailabilityRule::Instrumented)
+        matches!(self, Self::Waits | Self::Files | Self::Tables)
     }
     pub fn database_scoped(self) -> bool {
-        self.declaration().scope == reads::Scope::Database
+        matches!(self, Self::Tables)
     }
     fn measurement_scope(self) -> MeasurementScope {
         if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server }

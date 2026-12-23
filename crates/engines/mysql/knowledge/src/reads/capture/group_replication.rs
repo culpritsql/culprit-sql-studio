@@ -1,8 +1,16 @@
 use culprit_protocol::CollectionBudget;
 
 pub fn budget() -> CollectionBudget {
-    use crate::reads::{DeclaredRead, GroupReplication};
-    (GroupReplication::READ.budget)()
+    CollectionBudget {
+        max_queries: 23,
+        max_snapshot_rows: 256,
+        page_rows: 64,
+        page_bytes: 256 * 1024,
+        total_bytes: 1024 * 1024,
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 5_000,
+        ..CollectionBudget::default()
+    }
 }
 pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())

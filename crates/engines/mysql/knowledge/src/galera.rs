@@ -14,7 +14,6 @@ use crate::{
 
 mod observation;
 pub use crate::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
-pub(crate) use observation::is_galera_member;
 pub use observation::{MariadbGaleraMetadata, MariadbGaleraPoint};
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 
@@ -23,13 +22,8 @@ pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uid AS server_uid,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub fn supported(flavor: Flavor, version: &str) -> bool {
-    AvailabilityRule::Galera.available(ServerFeatures {
-        flavor,
-        version,
-        performance_schema: false,
-        slow_log_table: false,
-        quantile_columns: false,
-    }) == Availability::Available
+    AvailabilityRule::Galera.available(ServerFeatures { flavor, version, performance_schema: false })
+        == Availability::Available
 }
 
 pub fn unsupported() -> Error {

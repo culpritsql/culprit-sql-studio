@@ -113,27 +113,6 @@ pub struct ActivitySummary {
     pub transaction_ms: Option<f64>,
 }
 
-pub const MYSQL_DATA_LOCKS: &str = "/* culprit */ SELECT REQUESTING_THREAD_ID, REQUESTING_EVENT_ID,
-    BLOCKING_THREAD_ID, BLOCKING_EVENT_ID FROM performance_schema.data_lock_waits LIMIT ?";
-pub const MARIADB_INNODB_LOCKS: &str = "/* culprit */ SELECT requesting_trx_id, blocking_trx_id
-    FROM information_schema.INNODB_LOCK_WAITS LIMIT ?";
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(tag = "format", rename_all = "kebab-case", deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum LockWaitRow {
-    Threads { waiter: Counter, waiter_event: Option<Counter>, blocker: Counter, blocker_event: Option<Counter> },
-    Transactions { waiter: String, blocker: String },
-}
-impl LockWaitRow {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Threads { waiter, blocker, .. } => waiter.get() != 0 && blocker.get() != 0 && waiter != blocker,
-            Self::Transactions { waiter, blocker } => label(waiter) && label(blocker) && waiter != blocker,
-        }
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn only_declared_native_lock_states_receive_a_positive() {

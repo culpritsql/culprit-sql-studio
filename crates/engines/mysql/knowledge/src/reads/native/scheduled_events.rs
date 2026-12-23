@@ -86,13 +86,8 @@ impl Context {
     }
 }
 fn supported(flavor: Flavor, version: &str) -> bool {
-    AvailabilityRule::Jobs.available(ServerFeatures {
-        flavor,
-        version,
-        performance_schema: false,
-        slow_log_table: false,
-        quantile_columns: false,
-    }) == Availability::Available
+    AvailabilityRule::Jobs.available(ServerFeatures { flavor, version, performance_schema: false })
+        == Availability::Available
 }
 
 fn unsupported() -> Error {
