@@ -92,9 +92,9 @@ async fn a_session_that_ended_keeps_saying_why() {
         interruptions::{Behavior, TABLE},
         scripted_server::Server,
     };
-    for (behavior, stop) in [
-        (Behavior::RunUntilStopped, CollectionStop::TimedOut),
-        (Behavior::LoseConnection, CollectionStop::CancellationUnconfirmed),
+    for (behavior, stop, shutdown) in [
+        (Behavior::RunUntilStopped, CollectionStop::TimedOut, SourceShutdown::Quiescent),
+        (Behavior::LoseConnection, CollectionStop::CancellationUnconfirmed, SourceShutdown::Unconfirmed),
     ] {
         let server = Server::start(behavior).await;
         let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
@@ -117,6 +117,6 @@ async fn a_session_that_ended_keeps_saying_why() {
         let later = profile.check_connection(None).unwrap_err();
         assert_eq!(CollectionStop::from_error(&later), stop);
         assert_eq!(later.diagnostic(), ended.diagnostic());
-        reader.close().await;
+        assert_eq!(reader.close().await, shutdown);
     }
 }

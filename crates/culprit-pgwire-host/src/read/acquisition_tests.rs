@@ -169,7 +169,8 @@ async fn a_session_that_ended_keeps_saying_why() {
         };
         assert_eq!(class(&ended), Some(expected));
         assert_eq!(class(&profile.check_connection(None).unwrap_err()), Some(expected));
-        reader.close().await;
+        let shutdown = if answered { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
+        assert_eq!(reader.close().await, shutdown);
         drop(socket);
         let _ = driver.await;
     }
