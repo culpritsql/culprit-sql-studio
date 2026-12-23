@@ -10,6 +10,23 @@ use culprit_protocol::wait_semantics::WaitCaptureState;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
+async fn a_plan_whose_executions_cannot_be_read_is_left_out_and_never_counted_as_unused() {
+    let plan = |id, executions| {
+        let id = Val::Int(id);
+        replace(&summary_row(), &[("plan_id", id.clone()), ("definition_plan_id", id), ("executions", executions)])
+    };
+    let mut reader = Reader::new(FakeRead::new(vec![
+        Ok(vec![layout_row()]),
+        Ok(vec![row()]),
+        Ok(vec![plan(4, Val::Int(2)), plan(5, Val::Int(-2))]),
+    ]));
+    let runtime = reader.summary(60).await.unwrap();
+    assert_eq!(runtime.iter().map(|plan| plan.plan_id.as_str()).collect::<Vec<_>>(), ["4"]);
+    let [gap] = reader.unread_counts() else { panic!("{:?}", reader.unread_counts()) };
+    assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("executions", 1, true));
+}
+
+#[tokio::test]
 async fn current_wait_mode_changes_retain_valid_runtime_and_only_qualify_wait_source_coverage() {
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![layout_row()]),

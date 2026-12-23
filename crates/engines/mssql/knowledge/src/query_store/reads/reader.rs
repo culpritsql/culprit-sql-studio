@@ -7,7 +7,7 @@ use crate::row::{integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::workload::RuntimePopulationCatalog;
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::{NativeIdentity, Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 mod authority;
 use authority::{Membership, Profile, Window};
@@ -29,6 +29,7 @@ pub struct Reader<R> {
     stopped: Option<culprit_model::Error>,
     requested_population: Option<NativeIdentity>,
     summaries: Option<Result<Vec<PlanSummary>>>,
+    unread_counts: Vec<UnreadCount>,
     connection_generation: Option<u64>,
     batch: Option<batch::Batch>,
 }
@@ -59,6 +60,7 @@ impl<R: SqlServerSession> Reader<R> {
             stopped: None,
             requested_population: None,
             summaries: None,
+            unread_counts: Vec::new(),
             connection_generation: None,
             batch: None,
         }
@@ -407,6 +409,10 @@ impl<R: SqlServerSession> Reader<R> {
             return Err(self.source_changed());
         }
         Ok((self.window.current().ok_or_else(invalid_data)?.clone(), verification))
+    }
+    /// What the summaries lack. A plan that was left out counts for every replica group, because its row wasn't read.
+    pub fn unread_counts(&self) -> &[UnreadCount] {
+        &self.unread_counts
     }
     pub async fn summary(&mut self, window_minutes: u32) -> Result<Vec<PlanSummary>> {
         let native = self.native_layout().await?;

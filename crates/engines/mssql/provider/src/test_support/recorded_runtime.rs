@@ -33,8 +33,7 @@ impl<R: NativeRead> SqlServerSession for RecordedRuntime<R> {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let rows = self.io.query(sql, parameters, limit).await?;
         if sql.contains(" AS known_executions") {
-            *self.rows.lock().unwrap() =
-                rows.iter().map(PlanSummary::decode).collect::<culprit_model::Result<_>>().unwrap();
+            *self.rows.lock().unwrap() = rows.iter().map(|row| PlanSummary::decode(row).unwrap()).collect();
         }
         Ok(rows)
     }

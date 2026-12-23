@@ -34,6 +34,7 @@ pub async fn read_query_store<R: SqlServerSession>(
     let selected = select_queries(&all, options.top_queries as usize, Some(&askers));
     let definitions = SelectedDefinitions::read(reader, &selected, options.plans as usize).await?;
     let mut coverage = Coverage::default();
+    coverage.unread_counts(&crate::sources::QUERY_STORE, reader.unread_counts());
     askers.record(&mut coverage);
     if reader.variant_family_availability() == crate::query_store::reads::variants_sql::Availability::Unavailable {
         coverage.partial(
