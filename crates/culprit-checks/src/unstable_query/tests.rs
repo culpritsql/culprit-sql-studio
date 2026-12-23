@@ -270,6 +270,23 @@ fn a_slow_log_only_knows_the_runs_it_kept() {
     assert!(impact(None).contains("of database time"));
 }
 
+/// A source of totals never says when its slow runs were. The scans do, so without them nobody is alarmed.
+#[test]
+fn totals_alone_never_grade_above_low() {
+    // A quarter of all runs came in a day of scans: eight minutes of slow runs.
+    let measured = || over_a_day_of_scans(changed(1_000.0, |_| ()), FAST_RUNS / 4.0, 21.0, 1.0);
+    let severity = |scan: ScanFixture| only(scan).severity;
+    assert_eq!(severity(measured()), Severity::Medium);
+    let without = |lose: fn(&mut Workload)| severity(measured().workload(lose));
+    assert_eq!(without(|workload| workload.timeline = None), Severity::Low);
+    assert_eq!(without(|workload| workload.queries[0].trend = None), Severity::Low);
+    assert_eq!(without(|workload| workload.timeline.as_mut().unwrap().executions[0] = None), Severity::Low);
+    // The scans saw it cost little, whatever its totals add up to.
+    assert_eq!(severity(over_a_day_of_scans(changed(1_000.0, |_| ()), 100.0, 21.0, 1.0)), Severity::Low);
+    // A source of the last days dates its slow runs itself.
+    assert_eq!(severity(changed(1_000.0, |_| ())), Severity::Medium);
+}
+
 #[test]
 fn the_average_is_the_one_culprits_scans_measured() {
     let labels = |runs: f64, mean: f64| {

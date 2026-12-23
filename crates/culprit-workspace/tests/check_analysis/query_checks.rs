@@ -1318,7 +1318,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     q.plan = Some(plan);
     actual.extend([said(one_key, "6"), said(mssql(vec![wait("CPU", "CPU", 500.0)]), "10")]);
 
-    const PINNED: &str = r###"A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+    const PINNED: &str = r###"A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1329,7 +1329,7 @@ fix: Compare representative fast and slow executions of this statement for equiv
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Oct 11, 07:01 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell which values were slow or how many calls were.
 
-A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1340,7 +1340,7 @@ fix: Compare representative fast and slow executions of this statement for equiv
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement in the 5 hours since statistics were reset, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell which values were slow or how many calls were.
 
-An insert into order_items averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+An insert into order_items averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan shows no read, but each run looks its key up in order_items_order_product_key to see whether a row already has it, and its foreign keys on product_id and order_id check each row it inserts against products and orders: the referenced row is looked up and share-locked (FOR KEY SHARE). 75% of its runs found their key already there and inserted nothing. Its recorded data-file I/O took 86 ms in all, against at least 8 min of extra time in the slow runs. I/O timing may not cover every historical run, so this does not rule out storage delays. The slow runs may have been waiting for a transaction that locks (SELECT … FOR UPDATE), deletes or changes the key of the referenced row of products and orders, for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1368,7 +1368,7 @@ SELECT pg_reload_conf();
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Oct 11, 07:01 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell how many calls were slow.
 
-An insert into events averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+An insert into events averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1379,7 +1379,7 @@ fix: Find what the slow runs wait for while they happen (Live shows each session
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Oct 11, 07:01 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell how many calls were slow.
 
-An insert into app_salts averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+An insert into app_salts averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1390,7 +1390,7 @@ fix: Find what the slow runs wait for while they happen (Live shows each session
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Oct 11, 07:01 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell how many calls were slow.
 
-An insert into events averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · High · Medium
+An insert into events averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1401,7 +1401,7 @@ fix: This statement no longer runs. Query 2885972271926804069, an insert into ev
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Oct 10, 06:00 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell how many calls were slow.
 
-An insert into events averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · High · Medium
+An insert into events averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1435,7 +1435,7 @@ fix: Compare representative fast and slow executions of this statement for equiv
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Sep 1, 11:54 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell which values were slow or how many calls were.
 
-A read from customers averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · High · Medium
+A read from customers averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1526,7 +1526,7 @@ metric: Slow runs' extra time (at least)
 fix: The extra time can come from as few as 100 slow runs in the last 1250 days, too few to count on catching one while it happens. Query Store keeps this query's waits for each interval (sys.query_store_wait_stats): the intervals of its slowest runs say what they waited on. A transaction that locks, updates or deletes the referenced row of orders and products holds this one until it commits or rolls back: keep those transactions short. Compare log and storage timing during a slow run with its other work. Inspect the blocking transaction and any trigger or constraint work before deciding whether a query, index or transaction change will help.
 verify: Compare equal Query Store windows before and after the change, with the later window containing only runs after it. Check the query's average and slowest run times, and lock waits per run where recorded, under a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent.
 
-A read from orders averages 102 ms per run, but some runs take far longer (up to 10.0 s) · Medium · Medium
+A read from orders averages 102 ms per run, but some runs take far longer (up to 10.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. At least 4 min of lock waits were recorded by MySQL, against at least 3 min of extra time in the slow runs; blocking is a candidate, but these totals do not identify which calls waited or rule out parameter-sensitive plans. Compare the parameter values of the slow runs with those of the fast ones.
 impact: 81% of database time in slow runs
 metric: Average
@@ -1536,7 +1536,7 @@ metric: Slow runs' extra time (at least)
 fix: Find what the slow runs wait for while they happen (Live shows each session's wait and any blocking chain). Inspect the blocking transaction and any trigger or constraint work before deciding whether a query, index or transaction change will help. Compare representative fast and slow executions of this statement for equivalent input classes and work. Obtain available actual rows, access paths, waits and concurrent resource context. Establish the mechanism before changing parameterization, plan reuse, statistics or indexes.
 verify: Capture slow runs in the slow query log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. performance_schema keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 
-A read from orders averages 102 ms per run, but some runs take far longer (up to 10.0 s) · Medium · Medium
+A read from orders averages 102 ms per run, but some runs take far longer (up to 10.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
 impact: 81% of database time in slow runs
 metric: Average
@@ -1556,7 +1556,7 @@ metric: Slow runs' extra time (at least)
 fix: Find what the slow runs wait for while they happen (Live shows each session's wait and any blocking chain). Inspect the blocking transaction and any trigger or constraint work before deciding whether a query, index or transaction change will help. Compare representative fast and slow executions of this statement for equivalent input classes and work. Obtain available actual rows, access paths, waits and concurrent resource context. Establish the mechanism before changing parameterization, plan reuse, statistics or indexes.
 verify: Collect equal-length query-log samples before and after the change, keeping the same logging threshold and a representative workload. Include only runs whose timestamps fall in their respective period. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent.
 
-A read from orders averages 108 ms per run, but some runs take far longer (up to 10.0 s) · Medium · Medium
+A read from orders averages 108 ms per run, but some runs take far longer (up to 10.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
 impact: 91% of database time in slow runs
 metric: Average
@@ -1577,7 +1577,7 @@ metric: Slow runs' extra time (at least)
 fix: Compare representative fast and slow executions of this statement for equivalent input classes and work. Obtain available actual rows, access paths, waits and concurrent resource context. Establish the mechanism before changing parameterization, plan reuse, statistics or indexes.
 verify: Collect equal-length query-log samples before and after the change, keeping the same logging threshold and a representative workload. Include only runs whose timestamps fall in their respective period. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent.
 
-An insert into orders averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+An insert into orders averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), but its foreign key on customer_id checks each row it inserts against customers: the referenced row is looked up and share-locked (FOR KEY SHARE). The slow runs may have been waiting for a transaction that locks (SELECT … FOR UPDATE), deletes or changes the key of the referenced row of customers, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average
@@ -1588,7 +1588,7 @@ fix: Find what the slow runs wait for while they happen (Live shows each session
 verify: Capture slow runs in the server log before the change and again after it, with the same logging threshold and a representative workload. Compare their durations and any recorded lock waits: runs with comparable parameter values should be faster; if locks caused the slow runs, those waits should be shorter or absent. pg_stat_statements keeps running totals, so its historical maximum and standard deviation do not isolate runs after the change; use the new log samples to judge it.
 caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation per statement since Oct 11, 07:01 UTC, so the slowest runs could be from any time in that span (a lock wait during a migration counts too), and Culprit can't tell how many calls were slow.
 
-An insert into products averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
+An insert into products averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan shows no read, but each run looks its key up in products_sku_key to see whether a row already has it: one lookup whatever the values, the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
 impact: 73% of database time in slow runs
 metric: Average

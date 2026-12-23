@@ -241,6 +241,7 @@ fn cases<'s>(
             if impact.share < 0.01 || slow_share < 0.005 {
                 return None;
             }
+            let scans = workload.scans_of(q);
             // A visible values-only write narrows the diagnostic possibilities. Waits, triggers and constraints
             // can do work absent from this plan, so it does not prove that every slow run was waiting.
             let stopped = query_stopped(workload, q, complete).is_some();
@@ -278,14 +279,19 @@ fn cases<'s>(
                 // the grade and the rank. The statement's own share is on the statement (a brief's "Queries
                 // involved").
                 time_ms_per_day: workload.per_day_measured(excess).filter(|_| workload.runs_per_day_of(q).is_some()),
-                severity: severity_for_workload_time(
-                    Some(workload),
-                    rate_per_day_of(workload, &[q], excess),
-                    excess,
-                    slow_share,
-                ),
+                // Totals can hold slow runs of long ago. Only Culprit's scans say what the statement costs now.
+                severity: if workload.is_cumulative() && scans.is_none() {
+                    Severity::Low
+                } else {
+                    severity_for_workload_time(
+                        Some(workload),
+                        rate_per_day_of(workload, &[q], excess),
+                        excess,
+                        slow_share,
+                    )
+                },
                 stopped,
-                scans: workload.scans_of(q),
+                scans,
                 waited,
                 // Aggregate waits retain observed candidates without assigning them to particular slow calls.
                 recorded: Recorded::read(history.wait_source(workload.kind()), q),
