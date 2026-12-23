@@ -150,7 +150,7 @@ fn storage_invalid() -> Error {
 }
 
 impl MssqlDatabaseFile {
-    pub fn decode(row: &crate::row::NativeRow) -> Result<Self> {
+    pub fn decode(row: &crate::row::NativeRow) -> Result<Self, crate::row::RowError> {
         use crate::row::{
             count, integer, invalid_data, optional_boolean, optional_count, optional_counter, optional_text,
             signed_integer, text,
@@ -162,7 +162,7 @@ impl MssqlDatabaseFile {
         let profile = MssqlDatabaseFileProfile::from_native(native_type, native_state, snapshot);
         let used_pages = optional_count(row, "used_pages")?;
         if used_pages.is_some() && !profile.used_pages_supported {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         let file = MssqlDatabaseFile {
             native_object: "sys.database_files".into(),
@@ -190,7 +190,7 @@ impl MssqlDatabaseFile {
             database_is_snapshot: snapshot,
             used_pages,
         };
-        file.is_valid().then_some(file).ok_or_else(invalid_data)
+        file.is_valid().then_some(file).ok_or_else(|| invalid_data().into())
     }
 }
 

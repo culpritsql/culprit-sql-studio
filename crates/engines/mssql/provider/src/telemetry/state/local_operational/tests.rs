@@ -109,7 +109,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
             |source| source.state == SourceState::Unavailable && source.error_code == Some(ErrorCode::Unsupported)
         ));
         let mut baseline = FakeRead::new(vec![Ok(file_rows())]);
-        let OperationalRows::Files { spaces: expected_spaces, files: expected_files } =
+        let OperationalRows::Files { spaces: expected_spaces, files: expected_files, .. } =
             crate::operations::native::read(&mut baseline, crate::operations::native::Kind::Filegroups, 500)
                 .await
                 .unwrap()
@@ -118,7 +118,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         };
         assert_eq!(frame.batches.len(), 1);
         let OperationalPopulation::Storage(actual_rows) = &frame.batches[0].population else { panic!() };
-        let OperationalRows::Files { spaces: actual_spaces, files: actual_files } = actual_rows.as_ref() else {
+        let OperationalRows::Files { spaces: actual_spaces, files: actual_files, .. } = actual_rows.as_ref() else {
             panic!()
         };
         assert_eq!(actual_files, &expected_files, "qualification must not replace the normal file decoder");

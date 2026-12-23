@@ -94,6 +94,7 @@ mod tests {
                         result: Ok(OperationalRows::Files {
                             spaces,
                             files: vec![serde_json::from_value(fixture["file"].clone()).unwrap()],
+                            unread_counts: Vec::new(),
                         }),
                     },
                     SettledOperation {
@@ -138,7 +139,7 @@ mod tests {
         use culprit_mssql::operations::storage::OperationalRows;
         use culprit_mssql::sources::SEQUENCE_CAPACITY;
 
-        let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new() };
+        let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new(), unread_counts: Vec::new() };
         let sequences = || OperationalRows::Sequences(Vec::new());
         assert!(files().into_samples::<crate::Observation>(FILE_CAPACITY.name).unwrap().is_empty());
         assert!(files().into_samples::<crate::Observation>(LOG_CAPACITY.name).is_err());

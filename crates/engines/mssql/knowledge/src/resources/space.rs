@@ -112,12 +112,15 @@ pub struct SpaceReading {
 }
 
 impl SpaceReading {
-    pub fn decode(row: &crate::row::NativeRow, population: StoragePopulation) -> culprit_model::Result<Self> {
+    pub fn decode(
+        row: &crate::row::NativeRow,
+        population: StoragePopulation,
+    ) -> culprit_model::Result<Self, crate::row::RowError> {
         use crate::row::{integer, optional_boolean, optional_count, optional_text, text};
         if population == StoragePopulation::SharedTempdbTransactionLog
             && (integer(row, "database_id")? != 2 || optional_text(row, "database_name")?.is_some())
         {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error().into());
         }
         let temp_data = population == StoragePopulation::SharedTempdbDataFiles;
         let mut parts = Vec::new();
@@ -154,7 +157,7 @@ impl SpaceReading {
             reuse_wait: row.str("reuse_wait"),
             parts,
         };
-        space.is_valid().then_some(Self { key, space }).ok_or_else(crate::row::invalid_data)
+        space.is_valid().then_some(Self { key, space }).ok_or_else(|| crate::row::invalid_data().into())
     }
 }
 

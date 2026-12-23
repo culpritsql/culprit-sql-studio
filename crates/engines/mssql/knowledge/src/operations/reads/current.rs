@@ -186,7 +186,8 @@ impl Populations {
         let count = batch.population.record_count();
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
         let mut coverage =
-            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope);
+            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope)
+                .with_unread_counts(batch.population.unread_counts().to_vec());
         coverage.error_code = batch.error_code;
         self.batches.push(batch);
         Ok(coverage)

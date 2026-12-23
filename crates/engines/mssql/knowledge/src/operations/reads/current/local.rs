@@ -44,7 +44,7 @@ pub(super) fn validate(
     };
     let matches = match (family, &batch.population) {
         (point::Family::Operation(native::Kind::Filegroups), OperationalPopulation::Storage(rows)) => {
-            let OperationalRows::Files { spaces, files } = rows.as_ref() else { return Err(invalid_data()) };
+            let OperationalRows::Files { spaces, files, .. } = rows.as_ref() else { return Err(invalid_data()) };
             spaces.iter().all(|row| same_space(row, StoragePopulation::WritableOnlineDataFilegroups))
                 && files.iter().all(|file| file.native_database_id == id && file.database == database)
         }

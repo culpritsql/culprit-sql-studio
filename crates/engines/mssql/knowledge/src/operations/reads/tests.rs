@@ -20,7 +20,7 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
         ],
     );
     let mut io = FakeRead::new(vec![Ok(vec![group, readonly])]);
-    let Facts::Files { spaces, files } = read(&mut io, Kind::Filegroups, 10).await.unwrap() else { panic!() };
+    let Facts::Files { spaces, files, .. } = read(&mut io, Kind::Filegroups, 10).await.unwrap() else { panic!() };
     assert_eq!(spaces.len(), 1);
     assert_eq!(files.len(), 1);
     assert_eq!(spaces[0].space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
@@ -81,6 +81,24 @@ async fn malformed_negative_duplicate_empty_or_over_budget_results_fail_without_
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(io.calls.len(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_file_without_a_size_is_left_out_and_one_without_its_used_pages_stays() {
+    let file = |id, column, pages| replace(&file_row(), &[("native_id", Val::Int(id)), (column, Val::Int(pages))]);
+    let rows = vec![space_row(), file(1, "used_pages", 64), file(2, "used_pages", -1), file(3, "size_pages", -1)];
+    let mut io = FakeRead::new(vec![Ok(rows)]);
+    let facts = read(&mut io, Kind::Filegroups, 10).await.unwrap();
+    let Facts::Files { spaces, files, .. } = &facts else { panic!() };
+    assert_eq!(spaces.len(), 1);
+    let used = files.iter().map(|file| (file.file_id.as_str(), file.used_pages)).collect::<Vec<_>>();
+    assert_eq!(used, [("1", Some(Counter::new(64))), ("2", None)]);
+    let source = &crate::operations::storage::FILE_CAPACITY;
+    let coverage = culprit_model::StateSourceCoverage::collected(source.name.into(), facts.row_count() as u32)
+        .with_unread_counts(facts.unread_counts().to_vec());
+    assert!(coverage.is_valid() && !coverage.fully_observed());
+    let message = coverage.unread_counts_message().unwrap().render();
+    assert!(message.contains("used_pages") && message.contains("size_pages"), "{message}");
 }
 
 #[tokio::test]

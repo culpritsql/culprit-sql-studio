@@ -278,7 +278,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             OperationalRows::Spaces(rows) => {
                 assert!(rows.iter().all(|row| culprit_model::ids::valid_evidence_key(&row.key) && row.space.is_valid()))
             }
-            OperationalRows::Files { spaces, files } => {
+            OperationalRows::Files { spaces, files, .. } => {
                 assert!(
                     spaces.iter().all(|row| culprit_model::ids::valid_evidence_key(&row.key) && row.space.is_valid())
                 );
