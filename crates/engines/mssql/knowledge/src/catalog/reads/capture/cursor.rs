@@ -19,6 +19,7 @@ const LARGEST_PAGE_ROWS: usize = 1_000;
 const MAX_PAGES: u32 = 12;
 const AUTHORITY_AND_RECHECK: u32 = 10;
 /// Each page is charged once for admission and once for the seek.
+#[cfg(any(test, feature = "native-reads"))]
 pub(crate) const MAX_QUERIES: u32 = AUTHORITY_AND_RECHECK + 2 * MAX_PAGES;
 /// The source is read once more after the last page.
 const RECHECK_RESERVE: Duration = Duration::from_secs(1);
