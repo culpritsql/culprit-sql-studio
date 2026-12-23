@@ -4,7 +4,7 @@ use super::{AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, catalogs, fi
 use crate::Report;
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::analysis::report_limitations;
-use culprit_evidence::original_projection::catalog::{CatalogSource, provenance::CatalogProvenance};
+use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::{derived_diagnosis::DerivedContextIssue, locate_error};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -25,6 +25,7 @@ pub fn analyze_catalog_originals_in(
     roster: &super::Roster,
     owner: culprit_model::Engine,
 ) -> Result<RetainedCatalogAnalysis> {
+    use culprit_evidence::original_projection::catalog::CatalogSource;
     if !primary.source().supports_standalone_catalog() {
         return Err(locate_error!(invalid()));
     }

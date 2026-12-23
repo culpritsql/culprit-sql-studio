@@ -1,8 +1,7 @@
 //! Bounded selection of persistent activity issues and their blocker context over a validated frame.
 use super::{
-    ActivityCondition, ActivityFrameEvidence, ActivityFrameSource, ActivityIndex, ActivityLock,
-    BlockingContextSelection, BlockingObservation, RequestPoint, RequestSession, all_observed,
-    bounded_context_for_index,
+    ActivityCondition, ActivityFrameEvidence, ActivityFrameSource, ActivityIndex, ActivityLock, BlockingObservation,
+    RequestPoint, RequestSession, all_observed,
 };
 use crate::collector_fleet::ActivityPolicy;
 use culprit_model::{ActivityKey, EngineId, NativeActivityIdentity, Result};
@@ -90,9 +89,9 @@ where
         roots: &BTreeSet<ActivityKey>,
         max_participants: u32,
         engine: &EngineId,
-    ) -> Result<BlockingContextSelection> {
+    ) -> Result<super::BlockingContextSelection> {
         let index = ActivityIndex::with_authority(rows, |row| Self::has_authority_for_engine(row, engine))?;
-        bounded_context_for_index(&index, roots, max_participants)
+        super::bounded_context_for_index(&index, roots, max_participants)
     }
 
     pub fn context_for_frame<Source: ActivityFrameSource<RequestPoint<N, L>>>(
