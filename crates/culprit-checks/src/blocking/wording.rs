@@ -1,9 +1,9 @@
 //! The words for a lock, for the session that holds it and for what to do about it.
-use culprit_model::{format, t};
+use culprit_model::{format, profile::ClassifiedLockKind, t};
 use culprit_protocol::{
     Session,
     activity::LockWait,
-    blocking::{BlockingClassifier, ClassifiedLockKind, HeadKind},
+    blocking::{BlockingClassifier, HeadKind},
 };
 
 fn render_lock_kind(kind: ClassifiedLockKind) -> String {
@@ -134,10 +134,8 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
 mod tests {
     use super::{advice, lock_kind, lock_phrase, render_lock_kind, session_headline};
     use crate::blocking::made_up_engine::ENGINE;
-    use culprit_protocol::{
-        activity::LockWait,
-        blocking::{ClassifiedLockKind as Kind, HeadKind, LockScope as Scope},
-    };
+    use culprit_model::profile::{ClassifiedLockKind as Kind, LockScope as Scope};
+    use culprit_protocol::{activity::LockWait, blocking::HeadKind};
 
     #[test]
     fn every_lock_an_engine_can_name_reads_as_words() {

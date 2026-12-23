@@ -6,9 +6,9 @@ use crate::{
 };
 use culprit_model::dialect::Dialect;
 use culprit_model::profile::{
-    CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
-    ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile, RefusalKeys,
-    ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
+    CapabilityProfile, CatalogProfile, ClassifiedLockKind, ConnectValues, ConnectionProfile, DateCastIndexUse,
+    EvidenceValues, LockScope, ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile,
+    RefusalKeys, ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
     validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
@@ -763,40 +763,33 @@ fn classify_mssql_lock(
     wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
-) -> Option<(u8, u8, Option<String>)> {
-    use culprit_model::profile::blocking_codes::*;
-    let mode_code = |strength: &str| match strength {
-        "X" => Some(LOCK_EXCLUSIVE),
-        "S" => Some(LOCK_SHARED),
-        "IX" => Some(LOCK_INTENT_EXCLUSIVE),
-        "IS" => Some(LOCK_INTENT_SHARED),
-        "U" => Some(LOCK_UPDATE),
+) -> Option<ClassifiedLockKind> {
+    let of_strength = |strength: &str, scope| match strength {
+        "X" => Some(ClassifiedLockKind::Exclusive(scope)),
+        "S" => Some(ClassifiedLockKind::Shared(scope)),
+        "IX" => Some(ClassifiedLockKind::IntentExclusive(scope)),
+        "IS" => Some(ClassifiedLockKind::IntentShared(scope)),
+        "U" => Some(ClassifiedLockKind::Update(scope)),
         _ => None,
     };
-    if let Some(wait) = wait_type.filter(|w| w.starts_with("LCK_M_")) {
-        let suffix = &wait["LCK_M_".len()..];
-        let kind = match suffix {
-            "S" | "U" | "X" | "IS" | "IX" => mode_code(suffix).unwrap_or(LOCK_ANY),
-            "IU" => LOCK_INTENT_UPDATE,
-            "SIX" | "SIU" | "UIX" => LOCK_SHARED_AND_INTENT,
-            "SCH_S" => LOCK_SCHEMA_STABILITY,
-            "SCH_M" => LOCK_SCHEMA_CHANGE,
-            "BU" => LOCK_BULK_LOAD,
-            m if m.starts_with('R') => LOCK_KEY_RANGE,
-            _ => LOCK_ANY,
-        };
-        return Some((kind, SCOPE_NONE, None));
+    if let Some(suffix) = wait_type.and_then(|wait| wait.strip_prefix("LCK_M_")) {
+        return Some(of_strength(suffix, LockScope::None).unwrap_or_else(|| match suffix {
+            "IU" => ClassifiedLockKind::IntentUpdate,
+            "SIX" | "SIU" | "UIX" => ClassifiedLockKind::SharedAndIntent,
+            "SCH_S" => ClassifiedLockKind::SchemaStability,
+            "SCH_M" => ClassifiedLockKind::SchemaChange,
+            "BU" => ClassifiedLockKind::BulkLoad,
+            m if m.starts_with('R') => ClassifiedLockKind::KeyRange,
+            _ => ClassifiedLockKind::Any,
+        }));
     }
     let mode = mode?;
     let scope = if resource.is_some_and(|r| r.eq_ignore_ascii_case("OBJECT") || r.eq_ignore_ascii_case("TABLE")) {
-        SCOPE_TABLE
+        LockScope::Table
     } else {
-        SCOPE_NONE
+        LockScope::None
     };
-    Some(match mode_code(mode) {
-        Some(kind) => (kind, scope, None),
-        None => (LOCK_NAMED_MODE, SCOPE_NONE, Some(mode.to_string())),
-    })
+    Some(of_strength(mode, scope).unwrap_or_else(|| ClassifiedLockKind::NamedMode(mode.to_string())))
 }
 
 fn supports_online_rebuild(server: ServerPolicyInput<'_>) -> bool {

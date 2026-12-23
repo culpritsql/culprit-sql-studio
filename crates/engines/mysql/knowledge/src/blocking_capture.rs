@@ -24,7 +24,8 @@ pub type BlockingCapture = culprit_protocol::activity::NativeBlockingRead<MysqlA
 
 #[cfg(test)]
 mod tests {
-    use culprit_protocol::blocking::{BlockingClassifier, ClassifiedLockKind as Kind, LockScope as Scope};
+    use culprit_model::profile::{ClassifiedLockKind as Kind, LockScope as Scope};
+    use culprit_protocol::blocking::BlockingClassifier;
 
     #[test]
     fn a_lock_mode_names_its_strength_and_what_it_covers() {

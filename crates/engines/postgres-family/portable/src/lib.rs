@@ -10,7 +10,7 @@ pub use brief_rules::BRIEF_RULES;
 
 use culprit_model::{
     Capability, SequenceAllocationAdvice, ServerPolicyInput, TextSpec, TlsModeValues, TlsValues, catalog_key,
-    i18n::CatalogKey, key, t,
+    i18n::CatalogKey, key, profile::ClassifiedLockKind, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{
@@ -249,18 +249,15 @@ pub fn classify_postgres_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
-) -> Option<(u8, u8, Option<String>)> {
-    use culprit_model::profile::blocking_codes::{
-        LOCK_NAMED, LOCK_NAMED_MODE, LOCK_ROW, LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE,
-    };
+) -> Option<ClassifiedLockKind> {
     if matches!(resource, Some("transactionid") | Some("tuple")) {
-        return Some((LOCK_ROW, SCOPE_NONE, None));
+        return Some(ClassifiedLockKind::Row);
     }
     let mode = mode?;
     Some(match mode {
-        "AccessExclusiveLock" => (LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE, None),
-        m if m.ends_with("Lock") => (LOCK_NAMED, SCOPE_NONE, Some(m.to_string())),
-        m => (LOCK_NAMED_MODE, SCOPE_NONE, Some(m.to_string())),
+        "AccessExclusiveLock" => ClassifiedLockKind::TableWideExclusive,
+        m if m.ends_with("Lock") => ClassifiedLockKind::Named(m.to_string()),
+        m => ClassifiedLockKind::NamedMode(m.to_string()),
     })
 }
 

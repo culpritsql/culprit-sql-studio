@@ -1,7 +1,10 @@
 //! What a read of blocked sessions holds, and what an engine declares about its own locks.
 
-use culprit_model::profile::blocking_codes;
-use culprit_model::{Profile, reports::dashboard::TileStatus};
+use culprit_model::{
+    Profile,
+    profile::{ClassifiedLockKind, SessionActivity},
+    reports::dashboard::TileStatus,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,84 +38,6 @@ pub enum HeadKind {
     Unknown,
 }
 
-/// Scope modifier for a classified lock mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LockScope {
-    None,
-    InsertIntention,
-    Gap,
-    Row,
-    Table,
-}
-
-impl LockScope {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::InsertIntention => "insert_intention",
-            Self::Gap => "gap",
-            Self::Row => "row",
-            Self::Table => "table",
-        }
-    }
-
-    fn from_code(code: u8) -> Self {
-        match code {
-            blocking_codes::SCOPE_INSERT_INTENTION => Self::InsertIntention,
-            blocking_codes::SCOPE_GAP => Self::Gap,
-            blocking_codes::SCOPE_ROW => Self::Row,
-            blocking_codes::SCOPE_TABLE => Self::Table,
-            _ => Self::None,
-        }
-    }
-}
-
-/// The lock an engine recognized. Checks puts it into words.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ClassifiedLockKind {
-    Exclusive(LockScope),
-    Shared(LockScope),
-    IntentExclusive(LockScope),
-    IntentShared(LockScope),
-    Update(LockScope),
-    IntentUpdate,
-    SharedAndIntent,
-    SchemaStability,
-    SchemaChange,
-    BulkLoad,
-    KeyRange,
-    Row,
-    TableWideExclusive,
-    Any,
-    Named(String),
-    NamedMode(String),
-}
-
-impl ClassifiedLockKind {
-    fn from_code(code: u8, scope: u8, label: Option<String>) -> Option<Self> {
-        let scope = LockScope::from_code(scope);
-        Some(match code {
-            blocking_codes::LOCK_EXCLUSIVE => Self::Exclusive(scope),
-            blocking_codes::LOCK_SHARED => Self::Shared(scope),
-            blocking_codes::LOCK_INTENT_EXCLUSIVE => Self::IntentExclusive(scope),
-            blocking_codes::LOCK_INTENT_SHARED => Self::IntentShared(scope),
-            blocking_codes::LOCK_UPDATE => Self::Update(scope),
-            blocking_codes::LOCK_INTENT_UPDATE => Self::IntentUpdate,
-            blocking_codes::LOCK_SHARED_AND_INTENT => Self::SharedAndIntent,
-            blocking_codes::LOCK_SCHEMA_STABILITY => Self::SchemaStability,
-            blocking_codes::LOCK_SCHEMA_CHANGE => Self::SchemaChange,
-            blocking_codes::LOCK_BULK_LOAD => Self::BulkLoad,
-            blocking_codes::LOCK_KEY_RANGE => Self::KeyRange,
-            blocking_codes::LOCK_ROW => Self::Row,
-            blocking_codes::LOCK_TABLE_WIDE_EXCLUSIVE => Self::TableWideExclusive,
-            blocking_codes::LOCK_ANY => Self::Any,
-            blocking_codes::LOCK_NAMED => Self::Named(label?),
-            blocking_codes::LOCK_NAMED_MODE => Self::NamedMode(label?),
-            _ => return None,
-        })
-    }
-}
-
 /// Engine-supplied classification of native session states, lock waits, and prevention advice.
 ///
 /// [`Profile`] implements this from the engine's declared blocking hooks.
@@ -138,7 +63,6 @@ impl BlockingClassifier for Profile {
     }
 
     fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind {
-        use culprit_model::profile::SessionActivity;
         match self.session_activity(state, has_transaction_ms) {
             SessionActivity::IdleInTransaction => HeadKind::IdleInTransaction,
             SessionActivity::Idle => HeadKind::Idle,
@@ -152,8 +76,7 @@ impl BlockingClassifier for Profile {
         mode: Option<&str>,
         resource: Option<&str>,
     ) -> Option<ClassifiedLockKind> {
-        let (code, scope, label) = self.classify_blocking_lock_code(wait_type, mode, resource)?;
-        ClassifiedLockKind::from_code(code, scope, label)
+        self.classify_blocking_lock(wait_type, mode, resource)
     }
 
     fn is_lock_wait_type(&self, wait_type: &str) -> bool {

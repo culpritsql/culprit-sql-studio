@@ -335,7 +335,8 @@ fn push_focused_lock_target<R: culprit_protocol::NativeRow>(
 
 #[cfg(test)]
 mod lock_kind_tests {
-    use culprit_protocol::blocking::{BlockingClassifier, ClassifiedLockKind as Kind};
+    use culprit_model::profile::ClassifiedLockKind as Kind;
+    use culprit_protocol::blocking::BlockingClassifier;
 
     #[test]
     fn a_transaction_or_tuple_wait_is_a_row_lock_and_other_locks_keep_their_mode() {

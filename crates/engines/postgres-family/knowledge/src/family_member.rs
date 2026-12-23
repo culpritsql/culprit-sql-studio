@@ -67,7 +67,8 @@ mod tests {
 
     #[test]
     fn yugabyte_blocking_classifier_uses_postgres_family_lock_spellings() {
-        use culprit_protocol::blocking::{BlockingClassifier, ClassifiedLockKind};
+        use culprit_model::profile::ClassifiedLockKind;
+        use culprit_protocol::blocking::BlockingClassifier;
 
         let classify = |mode, resource| {
             culprit_yugabyte_portable::PROFILE.classify_lock(Some("Lock: transactionid"), Some(mode), Some(resource))

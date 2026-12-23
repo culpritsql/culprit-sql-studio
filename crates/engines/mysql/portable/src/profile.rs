@@ -11,8 +11,9 @@ use culprit_model::dialect::{
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken as Token};
 use culprit_model::profile::{
-    CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, EvidenceValues, PlanProfile, RefusalKeys,
-    ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters, validate_numeric_session_id,
+    CapabilityProfile, CatalogProfile, ClassifiedLockKind, ConnectValues, ConnectionProfile, EvidenceValues, LockScope,
+    PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
+    validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::profile::{
@@ -638,8 +639,8 @@ static REPORTING: ReportingProfile = ReportingProfile {
     reader_lock_rcsi_advice: None,
     session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,
-    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
-    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
+    is_lock_wait_type: culprit_model::profile::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -969,30 +970,29 @@ fn classify_mysql_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
-) -> Option<(u8, u8, Option<String>)> {
-    use culprit_model::profile::blocking_codes::*;
+) -> Option<ClassifiedLockKind> {
     let mode = mode?;
     let parts: Vec<&str> = mode.split(',').map(str::trim).collect();
     let base = parts.first().copied().unwrap_or("");
     let has = |p: &str| parts.iter().any(|x| x.eq_ignore_ascii_case(p));
     let scope = if has("INSERT_INTENTION") {
-        SCOPE_INSERT_INTENTION
+        LockScope::InsertIntention
     } else if has("GAP") {
-        SCOPE_GAP
+        LockScope::Gap
     } else if has("REC_NOT_GAP") {
-        SCOPE_ROW
+        LockScope::Row
     } else if resource.is_some_and(|r| r.eq_ignore_ascii_case("TABLE")) {
-        SCOPE_TABLE
+        LockScope::Table
     } else {
-        SCOPE_NONE
+        LockScope::None
     };
     Some(match base {
-        "X" => (LOCK_EXCLUSIVE, scope, None),
-        "S" => (LOCK_SHARED, scope, None),
-        "IX" => (LOCK_INTENT_EXCLUSIVE, scope, None),
-        "IS" => (LOCK_INTENT_SHARED, scope, None),
-        "U" => (LOCK_UPDATE, scope, None),
-        _ => (LOCK_NAMED_MODE, SCOPE_NONE, Some(mode.to_string())),
+        "X" => ClassifiedLockKind::Exclusive(scope),
+        "S" => ClassifiedLockKind::Shared(scope),
+        "IX" => ClassifiedLockKind::IntentExclusive(scope),
+        "IS" => ClassifiedLockKind::IntentShared(scope),
+        "U" => ClassifiedLockKind::Update(scope),
+        _ => ClassifiedLockKind::NamedMode(mode.to_string()),
     })
 }
 

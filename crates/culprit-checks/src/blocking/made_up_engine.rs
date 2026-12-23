@@ -7,6 +7,7 @@ use culprit_model::{
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     identity::{BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
+    profile::{ClassifiedLockKind, LockScope},
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
@@ -16,7 +17,7 @@ use culprit_protocol::{
         ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint,
     },
     batch_id,
-    blocking::{BlockingClassifier, ClassifiedLockKind, HeadKind, LockScope},
+    blocking::{BlockingClassifier, HeadKind},
 };
 
 pub(super) struct MadeUpEngine {

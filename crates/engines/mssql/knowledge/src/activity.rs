@@ -320,7 +320,8 @@ mod tests {
 
     #[test]
     fn a_lock_wait_names_the_lock_it_waits_for() {
-        use culprit_protocol::blocking::{BlockingClassifier, ClassifiedLockKind as Kind, LockScope as Scope};
+        use culprit_model::profile::{ClassifiedLockKind as Kind, LockScope as Scope};
+        use culprit_protocol::blocking::BlockingClassifier;
 
         let classify = |wait: Option<&str>, mode: Option<&str>, resource: Option<&str>| {
             culprit_mssql_portable::PROFILE.classify_lock(wait, mode, resource)

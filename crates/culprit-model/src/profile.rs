@@ -130,7 +130,7 @@ pub type ValidateSessionGeneration = fn(&str, &str, Option<(&str, &str)>, bool) 
 
 pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
 
-pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>;
+pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<ClassifiedLockKind>;
 
 /// Native inventory services an engine explicitly supports. Unavailable services
 /// carry the engine's own refusal, independently of support for local connections.
@@ -1632,12 +1632,12 @@ impl Profile {
         (self.reporting.session_activity)(state, has_transaction_ms)
     }
 
-    pub fn classify_blocking_lock_code(
+    pub fn classify_blocking_lock(
         &self,
         wait_type: Option<&str>,
         mode: Option<&str>,
         resource: Option<&str>,
-    ) -> Option<(u8, u8, Option<String>)> {
+    ) -> Option<ClassifiedLockKind> {
         (self.reporting.blocking_lock_kind)(wait_type, mode, resource)
     }
 
@@ -1877,36 +1877,53 @@ pub fn default_session_activity(state: &str, has_transaction_ms: bool) -> Sessio
     }
 }
 
-/// Native lock classification codes keep ReportingProfile independent of protocol-layer lock types.
-pub mod blocking_codes {
-    pub const SCOPE_NONE: u8 = 0;
-    pub const SCOPE_INSERT_INTENTION: u8 = 1;
-    pub const SCOPE_GAP: u8 = 2;
-    pub const SCOPE_ROW: u8 = 3;
-    pub const SCOPE_TABLE: u8 = 4;
+/// Scope modifier for a classified lock mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockScope {
+    None,
+    InsertIntention,
+    Gap,
+    Row,
+    Table,
+}
 
-    pub const LOCK_EXCLUSIVE: u8 = 1;
-    pub const LOCK_SHARED: u8 = 2;
-    pub const LOCK_INTENT_EXCLUSIVE: u8 = 3;
-    pub const LOCK_INTENT_SHARED: u8 = 4;
-    pub const LOCK_UPDATE: u8 = 5;
-    pub const LOCK_INTENT_UPDATE: u8 = 6;
-    pub const LOCK_SHARED_AND_INTENT: u8 = 7;
-    pub const LOCK_SCHEMA_STABILITY: u8 = 8;
-    pub const LOCK_SCHEMA_CHANGE: u8 = 9;
-    pub const LOCK_BULK_LOAD: u8 = 10;
-    pub const LOCK_KEY_RANGE: u8 = 11;
-    pub const LOCK_ROW: u8 = 12;
-    pub const LOCK_TABLE_WIDE_EXCLUSIVE: u8 = 13;
-    pub const LOCK_ANY: u8 = 14;
-    pub const LOCK_NAMED: u8 = 15;
-    pub const LOCK_NAMED_MODE: u8 = 16;
-
-    pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<(u8, u8, Option<String>)> {
-        None
+impl LockScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::InsertIntention => "insert_intention",
+            Self::Gap => "gap",
+            Self::Row => "row",
+            Self::Table => "table",
+        }
     }
+}
 
-    pub fn no_wait_match(_: &str) -> bool {
-        false
-    }
+/// The lock an engine recognized. Checks puts it into words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClassifiedLockKind {
+    Exclusive(LockScope),
+    Shared(LockScope),
+    IntentExclusive(LockScope),
+    IntentShared(LockScope),
+    Update(LockScope),
+    IntentUpdate,
+    SharedAndIntent,
+    SchemaStability,
+    SchemaChange,
+    BulkLoad,
+    KeyRange,
+    Row,
+    TableWideExclusive,
+    Any,
+    Named(String),
+    NamedMode(String),
+}
+
+pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<ClassifiedLockKind> {
+    None
+}
+
+pub fn no_wait_match(_: &str) -> bool {
+    false
 }
