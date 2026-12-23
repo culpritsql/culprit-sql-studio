@@ -269,3 +269,6 @@ fn catalog_columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

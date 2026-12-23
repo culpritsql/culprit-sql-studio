@@ -272,3 +272,6 @@ fn identified_node<'a>(nodes: &[&'a PlanNode], id: u32) -> Option<&'a PlanNode> 
     let node = candidates.next()?;
     candidates.next().is_none().then_some(node)
 }
+
+#[cfg(test)]
+mod tests;

@@ -387,3 +387,6 @@ fn words(case: &InsightGroup<'_>, handle: Handle, label: String) -> Words {
     }
     words
 }
+
+#[cfg(test)]
+mod tests;

@@ -76,3 +76,6 @@ pub fn stopped_for_catalog<P, C, V, W>(
     culprit_check_kit::evidence::query_stopped(workload, query, complete)
         .is_some_and(|(seconds, _)| seconds >= CATALOG_SILENCE_SECONDS)
 }
+
+#[cfg(test)]
+mod tests;

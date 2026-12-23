@@ -556,3 +556,6 @@ fn squeeze(text: &str) -> String {
     let collapsed = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.replace(" (", "(").replace("( ", "(").replace(" )", ")").replace(" . ", ".")
 }
+
+#[cfg(test)]
+mod tests;

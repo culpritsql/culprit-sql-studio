@@ -139,3 +139,6 @@ pub fn lookup_column_name<'a>(grammar: &GrammarProfile, catalog: &[&'a str], nam
     let column = candidates.next()?;
     candidates.next().is_none().then_some(column)
 }
+
+#[cfg(test)]
+mod tests;
