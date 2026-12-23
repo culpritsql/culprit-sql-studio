@@ -654,7 +654,7 @@ mod tests {
         plan_fact_enums: &[],
         plan_fact_catalog_keys: &[],
         plan_ident_keep_parts: 2,
-        plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
+        plan_text_syntax: culprit_model::plan::PlanTextSyntax::CostedTree,
         plan_sensitive_operators: &[],
         plan_synthetic_targets: &[],
         plan_table_operators: &[],

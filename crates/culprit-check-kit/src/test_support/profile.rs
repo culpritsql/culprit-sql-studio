@@ -202,7 +202,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_fact_enums: &[],
     plan_fact_catalog_keys: &[],
     plan_ident_keep_parts: 2,
-    plan_text_syntax: 0,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],

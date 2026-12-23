@@ -16,16 +16,16 @@ use crate::{
 
 pub use crate::dialect::{MAX_IDENTIFIER_COMPONENT_BYTES, is_unicode_format_char, is_valid_quoted_identifier_content};
 
-/// Operator-line syntax codes for [`PlanProfile::plan_text_syntax`].
-pub mod plan_redaction_codes {
-    pub const TEXT_SYNTAX_NONE: u8 = 0;
-    pub const TEXT_SYNTAX_COSTED_TREE: u8 = 1;
-    pub const TEXT_SYNTAX_ARROW_TREE: u8 = 2;
-    pub const TEXT_SYNTAX_BAR_TREE: u8 = 3;
-    pub const TEXT_SYNTAX_PARENTHESIZED: u8 = 4;
+/// How an engine writes an operator's line in a text plan. Any other line is hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanTextSyntax {
+    /// The engine has no text plan.
+    None,
+    CostedTree,
+    ArrowTree,
+    BarTree,
+    Parenthesized,
 }
-
-use plan_redaction_codes as codes;
 
 use super::buffer::MAX_JSON_PLAN_DEPTH;
 
@@ -45,7 +45,7 @@ struct PlanVocab<'a> {
     json_keys: &'a [(&'a str, JsonKeyRole)],
     json_enums: &'a [(&'a str, &'a [&'a str])],
     ident_keep_parts: usize,
-    text_syntax: u8,
+    text_syntax: PlanTextSyntax,
     sensitive_operators: &'a [&'a str],
     synthetic_targets: &'a [&'a str],
     table_operators: &'a [&'a str],
@@ -1788,7 +1788,7 @@ fn is_known_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
 }
 
 fn is_parallel_worker_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
-    vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
+    vocab.text_syntax == PlanTextSyntax::CostedTree && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
 }
 
 fn split_tree_prefix(line: &str, allow_bar_prefixes: bool) -> (&str, &str) {
@@ -1859,11 +1859,11 @@ fn redact_operator_line_with_figures(line: &str, grammar: &GrammarProfile, vocab
 /// unrecognized clause, endpoint, path, or arbitrary trailing text.
 fn redact_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
     match vocab.text_syntax {
-        codes::TEXT_SYNTAX_COSTED_TREE => redact_costed_tree_operator_line(line, grammar, vocab),
-        codes::TEXT_SYNTAX_ARROW_TREE => redact_arrow_tree_operator_line(line, grammar, vocab),
-        codes::TEXT_SYNTAX_BAR_TREE => redact_bar_tree_operator_line(line, grammar, vocab),
-        codes::TEXT_SYNTAX_PARENTHESIZED => redact_parenthesized_operator_line(line, grammar, vocab),
-        _ => None,
+        PlanTextSyntax::CostedTree => redact_costed_tree_operator_line(line, grammar, vocab),
+        PlanTextSyntax::ArrowTree => redact_arrow_tree_operator_line(line, grammar, vocab),
+        PlanTextSyntax::BarTree => redact_bar_tree_operator_line(line, grammar, vocab),
+        PlanTextSyntax::Parenthesized => redact_parenthesized_operator_line(line, grammar, vocab),
+        PlanTextSyntax::None => None,
     }
 }
 

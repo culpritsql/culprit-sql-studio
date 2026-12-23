@@ -449,7 +449,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
     plan_ident_keep_parts: 2,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_NONE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],

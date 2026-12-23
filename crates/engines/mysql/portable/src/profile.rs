@@ -450,7 +450,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
     plan_ident_keep_parts: 1,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_ARROW_TREE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::ArrowTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
     plan_table_operators: &[],

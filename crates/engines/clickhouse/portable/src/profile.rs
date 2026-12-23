@@ -409,7 +409,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
     plan_ident_keep_parts: 1,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_PARENTHESIZED,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::Parenthesized,
     plan_sensitive_operators: crate::plan::redaction::SENSITIVE_OPERATORS,
     plan_synthetic_targets: &[],
     plan_table_operators: crate::plan::redaction::TABLE_OPERATORS,

@@ -306,7 +306,7 @@ pub struct PlanProfile {
     pub plan_fact_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_catalog_keys: &'static [(&'static str, &'static [CatalogKey<'static>])],
     pub plan_ident_keep_parts: u8,
-    pub plan_text_syntax: u8,
+    pub plan_text_syntax: crate::plan::PlanTextSyntax,
     pub plan_sensitive_operators: &'static [&'static str],
     /// Closed set of synthetic angle-bracket targets (`<temporary>`, `<derived#>`, etc.) allowed on operator lines.
     /// `#` matches 1..=10 ASCII digits.

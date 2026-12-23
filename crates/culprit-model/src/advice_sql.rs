@@ -2047,7 +2047,7 @@ mod tests {
             plan_fact_enums: &[],
             plan_fact_catalog_keys: &[],
             plan_ident_keep_parts: 2,
-            plan_text_syntax: 0,
+            plan_text_syntax: crate::plan::PlanTextSyntax::None,
             plan_sensitive_operators: &[],
         };
         static CATALOG: CatalogProfile = CatalogProfile {
