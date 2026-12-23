@@ -170,7 +170,7 @@ fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
     progress.plan = Some(plan);
     let lines = progress_lines(&progress);
     assert_eq!(lines.len(), 5 + steps.len());
-    assert_eq!(lines[0], "Session 42 · running 2 s · 1 read · waiting on PAGEIOLATCH_SH");
+    assert_eq!(lines[0], "Session 42 · running 2.0 s · 1 read · waiting on PAGEIOLATCH_SH");
     assert_eq!(lines[1], "Sorting · 25%");
     assert_eq!(lines[2], format!("{}{} 50%  Reported by the engine", "█".repeat(12), "░".repeat(12)));
     assert!(lines[3].starts_with(&format!("Busiest step right now: {}", steps[1].1)), "{}", lines[3]);
