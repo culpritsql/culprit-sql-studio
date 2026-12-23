@@ -969,8 +969,8 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
 }
 
 #[tokio::test]
-async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl() {
-    let home = temp_home("verify-index");
+async fn a_plugin_explains_a_statement_with_a_virtual_index_and_never_gets_other_ddl() {
+    let home = temp_home("virtual-index");
     let ws = provisioned_workspace(home.clone(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
             engine_ids::POSTGRES,
@@ -993,18 +993,14 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
         .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
-    assert!(ws.execution().verify_index("replayed", &q.text, &[]).await.is_err());
-    assert!(ws.execution().verify_index("replayed", &q.text, &["DROP TABLE orders".into()]).await.is_err());
+    let source = ws.require_local_saved_report("replayed").unwrap();
+    let refused = source.explain_hypothetical(&q.text, &["DROP TABLE orders".into()]).await.unwrap_err();
+    assert_eq!(refused.message, culprit_model::t!("engine.execution.not_an_index"));
 
-    let verified = ws
-        .execution()
-        .verify_index("replayed", &q.text, &["CREATE INDEX CONCURRENTLY ix_test ON public.orders (customer_id)".into()])
-        .await
-        .expect("verify_index succeeds");
-    assert!(verified.uses_virtual_index);
-    assert_eq!(verified.virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
-    assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
-    assert!(verified.diff().cost_ratio.is_some_and(|r| r < 1.0));
+    let index = "CREATE INDEX CONCURRENTLY ix_test ON public.orders (customer_id)".to_string();
+    let plan = source.explain_hypothetical(&q.text, &[index]).await.unwrap();
+    assert_eq!(plan.facts().virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
+    assert_eq!(plan.root.index.as_deref(), Some("<13542>btree_hypothetical_ix"));
     let _ = std::fs::remove_dir_all(home);
 }
 

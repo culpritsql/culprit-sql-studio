@@ -37,7 +37,6 @@ struct State {
     classification_entered: tokio::sync::Notify,
     classification_release: tokio::sync::Notify,
     explains: AtomicUsize,
-    after_hypothetical: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs when an operation has its answer and starts to settle.
     while_settling: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     plan: std::sync::Mutex<Option<Plan>>,
@@ -190,11 +189,7 @@ impl Provider for FixtureProvider {
         self.0.plan.lock().unwrap().clone().ok_or_else(unused)
     }
     async fn explain_hypothetical(&self, _: &str, _: &[String]) -> Result<Plan> {
-        let plan = self.0.plan.lock().unwrap().clone().ok_or_else(unused)?;
-        if let Some(after) = self.0.after_hypothetical.lock().unwrap().take() {
-            after();
-        }
-        Ok(plan)
+        self.0.plan.lock().unwrap().clone().ok_or_else(unused)
     }
     async fn live(&self) -> Result<LiveState> {
         if self.0.live_timeout.load(Ordering::Relaxed) {
@@ -501,30 +496,6 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
-async fn hypothetical_verification_does_not_explain_a_replacement_route() {
-    let home = tempfile::tempdir().unwrap();
-    let state = Arc::new(State::default());
-    let workspace = configured(home.path(), &state);
-    let plan =
-        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
-            .unwrap();
-    *state.plan.lock().unwrap() = Some(plan);
-    let store = crate::store::Store::new(workspace.paths());
-    let mut replacement = store.get("pilot").unwrap();
-    replacement.id = crate::store::new_connection_id().unwrap();
-    replacement.host = "replacement.example.test".into();
-    *state.after_hypothetical.lock().unwrap() = Some(Box::new(move || {
-        store.insert_or_replace("pilot", replacement, true).unwrap();
-    }));
-    let result = workspace
-        .execution()
-        .verify_index("pilot", "SELECT * FROM orders", &["CREATE INDEX ix ON orders (id)".into()])
-        .await;
-    assert_eq!(state.explains.load(Ordering::Relaxed), 0);
-    let error = result.expect_err("verification opened another connection");
-    assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
-}
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused fixture operation")
 }

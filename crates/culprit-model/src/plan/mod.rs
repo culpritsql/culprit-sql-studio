@@ -64,10 +64,7 @@ pub use redact::{
     sanitize_sql_type_name,
 };
 pub use view::*;
-pub use wire::{
-    PLAN_WIRE_VERSION, PlanAdmission, PlanInputWire, PlanWire, WireDepth, WireShape, admit_plan_owners,
-    require_plan_owners,
-};
+pub use wire::{PLAN_WIRE_VERSION, PlanAdmission, PlanInputWire, PlanWire, WireDepth, WireShape};
 
 pub const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;
 

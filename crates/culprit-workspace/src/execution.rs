@@ -372,24 +372,6 @@ impl Execution<'_> {
         observed.finish(result).await
     }
 
-    /// Compare a statement's current estimated plan against its estimated plan with one or more virtual indexes
-    /// (`CREATE INDEX ...`) in planner memory (`hypopg`), returning both plans, their structural diff, and whether
-    /// the virtual index was chosen.
-    pub async fn verify_index(
-        &self,
-        name: &str,
-        sql: &str,
-        indexes: &[String],
-    ) -> Result<culprit_plans::HypotheticalIndexVerification<culprit_portable_roster::AnyNativePlan>> {
-        if indexes.is_empty() {
-            return Err(Error::invalid(t!("engine.execution.no_index")));
-        }
-        let route = self.connections.saved_route(name)?;
-        let hypothetical = self.explain_hypothetical_on(&route, sql, indexes).await?;
-        let baseline = self.explain_on(&route, sql, ExplainMode::Estimated).await?;
-        culprit_plans::verify_hypothetical_index_in(baseline, hypothetical, crate::plan_io::scope(self.reports.roster))
-    }
-
     /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).
     /// Never runs the query; other engines say why they can't and how to measure it instead.
     pub async fn last_actual_plan(&self, name: &str, request: QueryPlanRequest<'_>) -> Result<PreparedPlan> {

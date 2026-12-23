@@ -300,22 +300,6 @@ impl PlanAdmission for Roster {
     }
 }
 
-/// Admit typed owner claims without flattening the value into serialized data.
-pub fn admit_plan_owners(
-    value: &(impl EngineOwners<EngineId> + ?Sized),
-    admission: &dyn PlanAdmission,
-) -> ResolveResult<()> {
-    admit_owners(value, |id| admission.admit(id))
-}
-
-/// The same owner check at a boundary that returns a localized model error.
-pub fn require_plan_owners(
-    value: &(impl EngineOwners<EngineId> + ?Sized),
-    admission: &dyn PlanAdmission,
-) -> Result<()> {
-    admit_plan_owners(value, admission).map_err(Into::into)
-}
-
 fn admit_owners(
     value: &(impl EngineOwners<EngineId> + ?Sized),
     require: impl FnMut(&EngineId) -> ResolveResult<()>,

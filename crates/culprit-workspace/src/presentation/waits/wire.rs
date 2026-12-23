@@ -297,16 +297,6 @@ pub fn report_in_with(
     })
 }
 
-/// Publish the engine-qualified sections of a saved waits report, including coverage and original clocks.
-pub fn write_retained(
-    response: &mut Value,
-    admitted: &culprit_core::ResolvedReport<'_>,
-    policy: SqlDisclosure,
-) -> culprit_model::error::Result<()> {
-    let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
-    with_retained(admitted, policy, |view| view.write_json(response, &masker))
-}
-
 impl RetainedWaits<'_> {
     /// What a saved scan says about waiting: the one JSON of `culprit waits` and of MCP, which cuts its longest lists.
     pub fn record(&self, masker: &IdentityMasker<'_>, job_rows: Option<usize>) -> culprit_model::error::Result<Value> {

@@ -4479,7 +4479,6 @@
   "engine.execution.needs_values": "The statement text may need parameter values; open it in the editor to explain it with real values",
   "engine.execution.no_cancel": "{engine} can't stop another session's statement on its own",
   "engine.execution.no_cancel_hint": "End the session instead; its open transaction rolls back.",
-  "engine.execution.no_index": "At least one `CREATE INDEX` statement is required to verify a hypothetical index",
   "engine.execution.no_lock_details": "Lock details were unavailable: {why}",
   "engine.execution.no_query": "No query {query} in the selected report for {name}",
   "engine.execution.no_report": "No report for {name}",

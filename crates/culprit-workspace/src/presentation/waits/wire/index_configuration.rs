@@ -42,13 +42,6 @@ fn render(report: &IndexConfigurationReport, source_reason: Option<&str>, entrie
 #[cfg(test)]
 mod tests;
 
-pub fn entry_value(
-    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
-    policy: SqlDisclosure,
-) -> Value {
-    entry_value_with(entry, policy, &IdentityMasker::unstamped())
-}
-
 pub fn entry_value_with(
     entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
     policy: SqlDisclosure,

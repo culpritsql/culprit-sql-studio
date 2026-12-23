@@ -189,7 +189,6 @@ async fn refusals_say_what_they_said() {
             .explain_hypothetical("SELECT 1", &["DROP TABLE orders".into()])
             .await,
     ));
-    out.push(said(dir, "verify no index", ws.execution().verify_index("dev", "SELECT 1", &[]).await));
     let production = crate::session_actions::support::unbound_request("prod", SessionAction::Cancel);
     out.push(said(dir, "cancel on production", ws.execution().interrupt_session(&production).await));
     out.push(said(

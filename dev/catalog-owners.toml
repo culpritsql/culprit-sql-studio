@@ -2772,7 +2772,6 @@ keys = [
   "engine.execution.needs_values",
   "engine.execution.no_cancel",
   "engine.execution.no_cancel_hint",
-  "engine.execution.no_index",
   "engine.execution.no_lock_details",
   "engine.execution.no_query",
   "engine.execution.no_report",

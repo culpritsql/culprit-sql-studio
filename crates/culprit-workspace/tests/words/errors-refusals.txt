@@ -45,7 +45,6 @@ read that writes: [PermissionDenied] Only statements that read data run here
 analyze a write on production: [PermissionDenied] 'prod' is a production connection; Explain Analyze would execute a statement that changes data
   hint: Use the estimated plan (Explain), or measure it on a non-production copy.
 with an index that isn't one: [InvalidInput] `--with-index` expects a `CREATE INDEX` statement
-verify no index: [InvalidInput] At least one `CREATE INDEX` statement is required to verify a hypothetical index
 cancel on production: [PermissionDenied] 'prod' is a production connection; Culprit never cancels or ends sessions there
   hint: Use the database's own tooling, or mark the connection as non-production if it isn't one.
 plan with no text: [InvalidInput] This plan has no original text to save
