@@ -117,17 +117,16 @@ fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotRepo
         .ok_or_else(|| locate_error!(invalid()))
 }
 
-/// Project the selected operational original with the same registered meaning used by retained analysis.
+/// Project the selected operational original with the same declared meaning used by retained analysis.
 pub fn explain_operational_in(
     capture: &EvidenceCapture,
     kind: crate::LocalCaptureAnalysisKind,
     roster: &Roster,
-    meaning: &crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning,
 ) -> Result<(crate::collected_analysis::CollectedEvidenceContext, crate::LocalSnapshotReport)> {
     let (context, original) = culprit_evidence::original_projection::context::verified_in(capture, roster)?;
     let owner = roster.require(&original.source().target.engine())?;
     let read = CapturedState::reconstruct(&original)?;
-    let report = crate::retained_synthesis::operational_reports::explain_in(kind, &read, owner, roster, meaning)?;
+    let report = crate::retained_synthesis::operational_reports::explain_in(kind, &read, owner, roster)?;
     Ok((context, report))
 }
 

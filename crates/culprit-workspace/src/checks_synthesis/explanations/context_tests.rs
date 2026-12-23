@@ -730,7 +730,6 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
             &read,
             owner,
             &roster,
-            &Default::default(),
         )
         .unwrap()
     else {

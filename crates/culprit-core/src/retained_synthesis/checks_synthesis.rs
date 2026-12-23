@@ -28,7 +28,9 @@ mod operational;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
-    collected_evidence::{self, RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::NativeMeaning},
+    collected_evidence::{
+        self, RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::declared_meaning,
+    },
     report_parts::ReportPartsBuilder,
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
@@ -47,8 +49,6 @@ pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/ret
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
-    report_builder: Option<Arc<dyn ReportPartsBuilder>>,
-    native_meaning: NativeMeaning,
     rules_version: String,
 }
 impl ChecksSynthesizer {
@@ -58,18 +58,8 @@ impl ChecksSynthesizer {
         if !culprit_model::derived_diagnosis::valid_derived_label(&rules_version) {
             return Err(locate_error!(invalid()));
         }
-        Ok(Self { pipeline, report_builder: None, native_meaning: Default::default(), rules_version })
+        Ok(Self { pipeline, rules_version })
     }
-    pub fn with_report_builder(mut self, builder: Arc<dyn ReportPartsBuilder>) -> Self {
-        self.report_builder = Some(builder);
-        self
-    }
-
-    pub fn with_native_meaning(mut self, meaning: NativeMeaning) -> Self {
-        self.native_meaning = meaning;
-        self
-    }
-
     pub fn analyzer(&self) -> ComponentVersion {
         Self::builtin_analyzer()
     }
@@ -103,7 +93,7 @@ impl ChecksSynthesizer {
         };
         culprit_evidence::original_projection::admit_originals_in(originals, roster)?;
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
-        let builder = self.report_builder.as_deref().unwrap_or(self.pipeline.as_ref());
+        let builder = self.pipeline.as_ref();
         let projection = crate::native_spec(engine.owner()).retained_catalog();
         let catalog = CatalogInputs::<NativeRange>::replay(&selection, projection.scope(), roster)?;
         let role = catalog.selection.role();
@@ -126,7 +116,6 @@ impl ChecksSynthesizer {
             selection,
             revisions,
             builder,
-            native_meaning: &self.native_meaning,
             engine,
             standalone_catalog,
             primary_settings,
@@ -155,7 +144,6 @@ pub struct NativeReplay<'a> {
     selection: SelectedOriginals<'a, TelemetryRecord>,
     revisions: Option<incidents::Batch<'a>>,
     builder: &'a dyn ReportPartsBuilder,
-    native_meaning: &'a NativeMeaning,
     engine: RetainedAccess<'a>,
     standalone_catalog: Option<Box<RetainedCatalogAnalysis>>,
     primary_settings: Option<Box<SettingsProjection<'a>>>,
@@ -197,7 +185,6 @@ impl SynthesisProjection for NativeReplay<'_> {
             selection,
             revisions: _,
             builder,
-            native_meaning,
             engine,
             standalone_catalog,
             primary_settings,
@@ -210,7 +197,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
         let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
         let mut context = FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false };
-        let meaning = native_meaning.for_original(primary.source())?;
+        let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {
             queries::findings(&selection, &catalogs, &mut context)?;
         } else if statement_counters::supports(primary) {

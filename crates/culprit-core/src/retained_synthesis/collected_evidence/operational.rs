@@ -40,14 +40,13 @@ pub fn analyze_operational_original_in(
     roster: &Roster,
     owner: culprit_model::Engine,
 ) -> Result<RetainedOperationalAnalysis> {
-    let meaning = super::native_operations::NativeMeaning::default();
     analyze_operational_original_registered(
         original,
         catalogs,
         pipeline,
         roster,
         owner,
-        meaning.for_original(original.source())?,
+        super::native_operations::declared_meaning(original.source())?,
     )
 }
 

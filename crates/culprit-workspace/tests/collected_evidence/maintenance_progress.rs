@@ -66,7 +66,6 @@ async fn missing_native_row_preserves_original_membership_and_count_without_fabr
         &capture,
         culprit_core::LocalCaptureAnalysisKind::MaintenanceProgress,
         &culprit_portable_roster::builtin_roster(),
-        &Default::default(),
     )
     .unwrap();
     let culprit_core::LocalSnapshotReport::MaintenanceProgress(operational) = operational else { panic!() };

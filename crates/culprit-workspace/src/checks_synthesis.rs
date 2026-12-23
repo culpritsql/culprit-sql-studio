@@ -32,16 +32,6 @@ impl ChecksSynthesizer {
         Ok(Self { inner, roster })
     }
 
-    /// Install the host's lower pipeline and the meaning for its registered captures.
-    pub fn with_registered_meaning(
-        mut self,
-        meaning: culprit_core::retained_synthesis::collected_evidence::native_operations::NativeMeaning,
-        report_builder: Arc<dyn culprit_core::retained_synthesis::report_parts::ReportPartsBuilder>,
-    ) -> Self {
-        self.inner = self.inner.with_native_meaning(meaning).with_report_builder(report_builder);
-        self
-    }
-
     pub fn synthesize_captures(
         &self,
         primary: &EvidenceCapture,

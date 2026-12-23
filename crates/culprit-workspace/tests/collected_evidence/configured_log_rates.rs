@@ -73,12 +73,7 @@ async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_
         let fixture = Fixture::new(source, rows.clone()).await;
         let capture = fixture.read_families(FAMILIES).await;
         let read = |kind| {
-            collected_resources::explain_operational_in(
-                &capture,
-                LocalCaptureAnalysisKind::Mssql(kind),
-                &roster,
-                &Default::default(),
-            )
+            collected_resources::explain_operational_in(&capture, LocalCaptureAnalysisKind::Mssql(kind), &roster)
         };
         let (context, report) = read(MssqlCaptureAnalysis::ConfiguredLogRates).unwrap();
         let LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(registered)) = report else {

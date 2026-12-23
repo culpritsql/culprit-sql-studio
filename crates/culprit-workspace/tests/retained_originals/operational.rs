@@ -180,13 +180,8 @@ async fn request_and_task_replay_match_across_the_original_and_operational_views
             &[EvidenceFamily::OperationalSamples],
         )
         .await;
-        let (context, report) = explain_operational_in(
-            &captured,
-            culprit_core::LocalCaptureAnalysisKind::Mssql(kind),
-            &roster,
-            &Default::default(),
-        )
-        .unwrap();
+        let (context, report) =
+            explain_operational_in(&captured, culprit_core::LocalCaptureAnalysisKind::Mssql(kind), &roster).unwrap();
         assert_eq!(context.capture_manifest_sha256, captured.capture_manifest_sha256());
         assert_eq!(context.records.len(), captured.records().len());
         match (kind, report) {
@@ -246,13 +241,8 @@ async fn empty_task_and_grant_snapshots_cannot_exchange_native_coverage_sources(
                 &[EvidenceFamily::OperationalSamples],
             )
             .await;
-            let operational = explain_operational_in(
-                &capture,
-                culprit_core::LocalCaptureAnalysisKind::Mssql(kind),
-                &roster,
-                &Default::default(),
-            )
-            .is_ok();
+            let operational =
+                explain_operational_in(&capture, culprit_core::LocalCaptureAnalysisKind::Mssql(kind), &roster).is_ok();
             let archive = match kind {
                 Kind::TaskSpace => task_space_in(&capture, &roster).is_ok(),
                 Kind::RequestMemory => request_memory_in(&capture, &roster).is_ok(),
@@ -381,19 +371,13 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     let local = CapturedRows::<culprit_core::Observation>::reconstruct(&empty.verified_original().unwrap()).unwrap();
     let owner = full.require(&local.as_read().description.target.engine()).unwrap();
     assert!(matches!(
-        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full, &Default::default())
+        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full)
             .unwrap(),
         culprit_core::LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::RequestMemory(report))
             if report.entries.is_empty()
     ));
-    let refused = culprit_core::retained_synthesis::operational_reports::explain_in(
-        kind,
-        &local,
-        owner,
-        &excluding,
-        &Default::default(),
-    )
-    .unwrap_err();
+    let refused =
+        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &excluding).unwrap_err();
     assert_owner_refusal(refused, &excluding, culprit_portable_roster::engine_ids::MSSQL);
     let mut local = local.into_read();
     reassign_database(&mut local.description, culprit_portable_roster::engine_ids::POSTGRES);
@@ -412,8 +396,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
             kind,
             &foreign,
             full.require(&foreign.as_read().description.target.engine()).unwrap(),
-            &full,
-            &Default::default(),
+            &full
         )
         .unwrap_err()
         .detail,
@@ -594,8 +577,7 @@ async fn the_same_registered_read_serves_archive_and_local_reports_even_with_no_
         .await;
         let selected = collected_resources::backup_history(&archive).unwrap();
         let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::BackupHistory);
-        let (context, report) =
-            collected_resources::explain_operational_in(&archive, kind, &roster, &Default::default()).unwrap();
+        let (context, report) = collected_resources::explain_operational_in(&archive, kind, &roster).unwrap();
         assert_eq!(report.kind(), kind);
         let LocalSnapshotReport::Mssql(MssqlSnapshotReport::BackupHistory(registered)) = report else {
             panic!("expected the registered backup report");
@@ -604,9 +586,7 @@ async fn the_same_registered_read_serves_archive_and_local_reports_even_with_no_
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(selected.context).unwrap());
 
         let unrelated = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ColumnstoreRowgroups);
-        assert!(
-            collected_resources::explain_operational_in(&archive, unrelated, &roster, &Default::default()).is_err()
-        );
+        assert!(collected_resources::explain_operational_in(&archive, unrelated, &roster).is_err());
         assert!(collected_resources::columnstore_rowgroups(&archive).is_err());
         assert!(collected_resources::galera(&archive).is_err());
     }
@@ -632,11 +612,9 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
         );
         let roster = culprit_portable_roster::builtin_roster();
-        let meaning = culprit_core::retained_synthesis::collected_evidence::native_operations::NativeMeaning::default();
-        let (context, report) = culprit_core::retained_synthesis::collected_resources::explain_operational_in(
-            &archive, kind, &roster, &meaning,
-        )
-        .unwrap();
+        let (context, report) =
+            culprit_core::retained_synthesis::collected_resources::explain_operational_in(&archive, kind, &roster)
+                .unwrap();
         let culprit_core::LocalSnapshotReport::Mssql(
             culprit_core::local_capture_analysis::MssqlSnapshotReport::SuspectPages(section),
         ) = report

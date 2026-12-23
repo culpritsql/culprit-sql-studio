@@ -433,12 +433,7 @@ fn snapshot_report(
     owner: culprit_model::Engine,
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
-    let report = culprit_core::retained_synthesis::operational_reports::explain_in(
-        kind,
-        &original.read,
-        owner,
-        roster,
-        &Default::default(),
-    )?;
+    let report =
+        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &original.read, owner, roster)?;
     Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
 }

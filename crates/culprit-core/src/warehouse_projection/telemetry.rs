@@ -3,7 +3,7 @@
 mod schema;
 use super::operational::WindowCapture;
 use crate::evidence::EvidenceCapture;
-use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
+use crate::retained_synthesis::collected_evidence::native_operations::{QualifiedWindowProjection, declared_meaning};
 use crate::telemetry::TelemetryRecord;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -28,11 +28,10 @@ pub(super) fn qualify_operational_windows(
     captures: &[&EvidenceCapture],
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<OperationalWindows> {
-    let meaning = NativeMeaning::default();
     let mut windows = BTreeMap::new();
     for capture in captures {
         check_cancelled()?;
-        if let Some(projection) = meaning.for_original(capture.source())?
+        if let Some(projection) = declared_meaning(capture.source())?
             && let Some(window) = projection.qualify_window(capture, from_capture(capture)?)?
         {
             windows.insert(capture.range_id().to_owned(), window);

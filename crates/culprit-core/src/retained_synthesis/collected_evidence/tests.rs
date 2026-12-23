@@ -64,18 +64,9 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         &[EvidenceFamily::SettingObservations],
     )
     .await;
-    let settings = settings::analyze_settings_original_impl(
-        &postgres.verified_original().unwrap(),
-        &pipeline,
-        RetainedAccess::resolve(&postgres_roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
-    )
-    .unwrap();
-    let settings_full = settings::analyze_settings_original_impl(
-        &postgres.verified_original().unwrap(),
-        &pipeline,
-        RetainedAccess::resolve(&full_roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
-    )
-    .unwrap();
+    let original = postgres.verified_original().unwrap();
+    let settings = settings::analyze_settings_original_in(&original, &pipeline, &postgres_roster).unwrap();
+    let settings_full = settings::analyze_settings_original_in(&original, &pipeline, &full_roster).unwrap();
 
     let backup_posture = [(culprit_model::posture::POSTURE_SOURCE, SourceState::Collected)];
     for (report, roster, engine, native, state, expected_extra) in [
@@ -185,7 +176,6 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
 #[test]
 fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
     let (mut source, _) = captures::suspect_denied();
-    let meaning = super::native_operations::NativeMeaning::default();
     let id = source_id::SUSPECT_PAGES;
     for coverage in [
         StateSourceCoverage::observed(id.into(), 1, true),
@@ -198,7 +188,7 @@ fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
         };
         snapshot.records = coverage.records;
         snapshot.sources = vec![coverage];
-        assert!(meaning.for_original(&source).unwrap().is_none());
+        assert!(super::native_operations::declared_meaning(&source).unwrap().is_none());
     }
 }
 
@@ -2153,9 +2143,8 @@ async fn standalone_catalog_requires_companion_ownership_before_reporting_qualif
 }
 
 #[tokio::test]
-async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalog_admission() {
-    use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, OperationalProjection};
-    use culprit_protocol::MeaningKey;
+async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
+    use crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Projection(Arc<AtomicUsize>);
@@ -2191,26 +2180,9 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
     let capture =
         ReadOnlyFixture::capture_selected(source, vec![], 500, at, &[EvidenceFamily::OperationalSamples]).await;
     let original = capture.verified_original().unwrap();
-    let key = MeaningKey {
-        owner: engine,
-        stream: culprit_protocol::TelemetryStream::OperationalSamples,
-        dataset: SnapshotDataset::Operational.qualified_name().unwrap(),
-        source: culprit_model::SourceId::parse("native-operation").unwrap(),
-    };
     let calls = Arc::new(AtomicUsize::new(0));
-    let projection = Arc::new(Projection(calls.clone()));
-    let mut registry = NativeMeaning::default();
-    registry.register(key.clone(), projection.clone()).unwrap();
-    assert_eq!(
-        registry.register(key, projection).unwrap_err().detail,
-        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)),
-    );
-    let mut unrelated = original.source().clone();
-    unrelated.source = "different-source".into();
-    assert!(registry.for_original(&unrelated).unwrap().is_none());
-
-    let projection = registry.for_original(original.source()).unwrap();
-    assert!(projection.is_some());
+    let projection = Projection(calls.clone());
+    let projection: Option<&dyn OperationalProjection> = Some(&projection);
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     assert!(

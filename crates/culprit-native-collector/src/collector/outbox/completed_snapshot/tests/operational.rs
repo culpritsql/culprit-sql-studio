@@ -54,13 +54,7 @@ async fn replaying_verified_schedulers_selects_only_the_admitted_engine_once() {
     let verified = read(&fixture).await.unwrap().into_operational_read().unwrap();
     let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
     let (result, _, native, _) = observe_policy(|| {
-        culprit_core::retained_synthesis::operational_reports::explain_in(
-            kind,
-            &verified,
-            owner,
-            &roster,
-            &Default::default(),
-        )
+        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &verified, owner, &roster)
     });
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(report)) = result.unwrap() else {
         panic!("expected a SQL Server instance report");

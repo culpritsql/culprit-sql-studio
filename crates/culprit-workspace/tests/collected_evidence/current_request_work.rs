@@ -127,7 +127,6 @@ async fn absent_warehouse_rows_keep_original_positive_membership_without_promoti
         &capture,
         culprit_core::LocalCaptureAnalysisKind::CurrentRequestWork,
         &culprit_portable_roster::builtin_roster(),
-        &Default::default(),
     )
     .unwrap();
     let culprit_core::LocalSnapshotReport::CurrentRequestWork(operational) = operational else { panic!() };
