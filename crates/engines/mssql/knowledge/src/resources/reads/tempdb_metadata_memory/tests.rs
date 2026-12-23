@@ -9,6 +9,8 @@ use crate::{
 };
 use culprit_protocol::SourceShutdown;
 
+mod row_limit;
+
 async fn owner(edition: i64, major: &str) -> instance::Context {
     let mut io = FakeRead::new(vec![
         Ok(vec![replace(&metadata(), &[("edition", Val::Int(edition)), ("major", Val::Text(major.into()))])]),
