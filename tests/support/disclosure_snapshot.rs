@@ -3,11 +3,15 @@ use super::disclosure_probe::*;
 use culprit_core::{Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft};
 use culprit_model::{
     EngineId, LocalizedText,
+    catalog::{IndexStat, options::partition_bound},
     coverage::{SourceOutcome, SourceState},
     identity::DatabaseIdentity,
     resources::{OpenTransaction, Replica, ReplicaRole},
+    workload::LoggedFailure,
 };
 use culprit_portable_roster::engine_ids;
+
+const INDEX: &str = "zzqindxff37pq";
 
 pub fn engines() -> [EngineId; 6] {
     [
@@ -92,7 +96,66 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
     standby.lag_seconds = Some(7_200.0);
     pressure.replicas.push(standby);
     plant_source_coverage(&mut snapshot);
+    plant_catalog(&mut snapshot);
+    plant_logged_failure(&mut snapshot);
     snapshot
+}
+
+/// A default, a definition, an index and the bounds of a partition can each hold a value.
+fn plant_catalog(snapshot: &mut SnapshotDraft) {
+    let condition = format!("{COLUMN} = '{VALUE}'");
+    let postgres = [engine_ids::POSTGRES, engine_ids::YUGABYTE].contains(&snapshot.server.engine);
+    let table = snapshot.tables.first_mut().expect("each engine fixture has a table");
+    table.definition = Some(format!("CREATE TABLE {TABLE} ({COLUMN} text DEFAULT '{VALUE}' CHECK ({condition}))"));
+    let bound = if postgres { format!("FOR VALUES IN ('{VALUE}')") } else { format!("VALUES IN ('{VALUE}'):p1") };
+    table.storage.get_or_insert_default().options.push(partition_bound(&bound));
+    let expression = format!("(CASE WHEN {condition} THEN 1 END)");
+    let base = IndexStat {
+        schema: table.schema.clone(),
+        table: table.name.clone(),
+        name: INDEX.into(),
+        kind: "btree".into(),
+        columns: vec![expression.clone()],
+        include: Vec::new(),
+        filter: Some(format!("({condition})")),
+        is_unique: false,
+        is_primary_key: false,
+        is_clustered: false,
+        is_disabled: false,
+        state: None,
+        maintained: None,
+        has_statistics: None,
+        size_bytes: None,
+        reads: None,
+        writes: None,
+        seeks: None,
+        scans: None,
+        lookups: None,
+        last_read: None,
+        definition: Some(format!("CREATE INDEX {INDEX} ON {TABLE} ({expression}) WHERE {condition}")),
+        created_at_latest: None,
+        partition_of: None,
+        opclasses: None,
+        counters_since: None,
+        filter_facts: None,
+    };
+    snapshot.indexes.push(culprit_core::IndexStat { base, mssql: None, contention: None, docdb: None });
+    let column = snapshot.columns.first_mut().expect("each engine fixture has a column");
+    column.default = Some(format!("'{VALUE}'"));
+}
+
+fn plant_logged_failure(snapshot: &mut SnapshotDraft) {
+    let query = &snapshot.workload.as_ref().expect("planted above").queries[0];
+    let failure = LoggedFailure {
+        query_id: query.id.clone(),
+        // The planted statement ends in an open quote, so nothing can follow it.
+        statement: format!("DELETE FROM {TABLE} WHERE {COLUMN} = '{VALUE}';\n{}", query.text),
+        code: "1205".into(),
+        count: 3.0,
+        first_at: None,
+        last_at: None,
+    };
+    snapshot.push_log_failure(failure);
 }
 
 // A plugin can describe one read both on the snapshot and inside the observation it supplied.

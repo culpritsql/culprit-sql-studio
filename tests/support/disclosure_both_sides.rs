@@ -21,6 +21,7 @@ const WITHHELD: &[(&str, &str)] = &[
 
 /// Facts that only the shared copy states.
 const ADDED: &[(&str, &str)] = &[
+    ("snapshot.indexes[].filter_facts", "read from the filter before its values are hidden"),
     ("snapshot.workload.queries[].plan.facts.statement_hints", "read from the statement before its text is masked"),
     (
         "snapshot.observations[].body.data.fact.data.read.origin.positions[].payload_sha256",
