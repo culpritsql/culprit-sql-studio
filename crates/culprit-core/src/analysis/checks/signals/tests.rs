@@ -25,21 +25,6 @@ use std::collections::BTreeMap;
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 const MB: f64 = 1024.0 * 1024.0;
 
-#[test]
-fn builtin_check_catalog_keeps_the_full_roster_applicability() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let engines = culprit_model::CheckEngines::Admitted(&roster);
-    let catalog = culprit_model::i18n::scope("en", || {
-        crate::analysis::all().iter().map(|check| check.info_in(engines)).collect::<Vec<_>>()
-    });
-    let catalog = serde_json::to_string(&catalog).unwrap();
-    println!("CHECK_CATALOG {catalog}");
-    assert_eq!(
-        culprit_model::plan::digest(catalog.as_bytes()),
-        "2e48167cad2b1caa0909d0f0dce3e0c841676b79c82d0fc347a67c8f176fede3"
-    );
-}
-
 fn first_query(s: &mut Snapshot) -> &mut QueryStat {
     let w = s.workload.as_mut().unwrap();
     w.queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));

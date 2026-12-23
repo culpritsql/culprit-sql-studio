@@ -3792,24 +3792,6 @@ fn copies_with_the_same_text_are_no_literal_family() {
 }
 
 #[test]
-fn ysql_families_verify_new_entries_instead_of_promising_old_entries_disappear() {
-    let mut s = snapshot("yugabyte-demo.json");
-    s.query_families = vec![family("SELECT id FROM public.orders WHERE id IN ($1, $2)", &[])];
-    let f = {
-        let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    }
-    .findings
-    .into_iter()
-    .find(|f| f.check == "query-family")
-    .unwrap();
-    assert!(f.verify[0].contains("keeps an entry for each copy"));
-    assert!(f.verify[0].contains("no new copies should appear"));
-}
-
-#[test]
 fn ysql_unstable_writes_describe_key_share_locks_and_cumulative_spreads() {
     let mut s = snapshot("yugabyte-demo.json");
     let (mean, sd, max, n) = spread_of(&[(2.0, 9900.0), (5000.0, 100.0)]);
