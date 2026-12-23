@@ -277,6 +277,7 @@ fn query_checks_change_their_mind_at_the_stated_values() {
 
     assert_reports("tuning-advice:forced-scan:42", Low, forced_scan(Some(10_000.0)));
     assert_reports("tuning-advice:forced-plans", Low, forced_scan(Some(10_001.0)));
+    assert_reports("tuning-advice:forced-plans", Low, forced_scan(None));
 
     assert_eq!(severity(replaced_plan(1.2, 30_000_000.0)), None, "not much slower");
     assert_eq!(severity(replaced_plan(3.0, 2_000_000_001.0)), None, "it cost under 1% of the time");

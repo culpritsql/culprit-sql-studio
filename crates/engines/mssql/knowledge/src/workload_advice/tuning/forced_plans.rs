@@ -51,7 +51,7 @@ pub(super) fn seekable_scan<'a>(
         // The bar every index claim uses (`PlanNode::kept_share`): a scan that keeps much of what it reads is the right
         // plan, forced or not. Rows read as `scan_rows` counts them: a whole table, unless the index is filtered.
         let kept =
-            (node.act_rows.unwrap_or_else(|| node.est_rows_total()) / (rows * node.est_executions.max(1.0))).min(1.0);
+            (node.act_rows.or_else(|| node.stated_rows_total())? / (rows * node.est_executions.max(1.0))).min(1.0);
         if kept > INDEX_KEEPS_AT_MOST {
             return None;
         }
