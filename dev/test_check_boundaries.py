@@ -6277,19 +6277,23 @@ class SemanticBoundaryTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)
 
-    def test_provider_readers_must_use_declared_source_descriptors(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/example/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "sources.rs").write_text("pub const LISTED: Source = Source { name, reads, delivers };")
-            reader = provider / "reader.rs"
-            reader.write_text("let source = culprit_core::Source {\n name: id, ..LISTED };")
-            with self.assertRaisesRegex(RuntimeError, "ad hoc Source descriptor"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            reader.write_text("coverage.source_failed(&LISTED, error);")
-            with redirect_stdout(StringIO()):
-                BOUNDARIES.verify_semantic_boundaries(root)
+    def test_engine_readers_must_use_declared_source_descriptors(self):
+        for layer in ("knowledge", "provider"):
+            with self.subTest(layer), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                reader = root / f"crates/engines/example/{layer}/src/reader.rs"
+                reader.parent.mkdir(parents=True)
+                for own in ("fn read() { let source = culprit_model::Source {\n name: id, ..LISTED }; }",
+                            "const LIMIT: usize = 1;\nfn read() { const ROWS: usize = 1; rows(|| Source { name, reads, delivers }) }"):
+                    reader.write_text(own)
+                    with self.assertRaisesRegex(RuntimeError, r"reader\.rs:\d+ .*use a declared source"):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+                reader.write_text("pub const LISTED: Source = Source { name, reads, delivers };\n"
+                                  "pub const READ: Read = Read { source: Source { name, reads, delivers } };\n"
+                                  "pub const fn source(self) -> Source { match self { Self::A => Source { name, reads, delivers } } }\n"
+                                  "fn read() { coverage.source_failed(&LISTED, error); }")
+                with redirect_stdout(StringIO()):
+                    BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_check_id_switches_source_literals_fail_open_archive_and_engine_leaks_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -6553,6 +6557,10 @@ class NativeFailureTextTests(unittest.TestCase):
 
 
 class OwnershipRatchetTests(unittest.TestCase):
+    def test_a_rule_whose_file_is_gone_fails(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(RuntimeError, r"refine\.rs is gone"):
+            BOUNDARIES.verify_ownership_ratchets(Path(tmp), BOUNDARIES.RustSources(Path(tmp), strict=True))
+
     def test_archive_interpreters_require_a_scoped_callee_across_aliases_and_nested_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

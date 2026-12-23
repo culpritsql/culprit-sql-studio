@@ -3626,20 +3626,21 @@ UI_SOURCE_LITERAL = re.compile(r"""(["'`])(?:%s)\1""" % alternatives(name.strip(
 
 
 SOURCE_DESCRIPTOR_LITERAL = re.compile(r"\bSource\s*\{\s*(?:name|reads|delivers)\s*[:,}]")
+CONSTANT_ITEM = re.compile(r"\bconst\s+fn\b|\b(?:const|static)\s+\w+\s*:")
 
 
 def verify_declared_source_descriptors(root, rust):
-    """Built-in scan coverage takes its Source descriptors from the provider's source list.
-
-    A reader that builds a descriptor of its own can record an outcome under an id no list declares.
-    Reads every non-test Rust file of each provider crate with comments removed and literals visible.
-    It cannot see a descriptor built by a macro or a function, or one built outside an engine provider.
-    """
-    for provider in sorted(root.glob("crates/engines/*/provider")):
-        src = provider / "src"
-        for path in legacy_rust_files(src):
-            if path != src / "sources.rs" and SOURCE_DESCRIPTOR_LITERAL.search(rust_line_source(rust, path)):
-                raise RuntimeError(f"ad hoc Source descriptor in {path.relative_to(root)}; use a declared source")
+    """A reader that builds its own `Source` can record an outcome under a name no list declares. Macro calls stay unseen."""
+    for source in sorted(root.glob("crates/engines/*/*/src")):
+        for path, code in rust.under(source.parent):
+            syntax = mask_tokens(code, literals=True)
+            for literal in SOURCE_DESCRIPTOR_LITERAL.finditer(syntax):
+                for at in (literal.start(), *reversed(_enclosing_brace_chain(syntax, literal.start()))):
+                    header = syntax[max(syntax.rfind(mark, 0, at) for mark in ";{}") + 1:at]
+                    if CONSTANT_ITEM.search(header):
+                        break
+                    if re.search(r"\bfn\b", header):
+                        raise RuntimeError(location(path.relative_to(root), code, literal.start(), "use a declared source"))
 
 
 CLICKHOUSE_SQL = re.compile(
@@ -4818,20 +4819,19 @@ def verify_workspace_default_features(root):
                             )
 
 
-def _iter_ratchet_targets(root, specs):
+def _iter_ratchet_targets(root, specs, strict):
     for rel in specs:
         target = root / rel
-        if target.is_file():
-            yield target
-        elif target.is_dir():
-            yield from legacy_rust_files(target)
+        if strict and not target.exists():
+            raise RuntimeError(f"{rel} is gone, so its ownership rule checks nothing; point the rule at the new place")
+        yield from (target,) if target.is_file() else legacy_rust_files(target)
 
 
 def verify_ownership_ratchets(root=ROOT, rust=None):
     rust = rust or RustSources(root)
 
     def check_forbidden(specs, pattern, message_fmt):
-        for path in _iter_ratchet_targets(root, specs):
+        for path in _iter_ratchet_targets(root, specs, rust.strict):
             rel = path.relative_to(root).as_posix()
             syntax = mask_tokens(without_doc_attributes(rust.read(path).code), literals=True)
             for lineno, line in enumerate(syntax.splitlines(), 1):
