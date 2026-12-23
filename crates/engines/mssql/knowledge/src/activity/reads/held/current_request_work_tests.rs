@@ -262,3 +262,25 @@ async fn current_request_capture_future_retains_large_native_contexts_on_their_h
     assert_eq!(reader.query_count(), 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+/// The cache is asked twice. An entry can lose its plan, or belong to another database, before either look.
+#[tokio::test]
+async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
+    use crate::request_work::MssqlCurrentPlanUnavailable::{NotObserved, Unsupported};
+    let origin = native_origin().await;
+    let (kept, gone, foreign) =
+        (("ordinal", Val::Int(0)), ("plan_generation_num", Val::Null), ("database_id", Val::Int(8)));
+    for (first, second, reason) in [
+        (&gone, &gone, NotObserved),
+        (&gone, &foreign, NotObserved),
+        (&kept, &foreign, Unsupported),
+        (&foreign, &gone, Unsupported),
+    ] {
+        let mut rows = replies();
+        rows[4] = Ok(vec![replace(&cache("2020-01-01T06:00:00.2Z", 4), std::slice::from_ref(first))]);
+        rows[5] = Ok(vec![replace(&cache("2020-01-01T06:00:00.3Z", 4), std::slice::from_ref(second))]);
+        let (read, mut reader) = read_native(rows, &origin).await;
+        assert_eq!(work(&read.unwrap()).current_plan, MssqlCurrentRequestPlan::Unavailable { reason });
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}

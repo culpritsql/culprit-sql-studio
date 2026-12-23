@@ -192,3 +192,18 @@ async fn managed_profile_does_not_borrow_a_boxed_major_and_uses_the_existing_ins
     assert!(!reader.calls[3].sql.contains("sys.dm_db_resource_stats"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn a_catalog_is_read_only_on_the_server_and_the_connection_that_were_checked() {
+    let server = || FakeRead::new(initial(3, authority(3)));
+    for (mut reader, edition, stop) in [
+        (server(), 3, None),
+        (server(), 2, Some(CollectionStop::SourceChanged)),
+        (server().change_generation_at(2), 3, Some(CollectionStop::SourceChanged)),
+        (server().without_generation(), 3, Some(CollectionStop::SourceUnavailable)),
+        (server().with_generation(0), 3, Some(CollectionStop::SourceUnavailable)),
+    ] {
+        let read = DatabaseAcquisition::read_catalog(&mut reader, "fixture.invalid", 1433, edition).await;
+        assert_eq!(read.err().map(|error| CollectionStop::from_error(&error)), stop);
+    }
+}
