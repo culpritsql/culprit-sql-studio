@@ -251,3 +251,8 @@ fn gauge(name: &str, value: &str) -> Result<NativeCounterSample> {
         name,
     ))
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

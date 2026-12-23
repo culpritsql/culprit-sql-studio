@@ -28,8 +28,8 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![crate::operations::native::test_support::temp_log_layout_row()]),
         Ok(vec![crate::operations::native::test_support::temp_log_row()]),
         Ok(vec![crate::memory_clerks::tests::row()]),
-        Ok(vec![crate::tempdb_metadata_memory::tests::layout_row()]),
-        Ok(vec![crate::tempdb_metadata_memory::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::row()]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
         Ok(crate::schedulers::fixture_columns()),
         Ok(vec![crate::schedulers::tests::row()]),
@@ -215,8 +215,10 @@ async fn metadata_memory_feature_and_data_visibility_remain_separate_without_wit
         ("columns_present", Val::Int(5), SourceState::Partial, Some(ErrorCode::Unsupported)),
     ] {
         let mut replies = replies(metadata());
-        replies[METADATA_LAYOUT_REPLY] =
-            Ok(vec![replace(&crate::tempdb_metadata_memory::tests::layout_row(), &[(field, value)])]);
+        replies[METADATA_LAYOUT_REPLY] = Ok(vec![replace(
+            &culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row(),
+            &[(field, value)],
+        )]);
         replies.remove(METADATA_LAYOUT_REPLY + 1).expect("the omitted consumer reply must be a successful native read");
         let mut source =
             NativeOperational::with_io(FakeRead::new(replies), &subject(), &budget(), "fixture.invalid".into(), 1433)

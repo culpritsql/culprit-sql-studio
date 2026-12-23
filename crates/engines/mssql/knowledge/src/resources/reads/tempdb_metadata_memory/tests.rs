@@ -1,38 +1,13 @@
-use super::*;
-use crate::read::SqlServerSession;
+use super::{
+    fixture::{layout_row, row},
+    *,
+};
 use crate::{
-    instance::test_support::{epoch, metadata},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
+    instance::fixture::{epoch, metadata},
+    row::{Val, replace},
+    session::scripted::FakeRead,
 };
 use culprit_protocol::SourceShutdown;
-
-pub(crate) fn layout_row() -> Rec {
-    Rec::of(&[
-        ("metadata_enabled", Val::Int(1)),
-        ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
-        ("database_id", Val::Int(2)),
-        ("database_created", Val::Text("2020-01-01T08:00:00.003".into())),
-        ("permission", Val::Int(1)),
-        ("metadata_visible", Val::Int(1)),
-        ("columns_present", Val::Int(6)),
-    ])
-}
-
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
-        ("metadata_enabled", Val::Int(1)),
-        ("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into())),
-        ("database_id", Val::Int(2)),
-        ("database_created", Val::Text("2020-01-01T08:00:00.003".into())),
-        ("memory_consumer_id", Val::Int(42)),
-        ("memory_consumer_type", Val::Int(2)),
-        ("memory_consumer_type_desc", Val::Text("VARHEAP".into())),
-        ("memory_consumer_desc", Val::Text("Transaction".into())),
-        ("allocated_bytes", Val::Int(8192)),
-        ("used_bytes", Val::Int(4096)),
-    ])
-}
 
 async fn owner(edition: i64, major: &str) -> instance::Context {
     let mut io = FakeRead::new(vec![
@@ -197,7 +172,7 @@ async fn bounded_overflow_retains_positive_partial_consumers_without_a_complete_
     assert!(!result.complete_scope);
     assert_eq!(result.counters.len(), 2);
     assert_eq!(io.calls[1].limit, 2);
-    assert!(matches!(io.calls[1].parameters[0], Parameter::Integer(2)));
+    assert!(matches!(io.calls[1].parameters[0], SqlParameter::Integer(2)));
     let mut io = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![])]);
     let empty = read(&mut io, &native, 1000).await.unwrap().unwrap();
     assert_eq!(empty.counters.len(), 1, "the native feature point remains even without consumer rows");

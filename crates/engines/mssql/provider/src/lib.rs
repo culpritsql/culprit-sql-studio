@@ -139,8 +139,6 @@ pub use telemetry::{
     GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
     ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
 };
-#[cfg(test)]
-mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
 mod triggers;
