@@ -192,7 +192,7 @@ fn plan_disclosure(view: PlanView<'_>, policy: SqlDisclosure) -> SqlDisclosure {
     policy.for_owner(view.policy())
 }
 
-fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> String {
+fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> Result<String> {
     let policy = plan_disclosure(view, policy);
     let format = |plan| {
         culprit_plans::format_plan_tree_in(
@@ -200,16 +200,10 @@ fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> String {
         )
     };
     if policy.allows_original() {
-        return format(view);
+        return Ok(format(view));
     }
-
-    let Ok(published) = culprit_model::disclosure::publish_plan(view.wire(), policy) else {
-        return "…".into();
-    };
-    match PlanView::open(&published, view.policy()) {
-        Ok(view) => format(view),
-        Err(_) => "…".into(),
-    }
+    let published = culprit_model::disclosure::publish_plan(view.wire(), policy)?;
+    Ok(format(PlanView::open(&published, view.policy())?))
 }
 
 pub fn plan_insights_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
@@ -256,7 +250,7 @@ fn plan_insights_with(
         "kind": plan.kind,
         "insights": insights,
         "note": found.note.as_deref().map(|text| policy.opaque(text)),
-        "tree": plan_tree_in(view, policy),
+        "tree": plan_tree_in(view, policy)?,
     });
     records::shorten(&mut answer, policy, STATEMENT);
     Ok(answer)
@@ -281,7 +275,7 @@ fn plan_with_insights(
     found: &culprit_model::plan::PlanInsights,
     policy: SqlDisclosure,
 ) -> Result<Value> {
-    let mut value = plan_value(view, found, policy);
+    let mut value = plan_value(view, found, policy)?;
     if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
         value["actual"] = records::actual(&summary)?;
         records::shorten(&mut value["actual"], policy, STATEMENT);
@@ -314,11 +308,11 @@ pub fn progress_at_publication(
             step["operator"] = json!(operator.map(|node| node_label(node, plan_disclosure(view, policy))));
         }
     }
-    answer["tree"] = json!(plan.map(|view| plan_tree_in(view, policy)));
+    answer["tree"] = json!(plan.map(|view| plan_tree_in(view, policy)).transpose()?);
     Ok(answer)
 }
 
-fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
+fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Result<Value> {
     let policy = plan_disclosure(view, policy);
     let plan = view.wire();
     let mut value = json!({
@@ -344,12 +338,12 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
             "include": h.include,
             "impact_pct": h.impact_pct,
         })).collect::<Vec<_>>(),
-        "tree": plan_tree_in(view, policy),
+        "tree": plan_tree_in(view, policy)?,
     });
     for numbers in ["total_cost", "index_hints"] {
         records::shorten(&mut value[numbers], policy, STATEMENT);
     }
-    value
+    Ok(value)
 }
 
 pub fn live(live: &LiveState, policy: SqlDisclosure) -> Result<Value> {
@@ -989,7 +983,7 @@ mod tests {
             snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.clone()).expect("its plan");
         let roster = culprit_portable_roster::builtin_roster();
         let view = PlanView::resolve(&plan, &roster).unwrap();
-        let tree = plan_tree_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query));
+        let tree = plan_tree_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query)).unwrap();
         assert!(!tree.contains('%'), "{tree}");
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
     }
@@ -1065,7 +1059,7 @@ mod tests {
         let labels = node_label(&wire.root, stats);
         assert!(labels.contains("sales.shop.orders") && labels.contains("[customer index]"), "{labels}");
         refused(&labels);
-        let summary = plan_value(view, insights, stats);
+        let summary = plan_value(view, insights, stats).unwrap();
         refused(&summary.to_string());
         assert_eq!(summary["index_hints"][0]["equality"], json!(["customer_id"]));
         assert_eq!(summary["index_hints"][0]["target"]["catalog"], "sales");
