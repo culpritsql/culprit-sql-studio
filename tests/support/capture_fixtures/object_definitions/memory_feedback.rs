@@ -51,10 +51,6 @@ impl MemoryFeedbackCase {
     ];
 }
 
-pub fn memory_feedback_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    MemoryFeedbackCase::ALL.into_iter().map(memory_feedback_evidence).collect()
-}
-
 /// Native cache identities bind the selected statement. Feedback and runtime counters belong only to its QueryPlan;
 /// the qualified current capture member does not identify the historical execution population or a memory owner.
 pub fn memory_feedback_evidence(case: MemoryFeedbackCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

@@ -392,12 +392,6 @@ impl<'a> MssqlCpuPoolPoint<'a> {
     pub fn host_processors(&self) -> &'a str {
         &self.sample.properties["host_logical_processors"]
     }
-    pub fn instance_id(&self) -> &'a str {
-        &self.sample.identity.qualifiers["instance_id"]
-    }
-    pub fn instance_epoch(&self) -> &'a str {
-        &self.sample.identity.qualifiers["instance_epoch"]
-    }
 }
 
 /// Native raw fields are retained even when their platform/range cannot qualify them as percentages.

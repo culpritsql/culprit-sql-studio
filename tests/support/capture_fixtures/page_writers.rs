@@ -71,10 +71,6 @@ impl PageWriterCase {
     ];
 }
 
-pub fn page_writer_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    PageWriterCase::ALL.into_iter().map(page_writer_evidence).collect()
-}
-
 pub struct PageWriterFixture {
     pub activity_source: CollectionDescription,
     pub activity_rows: Vec<TelemetryRecord>,

@@ -178,7 +178,7 @@ pub use plan::facts as plan_facts;
 pub use plan_leaves::*;
 pub use plan_names::*;
 pub use plan_policy::PlanPolicy;
-pub use platform::{PLATFORMS, Platform};
+pub use platform::Platform;
 pub use policy_values::*;
 #[cfg(not(culprit_browser_catalog))]
 pub use posture::{POSTURE_SOURCE, PostureSnapshot};

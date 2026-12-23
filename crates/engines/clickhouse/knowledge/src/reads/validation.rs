@@ -12,7 +12,7 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Activity, ColumnRow, DeclaredRead, LiveProcessRow, Read, TableRow, Target, TimelineRow};
+use super::{ColumnRow, DeclaredRead, LiveProcessRow, Read, TableRow, Target, TimelineRow};
 use crate::evidence::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -512,12 +512,5 @@ impl NativeRow for TimelineRow {
 impl NativeRow for LiveProcessRow {
     fn fits(&self, description: &Description) -> bool {
         matches_database(description, &self.node, Some(&self.current_database))
-    }
-}
-
-impl CheckedCapture<'_, Activity> {
-    /// Activity visibility is incomplete even when the process list fit the row limit.
-    pub fn is_focused(&self) -> bool {
-        matches!(&self.read.description.scope, ReadScope::ProcessList { request: Some(_) })
     }
 }

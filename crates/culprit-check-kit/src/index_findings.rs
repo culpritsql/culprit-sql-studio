@@ -10,7 +10,7 @@ use crate::{
     evidence::RateBasis,
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexStat, TableStat};
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, Online};
+use culprit_model::dialect::{IndexKeys, NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
 use culprit_model::{
@@ -194,10 +194,6 @@ pub fn lower_set(items: &[impl AsRef<str>]) -> Vec<String> {
     v.sort();
     v.dedup();
     v
-}
-
-pub fn qualified_in(dialect: &dyn Dialect, schema: &str, name: &str) -> String {
-    dialect.qualified(&[schema, name]).unwrap_or_else(|_| "…".to_owned())
 }
 
 pub fn index_name(table: &str, columns: &[String]) -> String {

@@ -29,4 +29,3 @@ pub const INSTANCE_RESOURCES: PreparationSlot = PreparationSlot::new(32);
 pub const NUMA_NODES: PreparationSlot = PreparationSlot::new(33);
 pub const PAGE_SERVER_READS: PreparationSlot = PreparationSlot::new(36);
 pub const COMPLETED_SPILLS: PreparationSlot = PreparationSlot::new(39);
-pub const CLEANUP: PreparationSlot = PreparationSlot::new(40);

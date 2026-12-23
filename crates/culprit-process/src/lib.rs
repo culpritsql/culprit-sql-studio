@@ -351,11 +351,6 @@ pub struct ProgramRunner {
 }
 
 impl ProgramRunner {
-    /// Run a fixed executable name directly with a cleared environment and explicit inherited allow-list sets.
-    pub fn program(executable: &'static str, allow_inherited_env: &'static [&'static [&'static str]]) -> Self {
-        Self::with_builder(move || Ok(command_with_env_sets(executable, allow_inherited_env)))
-    }
-
     /// Run a command constructed by the caller's executable resolver.
     pub fn with_builder(build: impl Fn() -> Result<Command> + Send + Sync + 'static) -> Self {
         Self { build: Box::new(build) }

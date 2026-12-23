@@ -6,7 +6,6 @@ use ts_rs::TS;
 
 use culprit_model::MaintenanceKind;
 
-pub const MAX_MAINTENANCE_OBSERVATIONS: usize = crate::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
 pub const MAX_MAINTENANCE_ENTRIES: usize = 256;
 pub const MAX_MAINTENANCE_REFERENCES_PER_ENTRY: usize = 16;
 

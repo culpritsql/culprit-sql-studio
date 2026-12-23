@@ -93,7 +93,7 @@ pub fn compare_index_definition(
     let matching_catalog = a.schema.eq_ignore_ascii_case(b.schema)
         && a.table.eq_ignore_ascii_case(b.table)
         && a.kind.eq_ignore_ascii_case(b.kind)
-        // Legacy comparison uses effective uniqueness and cannot distinguish a primary-key constraint.
+        // Effective uniqueness: a primary key counts as a unique index.
         && (a.is_unique || a.is_primary_key) == (b.is_unique || b.is_primary_key)
         && a.is_disabled == b.is_disabled
         && same_ordered_parts(a.columns, b.columns)
@@ -107,7 +107,7 @@ pub fn compare_index_definition(
 }
 
 fn same_ordered_parts(a: &[String], b: &[String]) -> bool {
-    // Legacy comparison folds whole keys and operator classes, including expression literals and quoted names.
+    // Ignores case in the whole key and operator class, also in expression literals and quoted names.
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
@@ -124,7 +124,7 @@ fn same_filter(
 ) -> bool {
     let (a_text, b_text) = (a.filter, b.filter);
     if a.has_filter_facts || b.has_filter_facts {
-        // Retain each view's historical comparison of displayed text for shared snapshots.
+        // Only a shared copy has filter facts, because its literals are hidden. Each view compares the text it shows.
         let (a, b) = (a_text.unwrap_or_default(), b_text.unwrap_or_default());
         return match redacted {
             RedactedFilterComparison::Drift => drift_filter_spelling(grammar, a) == drift_filter_spelling(grammar, b),

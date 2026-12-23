@@ -194,13 +194,6 @@ impl Snapshot {
     }
 }
 
-pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut ClickHouseObservation> {
-    snapshot.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_mut()),
-        _ => None,
-    })
-}
-
 pub fn scan_observation(point: ClickHouseObservation) -> Observation {
     Observation::server(
         culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,

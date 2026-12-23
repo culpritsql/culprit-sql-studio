@@ -5,27 +5,6 @@ use culprit_model::{
     plan::{PlanNode, PortablePlan},
 };
 
-pub const SHARED_PLAN_FIELDS: &[&str] = &["jit_time_ms", "trigger_timings"];
-pub const SHARED_OPERATOR_FIELDS: &[&str] = &[
-    "estimated_rows_per_process",
-    "disk_usage_kb",
-    "sort_space_kb",
-    "rows_removed_by_recheck",
-    "rows_removed_by_filter",
-    "io_read_ms",
-    "io_write_ms",
-    "wal_bytes",
-    "hash_batches",
-    "hash_aggregate_batches",
-    "workers_planned",
-    "workers_launched",
-    "sort_on_disk",
-    "join_filter",
-    "subplan_name",
-    "aggregate_strategy",
-    "parent_relationship",
-];
-
 pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
     if plan.facts.jit_time_ms.is_some()
         || !plan.facts.trigger_timings.is_empty()

@@ -103,10 +103,6 @@ impl ClickHouseReplica {
     }
 }
 impl ClickHouseReplicationTask {
-    pub fn postponement_summary(&self) -> String {
-        self.postponement_message().render()
-    }
-
     pub(crate) fn postponement_message(&self) -> culprit_model::i18n::Message {
         use culprit_model::i18n::MessageValue;
         let reason = match self.postpone_reason {

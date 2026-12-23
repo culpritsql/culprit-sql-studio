@@ -110,10 +110,6 @@ impl RetryCase<'_> {
     pub fn summary(&self) -> String {
         retry_summary(self.calls.get(), self.total, self.conflicts, self.read_restarts, self.node.as_str())
     }
-
-    pub fn recommendation(&self) -> (String, String) {
-        retry_recommendation()
-    }
 }
 
 pub fn retry_verdict(stopped: bool) -> (Severity, Confidence, Actionability) {

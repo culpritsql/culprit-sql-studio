@@ -7,7 +7,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";
-const LAST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 0 Task: 0x0000000000000099 AnyReleasor: 1)";
 
 // Keep the receipt bound to the exact raw resource so the coordinate checks
 // below cannot succeed merely because a different page key was rejected.

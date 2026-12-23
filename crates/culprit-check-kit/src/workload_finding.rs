@@ -449,14 +449,9 @@ pub fn burst_hours<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &Quer
     if ran_in_bursts(workload, q) { hours.max(24.0) } else { hours }
 }
 
-/// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all of it).
-pub fn severity_for_time<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, time_ms: f64, share: f64) -> Severity {
-    let a_day = workload.and_then(|w| w.rate_per_day(time_ms));
-    crate::evidence::severity_for_workload_time(workload, a_day, time_ms, share)
-}
-
-/// [`severity_for_time`] for time spent by statements (`time_ms` of `queries`' time), graded at the pace their runs
-/// came (`rate_per_day_of`): a burst on its total, never extrapolated to a day.
+/// Severity for a finding from the database time behind it: `time_ms` of `queries`' time in the workload's window,
+/// `share` of all of it. Graded at the pace their runs came (`rate_per_day_of`): a burst on its total, never
+/// extrapolated to a day.
 pub fn severity_for_time_of<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     queries: &[&QueryStat<P, C, V, W>],
@@ -490,7 +485,7 @@ pub fn severity_for_impact<P, C, V, W>(
 }
 
 /// The amount alone of [`severity_for_statement_share`]: what `share` of database time spent by `queries` comes to a
-/// day, on the basis their share is on, graded as `severity_for_time` grades an amount.
+/// day, on the basis their share is on, graded as `severity_for_time_of` grades an amount.
 pub fn amount_severity_of<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     queries: &[&QueryStat<P, C, V, W>],

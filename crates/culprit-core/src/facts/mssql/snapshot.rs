@@ -168,14 +168,6 @@ pub fn set_agent_jobs(snapshot: &mut Snapshot, value: Option<(Box<MssqlAgentJobs
     )
 }
 
-pub fn take_agent_jobs(snapshot: &mut Snapshot) -> Option<(Box<MssqlAgentJobsSnapshot>, bool)> {
-    agent_jobs(snapshot)?;
-    match snapshot.take_singleton(EngineFact::is_jobs_fact).ok()?? {
-        EngineFact::Mssql(MssqlFact::AgentJobs { snapshot, read_complete }) => Some((snapshot, read_complete)),
-        _ => None,
-    }
-}
-
 snapshot_field!(Mssql, MssqlFact::ExtendedEvents(MssqlExtendedEventsSnapshot) => extended_events,
     via EngineFact::is_native_failures_fact,
     edit extended_events_mut,

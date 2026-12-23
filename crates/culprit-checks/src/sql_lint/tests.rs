@@ -19,9 +19,7 @@ use culprit_model::{
     i18n::CatalogKey,
 };
 
-use super::{
-    lint_sql_outcome_with, normalized_base_type, normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with,
-};
+use super::{normalized_base_type, normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with};
 use culprit_check_kit::sql_lint::{
     LintStatementContext, LintSubject, LintTable, MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS,
     MAX_LINT_TOKENS_PER_STATEMENT, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog, SqlLintContribution, SqlLintLimitation,
@@ -478,7 +476,7 @@ fn lint(sql: &str) -> SqlLintOutcome {
     let server = sample_server();
     let tables = vec![large_orders_table()];
     let catalog = SqlLintCatalog { server: &server, tables, indexes: Vec::new(), columns: &[] };
-    lint_sql_outcome_with(&check_id, &catalog, sql, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
+    try_lint_sql_with(&check_id, &catalog, sql, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload).unwrap()
 }
 
 // A table's size, as the linter's titles say it: what the snapshot knows of it, word for word.
@@ -594,13 +592,6 @@ fn input_byte_bound_refuses_before_lexing() {
     assert_eq!(
         try_apply_sql_fixes_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload),
         Err(refusal)
-    );
-
-    let outcome = lint_sql_outcome_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload);
-    assert!(outcome.findings.is_empty());
-    assert_eq!(
-        outcome.limitations,
-        vec![SqlLintLimitation::InputTooLarge { bytes: oversized.len(), max_bytes: MAX_LINT_SQL_BYTES }]
     );
 }
 

@@ -10,12 +10,12 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(not(target_family = "wasm"))]
+use super::resolve_raw_mode;
 use super::{
     ConnectionSpec, requires_verified_tls, resolve_ca_option, resolve_explicit_raw_mode, resolve_flag_option,
     resolve_single_option, route_default, saved_route_mode, validate_declared_options,
 };
-#[cfg(not(target_family = "wasm"))]
-use super::{exclusive_ca_hint, resolve_raw_mode};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConnectionSecurity {
@@ -171,17 +171,6 @@ pub fn describe_connection_security(
 /// Route checks that combine portable TLS metadata with the connection being opened.
 pub trait ConnectionSecuritySpecExt {
     #[cfg(not(target_family = "wasm"))]
-    fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode>;
-
-    /// Explain an exclusive trust set supplied to a native certificate verifier.
-    #[cfg(not(target_family = "wasm"))]
-    fn exclusive_ca_hint(
-        &self,
-        spec: &ConnectionSpec,
-        verifier_ca_key: Option<&str>,
-    ) -> Option<culprit_model::i18n::Message>;
-
-    #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()>;
 
     fn validate_certificate_options(
@@ -194,20 +183,6 @@ pub trait ConnectionSecuritySpecExt {
 }
 
 impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
-    #[cfg(not(target_family = "wasm"))]
-    fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode> {
-        resolve_raw_mode(self, spec)
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn exclusive_ca_hint(
-        &self,
-        spec: &ConnectionSpec,
-        verifier_ca_key: Option<&str>,
-    ) -> Option<culprit_model::i18n::Message> {
-        exclusive_ca_hint(self, spec, verifier_ca_key)
-    }
-
     /// Check the route's effective TLS policy using this descriptor, preserving its raw options.
     #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {

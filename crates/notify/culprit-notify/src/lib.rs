@@ -117,15 +117,6 @@ pub fn markdown_text(value: &str) -> String {
     text
 }
 
-pub fn validate_deep_link(url: &str) -> Option<String> {
-    let trimmed = url.trim();
-    let rest = trimmed.strip_prefix("https://")?;
-    let host_end = rest.find('/').unwrap_or(rest.len());
-    let origin_candidate = &trimmed[..("https://".len() + host_end)];
-    https_origin(origin_candidate)?;
-    if trimmed.len() <= 512 && !trimmed.chars().any(char::is_control) { Some(trimmed.to_string()) } else { None }
-}
-
 /// Deterministic correlation key across PagerDuty, GitHub Issues, Slack, Teams, and webhooks.
 pub fn deterministic_dedup_key(category: AlertCategory, parts: &[&str]) -> String {
     let mut hasher = Sha256::new();

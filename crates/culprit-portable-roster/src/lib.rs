@@ -44,12 +44,6 @@ pub fn builtin_profiles() -> &'static [&'static culprit_model::Profile] {
     BUILTIN_PROFILES
 }
 
-/// Recognize a pasted file connection before the selected workspace admits its owner.
-pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static culprit_model::profile::FileConnection)>
-{
-    BUILTIN_PROFILES.iter().filter_map(|profile| profile.connection.connect.file.map(|file| (profile.id, file)))
-}
-
 /// Inventory coverage includes recognizable services whose database owner is
 /// absent from the operation's roster. These declarations cannot admit an owner.
 #[cfg(feature = "native-profile")]

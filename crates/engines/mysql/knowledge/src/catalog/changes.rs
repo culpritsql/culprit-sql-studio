@@ -9,8 +9,6 @@ use culprit_model::{
     period::epoch,
 };
 
-pub const RECORDED_MAX_ROWS: usize = 300;
-
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_TABLES_SQL: &str = "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS n, TABLE_TYPE AS kind,
             DATE_FORMAT(CREATE_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at

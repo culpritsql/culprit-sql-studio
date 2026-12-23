@@ -36,10 +36,6 @@ impl SqlExecutor {
         Self { connector, environment }
     }
 
-    pub fn connector(&self) -> &Connector {
-        &self.connector
-    }
-
     pub async fn read_with_limits(&self, sql: &str, limit: usize, limits: SessionLimits) -> Result<ResultSet> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(limits).await?;

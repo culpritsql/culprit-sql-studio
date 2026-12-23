@@ -58,9 +58,6 @@ impl PublishedResourceContent {
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
         }
     }
-    pub fn accepts_observation_kind(self, kind: &str) -> bool {
-        self.observation_kind().is_none_or(|required| kind == required)
-    }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
         self.observation_kind().is_none_or(|kind| {
             values

@@ -501,13 +501,6 @@ impl crate::SnapshotDraft {
         self.observations.iter().filter_map(|obs| obs.body.log_failure())
     }
 
-    pub fn log_failures_mut(&mut self) -> impl Iterator<Item = &mut LoggedFailure> {
-        self.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-            ObservationBody::LogFailure(v) => Some(v),
-            _ => None,
-        })
-    }
-
     pub fn push_log_failure(&mut self, failure: LoggedFailure) {
         self.observations
             .push(Observation::database(crate::source_id::QUERY_LOG, ObservationBody::LogFailure(failure)));

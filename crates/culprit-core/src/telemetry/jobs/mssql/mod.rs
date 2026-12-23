@@ -1,8 +1,6 @@
 //! SQL Server Agent definitions, recorded activity and retained history are distinct instance-scoped facts.
 use culprit_mssql::agent_jobs::{AgentObservation, AgentSampleRef};
 
-pub const MAX_MSSQL_AGENT_JOB_OBSERVATIONS: usize = culprit_mssql::agent_jobs::MAX_ROWS as usize;
-
 mod metadata;
 pub(crate) use metadata::agent_metadata_matches_source;
 pub type MssqlAgentJobsSnapshot = culprit_mssql::agent_jobs::MssqlAgentJobsSnapshot<crate::Observation>;

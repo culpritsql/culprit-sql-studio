@@ -481,19 +481,6 @@ impl CatalogObjectRef {
             Self::Sequence { .. } => None,
         }
     }
-
-    /// The schema that holds the object, which some engines call a database.
-    pub fn schema_mut(&mut self) -> Option<&mut String> {
-        match self {
-            Self::Table { schema, .. }
-            | Self::Index { schema, .. }
-            | Self::Column { schema, .. }
-            | Self::ForeignKey { schema, .. }
-            | Self::Constraint { schema, .. }
-            | Self::Statistics { schema, .. } => Some(schema),
-            Self::Sequence { .. } => None,
-        }
-    }
 }
 
 impl From<&crate::catalog::TableStat> for CatalogObjectRef {

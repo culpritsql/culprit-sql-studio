@@ -77,7 +77,9 @@ fn sized(rows: f64, bytes: f64) -> Database {
 
 impl Database {
     fn told(&self, sql: &str, workload: &dyn SqlLintWorkload) -> SqlLintOutcome {
-        self.read(|check, catalog| lint_sql_outcome_with(check, catalog, sql, &WIDENING, self.contribution, workload))
+        self.read(|check, catalog| {
+            try_lint_sql_with(check, catalog, sql, &WIDENING, self.contribution, workload).unwrap()
+        })
     }
 
     /// How many indexes are written into the script.

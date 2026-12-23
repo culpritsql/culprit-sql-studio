@@ -227,7 +227,7 @@ impl TileMetric {
     }
 
     /// Rebuild all text from the producer's definition. The label and text on the wire are
-    /// intended for local display only, including those from an older version of Culprit.
+    /// for local display only.
     pub fn public_measurement(&self) -> Option<Self> {
         Some(self.definition?.render(self.value))
     }

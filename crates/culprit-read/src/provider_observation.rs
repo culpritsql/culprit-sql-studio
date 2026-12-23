@@ -104,9 +104,6 @@ pub struct ProviderAttempt<T, Summary> {
     acquisition: ProviderAcquisitionSummary<Summary>,
 }
 impl<T, Summary> ProviderAttempt<T, Summary> {
-    pub fn publication_error(&self) -> Option<&Error> {
-        self.publication_error.as_deref()
-    }
     pub fn original(&self) -> Option<&Result<T>> {
         self.publication_error.is_none().then_some(self.original.as_ref()).flatten()
     }

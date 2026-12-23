@@ -30,21 +30,6 @@ pub enum Platform {
     MariaDbCloud,
 }
 
-/// Every platform, for tests and listings.
-pub const PLATFORMS: [Platform; 11] = [
-    Platform::AmazonRds,
-    Platform::AmazonAurora,
-    Platform::AzureSqlDatabase,
-    Platform::AzureSqlManagedInstance,
-    Platform::AzureDatabase,
-    Platform::GoogleCloudSql,
-    Platform::GoogleAlloyDb,
-    Platform::Neon,
-    Platform::Supabase,
-    Platform::TigerData,
-    Platform::MariaDbCloud,
-];
-
 impl Platform {
     pub fn label_in(self, profile: &crate::Profile) -> &'static str {
         match self {

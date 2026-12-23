@@ -78,22 +78,6 @@ pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
 ) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
-    process_cpu_interval_impl(first, second, None)
-}
-
-pub fn process_cpu_interval_in(
-    first: &EvidenceCapture,
-    second: &EvidenceCapture,
-    roster: &culprit_model::Roster,
-) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
-    process_cpu_interval_impl(first, second, Some(roster))
-}
-
-fn process_cpu_interval_impl(
-    first: &EvidenceCapture,
-    second: &EvidenceCapture,
-    roster: Option<&culprit_model::Roster>,
-) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
     let first_read = CapturedState::reconstruct_selected(
         first,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
@@ -102,10 +86,5 @@ fn process_cpu_interval_impl(
         second,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
-    if let Some(roster) = roster {
-        roster.require(&first.source().target.engine())?;
-        roster.require(&second.source().target.engine())?;
-        culprit_evidence::original_projection::admit_captures_in([first, second], roster)?;
-    }
     compare_cpu_originals(first_read.as_read(), second_read.as_read())
 }

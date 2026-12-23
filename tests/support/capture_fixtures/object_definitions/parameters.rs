@@ -57,10 +57,6 @@ impl ParameterEvidenceCase {
     ];
 }
 
-pub fn parameter_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    ParameterEvidenceCase::ALL.into_iter().map(parameter_evidence).collect()
-}
-
 pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let state = match case {
         ParameterEvidenceCase::PartialSource => SourceState::Partial,

@@ -78,7 +78,6 @@ mod query_log;
 #[cfg(test)]
 mod read_adapter_tests;
 pub mod reading;
-#[allow(dead_code, reason = "Stage 4 integration connects the qualified snapshot and collector inputs")]
 mod redaction_ingress;
 pub mod registry;
 mod reply_admission;
@@ -123,9 +122,8 @@ pub use provider::{
     Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
 };
 pub use provider_observation::{
-    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderFactoryObservation,
-    ProviderOperationObservation, ProviderReadContext, ProviderReadObservation, ProviderReaderObservation,
-    ProviderReaderObserver, ProviderReaderSummary,
+    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderOperationObservation, ProviderReadContext,
+    ProviderReadObservation, ProviderReaderSummary,
 };
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
@@ -260,7 +258,7 @@ impl Workspace {
     }
 
     fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_model::Roster>) -> Result<Self> {
-        // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
+        // A restored backup can leave these folders open to others. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
         let reports_dir = paths.data.join("reports");

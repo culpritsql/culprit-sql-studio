@@ -26,7 +26,7 @@ pub mod sql;
 
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{CollectionStop, EngineTypes};
+use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -55,16 +55,6 @@ impl CatalogScope {
         }
         Ok(())
     }
-}
-
-/// Native identity part shared by each object-bearing catalog read.
-pub struct CatalogIdentityRead;
-
-impl EngineTypes for CatalogIdentityRead {
-    type Row = MssqlObjectIdentity;
-    type Scope = CatalogScope;
-    type Target = ();
-    type Dataset = ();
 }
 
 pub fn object_identity(row: &NativeRow, object: &str, clock: &str) -> Result<MssqlObjectIdentity> {

@@ -17,9 +17,8 @@ mod innodb_filename;
 mod projection;
 mod retained;
 pub use changes::{
-    CatalogChange, CatalogChangeKind, RECORDED_MAX_ROWS, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL,
-    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change,
-    decode_trigger_change,
+    CatalogChange, CatalogChangeKind, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL,
+    RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
 };
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};

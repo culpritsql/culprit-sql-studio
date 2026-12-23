@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_notify::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DeliveryWarnings,
-    DurableFileDeduplicationStore, HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier,
+    DurableFileDeduplicationStore, HttpMethod, NotificationRoute, NotificationTransport, Notifier,
     ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse, RouteDeliveryOutcome, SanitizedAlertEvent,
 };
 use serde::{Deserialize, Serialize};
@@ -311,10 +311,6 @@ impl NotifierConfig {
         (report.deliveries, report.warning) = warnings.finish(store.save(&state).and(deliveries))?;
         Ok(report)
     }
-}
-
-pub fn register_sink(notifier: Notifier, sink: Arc<dyn NotificationSink>) -> Notifier {
-    notifier.with_sink(sink)
 }
 
 #[cfg(test)]

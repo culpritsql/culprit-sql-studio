@@ -231,8 +231,8 @@ pub use investigations::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner, RecipeCostScope,
 };
 pub use jobs::{
-    MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MYSQL_SCHEDULED_EVENTS, MssqlAgentJobsSnapshot, MysqlEventsSnapshot,
-    TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size,
+    MssqlAgentJobsSnapshot, MysqlEventsSnapshot, TimescaleJobsSnapshot, bind_event_acquisition,
+    check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
     agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,

@@ -756,9 +756,6 @@ mod tests {
             fn is_deserialize(&self) -> bool {
                 false
             }
-            fn is_zeroize_on_drop(&self) -> bool {
-                false
-            }
         }
         impl<T: ?Sized> FallbackTraits for T {}
 

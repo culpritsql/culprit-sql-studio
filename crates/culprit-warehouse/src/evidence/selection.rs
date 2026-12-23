@@ -54,10 +54,6 @@ pub enum RetainedDefinition {
 }
 
 impl RetainedDefinition {
-    pub fn for_analysis(analysis: Analysis) -> Option<Self> {
-        analysis.read().definition()
-    }
-
     pub fn family(self) -> EvidenceFamily {
         match self {
             Self::QueryStoreCompilation | Self::QueryStoreRuntime => EvidenceFamily::QueryDefinitions,

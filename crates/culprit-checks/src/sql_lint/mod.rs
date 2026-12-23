@@ -20,44 +20,12 @@ use culprit_check_kit::sql_lint::{
     try_tokenize,
 };
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::finding::{Finding, FindingCause, StatementEvidence};
+use culprit_model::finding::{FindingCause, StatementEvidence};
 use culprit_model::{CheckId, Profile};
 
 use alter_table::check_alter_table;
 pub use alter_table::{normalized_base_type, normalized_base_type_with};
 use index_ddl::{check_drop_or_truncate, collect_script_indexes, collect_statement_indexes};
-
-pub fn lint_sql_with(
-    check_id: &CheckId,
-    catalog: &SqlLintCatalog<'_>,
-    sql: &str,
-    profile: &Profile,
-    contribution: &SqlLintContribution,
-    workload: &dyn SqlLintWorkload,
-) -> Vec<Finding> {
-    lint_sql_outcome_with(check_id, catalog, sql, profile, contribution, workload).findings
-}
-
-pub fn lint_sql_outcome_with(
-    check_id: &CheckId,
-    catalog: &SqlLintCatalog<'_>,
-    sql: &str,
-    profile: &Profile,
-    contribution: &SqlLintContribution,
-    workload: &dyn SqlLintWorkload,
-) -> SqlLintOutcome {
-    match try_lint_sql_with(check_id, catalog, sql, profile, contribution, workload) {
-        Ok(outcome) => outcome,
-        Err(SqlLintRefusal::InputTooLarge { bytes, max_bytes }) => SqlLintOutcome {
-            findings: Vec::new(),
-            limitations: vec![SqlLintLimitation::InputTooLarge { bytes, max_bytes }],
-        },
-        Err(SqlLintRefusal::TooManyStatements { max_statements }) => SqlLintOutcome {
-            findings: Vec::new(),
-            limitations: vec![SqlLintLimitation::TooManyStatements { max_statements }],
-        },
-    }
-}
 
 fn tokenize_script(
     statements: &[String],
@@ -163,18 +131,6 @@ fn lint_script(
         }
     }
     Ok(outcome)
-}
-
-pub fn apply_sql_fixes_with(
-    check_id: &CheckId,
-    catalog: &SqlLintCatalog<'_>,
-    sql: &str,
-    profile: &Profile,
-    contribution: &SqlLintContribution,
-    workload: &dyn SqlLintWorkload,
-) -> (String, usize) {
-    try_apply_sql_fixes_with(check_id, catalog, sql, profile, contribution, workload)
-        .unwrap_or_else(|_| (sql.to_string(), 0))
 }
 
 /// Only an edit derived from this user statement may be spliced into the document.

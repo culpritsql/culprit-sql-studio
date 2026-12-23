@@ -149,14 +149,6 @@ impl QualificationFixture {
         self.state.closed.store(false, Ordering::SeqCst);
         FixtureRead { fixture: self.clone(), rows: Some(self.records.clone()), queries: 0 }
     }
-    /// Exact controlled native artifact meaning; neither elapsed time nor a returned-row ceiling grants approval.
-    pub fn verifies(&self, receipt: &RecipeCostReceipt, source: &CollectionDescription, row: &ExportedRecord) -> bool {
-        receipt.scope == RecipeCostScope::NativeRead(self.scope.clone().into())
-            && source == &self.source
-            && self.records.first() == Some(&row.record)
-            && receipt.component == self.component
-            && receipt.read_metrics.templates == self.metrics.templates
-    }
 }
 fn compilation_session_work(
     source: &CollectionDescription,

@@ -33,10 +33,8 @@ pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
-pub use mssql::instance_resources::{
-    instance_resources, instance_resources_in, process_cpu_interval, process_cpu_interval_in,
-};
-pub use mssql::suspect_pages::{suspect_pages, suspect_pages_in};
+pub use mssql::instance_resources::{instance_resources, instance_resources_in, process_cpu_interval};
+pub use mssql::suspect_pages::suspect_pages;
 pub use mssql::tuning::{tuning, tuning_in};
 mod memory_clerks;
 pub use memory_clerks::{memory_clerks, memory_clerks_in};

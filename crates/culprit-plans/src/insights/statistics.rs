@@ -240,7 +240,7 @@ pub(super) fn relational_input_advice_message(
     }
 }
 
-/// Seek-key context for ColumnsWithNoStatistics. The legacy name does not imply a current staleness verdict: a
+/// Seek-key context for ColumnsWithNoStatistics. The type's name does not mean that the statistics are stale now: a
 /// composite index has a histogram only on its first key, and a saved warning describes compilation time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaleIndexStatistics {

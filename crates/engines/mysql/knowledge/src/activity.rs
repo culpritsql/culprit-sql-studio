@@ -44,14 +44,6 @@ pub fn instrumented_query(limit: u32) -> String {
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') LIMIT {limit}")
 }
 
-pub const PROCESSLIST: &str = "/* culprit */ SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db,
-    p.COMMAND AS command, p.TIME AS seconds, p.STATE AS state, p.INFO AS info,
-    TIMESTAMPDIFF(MICROSECOND,tx.trx_started,NOW(6))/1000 AS trx_ms
-    FROM information_schema.PROCESSLIST p
-    LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
-    WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-      AND p.USER<>'system user' AND p.DB=? LIMIT ?";
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]

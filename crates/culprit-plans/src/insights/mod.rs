@@ -24,7 +24,7 @@ use culprit_model::{
 };
 
 mod assessment;
-pub use assessment::{PlanAssessment, assess_in, assess_recorded_in};
+pub use assessment::{PlanAssessment, assess_in};
 mod catalog;
 mod conversions;
 mod growth;
@@ -43,7 +43,6 @@ mod statistics;
 use catalog::table_indexes;
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
-    catalog_table_matches,
 };
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
 use index::*;
@@ -799,10 +798,6 @@ pub fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan::Relati
             .map(|_| culprit_model::plan::RelationalInputKind::Unknown)
     })
 }
-
-/// Node prop (SQL Server): a Parallelism exchange wrote its buffers to tempdb. That resolves a deadlock between parallel
-/// threads (an order-preserving exchange fed unevenly); it isn't a sort or hash short of memory.
-pub const EXCHANGE_SPILL: &str = "ExchangeSpill";
 
 /// A spill smaller than this is at most Low: it costs little next to the work around it.
 const SPILL_MATERIAL_BYTES: f64 = 1024.0 * 1024.0;

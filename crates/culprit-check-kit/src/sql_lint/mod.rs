@@ -244,8 +244,6 @@ pub struct AlterTableRuleContext<'a> {
 /// Why a DDL lint rule skipped emitting a finding or refused input rather than panicking or truncating an untrusted name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SqlLintLimitation {
-    /// The input script exceeded [`MAX_LINT_SQL_BYTES`] before any lexing ran.
-    InputTooLarge { bytes: usize, max_bytes: usize },
     /// The input script exceeded [`MAX_LINT_STATEMENTS`].
     TooManyStatements { max_statements: usize },
     /// A single statement exceeded [`MAX_LINT_SQL_BYTES`] before tokenization.
@@ -269,9 +267,6 @@ pub enum SqlLintLimitation {
 impl fmt::Display for SqlLintLimitation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::InputTooLarge { bytes, max_bytes } => {
-                write!(f, "SQL script size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
-            }
             Self::TooManyStatements { max_statements } => {
                 write!(f, "SQL script exceeds the {max_statements}-statement lint limit")
             }

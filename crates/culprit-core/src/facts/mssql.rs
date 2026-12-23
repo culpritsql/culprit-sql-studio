@@ -100,9 +100,9 @@ pub use snapshot::{
     set_compiler_admission, set_database_performance_counters, set_database_properties, set_extended_events,
     set_hyperscale_log_components, set_indexed_views, set_managed_instance_resources, set_memory_clerks,
     set_memory_failures, set_page_waits, set_pool_settings, set_query_compilation, set_storage_read, set_task_space,
-    set_tempdb_metadata_memory, storage_read, storage_read_mut, take_agent_jobs, take_cached_runtime,
-    take_database_properties, take_hyperscale_log_components, take_memory_clerks, take_storage_read,
-    take_tempdb_metadata_memory, task_space, task_space_mut, tempdb_metadata_memory,
+    set_tempdb_metadata_memory, storage_read, storage_read_mut, take_cached_runtime, take_database_properties,
+    take_hyperscale_log_components, take_memory_clerks, take_storage_read, take_tempdb_metadata_memory, task_space,
+    task_space_mut, tempdb_metadata_memory,
 };
 
 impl From<MssqlFact> for EngineFact {

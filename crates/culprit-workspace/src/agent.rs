@@ -948,11 +948,6 @@ impl Workspace {
         AgentRead { workspace: self, admission: culprit_model::error::bind_agent_error_route(route, query_granted) }
     }
 
-    /// Read saved agent metadata without selecting a profile or opening a provider.
-    pub fn agent_connection_metadata(&self, name: &str) -> Result<AgentConnectionMetadata> {
-        Ok(AgentConnectionMetadata::new(name.to_owned(), self.store.get(name)?))
-    }
-
     /// Freeze each visible route after testing its grant on one validated store snapshot.
     pub fn visible_agent_reads(&self, visible: impl Fn(&str, AgentAccess) -> bool) -> Result<Vec<AgentRead<'_>>> {
         self.store
@@ -965,11 +960,6 @@ impl Workspace {
             .into_iter()
             .map(|(name, row)| self.bind_agent_read(&name, row))
             .collect()
-    }
-
-    /// List saved agent metadata without selecting profiles.
-    pub fn agent_connections(&self) -> Result<Vec<AgentConnectionMetadata>> {
-        Ok(self.store.list()?.into_iter().map(|(name, row)| AgentConnectionMetadata::new(name, row)).collect())
     }
 
     fn queue(&self) -> Queue {

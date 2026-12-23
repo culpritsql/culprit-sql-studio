@@ -87,10 +87,6 @@ pub fn page_task_holder_evidence(case: PageTaskHolderCase) -> (CollectionDescrip
     (fixture.source, fixture.records)
 }
 
-pub fn page_task_holder_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    PageTaskHolderCase::ALL.into_iter().map(page_task_holder_evidence).collect()
-}
-
 pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixture {
     let mut original = page_writer_fixture(PageWriterCase::TargetWriter);
     let TelemetryRecord::Operational(culprit_core::Observation {

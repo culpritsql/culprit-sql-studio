@@ -67,17 +67,6 @@ impl OutboxDelivery {
         })
         .await
     }
-    pub async fn completed_resource_samples_for_connection(
-        &self,
-        connection: &str,
-        attempt: &DiagnosticAttemptReceipt,
-        budget: CompletedCaptureBudget,
-        cancellation: &CancellationToken,
-    ) -> Result<CompletedResourceSamples> {
-        let read = CompletedCaptureRead::resource_samples_attempt(attempt.clone(), budget, cancellation.clone())?
-            .for_connection(connection)?;
-        self.with_completed_capture(read, (), |completed| Ok(CompletedResourceSamples { completed })).await
-    }
     /// Require the exact saved generation and receipt under the original whole-action deadline and counters.
     pub async fn completed_resource_samples_for_route_until(
         &self,
