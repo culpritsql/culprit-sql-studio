@@ -1,7 +1,7 @@
 //! Captured plans for a fixture's statements.
 
 use culprit_model::{
-    PlanRelationName, SqlIdent,
+    EngineId, PlanRelationName, SqlIdent,
     plan::{NativePlanFacts, NodeKind, PlanKind, PlanNode, PlanWire, PortablePlan},
     workload::{QueryEvidence, QueryStat},
 };
@@ -37,32 +37,37 @@ pub fn step(kind: NodeKind, est_rows: f64) -> PlanNode {
     }
 }
 
+/// An estimated plan whose first step is this one, on `schema.table`.
+pub fn plan_of(engine: EngineId, mut root: PlanNode, schema: &str, table: &str) -> PortablePlan {
+    root.object = Some(format!("{schema}.{table}"));
+    root.names.relation = Some(PlanRelationName {
+        catalog: None,
+        schema: Some(SqlIdent::new(schema).unwrap()),
+        relation: SqlIdent::new(table).unwrap(),
+    });
+    PortablePlan {
+        engine,
+        kind: PlanKind::Estimated,
+        statement: None,
+        total_cost: 1.0,
+        root,
+        warnings: Vec::new(),
+        index_hints: Vec::new(),
+        props: Default::default(),
+        facts: Default::default(),
+        raw: None,
+        insights: None,
+        view: None,
+    }
+}
+
 impl ScanFixture {
     /// A statement like [`query`](Self::query)'s, whose captured plan reads all of `table` and keeps the rows that pass
     /// `filter`.
     pub fn full_scan(self, id: &str, table: &str, filter: &str, change: impl FnOnce(&mut QueryStat)) -> Self {
         let mut root = step(NodeKind::Scan, 1.0);
         root.predicate = Some(filter.into());
-        root.object = Some(format!("{SCHEMA}.{table}"));
-        root.names.relation = Some(PlanRelationName {
-            catalog: None,
-            schema: Some(SqlIdent::new(SCHEMA).unwrap()),
-            relation: SqlIdent::new(table).unwrap(),
-        });
-        let plan = PortablePlan {
-            engine: self.engine.id(),
-            kind: PlanKind::Estimated,
-            statement: None,
-            total_cost: 1.0,
-            root,
-            warnings: Vec::new(),
-            index_hints: Vec::new(),
-            props: Default::default(),
-            facts: Default::default(),
-            raw: None,
-            insights: None,
-            view: None,
-        };
+        let plan = plan_of(self.engine.id(), root, SCHEMA, table);
         self.query(id, &format!("SELECT * FROM {SCHEMA}.{table} WHERE {filter}"), |query| {
             query.plan = Some(plan);
             change(query);

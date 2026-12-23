@@ -2,7 +2,9 @@ use culprit_check_kit::{
     engine_policy::PlanAnalysisPolicy,
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
+    test_support::{
+        FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, plan_of, profile, run, severity, step,
+    },
     workload_family::FamilyPolicy,
 };
 use culprit_model::{
@@ -18,7 +20,7 @@ use culprit_model::{
     },
 };
 
-use super::{admitted_catalog, one_step_plan};
+use super::admitted_catalog;
 use crate::{
     heavy_query::{HeavyDiagnosis, Observations, StatementPlan, idle_time},
     large_rows::LargeRowsDiagnosis,
@@ -316,7 +318,7 @@ fn a_statement_is_told_to_run_less_only_when_its_runs_are_many_and_fast() {
 #[test]
 fn slow_runs_are_watched_for_only_when_they_come_every_hour() {
     let too_few = |slow: f64| {
-        let insert = one_step_plan("orders", NodeKind::Modify, |_| {});
+        let insert = plan_of(profile::ID, step(NodeKind::Modify, 1.0), "app", "orders");
         let found = slow_runs_of("INSERT INTO app.orders (total) VALUES (@total)", Some(insert), slow);
         found[0].fix.as_ref().unwrap().summary.contains("too few to count on catching one")
     };

@@ -1,6 +1,8 @@
 use culprit_check_kit::{
     settings::parse_epoch_seconds,
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings_prepared, run, severity},
+    test_support::{
+        FixtureScan, ScanFixture, assert_reports, findings_prepared, plan_of, profile, run, severity, step,
+    },
 };
 use culprit_model::{
     Severity,
@@ -9,7 +11,7 @@ use culprit_model::{
     plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan},
 };
 
-use super::{admitted_catalog, one_step_plan, prepared_scans};
+use super::{admitted_catalog, prepared_scans};
 use crate::indexes::{CatalogCheck, CatalogRule, foreign_keys::ForeignKeyCheck, scan_heavy::ScanHeavyCheck};
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -115,11 +117,10 @@ fn an_index_is_unused_only_after_a_week_of_counting() {
 
 /// The plan of a statement that reads `app.orders` in full and keeps `kept` of its rows for `customer_id`.
 fn full_read(kept: f64) -> PortablePlan {
-    one_step_plan("orders", NodeKind::Scan, |scan| {
-        scan.predicate = Some("customer_id = 7".into());
-        scan.est_rows = 100_000.0 * kept;
-        scan.table_rows = Some(100_000.0);
-    })
+    let mut scan = step(NodeKind::Scan, 100_000.0 * kept);
+    scan.predicate = Some("customer_id = 7".into());
+    scan.table_rows = Some(100_000.0);
+    plan_of(profile::ID, scan, "app", "orders")
 }
 
 /// The statements behind the full reads are said to cost something from half a percent of the database's time.
@@ -133,7 +134,7 @@ fn full_scans_are_weighed_by_the_statements_behind_them() {
                 table.seq_rows_read = Some(1.0e11);
             })
             .query("orders", "SELECT id FROM app.orders WHERE customer_id = 7", |query| {
-                query.plan = Some(one_step_plan("orders", NodeKind::Scan, |_| {}));
+                query.plan = Some(plan_of(profile::ID, step(NodeKind::Scan, 1.0), "app", "orders"));
                 query.total_time_ms = 1_000.0 * of_all;
             })
             .other_work(1_000.0 - 1_000.0 * of_all)

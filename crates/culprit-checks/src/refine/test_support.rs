@@ -1,9 +1,9 @@
 //! A scan small enough to read, and the findings a rule is given.
-use culprit_check_kit::test_support::{FixtureScan, ScanFixture, profile::QUALIFIED_PROFILE};
+use culprit_check_kit::test_support::{FixtureScan, ScanFixture, plan_of, profile::QUALIFIED_PROFILE, step};
 use culprit_model::{
     CheckId, FindingId, Severity,
     finding::{Category, Confidence, ElapsedTimeExplanation, Finding, FindingFacts, FindingRole, Subject, SubjectKind},
-    plan::{PlanNode, PortablePlan},
+    plan::{NodeKind, PlanNode, PortablePlan},
     refinement::RefinementDecision,
     workload::QueryStat,
 };
@@ -113,12 +113,7 @@ pub(super) fn subject(kind: SubjectKind, name: &str) -> Subject {
 
 /// An estimated plan of one step on `shop.<table>`.
 pub(super) fn plan(table: &str, change: impl FnOnce(&mut PlanNode)) -> PortablePlan {
-    let mut plan = crate::tests::one_step_plan(table, culprit_model::plan::NodeKind::Scan, |node| {
-        let relation = node.names.relation.as_mut().unwrap();
-        relation.schema = Some(culprit_model::SqlIdent::new("shop").unwrap());
-        node.object = Some(format!("shop.{table}"));
-        change(node);
-    });
-    plan.engine = QUALIFIED_PROFILE.id.clone();
+    let mut plan = plan_of(QUALIFIED_PROFILE.id.clone(), step(NodeKind::Scan, 1.0), "shop", table);
+    change(&mut plan.root);
     plan
 }

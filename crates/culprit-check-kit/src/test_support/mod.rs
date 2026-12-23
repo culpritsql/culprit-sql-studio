@@ -11,5 +11,5 @@ mod reports;
 
 pub use fixture::{FixtureScan, ScanFixture};
 pub use measurements::{Places, is_blanked, is_measured, places};
-pub use plans::step;
+pub use plans::{plan_of, step};
 pub use reports::{Run, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity};
