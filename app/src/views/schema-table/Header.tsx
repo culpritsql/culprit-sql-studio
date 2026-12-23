@@ -36,21 +36,24 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   const writes = [table.inserts, table.updates, table.deletes].every((v) => v == null)
     ? null
     : (table.inserts ?? 0) + (table.updates ?? 0) + (table.deletes ?? 0);
-  const health: { label: string; why: string }[] = [];
+  // What the table is and holds. A fact turns amber only when a finding on this table says it needs attention.
+  const facts: { label: string; why: string; warn?: boolean }[] = [];
   if (table.is_heap)
-    health.push({
+    facts.push({
       label: t("ui.table_header.no_clustered_index"),
       why: t("ui.table_header.no_clustered_index_why"),
+      warn: tableSignalWarning(report, table, (f) => f.facts?.refine_role === "heap-table"),
     });
   if (!table.has_primary_key && table.kind !== "virtual")
-    health.push({
+    facts.push({
       label: t("ui.common.no_primary_key"),
       why: t("ui.table_header.no_primary_key_why"),
     });
-  if (table.dead_rows != null && table.rows != null && table.dead_rows > Math.max(10_000, table.rows * 0.2))
-    health.push({
-      label: t("ui.table_header.dead_rows", { count: count(table.dead_rows) }),
+  if (table.dead_rows)
+    facts.push({
+      label: t("ui.table_header.dead_rows", { n: table.dead_rows, count: count(table.dead_rows) }),
       why: t("ui.table_header.dead_rows_why"),
+      warn: tableSignalWarning(report, table, (f) => f.facts?.cause === "dead-rows"),
     });
   const rank = { high: 3, medium: 2, low: 1 } as const;
   const sorted = [...findings].sort((a, b) => rank[b.severity] - rank[a.severity]);
@@ -68,9 +71,9 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         <button type="button" className="btn ghost icon" title={t("ui.table_header.copy_name")} onClick={() => copyAndTell(tableLabel(table), t("ui.table_header.copied_name"))}>
           <Copy size={13} />
         </button>
-        {health.map((h) => (
-          <span key={h.label} className="tag medium" title={h.why}>
-            {h.label}
+        {facts.map((fact) => (
+          <span key={fact.label} className={fact.warn ? "tag medium" : "tag"} title={fact.why}>
+            {fact.label}
           </span>
         ))}
         <NativeSchemaTableTags report={report} table={table} sourceState={tableSourceState} />

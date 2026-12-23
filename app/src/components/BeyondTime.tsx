@@ -7,7 +7,7 @@ import { evidencePresentation, constraintLabel } from "../lib/engines";
 import { bytes, count, duration, storageLatency } from "../lib/format";
 import { t } from "../lib/i18n";
 import { commonIoContext, fileIoKey, ioContext, recordedIoDetails, sameIoContext, storageAverage } from "../lib/file-io";
-import { replicaState, replicaStatus, storageStatus, worstFinding } from "../lib/health";
+import { replicaState, replicaStatus, storageStatus, tableSignalWarning, worstFinding } from "../lib/health";
 import type { ReactNode } from "react";
 import type { Finding } from "../gen/Finding";
 import type { TableStat } from "../gen/TableStat";
@@ -227,7 +227,7 @@ export function TableSignalFacts({ report, table, facts, statistics }: TableSign
       <TableFact
         label={constraintLabel(snapshot.server.engine)}
         value={t("ui.beyond_time.constraints.count", { n: untrusted.length })}
-        warn
+        warn={tableSignalWarning(report, table, (f) => (f.facts?.catalog_refs ?? []).some((ref) => ref.kind === "constraint"))}
         detail={untrusted.map((c) => c.name).join(", ")}
       />
     )}

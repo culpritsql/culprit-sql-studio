@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronRight, Copy, Info, Layers, Rows3, Table2 } 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AdviceQuery } from "../gen/AdviceQuery";
 import type { CleanupKind } from "../gen/CleanupKind";
+import type { Finding } from "../gen/Finding";
 import type { IndexAdvice } from "../gen/IndexAdvice";
 import type { IndexCandidate } from "../gen/IndexCandidate";
 import type { IndexCleanup } from "../gen/IndexCleanup";
@@ -48,17 +49,16 @@ function sourceLabel(source: IndexCandidate["source"]): string {
   }
 }
 
-/** A cleanup's badge: its kind in words, and its tone. */
-function cleanupKind(kind: CleanupKind): { label: string; tone: string } {
+function cleanupLabel(kind: CleanupKind): string {
   switch (kind) {
     case "duplicate":
-      return { label: t("ui.index_advisor.cleanup.duplicate"), tone: "medium" };
+      return t("ui.index_advisor.cleanup.duplicate");
     case "prefix":
-      return { label: t("ui.index_advisor.cleanup.prefix"), tone: "low" };
+      return t("ui.index_advisor.cleanup.prefix");
     case "overlap":
-      return { label: t("ui.index_advisor.cleanup.overlap"), tone: "low" };
+      return t("ui.index_advisor.cleanup.overlap");
     case "unused":
-      return { label: t("ui.index_advisor.cleanup.unused"), tone: "medium" };
+      return t("ui.index_advisor.cleanup.unused");
   }
 }
 
@@ -245,7 +245,7 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
                   queryLink,
                 };
                 if (item.kind === "add") return <CandidateRow key={item.key} c={item.candidate} rank={item.rank} {...props} />;
-                if (item.kind === "cleanup") return <CleanupRow key={item.key} c={item.cleanup} {...props} />;
+                if (item.kind === "cleanup") return <CleanupRow key={item.key} c={item.cleanup} findings={report.findings} {...props} />;
                 return <TableRow key={item.key} table={item.table} {...props} />;
               })}
             </section>
@@ -475,14 +475,15 @@ function cleanupMeta(c: IndexCleanup): string {
   }
 }
 
-function CleanupRow({ c, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable }: RowProps & { c: IndexCleanup }) {
-  const kind = cleanupKind(c.kind);
+/** The badge takes its color from the finding on this index, and stays neutral when there is none. */
+export function CleanupRow({ c, findings, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable }: Omit<RowProps, "queryLink"> & { c: IndexCleanup; findings: Finding[] }) {
+  const severity = findings.find((f) => f.id === c.finding_id)?.severity;
   const shared = c.other_keys.length ? c.keys.findIndex((k, i) => c.other_keys[i]?.toLowerCase() !== k.toLowerCase()) : 0;
   const prefix = shared === -1 ? c.keys.length : shared;
   return (
     <div className={`ia-item ${focused ? "focus" : ""} ${expanded ? "expanded" : ""}`}>
       <button type="button" className="ia-row" onClick={onToggle} onFocus={onFocus} aria-expanded={expanded}>
-        <span className={`ia-pill ${kind.tone}`}>{kind.label}</span>
+        <span className={severity ? `ia-pill ${severity}` : "ia-pill"}>{cleanupLabel(c.kind)}</span>
         <span className="ia-main">
           <span className="ia-title">
             <span className="ia-index">{c.index}</span>

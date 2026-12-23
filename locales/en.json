@@ -10110,7 +10110,7 @@
   "ui.table_header.columnstore": "Columnstore",
   "ui.table_header.copied_name": "Copied the table name",
   "ui.table_header.copy_name": "Copy the qualified name",
-  "ui.table_header.dead_rows": "{count} dead rows",
+  "ui.table_header.dead_rows": "{n, plural, one {{count} dead row} other {{count} dead rows}}",
   "ui.table_header.dead_rows_why": "Deleted or updated row versions waiting for vacuum: scans still read them",
   "ui.table_header.fewer": "Fewer",
   "ui.table_header.full_scans": "Full scans",

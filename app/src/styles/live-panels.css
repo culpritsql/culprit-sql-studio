@@ -489,11 +489,19 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  background: var(--text-3);
+}
+
+.ia-pill.low::before {
   background: var(--low);
 }
 
 .ia-pill.medium::before {
   background: var(--medium);
+}
+
+.ia-pill.high::before {
+  background: var(--high);
 }
 
 .ia-kind-icon {
