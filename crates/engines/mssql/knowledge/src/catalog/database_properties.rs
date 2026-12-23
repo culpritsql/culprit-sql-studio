@@ -166,7 +166,7 @@ pub struct DatabasePropertiesObservation {
 impl CurrentPoint for DatabasePropertiesObservation {
     const SOURCE: &'static str = DATABASE_PROPERTIES_SOURCE;
 
-    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+    fn select<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&Self> {
         let MssqlFact::DatabaseProperties(point) = fact else { return None };
         Some(point)
     }
@@ -331,14 +331,14 @@ pub struct DatabasePropertiesRead {
     pub read_complete: bool,
 }
 impl DatabasePropertiesRead {
-    pub fn from_rows<'row, Request: 'row, Source, Row, Session: 'row>(
+    pub fn from_rows<'row, Request: 'row, Source, Row>(
         source: &Source,
         rows: impl IntoIterator<Item = &'row Row>,
         read_complete: bool,
     ) -> Result<Self>
     where
         Source: CollectionSource + OperationalSource<Row> + 'row,
-        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row, Session>> + 'row,
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let (coverage, observation) = DatabasePropertiesObservation::recorded(source, rows)?;
         let context = ObservationReadContext::Native { context: Box::new(source.operational_context()?) };

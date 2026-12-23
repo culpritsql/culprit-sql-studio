@@ -48,7 +48,7 @@ struct MssqlCatalogSubjects<'a> {
     databases: BTreeSet<u32>,
 }
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     /// An admitted empty table or column dataset is still authoritative. A missing
     /// dataset cannot establish that an observed reference is absent.
     pub fn coherent_catalog<'a, D>(

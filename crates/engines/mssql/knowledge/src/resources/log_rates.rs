@@ -85,7 +85,7 @@ pub struct ConfiguredLogRateLimits {
 impl CurrentPoint for ConfiguredLogRateLimits {
     const SOURCE: &'static str = CONFIGURED_LOG_RATES_SOURCE;
 
-    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+    fn select<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&Self> {
         let MssqlFact::ConfiguredLogRateLimits(point) = fact else { return None };
         Some(point)
     }
@@ -158,14 +158,14 @@ impl ConfiguredLogRateRead {
         visitor.check_integrity(self.is_valid_read(false))
     }
 
-    pub fn from_rows<'row, Request: 'row, Source, Row, Session: 'row>(
+    pub fn from_rows<'row, Request: 'row, Source, Row>(
         source: &Source,
         rows: impl IntoIterator<Item = &'row Row>,
         read_complete: bool,
     ) -> Result<Self>
     where
         Source: OperationalSource<Row> + 'row,
-        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row, Session>> + 'row,
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let (coverage, point) = ConfiguredLogRateLimits::recorded(source, rows)?;
         Self::from_original(source.operational_context()?, coverage, point, read_complete)

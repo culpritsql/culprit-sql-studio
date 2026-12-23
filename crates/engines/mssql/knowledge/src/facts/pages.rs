@@ -48,7 +48,7 @@ impl<'a, Request> PageSelection<'a, Request> {
     }
 }
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn page_target(&self, dataset: MssqlDataset) -> Option<PageSelection<'_, Request>> {
         self.selection_recipe_kind(culprit_protocol::DatasetFields::Native(dataset))?;
         match self {
@@ -74,11 +74,11 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
         }
     }
 
-    pub fn population_scope<Source, Row, Session>(
+    pub fn population_scope<Source, Row>(
         self,
         context: &NativeReadContext,
         check: Option<PageWaitFocusCheck>,
-    ) -> Result<MssqlFact<RequestPoint<N, L>, Source, Row, Session>>
+    ) -> Result<MssqlFact<RequestPoint<N, L>, Source, Row>>
     where
         N: Clone,
         L: Clone,
@@ -99,12 +99,12 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
         Ok(MssqlFact::PageWaitTargetsScope { database_writable: context.database_writable, original_activity })
     }
 
-    pub fn followup_scope<Source, Row, Session>(
+    pub fn followup_scope<Source, Row>(
         self,
         context: &NativeReadContext,
-        point: &MssqlFact<RequestPoint<N, L>, Source, Row, Session>,
+        point: &MssqlFact<RequestPoint<N, L>, Source, Row>,
         budget: &CollectionBudget,
-    ) -> Result<MssqlFact<RequestPoint<N, L>, Source, Row, Session>>
+    ) -> Result<MssqlFact<RequestPoint<N, L>, Source, Row>>
     where
         N: Clone + Serialize,
         L: Clone + Serialize,

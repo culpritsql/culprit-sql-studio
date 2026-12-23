@@ -14,7 +14,7 @@ pub fn episode_guidance(has_before: bool, has_after: bool) -> Option<(ReportText
     (has_before && has_after).then(|| (summary(), investigation()))
 }
 
-impl<Request, Source, Row, Session> crate::facts::MssqlFact<Request, Source, Row, Session>
+impl<Request, Source, Row> crate::facts::MssqlFact<Request, Source, Row>
 where
     culprit_protocol::activity::ActivityRequestFocus<Request>: culprit_protocol::secondary_recovery::RecoveryFocus,
 {

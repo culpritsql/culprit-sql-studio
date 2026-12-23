@@ -46,7 +46,7 @@ fn descriptor(value: &MssqlPartitionBoundary, function: &[u8]) -> Option<Vec<u8>
     serde_json::to_vec(&(scheme, function, index)).ok()
 }
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn complete_partitions<'a>(rows: impl IntoIterator<Item = Option<&'a Self>>) -> bool
     where
         Self: 'a,

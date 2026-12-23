@@ -46,10 +46,10 @@ pub struct RetainedCatalog {
 }
 
 impl RetainedCatalog {
-    pub fn project<'a, D: PartialEq, Request: 'a, Source: 'a, Row: 'a, Session: 'a>(
+    pub fn project<'a, D: PartialEq, Request: 'a, Source: 'a, Row: 'a>(
         &mut self,
         dataset: DatasetFields<D>,
-        rows: impl IntoIterator<Item = Option<&'a MssqlFact<Request, Source, Row, Session>>>,
+        rows: impl IntoIterator<Item = Option<&'a MssqlFact<Request, Source, Row>>>,
     ) -> ProjectedCatalog<ProjectedTable, ProjectedIndex> {
         ProjectedCatalog::from_records(rows, |fact| {
             if fact.retained_catalog_dataset().as_ref() != Some(&dataset) {
@@ -61,9 +61,9 @@ impl RetainedCatalog {
 
     /// A foreign key can establish both a relationship and a separate constraint issue.
     /// No projected row is needed for metadata used solely to verify generation.
-    fn record<Request, Source, Row, Session>(
+    fn record<Request, Source, Row>(
         &mut self,
-        fact: &MssqlFact<Request, Source, Row, Session>,
+        fact: &MssqlFact<Request, Source, Row>,
     ) -> Option<[Option<ProjectedRow>; 2]> {
         let mut constraint = None;
         let row = match fact {

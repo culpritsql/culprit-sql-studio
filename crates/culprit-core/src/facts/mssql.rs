@@ -187,12 +187,7 @@ pub fn bind_plan(
 use super::EngineFact;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
-pub type MssqlFact = culprit_mssql::facts::MssqlFact<
-    ActivityObservation,
-    CollectionDescription,
-    crate::Observation,
-    NativeSessionReadWork,
->;
+pub type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, crate::Observation>;
 
 impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
     type NativeFact = MssqlFact;

@@ -11,8 +11,7 @@ use ts_rs::TS;
 
 use culprit_mssql::resources::session_read::qualification::accounting::{self, SessionBinding};
 
-pub type MssqlQualificationReadWork = accounting::MssqlQualificationReadWork<NativeSessionReadWork>;
-pub type ReadPhaseAccounting = accounting::ReadPhaseAccounting<NativeSessionReadWork>;
+pub use accounting::{MssqlQualificationReadWork, ReadPhaseAccounting, RecordedSessionWork as MssqlSessionReadWork};
 
 #[cfg(test)]
 mod qualification {
@@ -23,10 +22,6 @@ use culprit_mssql::resources::session_read::{
     MAX_NATIVE_SESSION_WORK_BYTES, NativeSessionReadSummary, SessionReadSource,
 };
 use culprit_protocol::read_metrics::NativeReadSettlement;
-
-/// Concrete accounting is recursive through the host's read-metrics and observation union.
-pub type MssqlSessionReadWork =
-    culprit_mssql::resources::session_read::MssqlSessionReadWork<MssqlQualificationReadWork>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]

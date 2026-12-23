@@ -23,7 +23,7 @@ pub enum SelectedRead<'a> {
     TableMemory(TableMemoryRead<'a>),
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
     pub fn selected_read<'a, D: From<MssqlDataset> + PartialEq>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
@@ -60,7 +60,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
 }
 
 impl SelectedRead<'_> {
-    pub fn contains<Request, Source, Row, Session>(&self, point: &MssqlFact<Request, Source, Row, Session>) -> bool {
+    pub fn contains<Request, Source, Row>(&self, point: &MssqlFact<Request, Source, Row>) -> bool {
         match (self, point) {
             (Self::BackupHistory(read), MssqlFact::MssqlBackupHistory(point)) => read.contains(point),
             (Self::ColumnstoreRowgroups(read), MssqlFact::MssqlColumnstoreRowgroup(point)) => read.contains(point),

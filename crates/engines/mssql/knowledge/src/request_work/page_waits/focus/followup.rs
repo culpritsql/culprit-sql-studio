@@ -16,7 +16,7 @@ pub enum PageFollowup<'a, Request> {
     Holders { focus: &'a PageTaskHolderFocus<Request>, observation: Option<&'a PageTaskHolderObservation<Request>> },
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Serialize,
 {

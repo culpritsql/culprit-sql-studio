@@ -42,7 +42,7 @@ pub trait StatementSource: CapturedSource + CollectionSource {
     fn plain_cache_header(&self) -> bool;
 }
 
-impl<Request, Source, Row, Session> crate::facts::MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {
     pub(crate) fn cache_measurement(&self) -> Option<CacheRead> {
         match self {
             Self::MssqlCachedRuntime(_) => Some(CacheRead::Runtime),
@@ -71,9 +71,9 @@ impl CacheRead {
 
     /// Check in both directions. A cache dataset cannot carry unrelated measurements,
     /// and a cache point cannot move to another stream with the same physical label.
-    pub fn accepts_operational<Request, Source, Row, Session>(
+    pub fn accepts_operational<Request, Source, Row>(
         source: &impl StatementSource,
-        fact: Option<&crate::facts::MssqlFact<Request, Source, Row, Session>>,
+        fact: Option<&crate::facts::MssqlFact<Request, Source, Row>>,
         sample: culprit_protocol::ObservedSample<'_>,
     ) -> bool {
         let Some(point) = fact.and_then(crate::facts::MssqlFact::cache_measurement) else {

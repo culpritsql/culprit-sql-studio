@@ -14,7 +14,7 @@ use crate::{
 use culprit_model::{DatabaseIdentity, Result, SensitiveKind, StampLookup};
 use culprit_protocol::{CollectionStop, redact::FactShareDisposition};
 
-impl<Request: PageWaitRequest, Source, Row, Session> MssqlFact<Request, Source, Row, Session>
+impl<Request: PageWaitRequest, Source, Row> MssqlFact<Request, Source, Row>
 where
     Row: CompilerEvidence<Request = Request> + CompilationSample + AgentObservation,
 {

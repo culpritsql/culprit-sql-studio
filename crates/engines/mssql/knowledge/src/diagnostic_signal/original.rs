@@ -98,7 +98,7 @@ impl MssqlOriginalCondition {
     }
 }
 
-impl<Request, Source, Row, Session> crate::facts::MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {
     pub fn failure_point(&self) -> Option<&culprit_mssql_portable::plan::MssqlExtendedEventObservation> {
         let Self::MssqlExtendedEvent(event) = self else { return None };
         Some(event)

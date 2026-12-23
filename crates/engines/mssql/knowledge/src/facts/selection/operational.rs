@@ -17,7 +17,7 @@ use culprit_protocol::{
 };
 use serde::Serialize;
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
     /// The same request may have reservations and allocations. Each belongs to its own capture.
     pub fn matches_request_measurement(&self, dataset: MssqlDataset, context: &NativeReadContext) -> bool {
         match (dataset, self) {
@@ -104,7 +104,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
     }
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Serialize,
     Source: ActivityFocusSource + OperationalSource<Row>,

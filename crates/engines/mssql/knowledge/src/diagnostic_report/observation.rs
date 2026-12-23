@@ -69,7 +69,7 @@ impl<N: RequestSession, L: ActivityLock> PageEvidence<'_, RequestPoint<N, L>> {
     }
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Serialize,
 {

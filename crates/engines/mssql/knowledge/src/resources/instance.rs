@@ -98,7 +98,7 @@ pub struct MssqlIoWaitPoint {
 impl CurrentPoint for MssqlInstanceResourceObservation {
     const SOURCE: &'static str = INSTANCE_RESOURCES_SOURCE;
 
-    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+    fn select<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&Self> {
         let MssqlFact::MssqlInstanceResources(point) = fact else { return None };
         Some(point)
     }

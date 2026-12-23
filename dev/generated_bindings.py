@@ -447,7 +447,7 @@ def binding_owners():
             ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
-            ReadPhaseAccounting MssqlQualificationReadWork
+            PhaseSessionWork ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories

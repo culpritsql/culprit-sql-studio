@@ -103,7 +103,7 @@ use ts_rs::TS;
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MssqlFact<Request, Source, Row, Session> {
+pub enum MssqlFact<Request, Source, Row> {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
         result: Box<ActivityRequestMemoryFocusResult<Request>>,
@@ -201,7 +201,7 @@ pub enum MssqlFact<Request, Source, Row, Session> {
     GeoLink(Box<GeoReplicationSample>),
     HyperscaleReplica(Box<MssqlHyperscaleReplica>),
     AzureReplicaState(Box<MssqlAzureReplicaState>),
-    MssqlSessionReadWork(Box<MssqlSessionReadWork<MssqlQualificationReadWork<Session>>>),
+    MssqlSessionReadWork(Box<MssqlSessionReadWork<MssqlQualificationReadWork>>),
 
     // Source-observation header scopes
     MssqlReadableResources(Box<MssqlReadableResourceHistory>),
@@ -282,8 +282,8 @@ pub enum MssqlFact<Request, Source, Row, Session> {
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
 }
 
-impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
-    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, Session>
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
+    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row>
 {
     /// The scope supplies the authoritative dataset even when a restored header claims another one.
     pub fn snapshot_dataset<D: From<crate::dataset::MssqlDataset>>(
@@ -1024,8 +1024,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
     }
 }
 
-impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session> culprit_protocol::SamplePayload
-    for MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, Session>
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_protocol::SamplePayload
+    for MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row>
 {
     fn sample_scope(&self) -> culprit_model::MeasurementScope {
         use culprit_model::MeasurementScope;

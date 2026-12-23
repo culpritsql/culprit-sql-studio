@@ -9,7 +9,7 @@ use serde::Serialize;
 struct WireReadMetrics<'a, W> {
     #[serde(flatten)]
     client: &'a ClientReadMetrics,
-    native_session_work: Option<NativeSessionEnvelope<W>>,
+    native_session_work: Option<W>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +50,11 @@ struct UnqualifiedWork<'a> {
     interval: Option<&'a super::MssqlSessionReadInterval>,
 }
 
+#[derive(Serialize)]
+struct PhaseSession<'a> {
+    session: UnqualifiedWork<'a>,
+}
+
 impl<'a> From<&'a SourceSessionWork> for UnqualifiedWork<'a> {
     fn from(work: &'a SourceSessionWork) -> Self {
         if let Some(never) = work.qualification_work.as_deref() {
@@ -77,14 +82,14 @@ impl Serialize for Phase {
         #[derive(Serialize)]
         struct WirePhase<'a> {
             queries: u32,
-            metrics: WireReadMetrics<'a, UnqualifiedWork<'a>>,
+            metrics: WireReadMetrics<'a, PhaseSession<'a>>,
             session_setup: WireReadMetrics<'a, ()>,
         }
         WirePhase {
             queries: self.queries,
             metrics: WireReadMetrics {
                 client: &self.client,
-                native_session_work: self.session.as_ref().map(|work| NativeSessionEnvelope::new(work.into())),
+                native_session_work: self.session.as_ref().map(|work| PhaseSession { session: work.into() }),
             },
             session_setup: WireReadMetrics { client: &self.session_setup, native_session_work: None },
         }
@@ -362,17 +367,17 @@ pub fn qualification_gaps(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn assess_captured_qualification<Session>(
+pub fn assess_captured_qualification(
     dataset: Option<crate::dataset::MssqlDataset>,
     description_matches: bool,
     has_unconfirmed_work: bool,
-    work: Option<&super::MssqlSessionReadWork<accounting::MssqlQualificationReadWork<Session>>>,
+    work: Option<&super::MssqlSessionReadWork<accounting::MssqlQualificationReadWork>>,
     summary_work: Option<super::NativeSessionReadSummary>,
     source_database: Option<&culprit_model::DatabaseIdentity>,
     snapshot_bounds: Option<(&str, &str)>,
     request_budget: &CollectionBudget,
     source_queries: u32,
-    covers_source: impl FnOnce(&accounting::MssqlQualificationReadWork<Session>) -> bool,
+    covers_source: impl FnOnce(&accounting::MssqlQualificationReadWork) -> bool,
 ) -> Vec<culprit_protocol::RecipeQualificationGap> {
     let measured = if description_matches && !has_unconfirmed_work {
         work.and_then(|w| w.interval.as_ref()?.context.target.database())

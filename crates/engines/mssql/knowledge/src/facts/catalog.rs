@@ -6,7 +6,7 @@ use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DatasetFields;
 
-impl<Request, Source, Row, Session> From<CatalogRow> for MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> From<CatalogRow> for MssqlFact<Request, Source, Row> {
     fn from(row: CatalogRow) -> Self {
         match row {
             CatalogRow::Table(table) => Self::MssqlTable(table),
@@ -23,7 +23,7 @@ impl<Request, Source, Row, Session> From<CatalogRow> for MssqlFact<Request, Sour
     }
 }
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn catalog_read(&self) -> Option<CatalogRead> {
         Some(match self {
             Self::MssqlTable(_) => CatalogRead::Tables,
