@@ -23,8 +23,7 @@ macro_rules! check_list {
             $($check,)+
         }
 
-        // A list needs neither of these when nobody asks for them.
-        #[allow(dead_code)]
+        #[allow(dead_code, reason = "A list needs neither of these when nobody asks for them")]
         impl $list {
             pub const ALL: &'static [Self] = &[$(Self::$check,)+];
 

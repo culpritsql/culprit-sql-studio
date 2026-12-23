@@ -535,7 +535,7 @@ mod tests {
     };
 
     #[path = "../../../../tests/support/disclosure.rs"]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "The archive needs only some of the planted values")]
     mod disclosure_probe;
     mod fleet_fixture;
     mod window_comparison;

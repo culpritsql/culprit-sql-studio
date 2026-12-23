@@ -9,8 +9,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::*;
-#[allow(dead_code)]
-type SourceProfileAdmission = culprit_read::SourceProfileAdmission<RecipeSelector>;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::{BatchManifest, RowReceipt};
 use culprit_model::{
@@ -143,7 +141,6 @@ pub mod worker_starvation;
 pub use culprit_core::telemetry::fixture::{ReadOnlyFixture, Recovery};
 
 /// A read as the collector captured it, for a report that holds it. Tests of the Outbox and the stores check receipts.
-#[allow(dead_code)]
 pub fn captured_read(
     source: CollectionDescription,
     records: Vec<TelemetryRecord>,

@@ -83,73 +83,31 @@ fn export_source_catalog() {
 fn export_composed_reply_types() {
     use ts_rs::{Config, TS};
 
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "PublishedDatabaseResource")]
-    struct Resource(crate::published_resources::PublishedDatabaseResource);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "PublishedResources")]
-    struct Resources(crate::published_resources::PublishedResources);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "WarehouseArtifactReport")]
-    struct Artifacts(crate::WarehouseArtifactReport);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "WarehouseWindowReport")]
-    struct Window(crate::WarehouseWindowReport);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "FleetInventory")]
-    struct Inventory(crate::telemetry::FleetInventory);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "FleetTarget")]
-    struct Target(crate::telemetry::FleetTarget);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "FleetSchedule")]
-    struct Schedule(crate::telemetry::FleetSchedule);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "ScheduledCollection")]
-    struct Collection(crate::telemetry::ScheduledCollection);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "WarehouseIncidentView")]
-    struct IncidentView(crate::WarehouseIncidentView);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "RecipeQualificationSummary")]
-    struct QualificationSummary(crate::RecipeQualificationSummary);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "CollectionResource")]
-    struct ResourceDescription(crate::telemetry::CollectionResource);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "OutboxEntry")]
-    struct OutboxRow(crate::telemetry::OutboxEntry);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "OutboxStatus")]
-    struct OutboxState(crate::telemetry::OutboxStatus);
-
     let config = Config::from_env();
-    Resource::export(&config).unwrap();
-    Resources::export(&config).unwrap();
-    Artifacts::export(&config).unwrap();
-    Window::export(&config).unwrap();
-    Inventory::export(&config).unwrap();
-    Target::export(&config).unwrap();
-    Schedule::export(&config).unwrap();
-    Collection::export(&config).unwrap();
-    IncidentView::export(&config).unwrap();
-    QualificationSummary::export(&config).unwrap();
-    ResourceDescription::export(&config).unwrap();
-    OutboxRow::export(&config).unwrap();
-    OutboxState::export(&config).unwrap();
+    macro_rules! export {
+        ($($name:literal: $reply:ty,)+) => {$({
+            #[derive(TS)]
+            #[allow(dead_code, reason = "Only its TypeScript declaration is used")]
+            #[ts(rename = $name)]
+            struct Reply($reply);
+            Reply::export(&config).unwrap();
+        })+};
+    }
+    export! {
+        "PublishedDatabaseResource": crate::published_resources::PublishedDatabaseResource,
+        "PublishedResources": crate::published_resources::PublishedResources,
+        "WarehouseArtifactReport": crate::WarehouseArtifactReport,
+        "WarehouseWindowReport": crate::WarehouseWindowReport,
+        "FleetInventory": crate::telemetry::FleetInventory,
+        "FleetTarget": crate::telemetry::FleetTarget,
+        "FleetSchedule": crate::telemetry::FleetSchedule,
+        "ScheduledCollection": crate::telemetry::ScheduledCollection,
+        "WarehouseIncidentView": crate::WarehouseIncidentView,
+        "RecipeQualificationSummary": crate::RecipeQualificationSummary,
+        "CollectionResource": crate::telemetry::CollectionResource,
+        "OutboxEntry": crate::telemetry::OutboxEntry,
+        "OutboxStatus": crate::telemetry::OutboxStatus,
+    }
 }
 
 #[test]

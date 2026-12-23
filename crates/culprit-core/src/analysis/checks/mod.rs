@@ -119,9 +119,8 @@ macro_rules! check_table {
             [$($area,)+].into_iter().flatten().copied()
         }
 
-        // It's only matched, to prove that the table has every entry of every list.
         const _: () = {
-            #[allow(dead_code)]
+            #[allow(dead_code, reason = "It's only matched, to prove that the table has every entry of every list")]
             enum Listed {
                 Shared(Shared),
                 Mssql(Mssql),

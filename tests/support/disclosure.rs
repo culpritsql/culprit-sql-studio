@@ -34,12 +34,11 @@ pub fn reported_client() -> String {
     format!("Server=tcp:zz;App={APPLICATION};Pwd={PASSWORD}")
 }
 /// That name as a record has it that was stored before a client's name was cleaned as it is read.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub fn stored_client() -> culprit_model::ClientName {
     serde_json::from_value(reported_client().into()).unwrap()
 }
-/// Not every package that shares this file plants a client.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub const SHOWN_CLIENT: &str = "Server=tcp:zz;App=QqAppl9sKw3t;Pwd=…";
 
 pub fn planted_sql() -> String {
@@ -101,8 +100,8 @@ pub fn violation(output: &str) -> Option<String> {
     [COLUMN, TABLE, SCHEMA].into_iter().find_map(|name| cut_name(&folded, name))
 }
 
-/// The names that `output` should show and doesn't. Not every package that shares this file asks.
-#[allow(dead_code)]
+/// The names that `output` should show and doesn't.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub fn hidden_names(output: &str, names: &[&'static str]) -> Vec<&'static str> {
     names.iter().copied().filter(|name| !output.contains(name)).collect()
 }

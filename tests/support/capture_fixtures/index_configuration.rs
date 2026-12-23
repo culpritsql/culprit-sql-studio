@@ -129,7 +129,6 @@ fn configuration(case: IndexConfigurationCase, parent: Parent<'_>) -> MssqlIndex
 }
 
 /// Gives the first index a filter with this SQL.
-#[allow(dead_code)]
 pub fn plant_filter(rows: &mut [TelemetryRecord], sql: &str) {
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!("not an index") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

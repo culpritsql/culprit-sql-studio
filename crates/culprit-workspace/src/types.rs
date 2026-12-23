@@ -199,7 +199,6 @@ mod auth_bindings {
 
     /// What the person needs to finish a device-code sign-in.
     #[derive(Serialize, TS)]
-    #[allow(dead_code)]
     pub(super) struct DeviceCodePrompt {
         pub user_code: String,
         pub verification_uri: String,
@@ -212,7 +211,6 @@ mod auth_bindings {
     /// Device-code sign-in progress, for whoever shows it (the CLI prints, the app opens a dialog).
     #[derive(Serialize, TS)]
     #[serde(tag = "state", rename_all = "lowercase")]
-    #[allow(dead_code)]
     pub(super) enum SignInEvent {
         Code { prompt: DeviceCodePrompt },
         Done,

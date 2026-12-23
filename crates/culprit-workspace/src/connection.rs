@@ -64,7 +64,10 @@ pub enum ConnectionEdit<'a> {
 #[cfg(any(feature = "collector", test))]
 const MAX_CACHED_PROVIDERS: usize = 256;
 
-#[cfg_attr(not(any(feature = "collector", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "collector", test)),
+    allow(dead_code, reason = "Only the collector takes a provider out of the cache again")
+)]
 pub(crate) struct CachedProvider {
     route_revision: String,
     spec_digest: String,

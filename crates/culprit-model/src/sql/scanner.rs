@@ -253,7 +253,6 @@ pub(crate) struct Scanner<'a, 'grammar> {
     offset: usize,
     prev_word_is_e: bool,
     stopped: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
     steps: usize,
 }
 
