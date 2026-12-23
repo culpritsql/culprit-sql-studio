@@ -800,10 +800,6 @@ pub trait Dialect: Send + Sync {
     /// the engine has no table-level statistics refresh statement.
     fn refresh_statistics(&self, target: &str) -> Option<String>;
 
-    /// End another session (rolling its transaction back), by the id the engine shows for it; `None` when the engine
-    /// has no sessions to end or the target session id lacks required node/generation qualification.
-    fn end_session(&self, session: &str) -> Option<String>;
-
     /// Optional syntax for native expressions embedded in plans.
     fn plan_expressions(&self) -> Option<&dyn crate::plan::PlanExpressions> {
         None
@@ -829,7 +825,9 @@ pub trait Dialect: Send + Sync {
         None
     }
 
-    /// Typed product-generated session termination advice (`KILL`, `pg_terminate_backend`, `KILL QUERY`).
+    /// Typed advice that ends another session and rolls its transaction back (`KILL`, `pg_terminate_backend`,
+    /// `KILL QUERY`), by the id the engine shows for it. `None` when the engine has no sessions to end or the id lacks
+    /// the node and generation that it needs.
     fn end_session_advice(&self, _session: &str) -> Option<crate::AdviceSql> {
         None
     }

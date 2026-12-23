@@ -192,7 +192,6 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
         mysql_profile.dialect().create_index(&index(Online::No)).unwrap().ends_with("ALGORITHM=INPLACE LOCK=NONE;")
     );
     let filtered = NewIndex { filter: Some("([is_deleted]=(0))"), ..index(Online::Yes) };
-    assert_eq!(postgres_profile.dialect().end_session("42").as_deref(), Some("SELECT pg_terminate_backend(42);"));
     assert_eq!(
         mysql_profile.dialect().refresh_statistics("`shop`.`orders`").as_deref(),
         Some("ANALYZE TABLE `shop`.`orders`;")
@@ -202,7 +201,7 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
     // Unsupported operations return None rather than SQL comments masquerading as executable DDL.
     assert!(clickhouse_profile.dialect().create_index(&index(Online::No)).is_none());
     assert!(clickhouse_profile.dialect().refresh_statistics("`analytics`.`events`").is_none());
-    assert!(roster.require(&engine_ids::SQLITE).unwrap().spec().dialect().end_session("1").is_none());
+    assert!(roster.require(&engine_ids::SQLITE).unwrap().spec().dialect().end_session_advice("1").is_none());
 }
 
 #[test]

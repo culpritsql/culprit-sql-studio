@@ -184,6 +184,9 @@ fn legacy_bare_string_advice_in_saved_wire_types_is_refused() {
 fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = |id: &EngineId| roster.require(id).unwrap();
+    let ending = |id: &EngineId, session: &str| {
+        crate::fixture_admission::granted_advice(id, owner(id).dialect().end_session_advice(session).as_ref())
+    };
 
     let keys = vec!["status".to_string(), "created_at DESC".to_string()];
     let include = vec!["total".to_string()];
@@ -208,7 +211,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     );
     assert_eq!(pg_d.drop_index("public", "orders", "ix_old"), "DROP INDEX CONCURRENTLY public.ix_old;");
     assert_eq!(pg_d.refresh_statistics("public.orders").as_deref(), Some("ANALYZE public.orders;"));
-    assert_eq!(pg_d.end_session("42").as_deref(), Some("SELECT pg_terminate_backend(42);"));
+    assert_eq!(ending(&engine_ids::POSTGRES, "42").as_deref(), Some("SELECT pg_terminate_backend(42);"));
 
     // YugabyteDB
     let yb = owner(&engine_ids::YUGABYTE);
@@ -244,7 +247,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         "ALTER TABLE `shop`.`orders` DROP INDEX `ix_old`, ALGORITHM=INPLACE, LOCK=NONE;"
     );
     assert_eq!(my_d.refresh_statistics("`shop`.`orders`").as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
-    assert_eq!(my_d.end_session("42").as_deref(), Some("KILL 42;"));
+    assert_eq!(ending(&engine_ids::MYSQL, "42").as_deref(), Some("KILL 42;"));
 
     // SQL Server
     let ms = owner(&engine_ids::MSSQL);
@@ -258,7 +261,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     );
     assert_eq!(ms_d.drop_index("dbo", "orders", "ix_old"), "DROP INDEX [ix_old] ON [dbo].[orders];");
     assert_eq!(ms_d.refresh_statistics("[dbo].[orders]").as_deref(), Some("UPDATE STATISTICS [dbo].[orders];"));
-    assert_eq!(ms_d.end_session("42").as_deref(), Some("KILL 42;"));
+    assert_eq!(ending(&engine_ids::MSSQL, "42").as_deref(), Some("KILL 42;"));
 
     // SQLite
     let sq = owner(&engine_ids::SQLITE);
@@ -280,7 +283,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     );
     assert_eq!(sq_d.drop_index("main", "orders", "ix_old"), "DROP INDEX IF EXISTS \"main\".\"ix_old\";");
     assert_eq!(sq_d.refresh_statistics("\"main\".\"orders\"").as_deref(), Some("ANALYZE \"main\".\"orders\";"));
-    assert_eq!(sq_d.end_session("42"), None);
+    assert_eq!(ending(&engine_ids::SQLITE, "42"), None);
 
     // ClickHouse
     let ch = owner(&engine_ids::CLICKHOUSE);
@@ -288,7 +291,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
     assert_eq!(ch_d.create_index(&pg_idx), None);
     assert_eq!(ch_d.drop_index("default", "events", "ix_old"), "ALTER TABLE `default`.`events` DROP INDEX `ix_old`;");
     assert_eq!(ch_d.refresh_statistics("`default`.`events`"), None);
-    assert_eq!(ch_d.end_session("q-1").as_deref(), Some("KILL QUERY WHERE query_id = 'q-1' SYNC;"));
+    assert_eq!(ending(&engine_ids::CLICKHOUSE, "q-1").as_deref(), Some("KILL QUERY WHERE query_id = 'q-1' SYNC;"));
 
     // Deadlock RCSI & write-lock hint SQL pins
     let mut dl = Deadlock::new(

@@ -685,11 +685,15 @@ mod tests {
         assert_eq!(PLAN_POLICY.dialect().quote("a`b\\c").unwrap(), r"`a\`b\\c`");
         assert!(PROFILE.session_advice("RESET").is_none());
         assert!(PROFILE.session_actions().is_empty());
-        assert_eq!(
-            PLAN_POLICY.dialect().end_session("read'er\\job").as_deref(),
-            Some(r"KILL QUERY WHERE query_id = 'read\'er\\job' SYNC;"),
-        );
-        assert!(PLAN_POLICY.dialect().end_session("query\nother").is_none());
+        // The client chooses the query ID, so neither a quote nor a backslash in it may end the literal.
+        for (id, literal) in [(r"read'er\job", r"'read''er\\job'"), (r"x\' OR 1=1 --", r"'x\\'' OR 1=1 --'")] {
+            let kill = PLAN_POLICY.dialect().end_session_advice(id).unwrap();
+            assert_eq!(
+                kill.render(culprit_model::AdviceDisclosure::Granted, PLAN_POLICY.dialect(), grammar).unwrap(),
+                format!("KILL QUERY WHERE query_id = {literal} SYNC;"),
+            );
+        }
+        assert!(PLAN_POLICY.dialect().end_session_advice("query\nother").is_none());
     }
 
     #[test]

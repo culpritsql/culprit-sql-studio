@@ -59,9 +59,6 @@ impl Dialect for Writing {
     fn refresh_statistics(&self, _: &str) -> Option<String> {
         None
     }
-    fn end_session(&self, _: &str) -> Option<String> {
-        None
-    }
     fn online_index_ddl(&self) -> OnlineIndexDdlKind {
         self.0
     }

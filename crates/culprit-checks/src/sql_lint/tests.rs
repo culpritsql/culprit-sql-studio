@@ -55,10 +55,6 @@ impl Dialect for FixtureDialect {
     fn refresh_statistics(&self, _: &str) -> Option<String> {
         None
     }
-
-    fn end_session(&self, _: &str) -> Option<String> {
-        None
-    }
 }
 
 static PROFILE: Profile = Profile {

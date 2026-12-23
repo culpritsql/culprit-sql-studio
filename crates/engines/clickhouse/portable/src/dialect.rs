@@ -23,11 +23,6 @@ impl Dialect for ClickHouse {
     fn refresh_statistics(&self, _: &str) -> Option<String> {
         None
     }
-    fn end_session(&self, session: &str) -> Option<String> {
-        validate_session_id(session).is_ok().then(|| {
-            format!("KILL QUERY WHERE query_id = '{}' SYNC;", session.replace('\\', "\\\\").replace('\'', "\\'"))
-        })
-    }
 
     fn create_index_advice(&self, _: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         None

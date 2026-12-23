@@ -51,10 +51,6 @@ impl Dialect for Timescale {
         Postgres.refresh_statistics(target)
     }
 
-    fn end_session(&self, session: &str) -> Option<String> {
-        Postgres.end_session(session)
-    }
-
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};

@@ -42,10 +42,6 @@ impl Dialect for Mysql {
         Some(format!("ANALYZE TABLE {target};"))
     }
 
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("KILL {session};"))
-    }
-
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};

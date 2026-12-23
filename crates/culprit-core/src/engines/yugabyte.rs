@@ -327,7 +327,7 @@ mod tests {
             "x/".repeat(1000),
         ] {
             assert!(yugabyte_profile.validate_session_id(&id).is_err(), "{id}");
-            assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session(&id).is_none());
+            assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session_advice(&id).is_none());
         }
     }
 }

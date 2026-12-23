@@ -59,10 +59,6 @@ impl Dialect for Sqlite {
         Some(format!("ANALYZE {target};"))
     }
 
-    fn end_session(&self, _session: &str) -> Option<String> {
-        None
-    }
-
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceRelation, AdviceSql};

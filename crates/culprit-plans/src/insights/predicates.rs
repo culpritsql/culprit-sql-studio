@@ -555,9 +555,6 @@ mod relocated_predicate_tests {
         fn refresh_statistics(&self, _: &str) -> Option<String> {
             None
         }
-        fn end_session(&self, _: &str) -> Option<String> {
-            None
-        }
         fn plan_expressions(&self) -> Option<&dyn culprit_model::plan::PlanExpressions> {
             Some(self)
         }

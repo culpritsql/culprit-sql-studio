@@ -141,14 +141,6 @@ impl Dialect for Yugabyte {
     fn refresh_statistics(&self, target: &str) -> Option<String> {
         Some(format!("ANALYZE {target};"))
     }
-    fn end_session(&self, session: &str) -> Option<String> {
-        let (node, pid, started) = session_target(session).ok()?;
-        Some(format!(
-            "SELECT pg_catalog.pg_terminate_backend(a.pid) FROM pg_catalog.pg_stat_activity a\nWHERE a.pid = {pid} AND a.datname = pg_catalog.current_database()\n  AND a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()\n  AND COALESCE(a.application_name, '') <> 'culprit' AND a.backend_start = '{}'::timestamptz\n  AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text, '-', '') = '{}';",
-            started.replace('\'', "''"),
-            node
-        ))
-    }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};

@@ -146,10 +146,6 @@ impl Dialect for Postgres {
         Some(format!("ANALYZE {target};"))
     }
 
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("SELECT pg_terminate_backend({session});"))
-    }
-
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
