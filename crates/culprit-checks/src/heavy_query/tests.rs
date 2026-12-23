@@ -306,6 +306,31 @@ fn a_scan_is_fixed_by_what_it_keeps_and_what_the_runs_return() {
     assert!(!decided(unfiltered, None, |_, case| matches!(case.remedy, Remedy::ScanStep(_))));
 }
 
+/// A whole table read is the reason only in a plan too cheap to have a costliest step. Beside one, the fix is not
+/// about the scan.
+#[test]
+fn a_scan_beside_a_costlier_step_is_not_the_reason() {
+    let found = |join_cost: f64, scan_cost: f64| {
+        let kept = INDEX_KEEPS_AT_MOST * 2.0 * 100_000.0;
+        let scan = one(READ, |q| {
+            let scan = plan(NodeKind::Scan, scan_cost, |scan| {
+                (scan.predicate, scan.table_rows, scan.est_rows) = (Some("day > 7".into()), Some(100_000.0), kept);
+            });
+            let mut joined = under(scan, NodeKind::Join, |join| {
+                (join.self_cost, join.subtree_cost) = (join_cost, join_cost + scan_cost);
+            });
+            joined.total_cost = join_cost + scan_cost;
+            q.plan = Some(joined);
+            q.rows = Some(kept * q.executions);
+        });
+        decided(scan.table("orders", |table| table.rows = Some(100_000.0)), None, |_, case| {
+            (matches!(case.remedy, Remedy::ScanStep(_)), case.plan_node)
+        })
+    };
+    assert_eq!(found(60.0, 39.0), (true, Some(1)));
+    assert_eq!(found(60.0, 40.0), (false, Some(100)));
+}
+
 /// The plan's own advice for its costliest step comes before the general one.
 #[test]
 fn the_costliest_step_brings_its_own_advice() {

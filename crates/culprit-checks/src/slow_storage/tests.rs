@@ -323,6 +323,27 @@ fn storage_is_slow_from_twenty_milliseconds_a_read_and_ten_a_log_write() {
     assert_eq!(both.metrics[0].value, 30.0, "a file nobody read adds no time");
 }
 
+/// A file that knows only the number of its reads or only their time leaves the average to the files beside it.
+#[test]
+fn reads_without_a_count_or_a_time_add_nothing() {
+    let time = Some(120_000.0);
+    for (reads, read_ms) in [
+        (0.0, time),
+        (-4_000.0, time),
+        (f64::NAN, time),
+        (f64::INFINITY, time),
+        (4_000.0, None),
+        (4_000.0, Some(-120_000.0)),
+        (4_000.0, Some(f64::NAN)),
+        (4_000.0, Some(f64::INFINITY)),
+    ] {
+        let partial = FileIo { reads, read_ms, ..file("partial") };
+        let found = slow_files(&scan(vec![partial, file("whole")])).pop().unwrap();
+        assert_eq!((found.metrics[0].value, found.metrics[1].value), (30.0, 4_000.0), "{reads} reads, {read_ms:?}");
+        assert_eq!(found.facts.storage_files, [file("whole").reference()]);
+    }
+}
+
 #[test]
 fn a_large_read_needs_every_file_to_say_how_much_it_moved() {
     let summary = |kilobytes: f64, second: Option<f64>| {

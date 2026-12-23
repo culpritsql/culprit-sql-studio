@@ -119,15 +119,13 @@ fn slow_groups(files: &[FileIo]) -> Vec<FileGroup<'_>> {
             FileKind::Log => true,
             FileKind::Other => continue,
         };
+        // An operation nobody counted or timed says nothing about its time.
         if !timed_storage_operation(f) {
             continue;
         }
         let (ops, ms, bytes) =
             if write { (f.writes, f.write_ms, f.write_bytes) } else { (f.reads, f.read_ms, f.read_bytes) };
-        // An operation nobody timed says nothing about its time.
-        let Some(ms) = ms.filter(|ms| ms.is_finite() && *ms >= 0.0 && ops.is_finite() && ops > 0.0) else {
-            continue;
-        };
+        let Some(ms) = ms else { continue };
         let index = groups.iter().position(|group| group.accepts(f)).unwrap_or_else(|| {
             groups.push(FileGroup {
                 files: Vec::new(),
