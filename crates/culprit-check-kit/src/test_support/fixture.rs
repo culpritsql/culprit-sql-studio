@@ -24,6 +24,7 @@ pub struct ScanFixture {
     pub(super) engine: Engine,
     fields: SnapshotBaseFields,
     outcomes: BTreeMap<&'static str, SourceState>,
+    unread: Vec<&'static str>,
 }
 
 impl ScanFixture {
@@ -90,7 +91,7 @@ impl ScanFixture {
             notes: Vec::new(),
             sources: Vec::new(),
         };
-        Self { engine, fields, outcomes: BTreeMap::new() }
+        Self { engine, fields, outcomes: BTreeMap::new(), unread: Vec::new() }
     }
 
     /// Change anything the shorter methods don't cover.
@@ -192,11 +193,17 @@ impl ScanFixture {
         self
     }
 
+    /// The scan never mentions this source, as when its engine has no such read.
+    pub fn unread(mut self, name: &'static str) -> Self {
+        self.unread.push(name);
+        self
+    }
+
     /// Settle the coverage and assemble the scan with Model's own constructor.
     pub fn admit(mut self) -> FixtureScan {
         let mut coverage = Coverage::with(CAPABILITIES.to_vec(), Vec::new());
         for (name, rows) in read_rows(&self.fields) {
-            if !self.outcomes.contains_key(name) {
+            if !self.outcomes.contains_key(name) && !self.unread.contains(&name) {
                 coverage.completed(&source(name), rows);
             }
         }

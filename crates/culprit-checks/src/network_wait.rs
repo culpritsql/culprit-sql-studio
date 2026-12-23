@@ -212,3 +212,6 @@ fn words(wait: &NetworkWait<'_>, handle: Handle) -> Words {
     words.verify = vec![t!("check.network_wait.verify")];
     words
 }
+
+#[cfg(test)]
+mod tests;

@@ -526,3 +526,6 @@ fn word_tail_observation(
 pub fn runtime_variation_fix() -> Fix {
     Fix { summary: t!("check.parameter_sensitive.fix.investigate"), sql: None, cost: None }
 }
+
+#[cfg(test)]
+mod tests;

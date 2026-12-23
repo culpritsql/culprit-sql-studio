@@ -3,9 +3,10 @@
 use culprit_model::{
     CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId, IndexState,
-    IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor, Profile,
-    QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor,
+    Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
+    catalog_key,
     dialect::{
         Backslash, DashCommentRule, DoubleQuote, GrammarProfile, IdentifierQuote, MaintenanceGrammar, PredicateCase,
         PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -317,7 +318,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
     ReportingProfile {
         unavailable_wait_categories: None,
         query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
-        lock_history: |_| unreachable!(),
+        lock_history: |_| LockHistory { capture: LockCapture::Existing(KEY_TEXT), label: KEY_TEXT },
         integrity_history_note: None,
         statement_metrics: StatementMetricValues {
             planning: PlanningStep::Planning,

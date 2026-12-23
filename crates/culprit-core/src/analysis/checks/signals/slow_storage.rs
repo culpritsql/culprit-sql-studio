@@ -3,8 +3,6 @@
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
 use culprit_checks::slow_storage::SlowStorageDiagnosis;
-#[cfg(test)]
-use culprit_model::t;
 
 check!(SlowStorageCheck: culprit_checks::slow_storage::DECLARATION, kit = run);
 

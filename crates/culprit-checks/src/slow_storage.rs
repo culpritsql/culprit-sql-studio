@@ -543,3 +543,6 @@ fn metric_evidence(slow: &SlowFiles) -> Vec<MetricEvidence> {
     }
     metrics
 }
+
+#[cfg(test)]
+mod tests;
