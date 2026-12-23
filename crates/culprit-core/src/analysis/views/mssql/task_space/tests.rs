@@ -89,7 +89,7 @@ fn user_internal_and_overlapping_activity_choose_different_investigations_withou
     assert!(internal.investigation.contains("index rebuild"));
     assert!(internal.explanation.contains("do not establish a spill"));
 
-    row.user_allocated_pages = original.user_allocated_pages.clone();
+    row.user_allocated_pages = original.user_allocated_pages;
     let mixed = entry(&row);
     assert_eq!(mixed.activity, TaskAllocationActivity::Mixed);
     assert_eq!(mixed.investigation, t!("view.task_space.investigate.mixed"));

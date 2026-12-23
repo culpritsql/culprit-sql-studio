@@ -369,7 +369,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                     culprit_core::facts::MssqlFact::ExecutionGrant(grant),
                 )) => {
                     assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
-                    assert_eq!(grant.used_kibibytes.as_deref(), Some("0"));
+                    assert_eq!(grant.used_kibibytes, Some(culprit_model::Counter::new(0)));
                     assert!(grant.resource.is_none());
                     assert!(grant.ideal_kibibytes.is_none());
                     assert_eq!(grant.native_properties["resource_semaphore_id"], "0");

@@ -2,6 +2,7 @@
 //! after those clients retire; the report and copied receipt rows never become native reader authority.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::{
     plan_cache::definitions::MssqlRetainedPlanDefinition,
     request_work::memory::{ExecutionGrantState, RequestGrantAssociation},
@@ -227,7 +228,7 @@ impl ScalarGrantArchive for Archive {
         assert!(!matches_native_statement(request, &another_statement));
         let demand = ScalarGrantWait {
             requested_kibibytes: requested_kibibytes(waiter)?,
-            wait_ms: waiter.wait_ms.as_deref().ok_or_else(invalid)?.parse().map_err(|_| invalid())?,
+            wait_ms: waiter.wait_ms.map(Counter::get).ok_or_else(invalid)?,
         };
         self.waiter = Some(waiter.clone());
         Ok(demand)
@@ -461,7 +462,7 @@ fn actor_grant<'a>(point: &'a MemoryPoint, actor: &NativeActivityIdentity) -> Re
 }
 
 fn requested_kibibytes(grant: &ExecutionGrantObservation) -> Result<u64> {
-    grant.requested_kibibytes.as_deref().ok_or_else(invalid)?.parse().map_err(|_| invalid())
+    grant.requested_kibibytes.map(Counter::get).ok_or_else(invalid)
 }
 
 fn require_holder_report(point: &MemoryPoint, holder: &ExecutionGrantObservation) {
@@ -481,8 +482,8 @@ fn qualify_waiter<'a>(
     assert_eq!(waiter.request_association, RequestGrantAssociation::GenerationChecked);
     assert_eq!(waiter.statement_relationship, GrantStatementRelationship::ObservedCurrentStatement);
     assert_eq!(waiter.state, ExecutionGrantState::Waiting);
-    assert!(waiter.wait_ms.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|value| value > 0)));
-    assert!(matches!(waiter.granted_kibibytes.as_deref(), None | Some("0")));
+    assert!(waiter.wait_ms.is_some_and(|wait| wait.get() > 0));
+    assert!(matches!(waiter.granted_kibibytes.map(Counter::get), None | Some(0)));
     assert!(matches_native_statement(request, statement));
     let mut held = point.grants.iter().filter(|row| row.identity == original_holder.identity);
     let holder = held.next().ok_or_else(invalid)?;
