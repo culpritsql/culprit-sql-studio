@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 pub(crate) mod index_operations;
 mod paired;
 pub(super) const HEADER_BEFORE: usize = 4;
@@ -15,7 +16,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, SourceState};
+use culprit_model::SourceState;
 use culprit_protocol::SourceShutdown;
 
 pub(crate) fn reader(replies: Vec<ReadResult<Vec<Rec>>>) -> ActivityReader<FakeRead> {
@@ -84,7 +85,7 @@ async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_
 async fn denied_boxed_authority_preserves_waits_but_never_reads_headers_or_verifies_none_equals_none() {
     let selected = boxed_context();
     let wait = replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("edition", Val::Int(3))]);
-    let denied = || Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
+    let denied = || Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut reader = reader_with_identity(
         vec![
             Ok(vec![crate::instance::test_support::metadata()]),

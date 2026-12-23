@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_model::{
     blocking::{MetadataQueueIssue, MetadataQueueStatus, OutputBlockingStatus},
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     identity::DatabaseIdentity,
 };
 use culprit_protocol::{
@@ -620,7 +620,7 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut sql_denied = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
-    sql_denied[5] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "controlled optional SQL denial")));
+    sql_denied[5] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, trace) = open_source(sql_denied, &request, Some(1));
     trace.change_generation_at(6);
     let error = source.describe().await.unwrap_err();

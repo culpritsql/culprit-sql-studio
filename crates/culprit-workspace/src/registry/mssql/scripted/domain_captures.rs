@@ -875,10 +875,8 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 
-    let denied = culprit_model::error::Error::new(culprit_model::error::ErrorCode::PermissionDenied, "fixture denied");
-    for (input, expected) in
-        [(Ok(vec![]), SourceState::Empty), (Err(ScriptError::Source(denied)), SourceState::Unavailable)]
-    {
+    let denied = scripted::refusal(culprit_model::error::ErrorCode::PermissionDenied, 300);
+    for (input, expected) in [(Ok(vec![]), SourceState::Empty), (Err(denied), SourceState::Unavailable)] {
         let (mut source, trace) = super::source(server_replies(input), &server_request, Some(1));
         let description = source.describe().await.unwrap();
         let snapshot = description.observation.snapshot().unwrap();

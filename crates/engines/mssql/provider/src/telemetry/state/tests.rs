@@ -9,6 +9,7 @@ use culprit_mssql_knowledge::{
     operations::{queues::QueueKind, storage::OperationalRows},
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
     resources::counter_capture::{CounterRead, CounterRows},
+    session::scripted::refusal,
 };
 
 fn identity() -> Rec {
@@ -94,7 +95,7 @@ fn source_with_properties(
         }
         replies.push(Ok(vec![pressure(false)]));
         replies.push(if fail_files && kind == native::Kind::Filegroups {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture permission denied")))
+            Err(refusal(ErrorCode::PermissionDenied, 300))
         } else {
             Ok(match kind {
                 native::Kind::Sequences => vec![sequence()],
@@ -149,11 +150,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
                 Ok(vec![pressure(false)]),
                 Ok(vec![culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row()]),
             ]);
-            replies.push(if links {
-                Ok(Vec::new())
-            } else {
-                Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))
-            });
+            replies.push(if links { Ok(Vec::new()) } else { Err(refusal(ErrorCode::PermissionDenied, 300)) });
         }
         replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
         let budget = crate::telemetry::streamed::catalog_budget(&CollectionBudget::default());
@@ -471,6 +468,29 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
     assert!(!point::families().iter().any(|family| family.source().name == crate::sources::PLAN_CACHE_USE.name));
 }
 
+/// In production the closing clock found no connection, and the denial was reported as a changed source.
+#[tokio::test]
+async fn a_denied_plan_cache_is_unavailable_and_the_capture_completes_on_its_own_connection() {
+    let subject::Identity::Database { database, .. } = database_context() else { panic!("a database scope") };
+    let target = culprit_protocol::CollectionTarget::Database(database);
+    let approval = crate::telemetry::scripted_profile::builtin(target, SourcePartition::Target, Some(true), || true);
+    let budget = budget();
+    let mut source = crate::telemetry::query_plan::from_reader(
+        point_reader(Err(refusal(ErrorCode::PermissionDenied, 300)))
+            .with_generation(1)
+            .with_binding(approval.guard().clone()),
+        QueryPlanPoint::CacheSummary,
+        budget.max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    );
+    let frame = source.observe().await.unwrap();
+    let [coverage] = frame.sources.as_slice() else { panic!("one source") };
+    assert_eq!((coverage.state, coverage.error_code), (SourceState::Unavailable, Some(ErrorCode::PermissionDenied)));
+    assert!(matches!(frame.rows, QueryPlanRows::CacheSummary(None)), "a denied counter is never zero");
+    assert!(source.verify().await.unwrap());
+}
+
 #[tokio::test]
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
     use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
@@ -484,7 +504,7 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
         Ok(vec![pressure(false)]),
         Ok(vec![option_row()]),
         Ok(vec![pressure(false)]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![pressure(false)]),
         Ok(vec![forced_row()]),
         Ok(vec![pressure(false)]),
@@ -518,7 +538,7 @@ async fn failed_tuning_layout_never_retries_metadata_or_runs_unusable_source_or_
         Ok(vec![identity()]),
         Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
         Ok(vec![pressure(false)]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture metadata denied"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
     ];

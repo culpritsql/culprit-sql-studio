@@ -7,7 +7,7 @@ use culprit_core::{
 };
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     time::SourceContinuity,
 };
@@ -205,7 +205,7 @@ async fn cleanup_horizon_permission_denial_and_stops_never_fabricate_empty_or_ru
     let request = cleanup_request();
 
     // 1. Permission denial marks OPEN_TRANSACTIONS unavailable while keeping independent version-store facts.
-    let denied = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "denied open transactions")));
+    let denied = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut src, _) = source(cleanup_replies(denied), &request, Some(1));
     let description = src.describe().await.unwrap();
     let coverage = horizon_coverage(&description);
@@ -409,7 +409,7 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
             Ok(vec![platform.clone()]),
             Ok(vec![azure_primary]),
             Ok(vec![open_transaction_row()]),
-            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "tempdb version store unavailable"))),
+            Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
             Ok(vec![pvs_layout_row(5, 12, 1, 1)]),
             Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
             Ok(vec![pvs_row()]),

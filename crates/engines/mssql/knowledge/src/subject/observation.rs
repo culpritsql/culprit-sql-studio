@@ -127,11 +127,12 @@ impl<'a> HeldSubject<'a> {
     }
     pub(crate) fn check(&self, io: &impl SqlServerSession) -> Result<()> {
         let generation = io.connection_generation();
-        if self.instance_generation.is_some_and(|original| generation != Some(original)) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        // The binding remembers what ended the connection, so it answers first.
         if let Some(binding) = self.binding {
             binding.guard().check_connection(generation)?;
+        }
+        if self.instance_generation.is_some_and(|original| generation != Some(original)) {
+            return Err(CollectionStop::SourceChanged.error());
         }
         if let Identity::LocalDatabase(owner) = self.owner {
             owner.check_transport(generation)?;

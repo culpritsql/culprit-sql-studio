@@ -1,5 +1,6 @@
 pub(crate) use super::fixture::{epoch_fields, row};
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{IdentityDetail, ReadOptions},
     instance::test_support::{epoch, metadata},
@@ -7,7 +8,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{DatabaseIdentity, Error, ErrorCode};
+use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_mssql_knowledge::ID;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget};
 
@@ -172,9 +173,10 @@ async fn recovery_or_process_changes_invalidate_the_same_file_and_database_numbe
 
 #[tokio::test]
 async fn permission_gaps_stay_unqualified_but_terminal_native_failures_stop_before_more_sql() {
-    let denied = Error::new(ErrorCode::PermissionDenied, "fixture denied");
-    let mut partial =
-        reader(vec![Ok(vec![metadata()]), Err(denied.into()), Ok(vec![row(3)])], IdentityDetail::Endpoint);
+    let mut partial = reader(
+        vec![Ok(vec![metadata()]), Err(refusal(ErrorCode::PermissionDenied, 300)), Ok(vec![row(3)])],
+        IdentityDetail::Endpoint,
+    );
     let authority = initial(&mut partial).await.unwrap();
     assert!(!authority.is_qualified());
     assert_eq!(authority.qualification_error, Some(ErrorCode::PermissionDenied));

@@ -48,7 +48,7 @@ use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
 #[cfg(test)]
 use crate::value::Rec;
 #[cfg(test)]
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 #[cfg(test)]
 use culprit_protocol::activity::ActivityWaitOwner;
 

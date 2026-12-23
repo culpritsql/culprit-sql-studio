@@ -9,15 +9,9 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit},
     runtime_measurement::MeasurementValue,
 };
-use culprit_model::{
-    MeasurementScope,
-    error::{Error, ErrorCode},
-    time::ResetMarker,
-};
+use culprit_model::{MeasurementScope, error::ErrorCode, time::ResetMarker};
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::native_test_support::scripted::{
-    self, ScriptError, instance_epoch, instance_metadata, replace,
-};
+use culprit_mssql_provider::native_test_support::scripted::{self, instance_epoch, instance_metadata, replace};
 use culprit_mssql_provider::sources;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
@@ -62,8 +56,7 @@ fn instance_counter_row(at: &str) -> NativeRow {
 }
 
 async fn capture_instance_counters(rows: Vec<NativeRow>) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let unsupported =
-        || Err(ScriptError::Source(Error::new(ErrorCode::Unsupported, "other operational families unavailable")));
+    let unsupported = || Err(scripted::refusal(ErrorCode::Unsupported, 40515));
     let replies = vec![
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::activity::page_server_reads::{self, Availability};
+use crate::resources::test_support::refusal;
 
 fn page_fields(row: &Rec, capability: i64, value: Val) -> Rec {
     let mut fields = row
@@ -79,7 +80,7 @@ async fn unknown_unavailable_or_denied_metadata_never_promotes_a_later_capabilit
         assert!(!source.session().calls[1].sql.contains("r.page_server_reads"));
         assert_eq!(source.query_count(), 3);
     }
-    let denied = || Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled metadata denial")));
+    let denied = || Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = reader(vec![denied(), Ok(vec![metadata(42)]), denied()], IdentityDetail::AzureDatabase);
     let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
     assert!(!frame.snapshot.coverage.complete_scope);
@@ -106,11 +107,7 @@ async fn final_optional_authority_denial_withholds_only_the_unattested_optional_
     let raw = page_fields(&metadata(42), 1, Val::Int(9007199254740993));
     let initial = page_fields(&authority(&raw), 1, Val::Null);
     let mut source = reader(
-        vec![
-            Ok(vec![initial]),
-            Ok(vec![raw]),
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled final metadata denial"))),
-        ],
+        vec![Ok(vec![initial]), Ok(vec![raw]), Err(refusal(ErrorCode::PermissionDenied, 300))],
         IdentityDetail::AzureDatabase,
     );
     let frame = crate::activity::census::capture(&mut source, None).await.unwrap();

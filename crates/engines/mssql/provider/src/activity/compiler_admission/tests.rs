@@ -1,3 +1,4 @@
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{
         IdentityDetail,
@@ -8,7 +9,7 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, identity::FocusedRequestMembership};
+use culprit_model::{ErrorCode, identity::FocusedRequestMembership};
 use culprit_mssql_knowledge::request_work::compiler::CompilerLookup;
 use culprit_protocol::{CollectionStop, SourceShutdown, request_work::RequestOrigin};
 
@@ -105,7 +106,7 @@ async fn changed_owner_and_unknown_role_refuse_before_native_request_or_gateway_
 #[tokio::test]
 async fn gateway_failure_keeps_the_affected_waiter_partial_and_final_authority_failure_publishes_nothing() {
     let mut failed = replies(Some(waiter_row()), true);
-    failed[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "synthetic denied gateway")));
+    failed[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut reader = reader_with_identity(failed, IdentityDetail::AzureDatabase);
     let (_, captured) = reader.capture_focused_compiler_admission(&native_lookup(Some(true)).1).await.unwrap();
     assert!(captured.gateway_failure.is_some());
@@ -133,7 +134,7 @@ async fn bounded_gateway_work_never_resets_the_callers_row_budget_or_requires_sq
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("query_optimizer_memory_gateways")));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut values = replies(Some(waiter_row()), true);
-    values[2] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "synthetic denied statement")));
+    values[2] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut reader = reader_with_identity(values, IdentityDetail::AzureDatabase);
     let (_, captured) = reader.capture_focused_compiler_admission(&native_lookup(Some(true)).1).await.unwrap();
     let waiter = captured.waiter.as_ref().unwrap();

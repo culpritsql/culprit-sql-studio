@@ -1,5 +1,6 @@
 //! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
+use crate::resources::test_support::refusal;
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
 use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogDeclaration;
@@ -260,11 +261,7 @@ async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_err
             Some(CollectionStop::CancellationUnconfirmed),
             SourceShutdown::Unconfirmed,
         ),
-        (
-            ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "denied")),
-            None,
-            SourceShutdown::Quiescent,
-        ),
+        (refusal(ErrorCode::PermissionDenied, 300), None, SourceShutdown::Quiescent),
     ] {
         let mut native = FakeRead::new(local_replies::<Tables>(8)).with_generation(1);
         native.shutdown = shutdown;

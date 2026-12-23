@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::Parameter;
+use crate::resources::test_support::refusal;
 use crate::{
     live::tests::support::{authority, platform, session, signalled, target},
     resources::test_support::{FakeRead, replace},
@@ -175,7 +176,7 @@ async fn native_dispatch_failure_or_unconfirmed_close_never_reports_signal_sent_
         Ok(vec![authority()]),
         Ok(vec![session()]),
         Ok(vec![authority()]),
-        Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
     ]);
     assert_eq!(terminate(&mut denied).await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(denied.calls.len(), 5);

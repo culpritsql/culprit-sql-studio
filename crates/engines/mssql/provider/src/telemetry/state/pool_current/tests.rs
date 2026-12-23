@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::resources::test_support::refusal;
 use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
 use crate::telemetry::state::tests::clock;
 use crate::{
@@ -208,11 +209,7 @@ async fn changed_closing_membership_prevents_publication_and_permission_failure_
     assert_eq!(stopped.close().await, SourceShutdown::Quiescent);
     for denied in [false, true] {
         let mut rows = replies();
-        rows[4] = if denied {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
-        } else {
-            Ok(vec![])
-        };
+        rows[4] = if denied { Err(refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let mut source = source(rows, 8);
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.coverage.state, if denied { SourceState::Unavailable } else { SourceState::Empty });
@@ -271,8 +268,8 @@ async fn foreign_requested_pool_unknown_native_member_and_secondary_stop_before_
 #[tokio::test]
 async fn failed_effective_server_permission_witness_never_falls_back_to_database_visibility() {
     for (error, shutdown) in [
-        (ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")), SourceShutdown::Quiescent),
-        (ReadError::Source(Error::new(ErrorCode::QueryFailed, "fixture query failure")), SourceShutdown::Quiescent),
+        (refusal(ErrorCode::PermissionDenied, 300), SourceShutdown::Quiescent),
+        (refusal(ErrorCode::QueryFailed, 208), SourceShutdown::Quiescent),
         (ReadError::Stopped(CollectionStop::TimedOut), SourceShutdown::Quiescent),
         (ReadError::Stopped(CollectionStop::CancellationUnconfirmed), SourceShutdown::Unconfirmed),
     ] {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::{
         replicas::tests::row as replica,
@@ -9,7 +10,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode, workload::RuntimePopulationMembership};
+use culprit_model::{ErrorCode, workload::RuntimePopulationMembership};
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1))])
@@ -113,7 +114,7 @@ async fn no_rows_null_or_negative_group_and_untrusted_window_never_become_health
 async fn unavailable_or_oversized_catalog_cannot_take_the_successfully_empty_route() {
     for catalog in [
         Err(ReadError::Stopped(CollectionStop::TimedOut)),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native refusal"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![replica(1, 1, None); super::super::replicas::MAX_REPLICA_GROUP_ROWS + 1]),
         Ok(vec![Rec::of(&[("replica_group_id", Val::Null)])]),
     ] {

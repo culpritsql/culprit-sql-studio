@@ -4,8 +4,8 @@ use crate::{MssqlProvider, value::Rec};
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
 use culprit_mssql_knowledge::session::{
-    SqlServerSession,
-    scripted::{FakeRead, traced::ReadTrace},
+    SqlServerSession, refused_only_this_statement,
+    scripted::{FakeRead, Held, traced::ReadTrace},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -60,7 +60,7 @@ pub fn provider_in_environment(
     let reader = FakeRead::new(replies);
     let reader = match generation {
         Some(generation) => reader.with_generation(generation),
-        None => reader,
+        None => reader.without_generation(),
     };
     let (reader, trace) = reader.traced();
     Ok((install_slot(host, port, environment, Slot::single(Reader::Query(Box::new(reader))))?, trace))
@@ -119,6 +119,7 @@ impl Slot {
                 handler: handler.clone(),
                 queries: 0,
                 shutdown: SourceShutdown::Quiescent,
+                held: Held::new(1),
             }))),
         };
         Session { reader, retired_reader: None, active: None, active_generation: None, pending: false, shutdown: None }
@@ -129,6 +130,7 @@ struct RoutedRead {
     handler: ScanHandler,
     queries: u32,
     shutdown: SourceShutdown,
+    held: Held,
 }
 
 #[async_trait::async_trait]
@@ -139,7 +141,9 @@ impl SqlServerSession for RoutedRead {
 
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.queries += 1;
+        self.held.before_query(None)?;
         let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
+        self.held.after_query(&result);
         if shutdown == Some(SourceShutdown::Unconfirmed) {
             self.shutdown = SourceShutdown::Unconfirmed;
         }
@@ -151,7 +155,7 @@ impl SqlServerSession for RoutedRead {
     }
 
     fn connection_generation(&self) -> Option<u64> {
-        Some(1)
+        self.held.generation()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -244,6 +248,9 @@ impl ReadSession {
             .await
             .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
         script.pending = false;
+        if script.generation().is_none() {
+            self.session_ended(&result);
+        }
         let rows = result?;
         let mut budget = culprit_protocol::ReadBudget::new(limit, self.budget.page_bytes as usize);
         for row in &rows {
@@ -308,18 +315,14 @@ impl ReadSession {
             self.cancellation_confirmed = false;
             self.pool.mark_uncertain();
         }
-        match result {
-            Ok(rows) => {
-                script.reader = Some(reader);
-                self.observe_work();
-                Ok(rows)
-            }
-            Err(error) => {
-                script.retired_reader = Some(reader);
-                self.observe_work();
-                Err(error)
-            }
+        if result.as_ref().map_or_else(refused_only_this_statement, |_| true) {
+            script.reader = Some(reader);
+        } else {
+            script.retired_reader = Some(reader);
+            self.session_ended(&result);
         }
+        self.observe_work();
+        result
     }
 }
 

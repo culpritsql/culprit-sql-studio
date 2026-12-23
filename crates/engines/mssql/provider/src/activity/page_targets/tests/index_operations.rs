@@ -1,6 +1,7 @@
 use super::*;
 use crate::index_operations::{targeted::tests::point_row, tests::layout_row};
-use culprit_model::{Error, ResetMarker, SourceState};
+use crate::resources::test_support::refusal;
+use culprit_model::{ResetMarker, SourceState};
 use culprit_mssql_knowledge::{
     catalog::index_operations::MssqlIndexCounter, request_work::page_waits::PageIndexOperationRelation,
 };
@@ -98,7 +99,7 @@ async fn acquired_points_survive_changed_headers_or_lost_catalog_readability_wit
         if changed {
             supplied[LAST_HEADER] = Ok(vec![replace(&checked_header(0, 4144), &[("partition_id", Val::Int(123))])]);
         } else {
-            supplied[LAST_HEADER] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
+            supplied[LAST_HEADER] = Err(refusal(ErrorCode::PermissionDenied, 300));
             let removed = supplied.remove(LAST_REQUEST);
             assert!(removed.is_ok());
         }
@@ -121,11 +122,9 @@ async fn acquired_points_survive_changed_headers_or_lost_catalog_readability_wit
 
 #[tokio::test]
 async fn missing_denied_and_unavailable_counter_reads_preserve_headers_without_fabricating_zero() {
-    for outcome in [
-        Ok(vec![]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture"))),
-        Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "fixture"))),
-    ] {
+    for outcome in
+        [Ok(vec![]), Err(refusal(ErrorCode::PermissionDenied, 300)), Err(refusal(ErrorCode::QueryFailed, 208))]
+    {
         let expected = match &outcome {
             Ok(_) => PageIndexOperations::Missing,
             Err(ReadError::Source(error)) if error.code == ErrorCode::PermissionDenied => {
@@ -191,7 +190,7 @@ async fn pressure_cancellation_and_timeouts_stop_all_follow_up_sql_and_owned_clo
 #[tokio::test]
 async fn denied_column_visibility_does_not_read_counter_data_or_erase_the_independent_page_mapping() {
     let mut supplied = replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]);
-    supplied[LAYOUT] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
+    supplied[LAYOUT] = Err(refusal(ErrorCode::PermissionDenied, 300));
     assert!(supplied.remove(POINT).is_ok());
     let mut native = reader(supplied);
     let captured = native.capture_page_wait_targets().await.unwrap();

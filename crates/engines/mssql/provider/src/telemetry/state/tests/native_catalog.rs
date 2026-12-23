@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::telemetry::missing_indexes::MissingIndexCapture;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
@@ -44,14 +45,7 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
             vec![culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row()]
         }));
         if !empty {
-            replies.push(if links {
-                Ok(vec![])
-            } else {
-                Err(ReadError::Source(Error::new(
-                    ErrorCode::PermissionDenied,
-                    "controlled native associations unavailable",
-                )))
-            });
+            replies.push(if links { Ok(vec![]) } else { Err(refusal(ErrorCode::PermissionDenied, 300)) });
         }
     }
     replies.push(Ok(vec![clock(visible, UNTIL)]));

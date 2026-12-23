@@ -1,11 +1,11 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
-    read::ReadError,
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Environment, Error, ErrorCode};
+use culprit_model::{Environment, ErrorCode};
 use culprit_mssql_knowledge::ID;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 pub(super) mod support;
@@ -58,7 +58,7 @@ async fn missing_member_or_denied_authority_keeps_live_positives_without_an_acti
     for denied in [false, true] {
         let unknown = replace(&authority(), &[("replica_id", Val::Null)]);
         let mut replies = if denied {
-            vec![Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))]
+            vec![Err(refusal(ErrorCode::PermissionDenied, 300))]
         } else {
             vec![Ok(vec![platform()]), Ok(vec![unknown.clone()])]
         };

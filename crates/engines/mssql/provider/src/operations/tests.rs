@@ -1,10 +1,11 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     operations::native::test_support::{file_row, space_row, temp_space_row},
     resources::test_support::FakeRead,
     value::Rec,
 };
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, ServerInfo};
+use culprit_model::{DatabaseIdentity, ErrorCode, ServerInfo};
 use culprit_protocol::{CollectionStop, CollectionTarget, SourceShutdown};
 
 fn target() -> CollectionTarget {
@@ -122,7 +123,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     assert!(history.rows.is_empty() && !history.read_complete);
 
     let mut responses = replies();
-    responses[1] = Err(crate::read::ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
+    responses[1] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut io = FakeRead::new(responses);
     let t = target();
     let identity = t.database().cloned();

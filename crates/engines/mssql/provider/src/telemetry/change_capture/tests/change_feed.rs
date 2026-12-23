@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use culprit_mssql_knowledge::operations::change_feed::MAX_MSSQL_CHANGE_FEED_ERROR_ROWS;
 
 fn native_replies() -> Vec<ReadResult<Vec<Rec>>> {
@@ -72,7 +73,7 @@ async fn either_native_permission_admits_and_unknown_denied_or_missing_layout_do
 #[tokio::test]
 async fn independent_completed_scan_error_partial_tail_and_native_owner_or_clock_changes_remain_distinct() {
     let mut rows = native_replies();
-    rows[5] = Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "private native text")));
+    rows[5] = Err(refusal(ErrorCode::QueryFailed, 208));
     let (mut reader, _) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::ChangeFeed, &CollectionBudget::default(), Some(1));
     let frame = reader.observe().await.unwrap();

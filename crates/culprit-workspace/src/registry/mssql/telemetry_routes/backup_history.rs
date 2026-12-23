@@ -5,11 +5,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    error_detail::CollectionStop,
-};
+use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
@@ -233,7 +229,7 @@ async fn empty_is_qualified_retained_history_and_permission_denial_is_unavailabl
     for denied in [false, true] {
         let mut rows = replies(3, vec![]);
         if denied {
-            rows[6] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
+            rows[6] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
         }
         let (mut source, trace) = source(rows, &request(), Some(1));
         let description = source.describe().await.unwrap();

@@ -230,7 +230,7 @@ async fn disabled_null_permission_and_readonly_cdc_do_not_query_or_invent_empty_
 #[tokio::test]
 async fn one_denied_cdc_dmv_preserves_other_facts_and_fences_prevent_followup_sql() {
     let mut rows = cdc_replies();
-    rows[5] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "native denial")));
+    rows[5] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, _) = source(rows, &request(MssqlDataset::Cdc), Some(1));
     let description = source.describe().await.unwrap();
     assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
@@ -462,7 +462,7 @@ async fn change_feed_reuses_original_lifecycle_permissions_partial_tails_and_set
     assert_eq!(h.sources[2].records, 1);
 
     let mut rows = cf_replies();
-    rows[5] = Err(ScriptError::Source(Error::new(ErrorCode::QueryFailed, "private native text")));
+    rows[5] = Err(scripted::refusal(ErrorCode::QueryFailed, 208));
     let (mut source, _) = self::source(rows, &selected, Some(1));
     let d = source.describe().await.unwrap();
     let records = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;

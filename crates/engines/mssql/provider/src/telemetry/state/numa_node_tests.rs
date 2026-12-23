@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::telemetry::processor_capture::{ProcessorCapture, fixtures::capture};
 use crate::{
     instance::test_support::{epoch, metadata},
@@ -24,7 +25,7 @@ fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     let mut replies =
         vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")])];
     if deny_cpu {
-        replies.push(Err(crate::read::ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial"))))
+        replies.push(Err(refusal(ErrorCode::PermissionDenied, 300)))
     } else {
         replies.extend([
             Ok(culprit_mssql_knowledge::resources::reads::numa_nodes::fixture::layout(cpu)),
@@ -92,10 +93,14 @@ async fn process_or_socket_reuse_cannot_verify_and_unknown_socket_stops_before_n
     socket.observe().await.unwrap();
     assert!(!socket.verify().await.unwrap());
     assert_eq!(socket.close().await, SourceShutdown::Quiescent);
-    let mut unknown =
-        capture(replies(false, false, "2020-01-01T06:02:01Z"), NumaNodes, &super::shared_tests::subject(), &budget(11))
-            .unwrap()
-            .0;
+    let mut unknown = capture(
+        replies(false, false, "2020-01-01T06:02:01Z").without_generation(),
+        NumaNodes,
+        &super::shared_tests::subject(),
+        &budget(11),
+    )
+    .unwrap()
+    .0;
     assert_eq!(CollectionStop::from_error(&unknown.observe().await.err().unwrap()), CollectionStop::SourceUnavailable);
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);

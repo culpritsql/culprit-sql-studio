@@ -1,5 +1,6 @@
 pub(crate) use super::fixture_metadata::metadata;
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{read::ReadResult, value::Val};
 use culprit_model::{ActivityScopeBasis, SourceState, wait_resources::WaitResourceKind};
 use culprit_mssql_knowledge::session::SqlServerSession;
@@ -317,10 +318,8 @@ async fn restricted_or_overflowed_activity_never_looks_like_a_clean_empty_databa
 }
 #[tokio::test]
 async fn optional_detail_failure_retains_metadata_with_explicit_unavailability() {
-    let mut reader = reader(
-        vec![Ok(vec![metadata(42)]), Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))],
-        IdentityDetail::Endpoint,
-    );
+    let mut reader =
+        reader(vec![Ok(vec![metadata(42)]), Err(refusal(ErrorCode::PermissionDenied, 300))], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
     assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().logical_reads.as_deref(), Some("20"));
@@ -631,7 +630,7 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
 async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_focus_or_absence() {
     for before in [true, false] {
         let mut reader = baseline_reader(vec![healthy(42)]);
-        let denied = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
+        let denied = Err(refusal(ErrorCode::PermissionDenied, 300));
         if before {
             reader.fixture_session_mut().replies.pop_front();
             reader.fixture_session_mut().replies.push_front(denied);

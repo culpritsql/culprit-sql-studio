@@ -1,5 +1,6 @@
 //! Local file-census refusals retain their native premises while independent Operational readers report unavailable.
 use super::super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     instance::test_support::{epoch, metadata},
     operations::native::test_support::{file_row, space_row},
@@ -79,7 +80,7 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 fn unsupported_family() -> ReadResult<Vec<Rec>> {
-    Err(ReadError::Source(Error::new(ErrorCode::Unsupported, "controlled independent family unavailable")))
+    Err(refusal(ErrorCode::Unsupported, 40515))
 }
 fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> NativeOperational {
     NativeOperational::with_io(
@@ -242,7 +243,7 @@ async fn changed_database_recovery_member_process_role_or_final_clock_refuses_co
 #[tokio::test]
 async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_capacity() {
     let mut rows = replies(3, true);
-    rows[FILE_READ] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture file permission denied")));
+    rows[FILE_READ] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = file_source(rows, &budget());
     let frame = source.observe().await.unwrap();
     assert_eq!(

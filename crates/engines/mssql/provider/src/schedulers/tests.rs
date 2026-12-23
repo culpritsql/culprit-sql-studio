@@ -1,11 +1,12 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
 use culprit_model::{
-    Error, ErrorCode, MeasurementScope, ResetMarker,
+    ErrorCode, MeasurementScope, ResetMarker,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
 };
 use culprit_mssql_knowledge::resources::{
@@ -158,7 +159,7 @@ async fn overflow_empty_duplicate_or_invalid_statistics_never_return_partial_cou
 #[tokio::test]
 async fn permission_and_transport_errors_do_not_authorize_a_fallback_or_claim_native_shutdown() {
     for failure in [
-        ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied")),
+        refusal(ErrorCode::PermissionDenied, 300),
         ReadError::Stopped(CollectionStop::TimedOut),
         ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
     ] {

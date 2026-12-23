@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::{
         Reader,
@@ -424,10 +425,7 @@ async fn requesters_use_a_stable_bounded_database_read_and_optional_failure_keep
     for denied in [false, true] {
         let mut replies = complete_replies(definition_row(SQL), None, summary_row());
         if denied {
-            replies[3] = Err(ReadError::Source(culprit_model::Error::new(
-                culprit_model::ErrorCode::PermissionDenied,
-                "requester links denied",
-            )));
+            replies[3] = Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
         }
         let mut reader = Reader::new(FakeRead::new(replies));
         let result = from_query_store(&mut reader, &SnapshotOptions { plans: 0, ..options() }).await.unwrap();

@@ -1,10 +1,7 @@
 //! Shared SQL-routed `MssqlBinding` scan harness for Workspace scan tests.
 use super::super::MssqlBinding;
 use culprit_core::{PopulationAcquisition, PopulationSnapshots, SnapshotAcquisition, SnapshotDraft};
-use culprit_model::{
-    error::{Error, ErrorCode},
-    snapshot_options::SnapshotOptions,
-};
+use culprit_model::{error::ErrorCode, snapshot_options::SnapshotOptions};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, ReadTrace, ScanHandler, ScriptError, StreamScript};
 use culprit_portable_roster::engine_ids;
@@ -15,7 +12,7 @@ use std::sync::Arc;
 pub(super) type ScanReply = (std::result::Result<Vec<NativeRow>, ScriptError>, Option<SourceShutdown>);
 
 pub(super) fn denied() -> std::result::Result<Vec<NativeRow>, ScriptError> {
-    Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "denied")))
+    Err(scripted::refusal(ErrorCode::PermissionDenied, 300))
 }
 
 pub(super) fn probe_row(edition: i64, database: &str) -> NativeRow {

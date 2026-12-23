@@ -46,10 +46,7 @@ fn source(
         ],
     );
     let epoch = || match owner {
-        Owner::Hidden => Err(ScriptError::Source(culprit_model::error::Error::new(
-            culprit_model::error::ErrorCode::PermissionDenied,
-            "owned test epoch is hidden",
-        ))),
+        Owner::Hidden => Err(scripted::refusal(culprit_model::error::ErrorCode::PermissionDenied, 300)),
         _ => Ok(vec![instance_epoch(100)]),
     };
     let mut replies = vec![Ok(vec![metadata.clone()])];

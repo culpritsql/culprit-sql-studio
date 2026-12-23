@@ -3,12 +3,8 @@ use super::fixtures::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::WaitCounterBinding;
 use culprit_model::{
-    MeasurementScope,
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    error_detail::CollectionStop,
-    identity::SharedResourceKind,
-    time::ResetMarker,
+    MeasurementScope, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
+    identity::SharedResourceKind, time::ResetMarker,
 };
 use culprit_mssql::resources::numa_nodes::MssqlNumaNodeKind;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -122,7 +118,7 @@ async fn numa_nodes_header_and_partial_denial_verify_through_installed_binding()
             Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
         ];
         if deny_cpu {
-            rows.push(Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial"))));
+            rows.push(Err(scripted::refusal(ErrorCode::PermissionDenied, 300)));
         } else {
             rows.extend([Ok(numa_layout(MssqlNumaNodeKind::Cpu)), Ok(vec![numa_row(MssqlNumaNodeKind::Cpu)])]);
         }
@@ -266,11 +262,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
 
     for denied in [false, true] {
         let mut data = instance_replies(8);
-        data[3] = if denied {
-            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture permission denial")))
-        } else {
-            Ok(vec![])
-        };
+        data[3] = if denied { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let (mut source, _) = source(data, &instance_req, Some(1));
         let original = source.describe().await.unwrap();
         assert!(drain_stream(source.as_mut(), TelemetryStream::WaitCounterSamples).await.is_empty());

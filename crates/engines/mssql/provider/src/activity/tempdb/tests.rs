@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{
         IdentityDetail, ReadOptions,
@@ -173,10 +174,7 @@ async fn negative_counters_duplicate_task_tuples_and_changed_source_are_rejected
 async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evidence_fails() {
     let mut sequence = replies(vec![task(0)]);
     assert!(sequence.remove(3).is_ok()); // A failed before check admits no guarded SQL query.
-    sequence[2] = Err(ReadError::Source(culprit_model::Error::new(
-        culprit_model::ErrorCode::PermissionDenied,
-        "native permission failure",
-    )));
+    sequence[2] = Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
     let captured = reader(sequence).capture_task_space().await.unwrap();
     assert_eq!(captured.context_error_code, Some(culprit_model::ErrorCode::PermissionDenied));
     assert!(!captured.context_complete);

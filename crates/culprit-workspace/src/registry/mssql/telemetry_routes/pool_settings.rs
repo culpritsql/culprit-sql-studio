@@ -5,7 +5,7 @@ use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTING_NAMES;
 use super::*;
 use culprit_model::{
     coverage::SourceState,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
@@ -196,11 +196,7 @@ async fn pool_page_charges_the_original_envelope_before_advancing_its_cursor() {
 async fn denied_layout_budget_eight_final_changes_clock_subjects_and_cancellation_hold() {
     for denied in [false, true] {
         let mut rows = replies();
-        rows[4] = if denied {
-            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
-        } else {
-            Ok(vec![])
-        };
+        rows[4] = if denied { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let _ = rows.remove(5);
         let (mut source, _) = source(rows, &request(9), None);
         let original = source.describe().await.unwrap();
@@ -353,11 +349,7 @@ async fn database_pool_settings_membership_drift_and_optional_elastic_failures_h
 
     for denied in [false, true] {
         let mut rows = database_replies(false);
-        rows[4] = if denied {
-            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
-        } else {
-            Ok(vec![])
-        };
+        rows[4] = if denied { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let _ = rows.remove(5);
         let (mut source, _) = source(rows, &database_request(9), None);
         let original = source.describe().await.unwrap();

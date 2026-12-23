@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::resources::test_support::refusal;
 use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
 use crate::{
     instance::test_support::{epoch, metadata},
@@ -95,8 +96,14 @@ async fn foreign_instance_and_missing_owned_lease_refuse_before_wait_dispatch() 
     assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let mut reader =
-        capture(FakeRead::new(replies(3)), Waits, &super::super::shared_tests::subject(), &budget(8), None).unwrap();
+    let mut reader = capture(
+        FakeRead::new(replies(3)).without_generation(),
+        Waits,
+        &super::super::shared_tests::subject(),
+        &budget(8),
+        None,
+    )
+    .unwrap();
     assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceUnavailable);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -127,11 +134,7 @@ async fn changed_process_epoch_member_or_final_clock_cannot_verify_the_original_
 async fn denied_wait_population_is_unavailable_while_a_complete_zero_population_stays_empty() {
     for denied in [false, true] {
         let mut replies = replies(8);
-        replies[3] = if denied {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture permission denial")))
-        } else {
-            Ok(vec![])
-        };
+        replies[3] = if denied { Err(refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let mut source = source(replies, 8);
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.coverage.state, if denied { SourceState::Unavailable } else { SourceState::Empty });
@@ -166,7 +169,7 @@ async fn native_cancellation_stops_the_same_owner_before_clock_or_final_dispatch
 #[tokio::test]
 async fn retired_transport_preserves_original_error_without_replacement_native_work() {
     let mut replies = replies(3);
-    replies[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "original optional denial")));
+    replies[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = capture(
         FakeRead::new(replies).with_generation(1).change_generation_at(4),
         Waits,
@@ -214,11 +217,8 @@ async fn a_tighter_caller_cannot_omit_the_final_epoch_or_publish_a_native_prefix
     let mut replies = self::replies(3);
     replies[3] = Err(ReadError::Stopped(CollectionStop::RowLimit));
     let mut source = self::source(replies, 8);
-    let frame = source.observe().await.unwrap();
-    assert_eq!(frame.coverage.state, SourceState::Unavailable);
-    assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert!(frame.rows.is_none());
-    assert!(source.verify().await.unwrap());
+    // Stopping at the row limit ends the connection, so nothing read on it can be verified.
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::RowLimit);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -242,4 +242,18 @@ async fn unsupported_platform_or_native_version_cannot_start_a_server_wait_censu
         assert_eq!(source.query_count(), 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[tokio::test]
+async fn a_verification_without_its_connection_names_what_ended_it() {
+    let context = source(replies(3), 8).observe().await.unwrap().context;
+    let approval = crate::telemetry::scripted_profile::builtin(context.target, context.partition, None, || true);
+    let subject = super::super::shared_tests::subject();
+    let io = FakeRead::new(replies(3));
+    let mut source = capture(io, Waits, &subject, &budget(8), Some(approval.clone())).unwrap();
+    source.observe().await.unwrap();
+    approval.guard().session_ended(&CollectionStop::TimedOut.error());
+    source.trace.change_generation_at(5);
+    assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

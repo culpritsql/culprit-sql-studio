@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
@@ -214,10 +215,7 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
         vec![
             Ok(vec![layout_row()]),
             Ok(vec![option_row()]),
-            Err(ReadError::Source(culprit_model::Error::new(
-                culprit_model::ErrorCode::PermissionDenied,
-                "fixture denied",
-            ))),
+            Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300)),
             Ok(vec![forced_row()]),
             Ok(vec![]),
         ]

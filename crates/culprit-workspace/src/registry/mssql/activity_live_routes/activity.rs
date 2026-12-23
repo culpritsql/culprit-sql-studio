@@ -7,11 +7,7 @@ use super::*;
 use crate::Provider;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    wait_resources::WaitResourceKind,
-};
+use culprit_model::{coverage::SourceState, error::ErrorCode, wait_resources::WaitResourceKind};
 use culprit_protocol::SessionStatementContext;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
@@ -277,7 +273,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
         1433,
         culprit_model::Environment::Production,
         Some(1),
-        vec![Ok(vec![azure_row(42)]), Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))],
+        vec![Ok(vec![azure_row(42)]), Err(scripted::refusal(ErrorCode::PermissionDenied, 300))],
     )
     .unwrap();
     let live = MssqlBinding(driver).live().await.unwrap();

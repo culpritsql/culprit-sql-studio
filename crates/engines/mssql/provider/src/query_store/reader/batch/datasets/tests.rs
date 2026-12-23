@@ -1,11 +1,11 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::{
         replicas::tests::row as replica,
         tests::summary_row,
         window_sql::tests::{layout_row, row as window_row},
     },
-    read::ReadError,
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
@@ -185,13 +185,7 @@ async fn waits_cannot_rebind_a_matching_original_plan_to_new_statement_context()
 #[tokio::test]
 async fn nonterminal_wait_failure_is_shared_without_retrying_the_same_native_dataset() {
     let original = runtime(Some(1), 3, 4);
-    let mut reader = reader(vec![
-        Ok(vec![original]),
-        Err(ReadError::Source(culprit_model::Error::new(
-            culprit_model::ErrorCode::PermissionDenied,
-            "fixture wait permission",
-        ))),
-    ]);
+    let mut reader = reader(vec![Ok(vec![original]), Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300))]);
     start(&mut reader, "1").await;
     reader.summary(60).await.unwrap();
     assert!(reader.waits(60, Some(&["4".into()])).await.is_err());
@@ -223,13 +217,8 @@ async fn later_trend_rows_require_the_original_query_incarnation_and_known_group
 
 #[tokio::test]
 async fn a_failed_totals_read_does_not_start_per_query_sql_or_retry_on_the_next_group() {
-    let mut reader = reader(vec![
-        Ok(vec![runtime(Some(1), 3, 4)]),
-        Err(ReadError::Source(culprit_model::Error::new(
-            culprit_model::ErrorCode::PermissionDenied,
-            "fixture timeline permission",
-        ))),
-    ]);
+    let mut reader =
+        reader(vec![Ok(vec![runtime(Some(1), 3, 4)]), Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300))]);
     start(&mut reader, "1").await;
     reader.summary(60).await.unwrap();
     assert!(reader.series_rows(60, 15, &["3".into()]).await.is_err());

@@ -1,11 +1,12 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::database_context::tests::row as authority,
     instance::test_support::{epoch, metadata},
     query_store::options::tests::row,
 };
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 fn framed(row: &Rec) -> Rec {
@@ -103,7 +104,7 @@ async fn framed_options_preserve_the_same_decoder_and_canonical_local_owner_with
 #[tokio::test]
 async fn native_failures_ambiguity_and_caller_limits_do_not_retry_or_replace_unavailable_options() {
     for error in [
-        ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native catalog denied")),
+        refusal(ErrorCode::PermissionDenied, 300),
         ReadError::Stopped(CollectionStop::Cancelled),
         ReadError::Stopped(CollectionStop::ByteLimit),
         ReadError::Stopped(CollectionStop::TimedOut),

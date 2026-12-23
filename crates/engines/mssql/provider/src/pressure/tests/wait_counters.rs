@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     read::ReadError,
     resources::test_support::{FakeRead, replace},
@@ -115,7 +116,7 @@ async fn terminal_wait_stops_do_not_send_followup_counter_queries_or_publish_par
 async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guards_are_unchanged() {
     let mut reader = FakeRead::new(vec![
         Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 1)]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "counter denied"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
     ]);
     let history = history_from(&mut reader, false).await;
     let native_waits = history.waits.as_ref().unwrap();

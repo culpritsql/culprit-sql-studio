@@ -11,6 +11,8 @@ pub(crate) mod measurement;
 mod native_tests;
 mod output;
 pub(crate) mod qualification;
+#[cfg(test)]
+mod refusal_tests;
 pub(crate) mod session_work;
 use output::Output;
 pub(crate) use output::ReadBatch;
@@ -23,6 +25,7 @@ use culprit_model::{Error, ErrorCode};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
+use culprit_mssql_knowledge::session::refused_only_this_statement;
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
@@ -47,7 +50,8 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
     }
 }
 
-type OwnedRead = tokio::task::JoinHandle<ReadResult<(MsClient, Vec<Rec>)>>;
+/// The connection comes back with the answer whenever it can serve another statement.
+type OwnedRead = tokio::task::JoinHandle<(Option<MsClient>, ReadResult<Vec<Rec>>)>;
 
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
@@ -389,17 +393,29 @@ impl ReadSession {
         if self.script.as_ref().is_some_and(scripted::Session::has_active) {
             return self.finish_scripted_active().await;
         }
-        let result = self.active.as_mut().expect("the session owns its task").await;
+        let joined = self.active.as_mut().expect("the session owns its task").await;
         self.active.take();
-        if matches!(&result, Err(_) | Ok(Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))) {
+        let (client, result) =
+            joined.unwrap_or_else(|_| (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
+        if matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))) {
             self.cancellation_confirmed = false;
             self.pool.mark_uncertain();
         }
-        let result = result.map_err(|_| ReadError::Stopped(CollectionStop::CancellationUnconfirmed))?;
-        let (client, rows) = result?;
-        self.client = Some(client);
+        self.client = client;
+        if self.client.is_none() {
+            self.session_ended(&result);
+        }
         self.observe_work();
-        Ok(rows)
+        result
+    }
+
+    fn session_ended<T>(&self, result: &ReadResult<T>) {
+        if let (Some(profile), Err(cause)) = (&self.profile, result) {
+            match cause {
+                ReadError::Source(error) => profile.session_ended(error),
+                ReadError::Stopped(reason) => profile.session_ended(&reason.error()),
+            }
+        }
     }
 
     fn admit(&mut self) -> ReadResult<Duration> {
@@ -663,7 +679,7 @@ async fn read_owned(
     cancelled: tokio::sync::oneshot::Receiver<()>,
     transport: Option<Arc<dyn culprit_protocol::connection::ConnectionTransport>>,
     observations: ReadObservations,
-) -> ReadResult<(MsClient, Vec<Rec>)> {
+) -> (Option<MsClient>, ReadResult<Vec<Rec>>) {
     // An SSH route must outlive the caller until Attention acknowledgement or disconnect.
     let _transport = transport;
     let ReadObservations { metrics, template, connection_phase } = observations;
@@ -676,20 +692,18 @@ async fn read_owned(
         finish_or_interrupt(read(&mut client, query, progress.clone()), timeout, cancelled, retention, &progress).await
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
-    let result = match outcome {
-        ReadOutcome::Completed(rows) => Ok((client, rows)),
-        ReadOutcome::QuiescentStop(reason) => {
-            drop(client);
-            Err(ReadError::Stopped(reason))
-        }
+    let (client, result) = match outcome {
+        ReadOutcome::Completed(rows) => (Some(client), Ok(rows)),
+        ReadOutcome::QuiescentStop(reason) => (None, Err(ReadError::Stopped(reason))),
         ReadOutcome::NeedsAttention(error) if progress.drained.load(std::sync::atomic::Ordering::Relaxed) => {
-            drop(client);
-            Err(error)
+            (None, Err(error))
         }
         ReadOutcome::NeedsAttention(error) => {
-            let acknowledged = stop_confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await;
-            drop(client);
-            Err(if acknowledged { error } else { ReadError::Stopped(CollectionStop::CancellationUnconfirmed) })
+            if stop_confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await {
+                (refused_only_this_statement(&error).then_some(client), Err(error))
+            } else {
+                (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))
+            }
         }
     };
     accounting.failed = result.is_err();
@@ -698,7 +712,7 @@ async fn read_owned(
     if let Some(phase) = connection_phase {
         phase.finish(connection_work::outcome(&result));
     }
-    result
+    (client, result)
 }
 
 async fn read(
@@ -977,7 +991,7 @@ mod tests {
             let (release, waiting) = tokio::sync::oneshot::channel::<()>();
             session.active = Some(tokio::spawn(async move {
                 waiting.await.unwrap();
-                Err(ReadError::Stopped(stop))
+                (None, Err(ReadError::Stopped(stop)))
             }));
             let mut closing = Box::pin(session.close());
             assert!(matches!(futures_util::poll!(closing.as_mut()), std::task::Poll::Pending));

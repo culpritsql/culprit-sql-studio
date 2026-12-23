@@ -336,7 +336,7 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
         assert_eq!(trace.close_count(), 1);
     }
     let mut data = replies(1);
-    data[5] = Err(Error::new(ErrorCode::PermissionDenied, "scripted resource permission failure").into());
+    data[5] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, trace) = super::source(data, &request(), Some(1));
     trace.change_generation_at(6);
     source.describe().await.unwrap();

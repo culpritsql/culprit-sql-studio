@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{
         blocking::tests::{self as baseline, bound, reader},
@@ -9,7 +10,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::activity::{
     MssqlActivityPoint,
     locks::{MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint},
@@ -372,8 +373,7 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch_instead
     for retired_after in [5, 6, 7, 8] {
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         if retired_after == 6 {
-            values[5] =
-                Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled optional SQL denial")));
+            values[5] = Err(refusal(ErrorCode::PermissionDenied, 300));
         }
         let io = FakeRead::new(values).with_generation(1).change_generation_at(retired_after);
         let mut current = ActivityReader::new(

@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::window_sql::{
         metadata_sql,
@@ -7,7 +8,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 use culprit_protocol::{CollectionStop, CollectionTarget};
 
 fn telemetry_id(identity: &culprit_model::DatabaseIdentity) -> String {
@@ -136,7 +137,7 @@ async fn collector_identity_stays_strict_and_retains_one_existing_native_read() 
 #[tokio::test]
 async fn terminal_and_permission_errors_propagate_without_a_different_identity_query() {
     for failure in [
-        ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture metadata denied")),
+        refusal(ErrorCode::PermissionDenied, 300),
         ReadError::Stopped(CollectionStop::TimedOut),
         ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
     ] {

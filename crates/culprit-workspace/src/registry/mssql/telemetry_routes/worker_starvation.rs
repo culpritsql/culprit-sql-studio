@@ -7,7 +7,7 @@ use super::*;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::SourceState,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
@@ -218,7 +218,7 @@ async fn database_worker_request(edition: i64, writable: bool) -> CollectionRequ
 }
 
 async fn shared_instance_worker_request() -> CollectionRequest {
-    let denied = || Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")));
+    let denied = || Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let clock = || {
         NativeRow::of(&[
             ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),

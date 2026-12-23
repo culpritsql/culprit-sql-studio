@@ -1,10 +1,11 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession},
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, ResetMarker, SourceState};
+use culprit_model::{ErrorCode, ResetMarker, SourceState};
 use culprit_mssql_knowledge::operations::cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MssqlCdcData, MssqlCdcPermission};
 use culprit_mssql_knowledge::operations::change_capture::{ChangeCaptureRecord, MssqlChangeCaptureFamily};
 use culprit_mssql_knowledge::session::SqlServerSession;
@@ -158,7 +159,7 @@ async fn disabled_null_permission_and_readonly_do_not_query_or_invent_empty_nati
 #[tokio::test]
 async fn one_denied_dmv_preserves_original_other_facts_but_fences_prevent_followup_sql() {
     let mut rows = replies();
-    rows[5] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native denial")));
+    rows[5] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let (mut reader, _) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
     let frame = reader.observe().await.unwrap();

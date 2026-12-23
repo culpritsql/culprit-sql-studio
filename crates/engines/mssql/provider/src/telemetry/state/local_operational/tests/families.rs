@@ -1,5 +1,6 @@
 //! Same native readers and full caller accounting; local ownership cannot manufacture global or cross-database scope.
 use super::*;
+use crate::resources::test_support::refusal;
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::cleanup::capture::CleanupRow;
 
@@ -164,10 +165,7 @@ async fn unknown_or_disabled_versions_remain_distinct_from_observed_zero_and_ind
     for case in ["permission", "null", "disabled", "missing-layout", "pvs-null"] {
         let mut replies = full_replies(3, true);
         match case {
-            "permission" => {
-                replies[VERSION_READ] =
-                    Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled version source denied")))
-            }
+            "permission" => replies[VERSION_READ] = Err(refusal(ErrorCode::PermissionDenied, 300)),
             "null" => replies[VERSION_READ] = Ok(vec![replace(&version_row(), &[("reserved_space_kb", Val::Null)])]),
             "disabled" => {
                 replies[PVS_ADR] = Ok(vec![Rec::of(&[("adr", Val::Int(0))])]);

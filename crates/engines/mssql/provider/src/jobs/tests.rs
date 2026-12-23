@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
@@ -10,7 +11,7 @@ use crate::{
     read::{ReadError, integer, text},
     value::Rec,
 };
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceState};
 use culprit_mssql_knowledge::agent_jobs::reads::{MAX_SOURCE_QUERIES, layout};
 use culprit_mssql_knowledge::agent_jobs::{
@@ -258,10 +259,7 @@ async fn changed_instance_epoch_duplicate_history_and_wrong_agent_session_never_
 #[tokio::test]
 async fn permission_failure_of_one_native_family_preserves_other_facts_and_never_retries_the_family() {
     let mut inputs = replies();
-    inputs[6] = Err(ReadError::Source(Error::new(
-        ErrorCode::PermissionDenied,
-        culprit_model::message!("view.mssql_agent_jobs.source.gap"),
-    )));
+    inputs[6] = Err(refusal(ErrorCode::PermissionDenied, 229));
     let mut io = FakeRead::new(inputs);
     let read = capture(
         &mut io,
@@ -331,10 +329,7 @@ async fn native_system_object_ids_keep_their_signed_identity_and_incomplete_meta
     .unwrap();
     assert_eq!(read.metadata.capability(MssqlAgentObject::Services).unwrap().object_id.as_deref(), Some("-100"));
     let mut inputs = replies();
-    inputs[9] = Err(ReadError::Source(Error::new(
-        ErrorCode::PermissionDenied,
-        culprit_model::message!("view.mssql_agent_jobs.source.gap"),
-    )));
+    inputs[9] = Err(refusal(ErrorCode::PermissionDenied, 229));
     assert!(inputs.remove(10).is_ok(), "omit the scripted payload read for the denied source");
     let mut io = FakeRead::new(inputs);
     let read = capture(

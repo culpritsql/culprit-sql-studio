@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::database_context::tests::row,
     instance::test_support::{epoch, metadata},
@@ -8,7 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::replication::samples::{MSSQL_AZURE_REPLICA_STATE_SOURCE, OwnedSample};
 use culprit_protocol::SourcePartition;
 
@@ -232,10 +233,10 @@ async fn cancelled_native_reads_never_publish_a_partial_frame_or_start_a_second_
 #[tokio::test]
 async fn missing_native_owner_information_retains_positive_rows_only_with_partial_qualification() {
     let mut replies = authority(3, BEFORE);
-    replies[1] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled epoch permission")));
+    replies[1] = Err(refusal(ErrorCode::PermissionDenied, 300));
     replies.extend([Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary(), availability()])]);
     let mut after = recheck(3, AFTER);
-    after[1] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled epoch permission")));
+    after[1] = Err(refusal(ErrorCode::PermissionDenied, 300));
     replies.extend(after);
     let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
     let frame = reader.observe().await.unwrap();

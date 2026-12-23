@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     backup_history::tests::{self as native, Trace},
     instance::test_support::epoch,
@@ -6,7 +7,7 @@ use crate::{
     resources::test_support::{instance_pressure_row, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::atomic::Ordering;
@@ -103,7 +104,7 @@ async fn empty_is_qualified_retained_history_and_permission_denial_is_unavailabl
     for denied in [false, true] {
         let mut rows = replies(3, vec![]);
         if denied {
-            rows[6] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
+            rows[6] = Err(refusal(ErrorCode::PermissionDenied, 300));
         }
         let (mut reader, trace) = reader(rows, &budget);
         let frame = reader.observe().await.unwrap();

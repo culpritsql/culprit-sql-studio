@@ -10,10 +10,7 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-};
+use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::{
     read_sources::replication::GEO_REPLICATION_LINKS,
     replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
@@ -505,10 +502,10 @@ async fn final_member_epoch_change_reports_changed_completion() {
 #[tokio::test]
 async fn missing_native_owner_information_retains_positive_rows_only_with_partial_qualification() {
     let mut replies = authority(3, BEFORE);
-    replies[1] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "controlled epoch permission")));
+    replies[1] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     replies.extend([Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary(), availability()])]);
     let mut after = recheck(3, AFTER);
-    after[1] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "controlled epoch permission")));
+    after[1] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     replies.extend(after);
     let mut source = open(replies, &request());
     let description = source.describe().await.unwrap();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     read::{ReadError, ReadResult, ReadSession},
     resources::{
@@ -8,7 +9,7 @@ use crate::{
     telemetry::state::tests::{clock, pressure},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
+use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
 use culprit_mssql_knowledge::ID;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown};
 
@@ -78,11 +79,7 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_and_six_valu
 async fn denied_hidden_or_unknown_layout_keeps_original_membership_and_explicit_unavailable_not_healthy_empty() {
     for denied in [false, true] {
         let mut rows = replies();
-        rows[4] = if denied {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
-        } else {
-            Ok(vec![])
-        };
+        rows[4] = if denied { Err(refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let _ = rows.remove(5);
         let mut capture = capture_from_replies(rows, &pool_subject(), 9);
         let frame = capture.observe().await.unwrap();
@@ -254,11 +251,7 @@ async fn unpooled_database_final_name_guid_role_membership_and_clock_changes_ref
 async fn unavailable_single_database_settings_keep_original_context_without_inventing_an_elastic_pool() {
     for denied in [false, true] {
         let mut rows = database_replies(false);
-        rows[4] = if denied {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
-        } else {
-            Ok(vec![])
-        };
+        rows[4] = if denied { Err(refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let _ = rows.remove(5);
         let mut capture = capture_from_replies(rows, &CollectionSubject::Database, 9);
         let frame = capture.observe().await.unwrap();

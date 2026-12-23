@@ -5,9 +5,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::read_sources;
-use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_knowledge::session::{SqlServerSession, scripted::refusal};
 use culprit_mssql_knowledge::{local_source::Context, operations::reads::cleanup::cleanup_read_context};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
 use std::sync::{
@@ -50,8 +50,6 @@ struct Trace {
 struct Reader {
     inner: FakeRead,
     trace: Arc<Trace>,
-    generation: Option<u64>,
-    change_at: Option<u32>,
 }
 #[async_trait::async_trait]
 impl SqlServerSession for Reader {
@@ -66,7 +64,7 @@ impl SqlServerSession for Reader {
         self.inner.queries()
     }
     fn connection_generation(&self) -> Option<u64> {
-        self.generation.map(|generation| generation + u64::from(self.change_at.is_some_and(|at| self.queries() >= at)))
+        self.inner.connection_generation()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.trace.closed.fetch_add(1, Ordering::SeqCst);
@@ -85,7 +83,15 @@ fn capture_from_io(
 ) -> (CleanupCapture, Arc<Trace>) {
     let bounded = bounded_budget(budget);
     let trace = Arc::new(Trace::default());
-    let io = Reader { inner: inner.with_query_limit(bounded.max_queries), trace: trace.clone(), generation, change_at };
+    let mut inner = inner.with_query_limit(bounded.max_queries);
+    inner = match generation {
+        Some(generation) => inner.with_generation(generation),
+        None => inner.without_generation(),
+    };
+    if let Some(query) = change_at {
+        inner = inner.change_generation_at(query);
+    }
+    let io = Reader { inner, trace: trace.clone() };
     (from_reader(io, "fixture.invalid".into(), 1433, bounded.max_snapshot_rows, approval), trace)
 }
 
@@ -119,7 +125,7 @@ async fn original_cleanup_reader_keeps_local_authority_and_exact_adr_off_on_disp
 async fn a_completed_family_error_keeps_independent_facts_and_a_fence_stops_followup_sql() {
     let budget = CollectionBudget::default();
     let mut denied = replies(false);
-    denied[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
+    denied[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let (mut capture, _) = capture(denied, &budget);
     let frame = capture.observe().await.unwrap();
     let horizon =
@@ -302,7 +308,7 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
             Ok(vec![platform.clone()]),
             Ok(vec![azure_primary.clone()]),
             Ok(vec![crate::open_transactions::tests::row()]),
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "tempdb version store unavailable"))),
+            Err(refusal(ErrorCode::PermissionDenied, 300)),
             Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(
                 5, 12, 1, 1,
             )]),

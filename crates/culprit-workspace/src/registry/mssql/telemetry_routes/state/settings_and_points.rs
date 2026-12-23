@@ -1,12 +1,7 @@
 use super::super::*;
 use super::fixtures::*;
 use culprit_core::telemetry::NativeDataset;
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    error_detail::CollectionStop,
-    time::ResetMarker,
-};
+use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::ResetMarker};
 use culprit_mssql::{catalog::settings::bounded_budget as settings_budget, resources::counter_capture::wait_budget};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::SettingNature;
@@ -367,11 +362,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
             vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(metadata, "2020-01-01T06:02:00Z")])];
         if metadata {
             replies.extend([Ok(vec![azure_pressure(false)]), Ok(vec![missing_index_row()])]);
-            replies.push(if links {
-                Ok(vec![])
-            } else {
-                Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))
-            });
+            replies.push(if links { Ok(vec![]) } else { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) });
         }
         replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
         let (mut mi_src, _) = source(replies, &mi_req, Some(1));
@@ -476,7 +467,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         Ok(vec![azure_pressure(false)]),
         Ok(vec![tuning_option_row()]),
         Ok(vec![azure_pressure(false)]),
-        Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied"))),
+        Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![azure_pressure(false)]),
         Ok(vec![tuning_forced_row()]),
         Ok(vec![azure_pressure(false)]),
@@ -506,7 +497,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         Ok(vec![azure_identity()]),
         Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
         Ok(vec![azure_pressure(false)]),
-        Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture metadata denied"))),
+        Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity()]),
     ];

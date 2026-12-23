@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::{
         Reader,
@@ -286,12 +287,11 @@ async fn empty_or_partial_readable_groups_do_not_start_an_unrelated_native_cache
 
 #[tokio::test]
 async fn cache_fallback_remains_available_when_all_groups_have_a_nonterminal_native_read_failure() {
-    let error = Error::new(ErrorCode::PermissionDenied, "fixture Query Store read denied");
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![layout()]),
         Ok(groups()),
         Ok(vec![window()]),
-        Err(crate::read::ReadError::Source(error)),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![window()]),
         Ok(vec![layout()]),
         Ok(groups()),

@@ -1,10 +1,16 @@
 //! A session that answers with the rows a test wrote, so a declared read is tested beside its declaration, without a
 //! driver or a server.
-use super::{ReadError, ReadResult, SqlServerSession};
+use super::{ReadError, ReadResult, SqlServerSession, refused_only_this_statement};
 use crate::{row::NativeRow, sql_parameter::SqlParameter};
+use culprit_model::{
+    Error, ErrorCode,
+    error::{DatabaseCode, DatabaseFailure},
+};
 use culprit_protocol::{CollectionStop, SourceShutdown, text_query::ReadBinding};
 use std::collections::VecDeque;
 
+#[cfg(test)]
+mod tests;
 pub mod traced;
 
 #[derive(Clone)]
@@ -12,6 +18,41 @@ pub struct Call {
     pub sql: String,
     pub parameters: Vec<SqlParameter>,
     pub limit: usize,
+}
+
+/// SQL Server refuses a statement with this error number, as the driver reports it.
+pub fn refusal(code: ErrorCode, number: u32) -> ReadError {
+    let class = if code == ErrorCode::PermissionDenied { DatabaseFailure::Permission } else { DatabaseFailure::Other };
+    ReadError::Source(Error::database(code, class, Some(DatabaseCode::Number(number))))
+}
+
+/// The connection a scripted session holds. It is lost by the same rule as the driver's.
+#[derive(Default)]
+pub struct Held {
+    generation: Option<u64>,
+    lost: bool,
+}
+impl Held {
+    pub fn new(generation: u64) -> Self {
+        Self { generation: Some(generation), lost: false }
+    }
+    pub fn generation(&self) -> Option<u64> {
+        self.generation.filter(|_| !self.lost)
+    }
+    /// A read without a binding connects again. One with a binding stays with the connection it started on.
+    pub fn before_query(&mut self, binding: Option<&dyn ReadBinding>) -> ReadResult<()> {
+        if self.lost {
+            if let Some(binding) = binding {
+                binding.check_connection(None)?;
+            }
+            self.generation = self.generation.map(|lost| lost + 1);
+            self.lost = false;
+        }
+        Ok(())
+    }
+    pub fn after_query<T>(&mut self, reply: &ReadResult<T>) {
+        self.lost = reply.as_ref().is_err_and(|error| !refused_only_this_statement(error));
+    }
 }
 
 /// Gives its replies in the order they were written, and fails the test on one query too many.
@@ -22,7 +63,7 @@ pub struct FakeRead {
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
     query_limit: Option<u32>,
-    generation: Option<u64>,
+    held: Held,
     generation_change_at: Option<u32>,
     binding: Option<Box<dyn ReadBinding>>,
 }
@@ -45,7 +86,7 @@ impl FakeRead {
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
             query_limit: None,
-            generation: None,
+            held: Held::new(1),
             generation_change_at: None,
             binding: None,
         }
@@ -56,7 +97,12 @@ impl FakeRead {
         self
     }
     pub fn with_generation(mut self, generation: u64) -> Self {
-        self.generation = Some(generation);
+        self.held = Held::new(generation);
+        self
+    }
+    /// A session that never says which connection it holds.
+    pub fn without_generation(mut self) -> Self {
+        self.held = Held::default();
         self
     }
     pub fn with_binding(mut self, binding: impl ReadBinding + 'static) -> Self {
@@ -89,17 +135,21 @@ impl SqlServerSession for FakeRead {
         row_limit: usize,
     ) -> ReadResult<Vec<NativeRow>> {
         self.admit_dispatch()?;
+        self.held.before_query(self.binding.as_deref())?;
         self.record_call(sql, parameters, row_limit);
         if self.pause_at == Some(self.calls.len()) {
             std::future::pending::<()>().await;
         }
-        self.replies.pop_front().expect("unexpected native resource read")
+        let reply = self.replies.pop_front().expect("unexpected native resource read");
+        self.held.after_query(&reply);
+        reply
     }
     fn queries(&self) -> u32 {
         self.calls.len() as u32
     }
     fn connection_generation(&self) -> Option<u64> {
-        self.generation.map(|value| value + u64::from(self.generation_change_at.is_some_and(|at| self.queries() >= at)))
+        let changed = self.generation_change_at.is_some_and(|at| self.queries() >= at);
+        self.held.generation().map(|value| value + u64::from(changed))
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closed += 1;

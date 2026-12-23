@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{
         page_targets::tests::participant,
@@ -9,7 +10,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::request_work::workers::WorkerStarvationEvidence;
 use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
 
@@ -149,7 +150,7 @@ async fn changed_worker_scope_stops_before_querying_the_population() {
 async fn every_native_error_stops_followup_checks_and_final_context_even_if_underlying_reader_could_reopen() {
     for index in [3, 4, 5, 6] {
         let mut replies = replies(3);
-        replies[index] = Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "controlled native failure")));
+        replies[index] = Err(refusal(ErrorCode::QueryFailed, 208));
         let expected = expected_from_owner().await;
         let mut reader = activity_reader(replies);
         assert!(reader.capture_worker_starvation(&expected).await.is_err());
@@ -244,7 +245,7 @@ async fn unknown_role_unsupported_layout_and_native_denial_refuse_without_follow
     assert_eq!(reader.query_count(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut denied = replies(3);
-    denied[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled native denial")));
+    denied[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut reader = activity_reader(denied);
     let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     read::ReadError,
     resources::test_support::{FakeRead, replace},
@@ -245,7 +246,7 @@ async fn unconfirmed_close_invalidates_both_histories_and_a_missing_counter_sour
 
     let mut partial = FakeRead::new(vec![
         Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("THREADPOOL", 1000)]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
     ]);
     let history = history_from(&mut partial, false).await;
     let captured = project_history(&probe(Some("2000-01-01T00:00:00Z")), history);

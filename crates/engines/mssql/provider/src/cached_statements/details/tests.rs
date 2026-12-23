@@ -1,3 +1,4 @@
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::payload::Payload,
     read::{Parameter, ReadError},
@@ -231,10 +232,7 @@ async fn changed_missing_or_denied_binding_withholds_enrichment_but_preserves_th
         Ok(vec![replace(&binding(&native), &[("sql_handle", Val::Text("0x9999".into()))])]),
         Ok(vec![replace(&binding(&native), &[("sql_handle", Val::Null)])]),
         Ok(vec![]),
-        Err(ReadError::Source(culprit_model::Error::new(
-            culprit_model::ErrorCode::PermissionDenied,
-            "native permission denied",
-        ))),
+        Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300)),
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![native.clone()]), reply]);
         let details =

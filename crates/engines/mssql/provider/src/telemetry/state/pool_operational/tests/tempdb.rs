@@ -1,6 +1,7 @@
 //! Pool allocation reuses the existing native tempdb reader under the same held and rechecked pool owner.
 use super::*;
 use crate::operations::native::{self, Kind};
+use crate::resources::test_support::refusal;
 use culprit_mssql_knowledge::{
     operations::storage::OperationalRows,
     resources::space::{OperationalSpace, StoragePopulation},
@@ -73,7 +74,7 @@ async fn native_null_allocations_remain_unknown_and_known_zero_remains_a_distinc
 #[tokio::test]
 async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_rows_do_not_publish() {
     let mut data = replies();
-    data[14] = Err(Error::new(ErrorCode::PermissionDenied, "scripted tempdb permission failure").into());
+    data[14] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = scripted_source(data, 22);
     let frame = source.observe().await.unwrap();
     let coverage = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();

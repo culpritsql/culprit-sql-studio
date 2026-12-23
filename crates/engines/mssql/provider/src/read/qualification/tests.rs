@@ -3,11 +3,12 @@ use super::{
     scripted::{AFTER, PREP, ScriptedSession, authority, login, platform},
     *,
 };
+use crate::resources::test_support::refusal;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode, plan::digest};
+use culprit_model::{ErrorCode, plan::digest};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadWork, NativeReadWorkIssue,
     qualification::{Qualification, SourceReadMetrics},
@@ -216,7 +217,7 @@ async fn failed_source_and_failed_observer_forbid_final_queries_and_preserve_ori
                 Ok(vec![Rec::of(&[("session_id", Val::Int(71)), ("login_time", Val::Text(login(71)))])]),
                 Ok(vec![platform()]),
                 Ok(vec![authority(PREP, 71, 1)]),
-                Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "private-source-error"))),
+                Err(refusal(ErrorCode::PermissionDenied, 300)),
             ]);
         }
         let Err(error) = reader.query("SELECT /* culprit */ original_source", vec![], 1).await else {

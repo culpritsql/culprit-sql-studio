@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
@@ -196,7 +197,7 @@ async fn canceled_failed_or_unconfirmed_cleanup_reads_publish_no_raw_or_derived_
     for error in [
         ReadError::Stopped(CollectionStop::Cancelled),
         ReadError::Stopped(CollectionStop::TimedOut),
-        ReadError::Source(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "test denied")),
+        refusal(culprit_model::ErrorCode::PermissionDenied, 300),
     ] {
         let mut io = FakeRead::new(vec![Err(error)]);
         let mut coverage = Coverage::default();

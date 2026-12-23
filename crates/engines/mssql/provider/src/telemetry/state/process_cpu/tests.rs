@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::resources::test_support::refusal;
 use crate::telemetry::processor_capture::{ProcessorCapture, fixtures::capture};
 use crate::{
     instance::test_support::{epoch, metadata},
@@ -70,7 +71,7 @@ async fn tighter_caller_cannot_spend_setup_or_omit_the_final_native_identity() {
 async fn denied_cpu_family_preserves_original_totals_and_other_population_without_healthy_zero() {
     for index in [4, 5] {
         let mut rows = replies();
-        rows[index] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")));
+        rows[index] = Err(refusal(ErrorCode::PermissionDenied, 300));
         let mut source = source(10, rows);
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.sources[index - 3].state, SourceState::Unavailable);
@@ -101,8 +102,14 @@ async fn socket_process_or_backward_final_clock_refuses_and_unknown_socket_stops
     trace.retired.store(true, Ordering::SeqCst);
     assert!(!changed.verify().await.unwrap());
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
-    let mut unknown =
-        capture(FakeRead::new(replies()), ProcessCpu, &super::super::shared_tests::subject(), &budget(10)).unwrap().0;
+    let mut unknown = capture(
+        FakeRead::new(replies()).without_generation(),
+        ProcessCpu,
+        &super::super::shared_tests::subject(),
+        &budget(10),
+    )
+    .unwrap()
+    .0;
     assert!(unknown.observe().await.is_err());
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);

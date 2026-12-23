@@ -1,5 +1,6 @@
 mod managed_instance;
 use super::super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
@@ -206,7 +207,7 @@ async fn missing_unknown_or_duplicate_frame_withholds_only_that_completed_family
 #[tokio::test]
 async fn native_permission_failure_preserves_independent_configuration_and_measurement_meanings() {
     let mut rows = replies();
-    rows[12] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied")));
+    rows[12] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = settings_source(rows, &budget());
     let frame = source.observe().await.unwrap();
     assert_eq!(frame.coverage[3].state, SourceState::Unavailable);
@@ -269,7 +270,7 @@ async fn missing_or_nonprimary_owner_and_unsupported_platform_never_read_setting
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let mut source = fixture(FakeRead::new(replies()), &budget(), None);
+    let mut source = fixture(FakeRead::new(replies()).without_generation(), &budget(), None);
     assert!(source.observe().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -305,8 +306,7 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
         let budget = budget();
         let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])];
         let (expected, queries) = if operational {
-            replies
-                .push(Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture native owner denied"))));
+            replies.push(Err(refusal(ErrorCode::PermissionDenied, 300)));
             (ErrorCode::PermissionDenied, 2)
         } else {
             (ErrorCode::Unsupported, 1)

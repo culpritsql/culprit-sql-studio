@@ -52,13 +52,13 @@ fn utf16(text: &str) -> Vec<u8> {
 }
 
 /// The description of a result with one text column.
-fn column(name: &str) -> Vec<u8> {
+pub(crate) fn column(name: &str) -> Vec<u8> {
     let mut tokens = vec![0x81, 1, 0, 0, 0, 0, 0, 0, 0, 0xe7, 0x40, 0x1f, 0, 0, 0, 0, 0, name.len() as u8];
     tokens.extend(utf16(name));
     tokens
 }
 
-fn row(value: &str) -> Vec<u8> {
+pub(crate) fn row(value: &str) -> Vec<u8> {
     let value = utf16(value);
     let mut tokens = vec![0xd1];
     tokens.extend(u16::try_from(value.len()).unwrap().to_le_bytes());
@@ -89,7 +89,7 @@ async fn stream(client: &mut TcpStream) -> Vec<u8> {
 }
 
 /// The next message: its type and body. Nothing once the client has gone.
-async fn message(client: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+pub(crate) async fn message(client: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
     let mut body = Vec::new();
     loop {
         let mut header = [0; 8];

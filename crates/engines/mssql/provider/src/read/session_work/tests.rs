@@ -431,7 +431,7 @@ async fn cancelling_close_preserves_the_native_join_barrier_and_unconfirmed_outc
     session.active = Some(tokio::spawn(async move {
         let _ = entered.send(());
         let _ = release_rx.await;
-        Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))
+        (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))
     }));
     {
         let closing = session.close();

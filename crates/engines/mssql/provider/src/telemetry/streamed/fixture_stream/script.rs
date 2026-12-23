@@ -28,9 +28,10 @@ impl StreamScript {
         if let Some(limit) = query_limit {
             native = native.with_query_limit(limit);
         }
-        if let Some(generation) = self.generation {
-            native = native.with_generation(generation);
-        }
+        native = match self.generation {
+            Some(generation) => native.with_generation(generation),
+            None => native.without_generation(),
+        };
         if let Some(at) = self.change_generation_at {
             native = native.change_generation_at(at);
         }

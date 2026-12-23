@@ -245,7 +245,7 @@ async fn final_sampling_waits_for_the_same_original_task_and_never_turns_quiet_i
         let (release, waiting) = tokio::sync::oneshot::channel::<()>();
         owner.active = Some(tokio::spawn(async move {
             waiting.await.unwrap();
-            Err(ReadError::Stopped(stop))
+            (None, Err(ReadError::Stopped(stop)))
         }));
         let mut observer = Samples::new([sample(false)]);
         let mut final_point = Box::pin(settled_sample(&mut owner, &mut observer));

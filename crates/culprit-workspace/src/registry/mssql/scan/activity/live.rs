@@ -3,9 +3,7 @@ use super::super::super::MssqlBinding;
 use crate::Provider;
 use culprit_model::{Environment, SessionAction, error::ErrorCode};
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::native_test_support::scripted::{
-    self, ScriptError, activity_metadata, instance_metadata, replace,
-};
+use culprit_mssql_provider::native_test_support::scripted::{self, activity_metadata, instance_metadata, replace};
 
 fn live_platform() -> NativeRow {
     replace(&instance_metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
@@ -94,7 +92,7 @@ async fn missing_member_or_denied_authority_keeps_live_sessions_without_action_t
     for denied in [false, true] {
         let unknown = replace(&live_authority(), &[("replica_id", Val::Null)]);
         let mut replies = if denied {
-            vec![Err(ScriptError::Source(culprit_model::error::Error::new(ErrorCode::PermissionDenied, "fixture")))]
+            vec![Err(scripted::refusal(ErrorCode::PermissionDenied, 300))]
         } else {
             vec![Ok(vec![live_platform()]), Ok(vec![unknown.clone()])]
         };

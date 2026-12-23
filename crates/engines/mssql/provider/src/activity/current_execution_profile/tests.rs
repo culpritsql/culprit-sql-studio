@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::{ReadOptions, current_request_work::tests as current, worker_starvation::tests as workers},
     instance::test_support::{epoch, metadata},
@@ -6,7 +7,7 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_model::{CaptureIdentity, CaptureRevision, Error, ErrorCode, NativeIdentity, plan::NodeKind};
+use culprit_model::{CaptureIdentity, CaptureRevision, ErrorCode, NativeIdentity, plan::NodeKind};
 use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
 use culprit_protocol::{
     CollectionBudget, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourceShutdown,
@@ -260,7 +261,7 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
 async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_final_dispatch() {
     for index in [4, 5, 6, 7, 8, 9, 10, 11, 14] {
         let mut native = replies();
-        native[index] = Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "controlled native failure")));
+        native[index] = Err(refusal(ErrorCode::QueryFailed, 208));
         let mut reader = reader(current::io(native));
         assert!(reader.read_current_execution_profile(&native_focus().await).await.is_err());
         assert_eq!(reader.query_count(), index as u32 + 1);

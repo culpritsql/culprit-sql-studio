@@ -1,11 +1,11 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::page_targets::holders::test_replies,
-    read::ReadError,
     value::{Rec, Val},
 };
 use culprit_model::{
-    Error, ErrorCode,
+    ErrorCode,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql_knowledge::request_work::page_waits::{
@@ -94,7 +94,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
             let row = &replies[10].as_ref().unwrap()[0];
             Ok(vec![replace(row, &[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
         } else {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled SQL access denial")))
+            Err(refusal(ErrorCode::PermissionDenied, 300))
         };
         let mut source = Reader::new(reader(replies), HolderRequest { lookup, wire_size });
         let captured = source.observe().await.unwrap();

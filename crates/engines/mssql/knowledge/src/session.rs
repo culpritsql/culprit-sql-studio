@@ -104,6 +104,14 @@ pub fn stops_remaining_reads(error: &Error) -> bool {
         )
 }
 
+/// SQL Server refused this statement and nothing else is wrong. After it confirms that nothing runs any more, the
+/// same connection can serve the next statement.
+pub fn refused_only_this_statement(error: &ReadError) -> bool {
+    let ReadError::Source(error) = error else { return false };
+    let answered = error.diagnostic().and_then(|diagnostic| diagnostic.native_code()).is_some();
+    answered && !stops_remaining_reads(error)
+}
+
 pub fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
     let stopped = CollectionStop::from_error(&error);
     if stops_remaining_reads(&error) {

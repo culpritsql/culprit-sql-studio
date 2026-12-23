@@ -28,6 +28,7 @@ struct ReadAuthority {
     refused: AtomicBool,
     generation: OnceLock<u64>,
     binding: OnceLock<NativeReadContext>,
+    ended: OnceLock<Error>,
 }
 
 impl NativeProfileGuard {
@@ -37,14 +38,23 @@ impl NativeProfileGuard {
             refused: AtomicBool::new(false),
             generation: OnceLock::new(),
             binding: OnceLock::new(),
+            ended: OnceLock::new(),
         };
         Self { state: Arc::new(state) }
     }
 
     fn refuse(&self) -> Error {
         self.state.refused.store(true, Ordering::Release);
-        changed()
+        self.state.ended.get().cloned().unwrap_or_else(changed)
     }
+
+    /// The held session is gone. Every later check then reports what ended it, not only that it changed.
+    pub fn session_ended(&self, cause: &Error) {
+        if !self.state.refused.load(Ordering::Acquire) {
+            self.state.ended.get_or_init(|| cause.clone());
+        }
+    }
+
     pub fn observed_generation(&self) -> Option<u64> {
         self.state.generation.get().copied()
     }
@@ -220,6 +230,24 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert!(reader.verify_final(&context(), Some(7)).is_err());
         assert!(guard.checked_binding().is_err());
+    }
+
+    #[test]
+    fn a_session_that_ended_reports_its_first_cause_in_every_later_check() {
+        let guard = NativeProfileGuard::new(Arc::new(ToggleApproval(Arc::new(AtomicBool::new(true)))));
+        guard.check_connection(Some(7)).unwrap();
+        guard.clone().session_ended(&CollectionStop::RowLimit.error());
+        guard.session_ended(&CollectionStop::TimedOut.error());
+        for refused in [guard.check_connection(None), guard.ensure_active(), guard.checked_binding().map(|_| ())] {
+            assert_eq!(CollectionStop::from_error(&refused.unwrap_err()), CollectionStop::RowLimit);
+        }
+
+        let revoked = Arc::new(AtomicBool::new(false));
+        let guard = NativeProfileGuard::new(Arc::new(ToggleApproval(revoked)));
+        assert!(guard.ensure_active().is_err());
+        guard.session_ended(&CollectionStop::RowLimit.error());
+        let refused = guard.ensure_active().unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged, "revoked before it ended");
     }
 
     #[test]

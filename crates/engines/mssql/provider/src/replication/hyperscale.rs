@@ -1,6 +1,6 @@
 use super::{CollectionStop, NativeRead, OwnedSample, Rec, Result, Selection, invalid_data, selection::Part};
 use crate::local_source::Context;
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
 pub(crate) async fn read(
     reader: &mut impl NativeRead,
     owner: &Context,

@@ -245,43 +245,36 @@ async fn backpressured_stream_cancellation_settles_when_the_server_has_already_f
 
 #[tokio::test]
 #[ignore = "requires the existing owned loopback SQL Server fixture"]
-async fn current_owned_generation_refuses_the_retired_native_error_without_erasing_its_acquisition_counter() {
+async fn a_statement_the_server_refuses_leaves_its_connection_for_the_next_one() {
     let (mut reader, mut observer, session) = fixture().await;
     let original_generation = SqlServerSession::connection_generation(&reader).unwrap();
     let result =
         reader.query("SELECT /* culprit */ * FROM sys.culprit_missing_optional_epoch_fixture", vec![], 1).await;
     let after_error = SqlServerSession::connection_generation(&reader);
-    let counter = reader.connection_generation;
+    let next = reader.query("SELECT /* culprit */ @@SPID AS session_id", vec![], 1).await;
     let queries = reader.queries();
     let shutdown = reader.close().await;
     assert_quiet(&mut observer, &session).await;
-    assert!(matches!(result, Err(ReadError::Source(_))));
-    assert_eq!(
-        after_error, None,
-        "the failed read retired its socket; the old counter cannot attest current ownership"
-    );
-    assert_eq!(
-        counter, original_generation,
-        "the private acquisition counter remains available for original work receipts"
-    );
-    assert_eq!(queries, 2, "one fixture identity +one native error; no replacement query");
+    assert!(result.is_err_and(|error| refused_only_this_statement(&error)));
+    assert_eq!(after_error, Some(original_generation));
+    assert_eq!(next.unwrap().len(), 1);
+    assert_eq!(queries, 3, "the fixture's identity, the refused statement and the one after it");
     assert_eq!(SqlServerSession::connection_generation(&reader), None);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
 }
 
-struct LostEpoch<'a> {
+struct RefusedEpoch<'a> {
     reader: &'a mut ReadSession,
     calls: u32,
     original_error: Option<Error>,
 }
 #[async_trait::async_trait]
-impl SqlServerSession for LostEpoch<'_> {
+impl SqlServerSession for RefusedEpoch<'_> {
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls += 1;
-        assert!(self.calls <= 2, "no database projection or replacement is authorized after epoch failure");
         let result = if self.calls == 2 {
             self.reader.query("SELECT /* culprit */ * FROM sys.culprit_missing_optional_epoch_fixture", vec![], 1).await
         } else {
@@ -306,12 +299,13 @@ impl SqlServerSession for LostEpoch<'_> {
     }
 }
 
-impl NativeRead for LostEpoch<'_> {}
+impl NativeRead for RefusedEpoch<'_> {}
 #[tokio::test]
 #[ignore = "requires the existing owned loopback SQL Server fixture"]
-async fn actual_retired_epoch_error_stops_local_authority_before_any_database_projection_or_replacement() {
+async fn a_refused_epoch_leaves_the_database_identified_on_the_same_connection() {
     let (mut reader, mut observer, session) = fixture().await;
-    let mut read = LostEpoch { reader: &mut reader, calls: 0, original_error: None };
+    let original_generation = SqlServerSession::connection_generation(&reader);
+    let mut read = RefusedEpoch { reader: &mut reader, calls: 0, original_error: None };
     let result = crate::local_source::Context::read(&mut read, "127.0.0.1", 1433).await;
     let held = read.connection_generation();
     let calls = read.calls;
@@ -319,13 +313,11 @@ async fn actual_retired_epoch_error_stops_local_authority_before_any_database_pr
     let shutdown = read.close().await;
     assert_quiet(&mut observer, &session).await;
     let original_error = original_error.expect("the actual native epoch query must fail");
-    let error = result.err().expect("a retired epoch query cannot establish authority");
-    assert_eq!(error.code, original_error.code);
-    assert_eq!(error.detail, original_error.detail);
-    assert_eq!(error.message, original_error.message);
-    assert_eq!(held, None);
-    assert_eq!(calls, 2);
-    assert_eq!(reader.queries(), 3, "one fixture identity plus the actual platform/failed epoch; no projection");
+    let context = result.expect("only the epoch is missing");
+    assert!(context.instance.is_none());
+    assert_eq!(context.qualification_error, Some(original_error.code));
+    assert_eq!(held, original_generation);
+    assert_eq!(calls, 3, "the platform, the refused epoch and the database");
     assert_eq!(shutdown, SourceShutdown::Quiescent);
 }
 

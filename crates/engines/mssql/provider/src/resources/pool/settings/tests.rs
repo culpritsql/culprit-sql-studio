@@ -1,6 +1,7 @@
 use super::super::test_support::{settings_layout, settings_member, settings_point};
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     read::{ReadError, ReadResult},
     resources::test_support::{FakeRead, replace},
@@ -85,7 +86,7 @@ async fn selected_member_role_database_and_native_clock_changes_refuse_without_s
 async fn native_permissions_and_unconfirmed_stops_remain_errors_without_retries_or_new_queries() {
     let owner = owner().await;
     for result in [
-        ReadError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")),
+        refusal(ErrorCode::PermissionDenied, 300),
         ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
         ReadError::Stopped(CollectionStop::Cancelled),
         ReadError::Stopped(CollectionStop::TimedOut),

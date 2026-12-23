@@ -5,13 +5,14 @@ use super::{
     },
     *,
 };
+use crate::resources::test_support::refusal;
 use crate::{
     query_store::tests::compilation_row,
     read::{NativeRead, ReadError},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::query_store::compilation::CompileHistory;
 use culprit_mssql_knowledge::scan_workload::QueryCosts;
 use culprit_mssql_knowledge::session::SqlServerSession;
@@ -392,10 +393,8 @@ async fn failed_query_compilation_keeps_only_independent_database_context_and_ex
     let identities = compilation_identities();
     let mut queries = vec![query_with_previous_compilation(), query_with_previous_compilation()];
     let mut participants = unpartitioned_participants(&mut queries, &identities);
-    let mut io = FakeRead::new(vec![
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture source denied"))),
-        Ok(vec![database_compilation_row()]),
-    ]);
+    let mut io =
+        FakeRead::new(vec![Err(refusal(ErrorCode::PermissionDenied, 300)), Ok(vec![database_compilation_row()])]);
     let mut coverage = Coverage::default();
     let captured = collect_query_compilations(compilation_reader(&mut io), 60, &mut participants, &mut coverage).await;
     drop(participants);

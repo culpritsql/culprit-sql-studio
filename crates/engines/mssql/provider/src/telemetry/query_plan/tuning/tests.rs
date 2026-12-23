@@ -1,4 +1,5 @@
 use super::bounded_budget as tuning_budget;
+use crate::resources::test_support::refusal;
 use crate::{
     instance::test_support::{epoch, metadata},
     query_store::tuning::native::tests::{forced_row, layout_row, option_row},
@@ -10,7 +11,7 @@ use crate::{
     },
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, ResetMarker, SharedResourceKind, SourceState};
+use culprit_model::{ErrorCode, ResetMarker, SharedResourceKind, SourceState};
 use culprit_mssql_knowledge::{
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
     read_sources,
@@ -103,7 +104,7 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
 #[tokio::test]
 async fn completed_permission_failures_preserve_independent_tuning_facts() {
     let mut rows = replies();
-    rows[10] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied")));
+    rows[10] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut capture = capture_with_replies(rows, &CollectionBudget::default());
     let frame = capture.observe().await.unwrap();
     assert_eq!(frame.sources[1].state, SourceState::Unavailable);
@@ -205,7 +206,7 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
         assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
     let mut capture = from_reader(
-        FakeRead::new(replies()),
+        FakeRead::new(replies()).without_generation(),
         QueryPlanPoint::Tuning,
         tuning_budget(&budget).max_snapshot_rows,
         "fixture.invalid".into(),

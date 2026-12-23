@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::SqlServerSession;
+use crate::resources::test_support::refusal;
 use crate::{
     activity::database_context::tests::row,
     instance::test_support::metadata as platform,
@@ -208,9 +209,7 @@ async fn terminal_native_stops_and_protocol_errors_cannot_reopen_the_topology_ow
         assert_eq!(reader.queries(), 2);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
-    let mut reader = FakeRead::new(vec![
-        Ok(vec![metadata("Hyperscale", AT)]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "retired native owner"))),
-    ]);
+    let mut reader =
+        FakeRead::new(vec![Ok(vec![metadata("Hyperscale", AT)]), Err(refusal(ErrorCode::PermissionDenied, 300))]);
     assert!(read(&mut reader, &owner, 64).await.is_err(), "only completed native availability rows permit later work");
 }

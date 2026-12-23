@@ -5,7 +5,7 @@ use culprit_model::{
     MeasurementScope,
     coverage::SourceState,
     engine_access::EngineAccess,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     resources::FileScope,
     time::{ResetMarker, SourceContinuity},
@@ -44,8 +44,7 @@ fn local_file_rows() -> Vec<NativeRow> {
 }
 
 fn local_file_replies(ed: i64, writable: bool) -> Replies {
-    let unsupported =
-        || Err(ScriptError::Source(Error::new(ErrorCode::Unsupported, "controlled independent family unavailable")));
+    let unsupported = || Err(scripted::refusal(ErrorCode::Unsupported, 40515));
     let platform = replace(&instance_metadata(), &[("edition", Val::Int(ed))]);
     let pressure = || replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00Z".into()))]);
     vec![
@@ -126,7 +125,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     }
 
     let mut denied = local_file_replies(3, true);
-    denied[8] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture file permission denied")));
+    denied[8] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, _) = source(denied, &operational_request(), Some(1));
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
@@ -218,9 +217,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     for case in ["permission", "null", "disabled", "missing-layout", "pvs-null"] {
         let mut data = full_local_replies(3, true);
         match case {
-            "permission" => {
-                data[12] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "version denied")))
-            }
+            "permission" => data[12] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
             "null" => {
                 data[12] = Ok(vec![NativeRow::of(&[
                     ("native_rows", Val::Int(1)),
