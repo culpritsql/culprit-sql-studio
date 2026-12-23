@@ -39,7 +39,8 @@ impl ContextPlan {
             })
             || self.issues.iter().any(|issue| match issue {
                 SynthesisContextIssue::MissingLocalOriginal { capture }
-                | SynthesisContextIssue::UnavailableOriginal { capture } => !capture.is_valid(),
+                | SynthesisContextIssue::UnavailableOriginal { capture }
+                | SynthesisContextIssue::CatalogOverLimit { capture } => !capture.is_valid(),
                 _ => false,
             })
         {
@@ -260,6 +261,7 @@ impl Files {
             .chain(hints.into_iter().map(|hint| (RetainedContextKind::Catalog, hint)));
         // Exact ancestry is already selected. Required log endpoints get the remaining finite context slots
         // before optional catalog enrichment; any omitted context still records ContextLimit.
+        let mut left_out = Vec::<heads::Hint>::new();
         for (kind, hint) in retained {
             read.check()?;
             if !selection.register_reference(&hint.capture)? {
@@ -267,6 +269,14 @@ impl Files {
             }
             if !matches!(self.journal.with_conn(|conn| availability(conn, &hint.capture))?, Availability::Ready) {
                 selection.issue(SynthesisContextIssue::UnavailableOriginal { capture: hint.capture });
+                continue;
+            }
+            // The newest version comes first. An older one that fits must not pass for the one that didn't.
+            if matches!(kind, RetainedContextKind::Catalog)
+                && (left_out.iter().any(|newer| newer.same_catalog(&hint)) || !self.has_room_for(read, &hint)?)
+            {
+                selection.issue(SynthesisContextIssue::CatalogOverLimit { capture: hint.capture.clone() });
+                left_out.push(hint);
                 continue;
             }
             read.select_synthesis_reference(hint.capture.clone())?;
@@ -280,7 +290,7 @@ impl Files {
             }
             selection.context.push(capture);
         }
-        if selection.catalogs.is_empty() {
+        if selection.catalogs.is_empty() && left_out.is_empty() {
             selection.issue(SynthesisContextIssue::CatalogNotRetainedAsOf);
         }
         let plan = ContextPlan {
@@ -356,6 +366,12 @@ impl Files {
             }
         }
         Ok(input)
+    }
+
+    fn has_room_for(&self, read: &CompletedCaptureRead, catalog: &heads::Hint) -> Result<bool> {
+        let rows = catalog.source.observation.snapshot().ok_or_else(|| locate_error!(integrity()))?.records;
+        let recorded = self.journal.capture(&catalog.capture.capture.observation_id)?;
+        Ok(read.has_room_for(rows, recorded.charged_bytes))
     }
 
     fn admit_original(&self, capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<Engine> {

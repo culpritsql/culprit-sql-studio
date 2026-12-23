@@ -23,6 +23,12 @@ impl Hint {
             && self.from == capture.collected_from()
             && self.until == capture.collected_until()
     }
+
+    pub fn same_catalog(&self, other: &Self) -> bool {
+        self.family == other.family
+            && self.source.target == other.source.target
+            && self.source.partition == other.source.partition
+    }
 }
 pub(super) fn retain(
     tx: &CaptureTx<'_>,

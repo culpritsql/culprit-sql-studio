@@ -210,6 +210,13 @@ impl CompletedCaptureRead {
         self.request = ReadRequest::SynthesisReference { reference };
         Ok(())
     }
+
+    /// Reading more than this ends the whole read with an error, so optional originals are measured first.
+    pub fn has_room_for(&self, rows: u32, bytes: u64) -> bool {
+        self.selected_rows.saturating_add(rows) <= self.budget.max_rows
+            && self.bytes_read.saturating_add(bytes) <= self.budget.max_bytes
+    }
+
     pub fn snapshot(
         attempt: DiagnosticAttemptReceipt,
         dataset: SnapshotDataset,

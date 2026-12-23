@@ -69,6 +69,10 @@ Local analysis continues in delivery-only mode and while native collection is fe
 files and CPU. They do not increase a source query budget. Settled analysis failures remain separate from native
 collection and delivery, with pending counts and a durable failure watermark in the health metrics.
 
+Tables, indexes and other catalogs only support an analysis. One that doesn't fit in what is left of the allowance is
+left out, and so are its older versions. The analysis then says that evidence was left out, and checks that need that
+catalog count as not assessed.
+
 List published database observations using the independent warehouse and recovery credentials in an evidence
 configuration:
 

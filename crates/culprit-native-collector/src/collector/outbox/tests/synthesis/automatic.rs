@@ -678,6 +678,65 @@ async fn selected_catalog_context_keeps_exact_incarnation_partial_coverage_and_i
     );
 }
 
+/// Before, one catalog over the allowance ended every analysis of its database.
+#[tokio::test]
+async fn a_catalog_over_the_allowance_is_named_and_left_out_and_the_smaller_ones_are_still_read() {
+    use crate::capture_fixtures::{
+        index_configuration::{IndexConfigurationCase, index_configuration_evidence},
+        table_temporal::TableTemporalCase,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let ample = automatic(seen.clone(), None);
+    install(&mut outbox, &ample).await;
+    let (source_of_tables, rows) = catalog_with_native_incarnation(TableTemporalCase::Partial);
+    let mut captured = vec![captured_fixture(&mut outbox, source_of_tables.clone(), rows).await];
+    // The older version of the indexes would fit, but the newer one has replaced it.
+    for case in [IndexConfigurationCase::Mixed, IndexConfigurationCase::Partial] {
+        let (mut indexes, rows) = index_configuration_evidence(case);
+        indexes.target = source_of_tables.target.clone();
+        captured.push(captured_fixture(&mut outbox, indexes, rows).await);
+    }
+    for _ in 0..3 {
+        assert!(matches!(turn(&outbox, &ample).await, SynthesisTurn::Committed { .. }));
+    }
+    let mut history = source();
+    history.target = source_of_tables.target;
+    captured.push(captured_fixture(&mut outbox, history.clone(), history_rows(&history)).await);
+    let [tables, older, newer, history] = captured.as_slice() else { unreachable!() };
+
+    let ids = captured.iter().map(|manifest| manifest.capture.observation_id.clone()).collect::<Vec<_>>();
+    let sizes = outbox
+        .files
+        .run(|| {
+            move |files| ids.iter().map(|id| Ok(files.journal.capture(id)?.charged_bytes)).collect::<Result<Vec<_>>>()
+        })
+        .await
+        .unwrap();
+    let max_bytes = sizes[3] + sizes[0].max(sizes[1]);
+    let owner = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
+    let operation = owner.handle();
+    let cancel = Some(Arc::new(Mutex::new(Some(owner))));
+    let tight = AutomaticSynthesis::new(
+        Arc::new(QueueAnalysis { seen: seen.clone(), cancel }),
+        CompletedCaptureBudget { max_bytes, ..Default::default() },
+    )
+    .unwrap();
+    // The first attempt stops after its choice was saved. The second has room for everything and keeps that choice.
+    assert!(outbox.delivery().synthesize_pending(&tight, operation, ()).await.is_err());
+    let SynthesisTurn::Committed { primary, .. } = turn(&outbox, &ample).await else { panic!() };
+    assert_eq!(primary, original(&root, history));
+    let seen = seen.lock().unwrap();
+    let attempts = seen.iter().filter(|seen| seen.primary == primary).collect::<Vec<_>>();
+    assert_eq!(attempts.len(), 2);
+    for attempt in attempts {
+        assert_eq!(attempt.context, [original(&root, tables)]);
+        let left_out = [newer, older].map(|manifest| original(&root, manifest));
+        assert_eq!(attempt.issues, left_out.map(|capture| SynthesisContextIssue::CatalogOverLimit { capture }));
+    }
+}
+
 #[tokio::test]
 async fn newer_catalogs_and_changed_native_database_generations_are_not_substituted_for_missing_context() {
     use crate::capture_fixtures::table_temporal::TableTemporalCase;
