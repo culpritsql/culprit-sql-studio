@@ -156,7 +156,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     assert_eq!(null_src.close().await, SourceShutdown::Quiescent);
 
     // Profiled Settings via builtin safety emits NativeSettingsContext, blocks retired pages, refuses SQL 15.
-    let admission = builtin_baseline_admission(&request, || true);
+    let admission = builtin_admission(&request, || true);
     let (mut profiled, _) = safety_source(boxed_settings_replies(), &request, &admission, Some(1));
     let description = profiled.describe().await.unwrap();
     assert!(description.partition_is_consistent());
@@ -245,7 +245,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
         ))),
         budget: wait_budget(&CollectionBudget::default()),
     };
-    let waits_admission = builtin_baseline_admission(&waits_req, || true);
+    let waits_admission = builtin_admission(&waits_req, || true);
     let waits_rows = vec![
         Ok(vec![edition(5)]),
         Ok(vec![azure_identity()]),

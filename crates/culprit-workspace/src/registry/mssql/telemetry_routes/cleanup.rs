@@ -416,7 +416,7 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
             Ok(vec![cleanup_clock("2020-01-01T06:00:01Z")]),
             Ok(vec![azure_final]),
         ];
-        let admission = builtin_baseline_admission(&bounded, || true);
+        let admission = builtin_admission(&bounded, || true);
         let (mut src, _) = safety_source(rows, &bounded, &admission, Some(1));
         let description = src.describe().await.unwrap();
         assert_eq!(description.partition == SourcePartition::Target, !hyperscale);

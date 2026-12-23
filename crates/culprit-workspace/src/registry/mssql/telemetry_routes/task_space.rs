@@ -248,6 +248,10 @@ async fn question_request(writable: bool) -> CollectionRequest {
     }
 }
 
+pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.task-space", question_request(true).await, with_native_role(replies(3, 16), Some("READ_WRITE")))
+}
+
 pub(super) async fn task_space_reader(as_question: bool) -> Box<TelemetrySource> {
     let request = if as_question { question_request(true).await } else { request() };
     source(with_native_role(replies(3, 16), Some("READ_WRITE")), &request, Some(1)).0

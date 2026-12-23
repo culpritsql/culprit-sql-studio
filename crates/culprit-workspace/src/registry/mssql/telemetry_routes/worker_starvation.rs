@@ -302,6 +302,10 @@ async fn shared_azure_node_worker_request() -> CollectionRequest {
     build_question_request(desc, records.into_iter().next().unwrap())
 }
 
+pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.worker-starvation", database_worker_request(3, true).await, replies(3))
+}
+
 #[tokio::test]
 async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
     let base = database_worker_request(3, true).await;

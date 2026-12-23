@@ -93,23 +93,55 @@ fn export_roundtrip(
     exported
 }
 
-fn builtin_baseline_admission(
+fn builtin_admission(
     request: &CollectionRequest,
     active: impl Fn() -> bool + Send + Sync + 'static,
 ) -> SourceProfileAdmission {
     let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
     let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(request)).unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
-        panic!("expected builtin baseline recipe safety");
+        panic!("expected builtin recipe safety");
+    };
+    let scope = match &request.selection {
+        CollectionSelection::SourceRead { execution, .. } => {
+            Some(RecipeCostScope::NativeRead(execution.as_ref().clone()))
+        }
+        _ => None,
     };
     SourceProfileAdmission::for_builtin(
-        digest(b"mssql-telemetry-routes-baseline"),
+        digest(b"mssql-telemetry-routes"),
         *policy.clone(),
-        None,
+        scope,
         request.budget.clone(),
         active,
     )
     .unwrap()
+}
+
+/// Some of these reads bind their approval themselves, before the first row. The source around them binds it once more
+/// from the description, and both must agree.
+#[tokio::test]
+async fn an_approved_source_question_answers_over_the_connection_it_bound() {
+    for (id, mut request, replies) in [
+        readable_secondary_recovery::question().await,
+        request_memory::output::question().await,
+        task_space::question().await,
+        worker_starvation::question().await,
+    ] {
+        let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
+        let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
+        assert_eq!(recipe.id, id);
+        request.budget = recipe.budget.clone();
+        let profile = builtin_admission(&request, || true);
+        let (mut source, _) = safety_source(replies, &request, &profile, Some(1));
+        let description = source.describe().await.unwrap_or_else(|error| panic!("{id} refused itself: {error:?}"));
+        description.matches_request(&request).unwrap();
+        let described = description.observation.snapshot().unwrap().records;
+        let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
+        assert!(!rows.is_empty() && rows.len() == described as usize, "{id}: {} of {described} rows", rows.len());
+        assert!(source.finish().await.is_ok(), "{id}");
+        assert_eq!(source.close().await, SourceShutdown::Quiescent, "{id}");
+    }
 }
 
 fn azure_platform() -> NativeRow {

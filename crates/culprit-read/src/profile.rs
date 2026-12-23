@@ -74,6 +74,21 @@ impl NativeProfileGuard {
         self.state.binding.set(context.clone()).map_err(|_| self.refuse())
     }
 
+    /// A binding lasts for one read, so a source starts with a guard nobody has bound.
+    fn ensure_unbound(&self) -> Result<()> {
+        if self.state.binding.get().is_some() { Err(self.refuse()) } else { self.ensure_active() }
+    }
+
+    /// Bind the context that a finished description names. A read that bound its approval before its first row
+    /// keeps that binding, and must have described the same context.
+    fn bind_described(&self, context: &NativeReadContext) -> Result<()> {
+        if self.state.binding.get().is_some() {
+            self.verify_final(context, self.observed_generation())
+        } else {
+            self.bind_native(context, self.observed_generation())
+        }
+    }
+
     /// The session can be absent before discovery. After that, losing it invalidates the read.
     pub fn check_connection(&self, connection_generation: Option<u64>) -> Result<()> {
         self.ensure_active()?;

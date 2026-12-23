@@ -38,6 +38,10 @@ async fn output_request() -> CollectionRequest {
     request
 }
 
+pub(in crate::registry::mssql::telemetry_routes) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.current-request-memory", output_request().await, grant_replies(vec![output_row()], true))
+}
+
 #[tokio::test]
 async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_original_close_without_a_second_census() {
     let request = output_request().await;

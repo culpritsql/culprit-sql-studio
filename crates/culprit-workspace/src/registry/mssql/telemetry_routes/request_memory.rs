@@ -3,7 +3,7 @@ mod admission;
 mod basic;
 mod explain;
 mod focused;
-mod output;
+pub(super) mod output;
 mod profile;
 
 use super::*;

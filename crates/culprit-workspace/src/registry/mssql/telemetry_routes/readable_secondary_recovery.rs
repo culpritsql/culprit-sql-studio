@@ -307,6 +307,10 @@ async fn request() -> CollectionRequest {
     }
 }
 
+pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.readable-secondary-recovery", request().await, recovery_replies())
+}
+
 #[tokio::test]
 async fn frozen_redo_source_pages_and_finishes_the_exact_original_native_context_once() {
     let req = request().await;
