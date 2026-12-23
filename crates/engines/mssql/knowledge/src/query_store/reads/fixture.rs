@@ -1,4 +1,5 @@
 use crate::query_store::fragment::QueryStoreFragment;
+use crate::row::replace;
 use crate::row::{NativeRow, Val};
 use culprit_model::Result;
 use culprit_model::runtime_measurement::StatementReferences;
@@ -124,4 +125,21 @@ pub fn compilation_row() -> NativeRow {
         ("last_compile", Val::Text("2020-01-01T06:01:00Z".into())),
         ("compiling_s", Val::Int(60)),
     ])
+}
+
+pub fn variant_definition_row(sql: &str) -> NativeRow {
+    let base = replace(&definition_row(sql), &[("family_variant_id", Val::Int(3))]);
+    let mut fields = base.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    fields.extend([
+        ("parent_query_id", Val::Int(1)),
+        ("parent_context_settings_id", Val::Int(5)),
+        ("parent_object_id", Val::Int(0)),
+        ("parent_query_hash", Val::Text("0123456789ABCDEF".into())),
+        ("parent_query_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
+        ("dispatcher_query_id", Val::Int(1)),
+        ("dispatcher_definition_plan_id", Val::Int(2)),
+        ("dispatcher_plan_hash", Val::Text("AABBCC0011223344".into())),
+        ("dispatcher_plan_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
+    ]);
+    NativeRow::of(&fields)
 }

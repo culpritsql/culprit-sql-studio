@@ -114,3 +114,6 @@ pub async fn page<R: SqlServerSession>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

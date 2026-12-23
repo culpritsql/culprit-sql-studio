@@ -1,9 +1,11 @@
 use super::*;
+use crate::query_store::reads::tuning::native::{forced_plans_sql, recommendations_sql};
+use crate::workload_advice::capture::TuningSource as Kind;
 use culprit_protocol::CollectionStop;
-use native::{forced_plans_sql, recommendations_sql};
+
 #[tokio::test]
 async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_feature_absence() {
-    use crate::resources::test_support::FakeRead;
+    use crate::session::scripted::FakeRead;
     use culprit_model::{Error, ErrorCode};
     let failures = [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::Pressure]
         .into_iter()
@@ -15,7 +17,7 @@ async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_featur
         );
     for failure in failures {
         let mut reader = FakeRead::new(vec![
-            Ok(vec![culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::layout_row()]),
+            Ok(vec![crate::query_store::reads::tuning::native::fixture::layout_row()]),
             Err(failure.clone().into()),
         ]);
         let report = read(&mut reader).await;
@@ -31,13 +33,13 @@ async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_featur
 
 #[tokio::test]
 async fn a_completed_tuning_permission_error_keeps_independent_native_sources_available() {
-    use crate::resources::test_support::FakeRead;
+    use crate::session::scripted::FakeRead;
     use culprit_model::{Error, ErrorCode};
     let mut reader = FakeRead::new(vec![
-        Ok(vec![culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::layout_row()]),
+        Ok(vec![crate::query_store::reads::tuning::native::fixture::layout_row()]),
         Err(Error::new(ErrorCode::PermissionDenied, "fixture denied").into()),
         Ok(vec![]),
-        Ok(vec![culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::forced_row()]),
+        Ok(vec![crate::query_store::reads::tuning::native::fixture::forced_row()]),
         Ok(vec![]),
     ]);
     let report = read(&mut reader).await;

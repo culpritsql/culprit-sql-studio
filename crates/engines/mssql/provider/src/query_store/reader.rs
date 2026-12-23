@@ -19,20 +19,13 @@ impl<R: NativeRead> NativeRead for Reader<R> {
 }
 
 #[cfg(test)]
-use crate::{
-    read::{Parameter, ReadError, SqlServerSession, integer, invalid_data},
-    value::Rec,
-};
+use crate::read::{Parameter, SqlServerSession, invalid_data};
 #[cfg(test)]
-use culprit_model::{NativeIdentity, Result};
-#[cfg(test)]
-use culprit_mssql_knowledge::query_store::reads::layout::NativeLayout;
+use culprit_model::Result;
 #[cfg(test)]
 use culprit_mssql_knowledge::query_store::reads::runtime;
 #[cfg(test)]
 use culprit_protocol::{CollectionStop, SourceShutdown};
-#[cfg(test)]
-mod batch;
 
 #[cfg(test)]
 mod native_compilation;

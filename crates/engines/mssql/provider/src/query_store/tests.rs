@@ -1,24 +1,8 @@
 use super::*;
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::FakeRead;
 use crate::value::{Rec, Val};
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::SourceShutdown;
-pub(crate) fn variant_definition_row(sql: &str) -> Rec {
-    let base = replace(&definition_row(sql), &[("family_variant_id", Val::Int(3))]);
-    let mut fields = base.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-    fields.extend([
-        ("parent_query_id", Val::Int(1)),
-        ("parent_context_settings_id", Val::Int(5)),
-        ("parent_object_id", Val::Int(0)),
-        ("parent_query_hash", Val::Text("0123456789ABCDEF".into())),
-        ("parent_query_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
-        ("dispatcher_query_id", Val::Int(1)),
-        ("dispatcher_definition_plan_id", Val::Int(2)),
-        ("dispatcher_plan_hash", Val::Text("AABBCC0011223344".into())),
-        ("dispatcher_plan_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
-    ]);
-    Rec::of(&fields)
-}
 #[tokio::test]
 async fn definitions_read_complete_bounded_native_text_and_keep_private_literals_until_export() {
     let sql = "SELECT N'private-definition-canary'";

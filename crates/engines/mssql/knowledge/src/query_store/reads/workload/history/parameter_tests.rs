@@ -1,20 +1,17 @@
 //! Exercise native identity and variant enrichment through the real runtime-to-workload producer.
-use super::identity_tests::{complete_replies, length_row, options, plan_row, runtime_replies};
-use super::*;
-use crate::query_store::Reader;
-use crate::query_store::tests::variant_definition_row;
-use crate::read::SqlServerSession;
-use crate::read::{ReadError, ReadResult};
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::{Rec, Val};
+use super::fixture::{complete_replies, from_query_store, length_row, options, plan_row, runtime_replies};
+use crate::query_store::reads::fixture::{definition_row, summary_row, variant_definition_row};
+use crate::query_store::reads::reader::Reader;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult, SqlServerSession};
 use culprit_model::SourceState;
-use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
-use culprit_protocol::CollectionStop;
-use culprit_protocol::SourceShutdown;
+use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 const SQL: &str = "SELECT @p";
 
-fn compiled_plan(id: i64, value: &str) -> Rec {
+fn compiled_plan(id: i64, value: &str) -> NativeRow {
     let xml = format!(
         r#"<ShowPlanXML><BatchSequence><Batch><Statements>
 <StmtSimple StatementText="SELECT @p" StatementSubTreeCost="0"><QueryPlan>
@@ -33,14 +30,14 @@ fn compiled_plan(id: i64, value: &str) -> Rec {
     )
 }
 
-fn second_summary() -> Rec {
+fn second_summary() -> NativeRow {
     replace(
         &summary_row(),
         &[("plan_id", Val::Int(5)), ("definition_plan_id", Val::Int(5)), ("duration_us", Val::Float(2000.0))],
     )
 }
 
-fn two_plans(definition: Rec) -> Vec<ReadResult<Vec<Rec>>> {
+fn two_plans(definition: NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut replies = complete_replies(definition_row(SQL), Some(compiled_plan(4, "2")), summary_row());
     replies[2] = Ok(vec![summary_row(), second_summary()]);
     let position = replies.len() - 1;
@@ -228,7 +225,7 @@ async fn terminal_relationship_reads_never_fall_back_or_continue_statistics() {
 
 #[test]
 fn relationship_metadata_has_no_runtime_population_or_payload_traversal() {
-    use crate::query_store::catalog_sql::definitions::{Kind, PayloadRead};
+    use crate::query_store::reads::catalog_sql::definitions::{Kind, PayloadRead};
     let (sql, _) = Kind::Query.payloads(&[3], PayloadRead::Inline(512), true).unwrap();
     assert!(sql.contains("v.query_variant_query_id=ids.id"));
     assert!(sql.contains("OPTION (MAXDOP 1)"));

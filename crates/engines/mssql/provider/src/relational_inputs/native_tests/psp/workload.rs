@@ -49,7 +49,7 @@ pub(super) async fn read(
                 vec![],
                 reader.engine(),
             );
-            let workload = crate::workload::from_query_store(
+            let workload = culprit_mssql_knowledge::query_store::reads::workload::history::fixture::from_query_store(
                 &mut reader,
                 &SnapshotOptions { plans: 16, top_queries: 128, ..Default::default() }.with_window_minutes(60).unwrap(),
             )

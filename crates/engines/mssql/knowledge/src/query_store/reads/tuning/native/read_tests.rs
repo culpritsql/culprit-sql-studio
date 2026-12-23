@@ -1,16 +1,14 @@
+use super::fixture::{layout, partial_layout};
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::workload_advice::QueryStoreScope;
 use culprit_model::Counter;
-use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{layout, partial_layout};
-use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
 
 #[tokio::test]
 async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching_them() {
     let hint = "OPTION(USE HINT('fixture-private-canary'))";
-    let row = Rec::of(&[
+    let row = NativeRow::of(&[
         ("query_hint_id", Val::Int(1)),
         ("query_id", Val::Int(3)),
         ("replica_group_id", Val::Int(1)),
@@ -30,7 +28,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     assert_eq!(value.scope, QueryStoreScope::ReplicaGroup { id: "1".into() });
     assert!(matches!(&value.hint,DefinitionPayload::Available{text,..} if text==hint));
     let mut redacted = value.as_ref().clone();
-    redacted.redact_for_grammar(crate::conn::standalone_owner().grammar());
+    redacted.redact_for_grammar(crate::test_support::engine().grammar());
     assert!(!serde_json::to_string(&redacted).unwrap().contains("fixture-private-canary"));
     let oversized =
         replace(&row, &[("source_bytes", Val::Int(PAYLOAD_NATIVE_BYTES + 2)), ("query_hint_text", Val::Null)]);

@@ -1,6 +1,6 @@
 //! Failure-only private receipts. Diagnostics use existing accounting and never issue a replacement read.
 use super::*;
-use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_mssql_knowledge::query_store::reads::reader::fixture::{after_shutdown, metadata_stages};
 
 pub(super) fn save_open_failure(
     fixture: &OwnedSourceFixture,
@@ -65,23 +65,6 @@ pub(super) async fn close_and_save(
     returned
 }
 
-fn metadata_stages(metrics: Option<&ClientReadMetrics>) -> Value {
-    let stage = |sql: &str| {
-        let template_id = digest(sql.as_bytes());
-        let metric =
-            metrics.and_then(|metrics| metrics.templates.iter().find(|metric| metric.template_id == template_id));
-        json!({"template_id":template_id,"read_metrics":metric})
-    };
-    json!({
-        "layout":stage(crate::query_store::runtime::LAYOUT),
-        "replica_catalog":stage(crate::query_store::catalog_sql::REPLICAS),
-    })
-}
-
-fn after_shutdown(error: culprit_model::Error, shutdown: SourceShutdown) -> culprit_model::Error {
-    if shutdown == SourceShutdown::Unconfirmed { CollectionStop::CancellationUnconfirmed.error() } else { error }
-}
-
 fn save(directory: &Path, name: &str, receipt: &Value) {
     if let Err(error) = save_cost_receipt(directory, &format!("{name}-profile-failure"), receipt) {
         // The native attempt has already failed and settled. Preserve its original failure if the private
@@ -89,6 +72,3 @@ fn save(directory: &Path, name: &str, receipt: &Value) {
         eprintln!("compilation profile failure receipt unavailable: code={:?},detail={:?}", error.code, error.detail);
     }
 }
-
-#[cfg(test)]
-mod tests;

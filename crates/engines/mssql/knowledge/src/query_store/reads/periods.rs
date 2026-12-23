@@ -135,3 +135,6 @@ fn min_iso(a: &str, b: &str) -> String {
         _ => b.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,29 +1,27 @@
-use super::*;
-use crate::query_store::Reader;
-use crate::query_store::window_sql::tests::{azure_row, row as window_row};
-use crate::read::SqlServerSession;
-use crate::read::{ReadError, ReadResult};
-use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::{Rec, Val};
-use culprit_model::{SourceState, plan::DefinitionPayload, workload::StatementOrigin};
-use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
+use super::fixture::{
+    complete_replies, definition_replies, from_query_store, length_row, options, plan_row, runtime_replies,
+    unavailable_waits_window,
+};
+use crate::query_store::reads::fixture::{definition_row, summary_row};
+use crate::query_store::reads::reader::Reader;
+use crate::query_store::reads::window_sql::fixture::azure_row;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::{FakeRead, refusal};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use culprit_model::SourceState;
+use culprit_model::plan::DefinitionPayload;
+use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_model::workload::StatementOrigin;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 const SQL: &str = "SELECT 1";
-const PLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements>
-<StmtSimple StatementText="SELECT 1" StatementSubTreeCost="0">
-<QueryPlan><RelOp NodeId="0" PhysicalOp="Constant Scan" LogicalOp="Constant Scan"
-EstimateRows="1" EstimatedTotalSubtreeCost="0"><ConstantScan /></RelOp></QueryPlan>
-</StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-
 #[tokio::test]
 async fn already_read_complete_native_definition_supplies_private_compilation_policy_without_another_query() {
     let sql = "SELECT id FROM dbo.orders WHERE id=987654321 OPTION (RECOMPILE)";
     let row = definition_row(sql);
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     columns.extend([("engine_internal", Val::Int(0)), ("cloud_internal", Val::Int(0))]);
-    let replies = complete_replies(Rec::of(&columns), None, summary_row());
+    let replies = complete_replies(NativeRow::of(&columns), None, summary_row());
     let expected_queries = replies.len();
     let mut io = FakeRead::new(replies);
     let mut reader = Reader::new(&mut io);
@@ -42,86 +40,16 @@ async fn already_read_complete_native_definition_supplies_private_compilation_po
     assert!(!text.contains("987654321"));
 }
 
-pub(super) fn options() -> SnapshotOptions {
-    SnapshotOptions { plans: 1, ..Default::default() }.with_window_minutes(60).unwrap()
-}
-
-fn unavailable_waits_window() -> Rec {
-    replace(&window_row(), &[("wait_stats_capture_mode_desc", Val::Null)])
-}
-
-pub(super) fn runtime_replies(summary: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
-    vec![
-        Ok(vec![Rec::of(&[
-            ("engine_edition", Val::Int(3)),
-            ("tempdb", Val::Int(0)),
-            ("replicas", Val::Int(0)),
-            ("actual_state_desc", Val::Text("READ_WRITE".into())),
-            ("log_bytes", Val::Int(0)),
-            ("waits", Val::Int(0)),
-            ("variants", Val::Int(1)),
-            ("page_server_read_availability", Val::Int(0)),
-        ])]),
-        Ok(vec![unavailable_waits_window()]),
-        Ok(summary),
-    ]
-}
-
-pub(super) fn length_row(definition: &Rec) -> Rec {
-    Rec::of(
-        &definition
-            .columns()
-            .filter(|(name, _)| matches!(*name, "id" | "source_bytes"))
-            .map(|(name, value)| (name, value.clone()))
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn definition_replies(definition: Rec) -> Vec<ReadResult<Vec<Rec>>> {
-    let mut replies = runtime_replies(vec![summary_row()]);
-    replies.extend([
-        Ok(vec![]), // Optional missing-index askers.
-        Ok(vec![length_row(&definition)]),
-        Ok(vec![definition]),
-    ]);
-    replies
-}
-
-pub(super) fn plan_row() -> Rec {
-    let row = replace(&definition_row(PLAN), &[("id", Val::Int(4))]);
-    let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-    fields.extend([
-        ("definition_plan_id", Val::Int(4)),
-        ("plan_hash", Val::Text("0011223344556677".into())),
-        ("plan_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
-    ]);
-    Rec::of(&fields)
-}
-
-pub(super) fn complete_replies(definition: Rec, plan: Option<Rec>, summary: Rec) -> Vec<ReadResult<Vec<Rec>>> {
-    let mut replies = definition_replies(definition);
-    replies[2] = Ok(vec![summary]);
-    if let Some(plan) = plan {
-        replies.extend([Ok(vec![length_row(&plan)]), Ok(vec![plan])]);
-    }
-    replies.extend([
-        Ok(vec![]), // Timeline interval layout.
-        Ok(vec![]), // No timeline population.
-        Ok(vec![unavailable_waits_window()]),
-    ]);
-    replies
-}
-
 #[tokio::test]
 async fn query_store_records_incomplete_statement_buckets_with_the_available_totals() {
     let mut replies = complete_replies(definition_row(SQL), None, summary_row());
-    let total = Rec::of(&[
+    let total = NativeRow::of(&[
         ("replica_group_id", Val::Null),
         ("bucket", Val::Int(438_294)),
         ("executions", Val::Int(2)),
         ("total_ms", Val::Int(4)),
     ]);
-    let query = Rec::of(&[
+    let query = NativeRow::of(&[
         ("replica_group_id", Val::Null),
         ("query_id", Val::Int(3)),
         ("bucket", Val::Int(438_294)),
@@ -176,10 +104,10 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     assert!(query.plan.is_some());
     assert_eq!(result.plans_parsed, 1);
     assert_eq!(result.plan_errors, 0);
-    let original = crate::query_store::decode::query_identity(&summary_row()).unwrap();
+    let original = crate::query_store::identity::query_identity(&summary_row()).unwrap();
     assert_eq!(result.query_identities.get("3"), Some(&original));
     assert_eq!(query.native_identity.as_ref(), Some(&original));
-    let original_plan = crate::query_store::decode::plan_identity(&summary_row()).unwrap().unwrap();
+    let original_plan = crate::query_store::identity::plan_identity(&summary_row()).unwrap().unwrap();
     assert_eq!(query.native_plan_identity.as_ref(), Some(&original_plan));
     assert_eq!(query.plans[0].native_identity.as_ref(), Some(&original_plan));
     let database = result.database.as_ref().expect("the same Query Store reader observed the database identity");
@@ -310,8 +238,8 @@ async fn terminal_definition_failure_preserves_shutdown_and_forbids_followup() {
     }
 }
 
-fn with_log_capability(mut replies: Vec<ReadResult<Vec<Rec>>>) -> Vec<ReadResult<Vec<Rec>>> {
-    replies[0] = Ok(vec![Rec::of(&[
+fn with_log_capability(mut replies: Vec<ReadResult<Vec<NativeRow>>>) -> Vec<ReadResult<Vec<NativeRow>>> {
+    replies[0] = Ok(vec![NativeRow::of(&[
         ("engine_edition", Val::Int(3)),
         ("tempdb", Val::Int(0)),
         ("replicas", Val::Int(0)),
@@ -337,8 +265,8 @@ async fn equal_query_identity_and_counts_after_reset_cannot_replace_the_original
             ("last_seen", Val::Text("2020-01-01T06:00:02.1Z".into())),
         ],
     );
-    let before = crate::query_store::runtime::PlanSummary::decode(&original).unwrap();
-    let after = crate::query_store::runtime::PlanSummary::decode(&reset).unwrap();
+    let before = crate::query_store::reads::runtime::PlanSummary::decode(&original).unwrap();
+    let after = crate::query_store::reads::runtime::PlanSummary::decode(&reset).unwrap();
     assert_eq!(before.identity, after.identity);
     assert_eq!(before.moments.executions, after.moments.executions);
     assert_ne!(before.first_seen, after.first_seen);
@@ -427,7 +355,7 @@ async fn requesters_use_a_stable_bounded_database_read_and_optional_failure_keep
         let result = from_query_store(&mut reader, &SnapshotOptions { plans: 0, ..options() }).await.unwrap();
         assert_eq!(result.workload.queries.len(), 1);
         let request = &reader.session().calls[3];
-        assert_eq!(request.parameters, [crate::read::Parameter::Integer(201)]);
+        assert_eq!(request.parameters, [crate::sql_parameter::SqlParameter::Integer(201)]);
         assert!(request.sql.contains("mid.database_id=DB_ID()"));
         assert!(request.sql.contains("ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC"));
         let unavailable = culprit_model::message!("provider.mssql.query_store.requesters_unavailable");

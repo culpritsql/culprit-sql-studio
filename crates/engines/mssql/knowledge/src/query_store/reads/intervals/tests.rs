@@ -1,15 +1,14 @@
 use super::*;
-use crate::read::{Parameter, ReadError};
-use crate::{
-    resources::test_support::FakeRead,
-    value::{Rec, Val},
-};
+use crate::row::{NativeRow, Val};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
+use crate::sql_parameter::SqlParameter;
 use culprit_model::UtcInstant;
-use culprit_protocol::CollectionStop;
 use culprit_protocol::collector_fleet::IntervalDiscoveryRequest;
-use culprit_protocol::{CollectionBudget, CollectionRequestFields, CollectionSubject, SelectionFields};
-fn row(id: i64, from: &str, until: &str) -> Rec {
-    Rec::of(&[("id", Val::Int(id)), ("starts", Val::Text(from.into())), ("ends", Val::Text(until.into()))])
+use culprit_protocol::{CollectionBudget, CollectionRequestFields, CollectionStop, CollectionSubject, SelectionFields};
+
+fn row(id: i64, from: &str, until: &str) -> NativeRow {
+    NativeRow::of(&[("id", Val::Int(id)), ("starts", Val::Text(from.into())), ("ends", Val::Text(until.into()))])
 }
 #[tokio::test]
 async fn capture_and_discovery_decode_identical_native_boundaries_without_approximating_them() {
@@ -25,8 +24,8 @@ async fn capture_and_discovery_decode_identical_native_boundaries_without_approx
     };
     let mut exact_io = FakeRead::new(vec![Ok(vec![row(17, from, until)])]);
     let expected = exact(&mut exact_io, request.selection.bounds().unwrap()).await.unwrap();
-    assert_eq!(exact_io.calls[0].parameters[1], Parameter::Text("2026-11-10T06:00:00.1234567Z".into()));
-    assert_eq!(exact_io.calls[0].parameters[2], Parameter::Text("2026-11-10T07:00:00.7654321Z".into()));
+    assert_eq!(exact_io.calls[0].parameters[1], SqlParameter::Text("2026-11-10T06:00:00.1234567Z".into()));
+    assert_eq!(exact_io.calls[0].parameters[2], SqlParameter::Text("2026-11-10T07:00:00.7654321Z".into()));
     let discovery = IntervalDiscoveryRequest {
         from: from.into(),
         until: until.into(),
@@ -55,12 +54,12 @@ async fn native_tick_discovery_uses_the_floor_and_refuses_inexact_identities() {
     assert_eq!(
         io.calls[0].parameters,
         vec![
-            Parameter::Integer(3),
-            Parameter::Text("2026-11-10T06:30:00.0000000Z".into()),
-            Parameter::Text("2026-11-10T08:00:00.0000001Z".into()),
-            Parameter::Text("2026-11-10T08:00:00.0000002Z".into()),
-            Parameter::Text("2026-11-10T07:00:00.1234567Z".into()),
-            Parameter::Integer(17),
+            SqlParameter::Integer(3),
+            SqlParameter::Text("2026-11-10T06:30:00.0000000Z".into()),
+            SqlParameter::Text("2026-11-10T08:00:00.0000001Z".into()),
+            SqlParameter::Text("2026-11-10T08:00:00.0000002Z".into()),
+            SqlParameter::Text("2026-11-10T07:00:00.1234567Z".into()),
+            SqlParameter::Integer(17),
         ]
     );
     assert!(exact(&mut io, request.bounds().unwrap()).await.is_err());

@@ -585,3 +585,12 @@ mod replica_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;
+
+#[cfg(test)]
+mod profile_failure_tests;
+
+#[cfg(test)]
+mod native_population_profile_tests;

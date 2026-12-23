@@ -39,3 +39,6 @@ pub mod workload;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;

@@ -13,6 +13,7 @@ use crate::test_support::{
     parameter_variants,
     recorded_runtime::{RecordedRuntime, same_duration},
 };
+use culprit_mssql_knowledge::query_store::reads::workload::history::fixture::from_query_store;
 
 #[tokio::test]
 #[ignore = "requires an owned culprit-smoke-mssql loopback SQL2022 fixture and CULPRIT_MSSQL_SOURCE_TEST_PORT / PASSWORD"]

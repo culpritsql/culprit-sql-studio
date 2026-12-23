@@ -1,10 +1,10 @@
+use super::fixture::{identities, layout, lengths};
 use super::*;
-use crate::read::{Parameter, ReadResult};
-use crate::resources::test_support::FakeRead;
-use culprit_mssql_knowledge::query_store::reads::fixture::definition_row;
-use culprit_mssql_knowledge::query_store::reads::reader::fixture::{identities, layout, lengths};
-use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
-use culprit_mssql_knowledge::session::SqlServerSession;
+use crate::query_store::reads::fixture::definition_row;
+use crate::query_store::reads::replicas::fixture::row as replica;
+use crate::session::ReadResult;
+use crate::session::scripted::FakeRead;
+use crate::sql_parameter::SqlParameter;
 
 struct ReconnectingRead {
     native: FakeRead,
@@ -12,9 +12,9 @@ struct ReconnectingRead {
 #[async_trait::async_trait]
 impl SqlServerSession for ReconnectingRead {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.native.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
@@ -27,8 +27,6 @@ impl SqlServerSession for ReconnectingRead {
         self.native.close().await
     }
 }
-
-impl NativeRead for ReconnectingRead {}
 
 #[tokio::test]
 async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_population_or_payload_proof() {

@@ -264,7 +264,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     reader.waits(60, Some(&plans)).await.unwrap();
     let options =
         SnapshotOptions { top_queries: 10, plans: 1, ..SnapshotOptions::default() }.with_window_minutes(60).unwrap();
-    let app = crate::workload::from_query_store(&mut reader, &options).await.unwrap();
+    let app = culprit_mssql_knowledge::query_store::reads::workload::history::fixture::from_query_store(
+        &mut reader,
+        &options,
+    )
+    .await
+    .unwrap();
     assert_eq!(app.query_identities.get(&query_id), Some(&query_identity));
     let query = app.workload.queries.iter().find(|row| row.id == query_id).expect("interactive query");
     assert!(query.text.contains("private-query-store-canary"));

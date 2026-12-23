@@ -1,11 +1,11 @@
 use super::*;
-use crate::query_store::Reader;
-use crate::query_store::window_sql::tests::layout_row;
-use crate::read::SqlServerSession;
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::{Rec, Val};
+use crate::query_store::reads::reader::Reader;
+use crate::query_store::reads::replicas::fixture::row as replica;
+use crate::query_store::reads::window_sql::fixture::layout_row;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::SqlServerSession;
+use crate::session::scripted::FakeRead;
 use culprit_model::NativeIdentity;
-use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 fn periods() -> (Period, Period) {
@@ -15,16 +15,16 @@ fn periods() -> (Period, Period) {
     )
 }
 
-fn layout() -> Rec {
+fn layout() -> NativeRow {
     replace(&layout_row(), &[("replicas", Val::Int(1))])
 }
 
-fn groups() -> Vec<Rec> {
+fn groups() -> Vec<NativeRow> {
     vec![replica(1, 1, None), replica(7, 2, Some("secondary"))]
 }
 
-fn native_row(group: i64) -> Rec {
-    Rec::of(&[("replica_group_id", Val::Int(group))])
+fn native_row(group: i64) -> NativeRow {
+    NativeRow::of(&[("replica_group_id", Val::Int(group))])
 }
 
 #[tokio::test]
@@ -33,8 +33,7 @@ async fn unconfirmed_period_close_cannot_publish_even_an_empty_result() {
     io.shutdown = SourceShutdown::Unconfirmed;
     let (mut baseline, recent) = periods();
     baseline.start.clear();
-    let result =
-        culprit_mssql_knowledge::query_store::reads::periods::compare(Reader::new(io), &baseline, &recent, None).await;
+    let result = crate::query_store::reads::periods::compare(Reader::new(io), &baseline, &recent, None).await;
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
 }
 
@@ -44,7 +43,7 @@ async fn exact_native_population_is_retained_even_when_both_periods_are_empty() 
         Ok(vec![layout()]),
         Ok(groups()),
         Ok(vec![]),
-        Ok(vec![Rec::of(&[("covered", Val::Int(3600)), ("wanted", Val::Int(3600))])]),
+        Ok(vec![NativeRow::of(&[("covered", Val::Int(3600)), ("wanted", Val::Int(3600))])]),
         Ok(vec![]),
         Ok(groups()),
     ]));
@@ -63,7 +62,7 @@ async fn both_period_readers_reject_an_unknown_side_and_route_zero_to_the_baseli
     for per_plan in [false, true] {
         for recent_flag in [Val::Null, Val::Int(0)] {
             let known = recent_flag != Val::Null;
-            let row = Rec::of(&[
+            let row = NativeRow::of(&[
                 ("replica_group_id", Val::Int(7)),
                 ("query_id", Val::Int(3)),
                 ("plan_id", Val::Int(4)),
@@ -75,9 +74,9 @@ async fn both_period_readers_reject_an_unknown_side_and_route_zero_to_the_baseli
             if per_plan {
                 replies.extend([Ok(vec![]), Ok(vec![]), Ok(vec![row])]);
                 replies.extend([
-                    Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Null)])]),
+                    Ok(vec![NativeRow::of(&[("id", Val::Int(3)), ("source_bytes", Val::Null)])]),
                     Ok(vec![replace(
-                        &culprit_mssql_knowledge::query_store::reads::fixture::definition_row(""),
+                        &crate::query_store::reads::fixture::definition_row(""),
                         &[("source_bytes", Val::Null), ("payload", Val::Null)],
                     )]),
                 ]);

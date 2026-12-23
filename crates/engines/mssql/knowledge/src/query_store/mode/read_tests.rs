@@ -1,4 +1,4 @@
-use super::*;
+use crate::query_store::QueryStoreReadMode as ReadMode;
 
 #[test]
 fn secondary_capture_is_readable_but_historical_read_only_does_not_prove_local_capture() {

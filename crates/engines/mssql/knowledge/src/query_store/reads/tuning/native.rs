@@ -267,3 +267,6 @@ fn hint_payload(row: &NativeRow) -> Result<DefinitionPayload> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;

@@ -1,26 +1,29 @@
-use super::*;
-use crate::value::Val;
-use culprit_mssql_knowledge::query_store::reads::fixture::record;
+use super::fixture::record;
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::row::{NativeRow, Val, integer, required_nonnegative_number as number};
+use culprit_model::runtime_measurement::StatementReferences;
+use culprit_protocol::TelemetryStream;
+
 #[test]
 fn integer_decode_never_rounds_or_fabricates_missing_counters() {
-    let exact = Rec::of(&[("counter", Val::Int(9_007_199_254_740_993))]);
+    let exact = NativeRow::of(&[("counter", Val::Int(9_007_199_254_740_993))]);
     assert_eq!(integer(&exact, "counter").unwrap().to_string(), "9007199254740993");
-    assert!(integer(&Rec::default(), "counter").is_err());
-    assert!(integer(&Rec::of(&[("counter", Val::Float(1.0))]), "counter").is_err());
-    assert!(number(&Rec::of(&[("counter", Val::Float(f64::NAN))]), "counter").is_err());
+    assert!(integer(&NativeRow::default(), "counter").is_err());
+    assert!(integer(&NativeRow::of(&[("counter", Val::Float(1.0))]), "counter").is_err());
+    assert!(number(&NativeRow::of(&[("counter", Val::Float(f64::NAN))]), "counter").is_err());
 }
 
 #[test]
 fn runtime_and_wait_rows_declare_the_same_population_without_rewriting_raw_keys() {
     let QueryStoreFragment::QueryRuntime(runtime) = record(
-        &culprit_mssql_knowledge::query_store::reads::fixture::runtime_row(1000),
+        &crate::query_store::reads::fixture::runtime_row(1000),
         TelemetryStream::QueryRuntime,
         StatementReferences::default(),
     )
     .unwrap() else {
         panic!("runtime")
     };
-    let row = Rec::of(&[
+    let row = NativeRow::of(&[
         ("row_id", Val::Int(19)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(7)),

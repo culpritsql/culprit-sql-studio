@@ -8,22 +8,18 @@ use crate::test_support::query_store_probes;
 use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
-use culprit_model::{NativeQueryIdentity, time::canonical_time};
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-mod metadata;
 #[cfg(test)]
 mod tests;
-use metadata::{NativeProfilePoint, RuntimeFragment};
+use culprit_mssql_knowledge::query_store::reads::reader::fixture::{RUNTIME_SAMPLE_ROWS, observe};
 
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(10);
 const EXPERIMENT_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_CATALOG_ROWS: usize = super::super::replicas::MAX_REPLICA_GROUP_ROWS + 1;
-const RUNTIME_SAMPLE_ROWS: usize = 3;
 const SOURCE_DISPATCHES: u32 = 7;
 
 #[tokio::test]
@@ -105,7 +101,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
             return Err(error);
         }
     };
-    let mut observations = Observations::default();
+    let mut observations = culprit_mssql_knowledge::query_store::reads::reader::fixture::Observations::default();
     let outcome = AssertUnwindSafe(until_cancelled(
         cancellation,
         observe(&mut owner, original, &fixture.database, &mut observations),
@@ -161,87 +157,4 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
 
 fn receipt_failure(error: &culprit_model::Error) {
     eprintln!("population-profile receipt unavailable: code={:?},detail={:?}", error.code, error.detail);
-}
-
-#[derive(Default, serde::Serialize)]
-struct Observations {
-    stage: Stage,
-    before_rows: Option<usize>,
-    before: Option<NativeProfilePoint>,
-    runtime_rows: Option<usize>,
-    runtime: Vec<RuntimeFragment>,
-    after_rows: Option<usize>,
-    after: Option<NativeProfilePoint>,
-}
-impl Observations {
-    fn configuration_unchanged(&self) -> Option<bool> {
-        self.before.as_ref()?.same_configuration(self.after.as_ref()?)
-    }
-}
-#[derive(Default, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Stage {
-    #[default]
-    NotStarted,
-    Before,
-    Runtime,
-    After,
-    Complete,
-}
-
-async fn observe<R: NativeRead>(
-    owner: &mut R,
-    original: &NativeQueryIdentity,
-    database: &str,
-    observations: &mut Observations,
-) -> Result<()> {
-    let query_id = original.query_id.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(invalid_data)?;
-    if !original.is_valid() {
-        return Err(invalid_data());
-    }
-    observations.stage = Stage::Before;
-    read_profile(owner, database, &mut observations.before_rows, &mut observations.before).await?;
-    observations.stage = Stage::Runtime;
-    let rows = owner
-        .query(&metadata::runtime_sql(), vec![Parameter::Integer(query_id)], RUNTIME_SAMPLE_ROWS)
-        .await
-        .map_err(ReadError::into_error)?;
-    observations.runtime_rows = Some(rows.len());
-    if rows.len() > RUNTIME_SAMPLE_ROWS {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    for row in rows {
-        observations.runtime.push(RuntimeFragment::decode(&row, original)?);
-    }
-    observations.stage = Stage::After;
-    read_profile(owner, database, &mut observations.after_rows, &mut observations.after).await?;
-    observations.stage = Stage::Complete;
-    Ok(())
-}
-
-/// Preserve each completed component before the next read. The production reader rejects multiple result sets.
-async fn read_profile<R: NativeRead>(
-    owner: &mut R,
-    database: &str,
-    observed_rows: &mut Option<usize>,
-    point: &mut Option<NativeProfilePoint>,
-) -> Result<()> {
-    let mut rows = Vec::new();
-    for (sql, limit) in [
-        (metadata::metadata_sql(), 1),
-        (metadata::TRACE_STATUS_SQL.into(), 1),
-        (super::super::catalog_sql::REPLICAS.into(), MAX_CATALOG_ROWS),
-    ] {
-        let component = owner.query(&sql, vec![], limit).await.map_err(ReadError::into_error)?;
-        if component.len() > limit {
-            return Err(CollectionStop::RowLimit.error());
-        }
-        rows.extend(component);
-        *observed_rows = Some(rows.len());
-        let observed = NativeProfilePoint::decode(&rows)?;
-        let binding = observed.require_database(database);
-        *point = Some(observed);
-        binding?;
-    }
-    Ok(())
 }

@@ -1,14 +1,14 @@
-use super::identity_tests::complete_replies;
-use super::*;
-use crate::query_store::Reader;
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::{Rec, Val};
+use super::fixture::{complete_replies, from_query_store};
+use crate::query_store::reads::fixture::{definition_row, summary_row};
+use crate::query_store::reads::reader::Reader;
+use crate::query_store::reads::replicas::fixture::row as replica;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{LocalizedText, NativeIdentity, SourceState};
-use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
-use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
 use culprit_protocol::SourceShutdown;
 
-fn replies(mode: &str, catalog: Vec<Rec>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+fn replies(mode: &str, catalog: Vec<NativeRow>) -> Vec<crate::session::ReadResult<Vec<NativeRow>>> {
     let summary = replace(&summary_row(), &[("replica_group_id", Val::Int(7)), ("is_forced", Val::Null)]);
     let mut replies = complete_replies(definition_row("SELECT @p"), None, summary);
     let Ok(rows) = &mut replies[0] else { unreachable!() };
@@ -48,7 +48,7 @@ async fn selected_secondary_history_keeps_query_plan_lifetime_and_own_original_c
     assert_eq!(query.executions, 2.0);
     assert_eq!(query.costs.as_ref().unwrap().measurements.failed, Some(1.0));
     assert!(query.variant_family.is_none());
-    assert_eq!(result.query_identities["3"], crate::query_store::decode::query_identity(&summary_row()).unwrap());
+    assert_eq!(result.query_identities["3"], crate::query_store::identity::query_identity(&summary_row()).unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

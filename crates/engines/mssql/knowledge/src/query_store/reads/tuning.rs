@@ -130,3 +130,6 @@ fn recommended_index(r: &crate::row::NativeRow, script: Option<&str>) -> Option<
             .unwrap_or_default(),
     })
 }
+
+#[cfg(test)]
+mod tests;
