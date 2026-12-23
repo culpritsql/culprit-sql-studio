@@ -17,7 +17,7 @@ pub(crate) fn native_lookup() -> GrantLookup {
     let original = crate::activity::reads::held::rows::record(&row).unwrap().unwrap().facts;
     let target = context.database.clone().into();
     let partition = authority.source_partition().unwrap();
-    let statement_identity = original.statement_identity.as_ref().unwrap();
+    let statement_identity = original.statement_identity.as_ref();
     GrantLookup {
         origin: RequestOrigin {
             target: &target,

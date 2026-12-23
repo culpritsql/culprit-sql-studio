@@ -159,7 +159,7 @@ async fn retained_parent_for_route(
             epoch: snapshot.epoch.clone().unwrap(),
             original_observed_at: snapshot.at.clone(),
             original: original.as_ref().clone(),
-            statement_identity: original.statement_identity.clone().unwrap(),
+            statement_identity: original.statement_identity.clone(),
         },
         resource,
     };

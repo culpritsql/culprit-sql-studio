@@ -36,7 +36,7 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     assert_eq!(captured.snapshot.coverage.state, SourceState::Collected);
     let [point] = captured.snapshot.observations.as_slice() else { panic!() };
     assert_eq!(point.actor, *focus.as_origin().actor);
-    assert_eq!(point.statement_identity, *focus.as_origin().statement_identity);
+    assert_eq!(Some(&point.statement_identity), focus.as_origin().statement_identity);
     assert_eq!(point.scope, ActivityScopeBasis::RequestDatabase);
     assert_eq!(point.work.rows_examined, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.work.created_tmp_tables, Some(Counter::new(1)));

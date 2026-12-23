@@ -46,7 +46,7 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
             epoch: native.epoch.clone().unwrap(),
             original_observed_at: native.at.clone(),
             original: original.as_ref().clone(),
-            statement_identity: original.statement_identity.clone().unwrap(),
+            statement_identity: original.statement_identity.clone(),
         },
         resource: original.wait.as_ref().unwrap().identified_resources[0].clone(),
     }
@@ -56,7 +56,7 @@ pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -
         input.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant().original.key.clone(),
-            statement_identity: Some(focus.participant().statement_identity.clone()),
+            statement_identity: focus.participant().statement_identity.clone(),
             resource: focus.resource.clone(),
         }),
         culprit_model::UtcInstant::parse(&focus.participant().original_observed_at).unwrap(),

@@ -59,7 +59,7 @@ fn participant(focus: &SourceReadFocus) -> Result<(&ActivityKey, &NativeIdentity
     if pid == 0 || pid > i32::MAX as u32 || pid.to_string() != key.session.id {
         return Err(invalid());
     }
-    Ok((key, statement_identity))
+    Ok((key, statement_identity.ok_or_else(invalid)?))
 }
 fn selected(request: &CollectionRequest) -> Result<TransactionRequest> {
     let (focus, execution) = question(request)?;

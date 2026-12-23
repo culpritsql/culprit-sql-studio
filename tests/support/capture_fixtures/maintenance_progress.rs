@@ -68,7 +68,7 @@ fn evidence(
                 PostgresMaintenanceProgressObservation {
                     observed_at: at.into(),
                     actor: focus.original.key.clone(),
-                    statement: Some(focus.statement_identity.clone()),
+                    statement: focus.statement_identity.clone(),
                     database_oid: "16384".into(),
                     relation_oid: "16420".into(),
                     index_oid: Some("0".into()),
@@ -90,7 +90,7 @@ fn evidence(
                 YsqlMaintenanceProgressObservation {
                     observed_at: at.into(),
                     actor: focus.original.key.clone(),
-                    statement: Some(focus.statement_identity.clone()),
+                    statement: focus.statement_identity.clone(),
                     database_oid: "16384".into(),
                     relation_oid: "16420".into(),
                     index_oid: Some("0".into()),
@@ -218,7 +218,7 @@ fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
         source: source.source.clone(),
         epoch: "private-maintenance-process-epoch".into(),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
         original: *actor,
     }
 }

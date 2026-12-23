@@ -6,12 +6,13 @@ use crate::row::{integer, invalid_data, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
-use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, Result};
+use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result};
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestState {
+    /// The request still runs the recorded statement, or still has none if none was recorded.
     SameStatement,
     Missing,
     Changed,
@@ -88,14 +89,8 @@ impl Check {
     /// A native current-row selector preserves the same generations and locator as Activity enrichment.
     pub fn selector(&self) -> Option<(ActivityKey, NativeIdentity)> {
         let key = ActivityKey {
-            session: culprit_model::NativeActivityIdentity {
-                id: self.session.clone()?,
-                generation: self.login.clone()?,
-            },
-            request: Some(culprit_model::NativeActivityIdentity {
-                id: self.request.clone()?,
-                generation: self.started.clone()?,
-            }),
+            session: NativeActivityIdentity { id: self.session.clone()?, generation: self.login.clone()? },
+            request: Some(NativeActivityIdentity { id: self.request.clone()?, generation: self.started.clone()? }),
             transaction: None,
         };
         let statement = self.statement_locator()?.identity();
@@ -129,32 +124,56 @@ impl Check {
         }
         let Some(request) = &key.request else { return RequestState::Missing };
         let Some(locator) = locator else { return RequestState::Unverified };
-        let expected_hash = hash.filter(|value| !value.bytes().all(|value| value == b'0'));
+        let expected_hash = recorded_hash(hash);
         let Some(current) = self.statement_locator() else { return RequestState::Unverified };
         if self.login.is_none() || self.started.is_none() || expected_hash.is_some() && self.query_hash.is_none() {
             return RequestState::Unverified;
         }
-        if self.session.as_deref() != Some(key.session.id.as_str())
-            || self.login.as_deref() != Some(key.session.generation.as_str())
-            || self.request.as_deref() != Some(request.id.as_str())
-            || self.started.as_deref() != Some(request.generation.as_str())
-            || !current.matches(locator)
-            || expected_hash
-                .is_some_and(|hash| !self.query_hash.as_ref().is_some_and(|current| current.eq_ignore_ascii_case(hash)))
-        {
+        if !self.names(key, request) || !current.matches(locator) || self.ran_another_query(expected_hash) {
             RequestState::Changed
         } else {
             RequestState::SameStatement
         }
     }
 
+    fn names(&self, key: &ActivityKey, request: &NativeActivityIdentity) -> bool {
+        self.session.as_deref() == Some(key.session.id.as_str())
+            && self.login.as_deref() == Some(key.session.generation.as_str())
+            && self.request.as_deref() == Some(request.id.as_str())
+            && self.started.as_deref() == Some(request.generation.as_str())
+    }
+
+    fn ran_another_query(&self, expected_hash: Option<&str>) -> bool {
+        expected_hash
+            .is_some_and(|hash| !self.query_hash.as_ref().is_some_and(|current| current.eq_ignore_ascii_case(hash)))
+    }
+
+    /// A request can wait after its last statement has ended. It is the same request only while it still has no
+    /// statement: one that appears is new work, even in the same request.
+    fn state_without_statement(&self, key: &ActivityKey, query_hash: Option<&str>) -> RequestState {
+        if self.session.is_none() || self.request.is_none() {
+            return RequestState::Missing;
+        }
+        let Some(request) = &key.request else { return RequestState::Missing };
+        if self.login.is_none() || self.started.is_none() {
+            return RequestState::Unverified;
+        }
+        let another_query = self.query_hash.is_some() && self.ran_another_query(recorded_hash(query_hash));
+        if self.names(key, request) && self.statement_locator().is_none() && !another_query {
+            RequestState::SameStatement
+        } else {
+            RequestState::Changed
+        }
+    }
+
+    /// Compare the request with everything the original row recorded, including that it had no active statement.
     pub fn verified_state(
         &self,
         key: &ActivityKey,
         identity: Option<&NativeIdentity>,
         query_hash: Option<&str>,
     ) -> RequestState {
-        let Some(identity) = identity else { return RequestState::Unverified };
+        let Some(identity) = identity else { return self.state_without_statement(key, query_hash) };
         let Some(locator) = RequestLocator::from_identity(identity) else { return RequestState::Unverified };
         self.matches_selector(key, Some(&locator), query_hash)
     }
@@ -181,6 +200,11 @@ impl Check {
         });
         Some((statement, plan))
     }
+}
+
+/// SQL Server reports zeros for a request that has no query hash.
+fn recorded_hash(hash: Option<&str>) -> Option<&str> {
+    hash.filter(|value| !value.bytes().all(|value| value == b'0'))
 }
 
 pub fn selectors(frame: &ActivityFrame, indices: &[usize]) -> Result<String> {

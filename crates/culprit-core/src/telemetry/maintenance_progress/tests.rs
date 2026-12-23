@@ -256,7 +256,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
         source: source.source,
         epoch: snapshot.context.partition.native_epoch().unwrap().into(),
         original_observed_at: "2020-01-01T11:59:59.5Z".into(),
-        statement_identity: point.statement.clone().unwrap(),
+        statement_identity: point.statement.clone(),
         original,
     }
 }

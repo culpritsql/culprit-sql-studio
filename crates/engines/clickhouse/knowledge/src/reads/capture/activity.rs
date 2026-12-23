@@ -19,7 +19,7 @@ pub struct ActivityFocus {
     pub partition: SourcePartition,
     pub actor: ActivityKey,
     pub scope: ActivityScopeBasis,
-    pub statement_identity: NativeIdentity,
+    pub statement_identity: Option<NativeIdentity>,
     pub epoch: String,
 }
 
@@ -43,11 +43,9 @@ impl<S: Session> CaptureReader<S> {
     ) -> Result<ActivityFrame> {
         if let Some(original) = focus
             && (original.target.engine() != CURRENT_REQUEST_WORK.owner()
-                || !CURRENT_REQUEST_WORK.matches_identity(
-                    &original.actor,
-                    original.scope,
-                    &original.statement_identity,
-                ))
+                || !original.statement_identity.as_ref().is_some_and(|statement| {
+                    CURRENT_REQUEST_WORK.matches_identity(&original.actor, original.scope, statement)
+                }))
         {
             return Err(CollectionStop::InvalidPage.error());
         }

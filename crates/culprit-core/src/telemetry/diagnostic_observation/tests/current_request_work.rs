@@ -125,7 +125,7 @@ fn result(
         actor: focus.original.key.clone(),
         database: "app".into(),
         scope: focus.original.scope,
-        statement_identity: focus.statement_identity.clone(),
+        statement_identity: focus.statement_identity.clone().unwrap(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: focus.original.key.session.generation.clone(),
@@ -242,7 +242,7 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
         epoch: "native-epoch".into(),
         original_observed_at: frame.0.observation.activity().unwrap().at.clone(),
         original: frame.2[0].1.clone(),
-        statement_identity: frame.2[0].1.statement_identity.clone().unwrap(),
+        statement_identity: frame.2[0].1.statement_identity.clone(),
     };
     assert!(focus.is_current_request_work_focus(), "logical scope is a valid standalone unverified lookup");
     assert!(!episode.matches_current_request_work_focus(&focus));

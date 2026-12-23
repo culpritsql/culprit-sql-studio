@@ -294,7 +294,7 @@ mod tests {
                 database_writable: context.database_writable,
                 observed_at: "2026-01-01T00:00:00Z",
                 actor: &selector.key,
-                statement_identity: &selector.statement_identity,
+                statement_identity: Some(&selector.statement_identity),
             }
             .into_owned(),
             epoch: "2026-01-01T00:00:00Z".into(),

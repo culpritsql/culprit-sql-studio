@@ -50,7 +50,11 @@ impl DiagnosticEpisode {
         };
         let context = frame.context();
         if !focus.is_page_wait_tasks_focus(context) {
-            return Ok(context.missing_part().unwrap_or(MissingIdentity::Database).into());
+            let of_request = match focus.statement_identity {
+                None => MissingIdentity::Statement,
+                Some(_) => MissingIdentity::Database,
+            };
+            return Ok(context.missing_part().unwrap_or(of_request).into());
         }
         if !self.matches_page_wait_tasks_focus(&focus, context) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));

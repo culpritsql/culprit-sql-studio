@@ -102,7 +102,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
         actor: focus.original.key.clone(),
         database: "app".into(),
         scope: focus.original.scope,
-        statement_identity: focus.statement_identity.clone(),
+        statement_identity: focus.statement_identity.clone().unwrap(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: focus.original.key.session.generation.clone(),

@@ -26,7 +26,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::DiagnosticLifecycle;
-use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity::ActivityCounters};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
@@ -642,19 +641,6 @@ fn a_visible_actor_with_unknown_lock_details_cannot_resolve_a_prior_blocking_inc
             .episodes
             .iter()
             .all(|episode| episode.lifecycle == DiagnosticLifecycle::Uncertain && episode.recovery.is_none())
-    );
-}
-
-#[test]
-fn missing_statement_binding_retains_the_signal_without_authorizing_a_later_native_lookup() {
-    let mut row = actor();
-    row.statement_identity = None;
-    let first = observe(&frame(1, vec![row], true), None);
-    assert!(first.focuses.is_empty());
-    assert_eq!(first.checkpoint.episodes[0].analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(
-        first.checkpoint.episodes[0].issue,
-        Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
     );
 }
 

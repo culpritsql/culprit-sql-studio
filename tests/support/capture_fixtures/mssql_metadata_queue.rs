@@ -107,7 +107,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
         source: source.source.clone(),
         epoch: source.partition.native_epoch().unwrap().into(),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
-        statement_identity: victim.statement_identity.clone().unwrap(),
+        statement_identity: victim.statement_identity.clone(),
         original: victim.clone(),
     };
     assert!(focus.matches_parent(&source, &victim, &focus.parent));

@@ -2,6 +2,7 @@
 use super::{fields, rows::PageAddress, task_waits};
 use crate::read::ReadError;
 use crate::value::Val;
+pub use culprit_mssql_knowledge::activity::reads::held::fixture::awaiting_command;
 use culprit_mssql_knowledge::activity::reads::held::fixture::metadata as activity_metadata;
 use culprit_mssql_knowledge::row::{NativeRow, replace as replace_native};
 use std::collections::BTreeSet;
@@ -210,25 +211,20 @@ fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
         .enumerate()
         .map(|(ordinal, address)| header(ordinal, i64::from(address.page)))
         .collect::<Vec<_>>();
+    // Only a request with a statement has a text to read.
     let texts = rows
         .iter()
+        .filter(|row| !matches!(native(row, "sql_handle"), Val::Null))
         .map(|row| {
             let Val::Int(id) = native(row, "session_id") else { panic!() };
             details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
         })
-        .collect();
-    vec![
-        vec![context()],
-        rows,
-        participants.clone(),
-        vec![healthy_resources_rec()],
-        headers.clone(),
-        texts,
-        vec![healthy_resources_rec()],
-        headers,
-        participants,
-        vec![context()],
-    ]
+        .collect::<Vec<_>>();
+    let texts = (!texts.is_empty()).then_some(texts);
+    let mut replies = vec![vec![context()], rows, participants.clone(), vec![healthy_resources_rec()], headers.clone()];
+    replies.extend(texts);
+    replies.extend([vec![healthy_resources_rec()], headers, participants, vec![context()]]);
+    replies
 }
 
 fn wrap_azure_source(mut core: Vec<Vec<NativeRow>>) -> Vec<Reply> {

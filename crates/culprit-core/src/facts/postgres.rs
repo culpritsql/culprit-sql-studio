@@ -213,17 +213,21 @@ impl PostgresRecords for PostgresFact {
         result: &ActivityBlockingFocusResult,
     ) -> bool {
         match self {
-            PostgresFact::BlockingMaintenanceProgress(point) => point.matches_focused_blocking_waiter(
-                &snapshot.at,
-                &snapshot.observed_until,
-                result.binding,
-                result.membership,
-                result.request_end,
-                &result.focus.target.engine(),
-                &result.focus.original.key,
-                &result.focus.statement_identity,
-                SessionNativeContext::client_database_oid(&result.focus.original),
-            ),
+            PostgresFact::BlockingMaintenanceProgress(point) => {
+                result.focus.statement_identity.as_ref().is_some_and(|statement| {
+                    point.matches_focused_blocking_waiter(
+                        &snapshot.at,
+                        &snapshot.observed_until,
+                        result.binding,
+                        result.membership,
+                        result.request_end,
+                        &result.focus.target.engine(),
+                        &result.focus.original.key,
+                        statement,
+                        SessionNativeContext::client_database_oid(&result.focus.original),
+                    )
+                })
+            }
             _ => false,
         }
     }

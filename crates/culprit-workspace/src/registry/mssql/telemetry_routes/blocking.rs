@@ -136,7 +136,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         source: description.source.clone(),
         epoch: native.epoch.clone().unwrap(),
         original_observed_at: native.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original: *original,
     }
 }

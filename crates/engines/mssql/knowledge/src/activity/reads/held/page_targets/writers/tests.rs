@@ -147,7 +147,7 @@ async fn extending_the_page_window_does_not_renew_a_replaced_waiter_plan_or_borr
         let captured = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read;
         let page = captured.observation.page.as_ref().unwrap();
         assert_eq!(page.plan_identity.is_some(), change == "none", "{change}");
-        assert_eq!(page.statement_identity.as_ref(), Some(focus.waiter.origin.as_origin().statement_identity));
+        assert_eq!(page.statement_identity.as_ref(), focus.waiter.origin.as_origin().statement_identity);
         assert_eq!(captured.observation.target_state, PageWriterTargetState::CurrentMapped);
         assert_eq!(captured.observation.candidates[0].relation, PageWriterRelation::TargetObjectWrite);
         assert!(captured.observation.candidates[0].binding.is_some());

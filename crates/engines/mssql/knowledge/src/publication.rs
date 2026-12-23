@@ -163,7 +163,8 @@ struct PageParticipant<'a> {
     source: &'a str,
     epoch: &'a str,
     original_observed_at: &'a str,
-    statement_identity: &'a NativeIdentity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    statement_identity: Option<&'a NativeIdentity>,
     resource: &'a ObservedWaitResource,
 }
 
@@ -182,7 +183,7 @@ impl<'a> PublishedPageWait<'a> {
                 source: &participant.source,
                 epoch: &participant.epoch,
                 original_observed_at: &participant.original_observed_at,
-                statement_identity: &participant.statement_identity,
+                statement_identity: participant.statement_identity.as_ref(),
                 resource: &result.focus.resource,
             },
             observed_from: &result.observed_from,

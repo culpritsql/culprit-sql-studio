@@ -30,6 +30,10 @@ impl RequestSession for SessionNativeContext {
     fn profile_for_engine(engine: &culprit_model::EngineId) -> Option<&'static culprit_model::Profile> {
         culprit_portable_roster::profile_for_id(engine)
     }
+
+    fn waits_between_statements(engine: &culprit_model::EngineId) -> bool {
+        crate::engines::native_spec_for_id(engine).requests().waits_between_statements()
+    }
 }
 
 /// The host supplies the owner when inspecting a row read back from heterogeneous storage.

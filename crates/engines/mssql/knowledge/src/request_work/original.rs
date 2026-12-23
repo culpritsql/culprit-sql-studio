@@ -216,7 +216,10 @@ pub fn current_work_origin<N: RequestSession, L: ActivityLock>(
     let request = &focus.original;
     let accepts_profile = focus.target.engine() == crate::ID
         && focus.is_valid()
-        && super::matches_identity(&request.key, request.scope, &focus.statement_identity);
+        && focus
+            .statement_identity
+            .as_ref()
+            .is_some_and(|statement| super::matches_identity(&request.key, request.scope, statement));
     validate_current_work_focus(
         accepts_profile,
         request.has_established_session(),

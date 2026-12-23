@@ -27,6 +27,11 @@ impl RequestLocator {
         })
     }
 
+    /// A request recorded without an active statement needs no locator. Any recorded statement must be readable.
+    pub fn accepts(recorded: Option<&NativeIdentity>) -> bool {
+        recorded.is_none_or(|identity| Self::from_identity(identity).is_some())
+    }
+
     pub fn matches(&self, other: &Self) -> bool {
         self.handle.eq_ignore_ascii_case(&other.handle)
             && self.start == other.start

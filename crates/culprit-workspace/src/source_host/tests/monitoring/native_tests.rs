@@ -337,7 +337,7 @@ fn verify_original(fixture: &MaintenanceFixture, baseline: &DiagnosticInput, cur
     let TelemetryRecord::Activity(original_row) = &original.row.record else { panic!() };
     assert_eq!(result.focus.parent, original.reference);
     assert_eq!(result.focus.original.key, original_row.key);
-    assert_eq!(result.focus.statement_identity, original_row.statement_identity.as_ref().unwrap().clone());
+    assert_eq!(result.focus.statement_identity, original_row.statement_identity);
     let rows = current
         .rows
         .iter()

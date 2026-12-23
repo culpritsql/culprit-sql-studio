@@ -69,8 +69,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.observed = true;
         let before = Box::new(Context::read(&mut self.io, &self.host, self.port).await?);
         admit(&before, origin)?;
+        let recorded = origin.recorded_statement()?;
         let first = self.current_work_point(origin.actor, before.activity.writable).await?;
-        let first_state = first.check.selector_state(origin.actor, origin.statement_identity);
+        let first_state = first.check.selector_state(origin.actor, recorded);
         let mut binding = focused_binding(first_state);
         let mut unavailable = first_state == RequestState::Unverified;
         let mut observations = Vec::new();
@@ -84,7 +85,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 None
             };
             let after = self.current_work_point(origin.actor, before.activity.writable).await?;
-            let state = after.check.selector_state(origin.actor, origin.statement_identity);
+            let state = after.check.selector_state(origin.actor, recorded);
             binding = focused_binding(state);
             unavailable = state == RequestState::Unverified;
             if state == RequestState::SameStatement {
@@ -102,7 +103,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     actor: origin.actor.clone(),
                     database: before.activity.database.database.clone(),
                     scope: ActivityScopeBasis::RequestDatabase,
-                    statement_identity: origin.statement_identity.clone(),
+                    statement_identity: recorded.clone(),
                     statement,
                     work: Box::new(work),
                 });
@@ -217,6 +218,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         projection: payloads::Kind,
     ) -> Result<CacheReading> {
         let allowance = payload_allowance(&self.options.budget)?;
+        let recorded = origin.recorded_statement()?;
         // An errored native read retires ReadSession's held client. Continuing would need a new
         // acquisition/setup before the final generation check; it cannot preserve this source owner.
         let rows = self
@@ -224,7 +226,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .query(
                 &payloads::query(projection),
                 vec![
-                    payloads::parameter(origin.actor, origin.statement_identity, plan)?,
+                    payloads::parameter(origin.actor, recorded, plan)?,
                     SqlParameter::Integer(allowance.0 as i64),
                     SqlParameter::Integer(allowance.1 as i64),
                 ],
@@ -252,7 +254,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             && crate::row::optional_integer(row, "database_id")?.is_some()
         {
             let context = crate::plan_cache::reads::cached_statements::context_in(row, self.io.engine().grammar())?;
-            if origin.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string()) {
+            if recorded.qualifiers.get("database_id") != Some(&context.database_id.to_string()) {
                 unavailable = MssqlCurrentPlanUnavailable::Unsupported;
                 None
             } else {
@@ -262,7 +264,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     context: Box::new(context.clone()),
                     plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
                 };
-                if !candidate.matches_statement(origin.statement_identity)
+                if !candidate.matches_statement(recorded)
                     || !context
                         .identity
                         .plan_handle
@@ -391,7 +393,7 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     }
     let current = context.completed(context)?;
     if !origin.matches_scope(&current)
-        || origin.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string())
+        || origin.recorded_statement()?.qualifiers.get("database_id") != Some(&context.database_id.to_string())
         || ObservationBounds::new(origin.observed_at, &current.observed_from).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());

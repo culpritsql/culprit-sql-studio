@@ -182,9 +182,9 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
             }
             "statement" => {
                 other.intent.focus.activity_participant_mut().unwrap().statement_identity =
-                    NativeIdentity::new("different-statement");
+                    Some(NativeIdentity::new("different-statement"));
                 other.intent.focus.activity_participant_mut().unwrap().original.statement_identity =
-                    Some(other.intent.focus.activity_participant().unwrap().statement_identity.clone());
+                    other.intent.focus.activity_participant().unwrap().statement_identity.clone();
             }
             _ => {
                 other.intent.focus.page_wait_mut().unwrap().resource.native = NativeIdentity::new("5:1:100");

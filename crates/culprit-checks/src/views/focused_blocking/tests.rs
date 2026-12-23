@@ -77,7 +77,7 @@ impl Look {
                 source: "fixture-activity".into(),
                 epoch: "started".into(),
                 original_observed_at: source.snapshot.at.clone(),
-                statement_identity: original.statement_identity.clone().unwrap(),
+                statement_identity: original.statement_identity.clone(),
                 original,
             },
             binding: self.binding,

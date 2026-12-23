@@ -197,7 +197,7 @@ fn original_focus(parent: &EvidenceCapture) -> ActivityRequestFocus {
         epoch: native.epoch.clone().unwrap(),
         original_observed_at: native.at.clone(),
         original: original.as_ref().clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
     }
 }
 

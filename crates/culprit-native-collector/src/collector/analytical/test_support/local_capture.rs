@@ -519,7 +519,7 @@ async fn retain_focused_parent_on(
     let TelemetryRecord::Activity(original) = row.record else { panic!() };
     focus.parent = reference;
     focus.original = *original;
-    focus.statement_identity = focus.original.statement_identity.clone().unwrap();
+    focus.statement_identity = focus.original.statement_identity.clone();
     assert!(focus.matches_parent(parent_source, &focus.original, &focus.parent));
     if let SourceObservation::Activity {
         header: Some(ActivityCaptureHeader::SourceRead(header)),

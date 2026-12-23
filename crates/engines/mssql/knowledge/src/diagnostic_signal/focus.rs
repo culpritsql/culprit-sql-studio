@@ -1,4 +1,4 @@
-//! A SQL Server follow-up must retain its original request, statement and native wait.
+//! A SQL Server follow-up must retain its original request, its native wait and the statement it recorded, if any.
 use super::MssqlDiagnosticSignal;
 use crate::{
     diagnostic_report::MssqlDiagnosticReport, focused_recipe::MssqlFocusedRecipeKind,
@@ -37,7 +37,7 @@ impl MssqlDiagnosticSignal {
         matches!(self, Self::PageWait { key, statement_identity, resource }
             if request.target.engine() == crate::ID
                 && key == &request.original.key
-                && statement_identity.as_ref() == Some(&request.statement_identity)
+                && *statement_identity == request.statement_identity
                 && resource == &focus.resource)
     }
 
@@ -46,7 +46,7 @@ impl MssqlDiagnosticSignal {
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> bool {
         matches!(self, Self::RequestMemory { key, statement_identity }
-            if key == &focus.original.key && statement_identity.as_ref() == Some(&focus.statement_identity))
+            if key == &focus.original.key && *statement_identity == focus.statement_identity)
             && focus.is_request_memory_focus()
     }
 
@@ -55,7 +55,7 @@ impl MssqlDiagnosticSignal {
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> bool {
         matches!(self, Self::CompilationAdmission { key, statement_identity }
-            if key == &focus.original.key && statement_identity.as_ref() == Some(&focus.statement_identity))
+            if key == &focus.original.key && *statement_identity == focus.statement_identity)
             && focus.is_compilation_admission_focus()
     }
 
@@ -65,7 +65,7 @@ impl MssqlDiagnosticSignal {
         participant: Result<ActivityRequestFocus<RequestPoint<N, L>>, MissingIdentity>,
         original: &RequestPoint<N, L>,
     ) -> FocusPlan<ActivityWaitFocus<RequestPoint<N, L>>> {
-        let Self::PageWait { statement_identity, resource, .. } = self else {
+        let Self::PageWait { resource, .. } = self else {
             return FocusPlan::NotRequired;
         };
         let participant = match participant {
@@ -77,9 +77,6 @@ impl MssqlDiagnosticSignal {
         }
         if original.scope != ActivityScopeBasis::RequestDatabase {
             return MissingIdentity::Database.into();
-        }
-        if statement_identity.is_none() {
-            return MissingIdentity::Statement.into();
         }
         if original.wait.as_ref().and_then(|wait| wait.native_type.as_ref()).is_none() {
             return MissingIdentity::Wait.into();

@@ -85,7 +85,7 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
         assert!(!query.contains("p.phase") && !io.calls[2].contains("current_sql"));
         let point = copy_point(&input);
         assert_eq!(point.actor, original_focus().original.key);
-        assert_eq!(point.statement_identity, original_focus().statement_identity);
+        assert_eq!(Some(&point.statement_identity), original_focus().statement_identity.as_ref());
         assert_eq!(point.scope, ActivityScopeBasis::SessionDatabase);
         assert!(matches!(point.statement, DefinitionPayload::Unavailable { .. }));
         assert_eq!(native(&input).bytes_processed, Some(Counter::new(9_007_199_254_740_993)));

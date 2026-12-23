@@ -101,7 +101,7 @@ async fn focus(harness: &Harness, captured: &CaptureIdentity) -> ActivityRequest
         epoch: native.epoch.clone().unwrap(),
         original_observed_at: native.at.clone(),
         original: original.as_ref().clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
     };
     assert!(focus.matches_parent(&input.source, original, &row.reference));
     focus

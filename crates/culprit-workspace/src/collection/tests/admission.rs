@@ -312,7 +312,7 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
             ),
             vec![ActivityRequestSelector {
                 key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone(),
+                statement_identity: focus.participant.statement_identity.clone().unwrap(),
             }],
         ),
         CollectionSelection::Diagnostics {

@@ -135,7 +135,7 @@ fn evidence(
     let point = PostgresMaintenanceProgressObservation {
         observed_at: POINT_AT.into(),
         actor: focus.original.key.clone(),
-        statement: Some(focus.statement_identity.clone()),
+        statement: focus.statement_identity.clone(),
         database_oid: "16384".into(),
         relation_oid: "16420".into(),
         index_oid: index_oid.map(str::to_owned),
@@ -236,7 +236,7 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
         source: source.source.clone(),
         epoch: source.partition.native_epoch().unwrap().into(),
         original_observed_at: ORIGINAL_AT.into(),
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
         original: *actor,
     };
     assert!(focus.matches_parent(source, &focus.original, &focus.parent));

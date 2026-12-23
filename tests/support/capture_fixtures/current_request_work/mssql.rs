@@ -47,8 +47,8 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     focus.original.key.session.generation = "2020-01-01T10:00:00.0030000".into();
     focus.original.key.request =
         Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() });
-    focus.statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7).unwrap();
-    focus.original.statement_identity = Some(focus.statement_identity.clone());
+    focus.statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7);
+    focus.original.statement_identity = focus.statement_identity.clone();
     focus.original.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'",
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
@@ -129,7 +129,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             actor: focus.original.key.clone(),
             database: focus.target.database().unwrap().database.clone(),
             scope: ActivityScopeBasis::RequestDatabase,
-            statement_identity: focus.statement_identity.clone(),
+            statement_identity: focus.statement_identity.clone().unwrap(),
             statement: focus.original.statement.clone(),
             work: Box::new(MssqlCurrentRequestWork {
                 native_database_id: 7,

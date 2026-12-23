@@ -35,7 +35,7 @@ fn request_state(frame: &native_activity::ActivityFrame, original: RequestOrigin
         [] => Ok(BlockingRequestState::Missing),
         [record] => {
             let row = record.facts.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-            Ok(if &row.key == original.actor && row.statement_identity.as_ref() == Some(original.statement_identity) {
+            Ok(if &row.key == original.actor && row.statement_identity.as_ref() == original.statement_identity {
                 BlockingRequestState::SameStatement
             } else {
                 BlockingRequestState::Changed

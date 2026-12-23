@@ -42,7 +42,7 @@ pub(super) fn focus_from_frame(
         source: description.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
         original_observed_at: snapshot.at.clone(),
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
         original: actor.as_ref().clone(),
     };
     assert!(focus.matches_parent(description, &focus.original, &focus.parent));

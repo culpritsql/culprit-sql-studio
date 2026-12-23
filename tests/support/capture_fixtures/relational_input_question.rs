@@ -91,9 +91,8 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         retained.context.identity.statement_start_bytes,
         retained.context.identity.statement_end_bytes,
         retained.context.database_id,
-    )
-    .unwrap();
-    focus.original.statement_identity = Some(focus.statement_identity.clone());
+    );
+    focus.original.statement_identity = focus.statement_identity.clone();
     focus.database_writable = Some(writable);
     result.database_writable = Some(writable);
     focus.original_observed_at = "2020-01-01T12:00:00Z".into();
@@ -139,7 +138,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     };
     point.actor = baseline.original.key.clone();
     point.database = baseline.original.database.clone().unwrap();
-    point.statement_identity = baseline.statement_identity.clone();
+    point.statement_identity = baseline.statement_identity.clone().unwrap();
     point.statement = baseline.original.statement.clone();
     let native = &mut point.work;
     native.native_database_id = retained.context.database_id;

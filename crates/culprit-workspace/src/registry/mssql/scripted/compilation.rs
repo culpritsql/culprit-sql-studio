@@ -69,7 +69,7 @@ pub(super) fn original_focus() -> ActivityRequestFocus {
         source: source.source,
         epoch,
         original_observed_at: at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original,
     }
 }

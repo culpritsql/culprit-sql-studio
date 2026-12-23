@@ -131,6 +131,10 @@ where
             participant.original.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice()),
             frame.rows().filter_map(|row| Some((row.observation, row.reference?))),
         );
+        // Only a waiter without a statement can leave the roster empty. The page itself is already reported.
+        if candidates.is_empty() {
+            return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
+        }
         let focus = Self {
             waiter: original.clone(),
             page: reference.clone(),

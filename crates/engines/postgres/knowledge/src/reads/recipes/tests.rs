@@ -270,7 +270,7 @@ impl Seen {
             database_writable: self.context.database_writable,
             observed_at: AT,
             actor: &self.actor,
-            statement_identity: &self.statement,
+            statement_identity: Some(&self.statement),
         }
     }
 }

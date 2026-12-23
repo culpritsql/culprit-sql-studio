@@ -54,7 +54,9 @@ impl SourceReadFocus {
 }
 impl SourceReadFocus {
     /// Both observations delegate to the same participant grammar and native reader.
-    pub fn transaction_metadata_participant(&self) -> Option<(&ActivityKey, &NativeIdentity, TransactionMetadataWait)> {
+    pub fn transaction_metadata_participant(
+        &self,
+    ) -> Option<(&ActivityKey, Option<&NativeIdentity>, TransactionMetadataWait)> {
         let SourceReadPrerequisite::Postgres(proof) = &self.prerequisite else { return None };
         (self.question == SourceReadQuestion::Postgres(proof.question())).then(|| proof.participant())
     }

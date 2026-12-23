@@ -304,7 +304,7 @@ impl Harness {
                 epoch: native.epoch.clone().unwrap(),
                 original_observed_at: native.at.clone(),
                 original: original.as_ref().clone(),
-                statement_identity: original.statement_identity.clone().unwrap(),
+                statement_identity: original.statement_identity.clone(),
             },
             resource: original.wait.as_ref().unwrap().identified_resources[0].clone(),
         };

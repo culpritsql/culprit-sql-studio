@@ -270,7 +270,9 @@ fn original_waiter(captured: &Captured) -> Result<Option<ActivityWaitFocus>> {
             {
                 continue;
             }
-            let Some(statement) = &row.statement_identity else { continue };
+            if row.statement_identity.is_none() {
+                continue;
+            }
             let Some(resource) = row.wait.as_ref().and_then(|wait| {
                 wait.identified_resources.iter().find(|resource| resource.kind == WaitResourceKind::MemoryPage)
             }) else {
@@ -285,7 +287,7 @@ fn original_waiter(captured: &Captured) -> Result<Option<ActivityWaitFocus>> {
                     source: source.source.clone(),
                     epoch: native.epoch.clone().ok_or_else(|| invalid("native original process epoch absent"))?,
                     original_observed_at: native.at.clone(),
-                    statement_identity: statement.clone(),
+                    statement_identity: row.statement_identity.clone(),
                     original: row.as_ref().clone(),
                 },
                 resource: resource.clone(),

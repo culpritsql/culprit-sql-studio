@@ -107,19 +107,18 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     };
     point.actor = request.original.key.clone();
     point.database = request.original.database.clone().unwrap();
-    point.statement_identity = request.statement_identity.clone();
+    let statement = request.statement_identity.as_ref().unwrap();
+    point.statement_identity = statement.clone();
     point.statement = request.original.statement.clone();
     let work = &mut point.work;
     if let MssqlCurrentRequestPlan::Observed { context, .. } = &mut work.current_plan {
         // Controlled native cache fields follow the original selected statement before any canonical parent exists.
-        context.identity.sql_handle = format!("0x{}", request.statement_identity.id);
-        context.identity.statement_start_bytes =
-            request.statement_identity.qualifiers["statement_start_offset"].parse().unwrap();
-        context.identity.statement_end_bytes =
-            request.statement_identity.qualifiers["statement_end_offset"].parse().unwrap();
-        context.database_id = request.statement_identity.qualifiers["database_id"].parse().unwrap();
+        context.identity.sql_handle = format!("0x{}", statement.id);
+        context.identity.statement_start_bytes = statement.qualifiers["statement_start_offset"].parse().unwrap();
+        context.identity.statement_end_bytes = statement.qualifiers["statement_end_offset"].parse().unwrap();
+        context.database_id = statement.qualifiers["database_id"].parse().unwrap();
     }
-    assert!(work.current_plan.matches_statement(&request.statement_identity));
+    assert!(work.current_plan.matches_statement(statement));
     row.key = point.key().unwrap();
     (source, records)
 }
@@ -409,7 +408,7 @@ fn fixture_from_basis(
         epoch: header.epoch.clone().unwrap(),
         original_observed_at: header.at.clone(),
         original: actor.as_ref().clone(),
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
     };
     let (work_source, mut rows) = current_execution_profile_work(&request);
     let work = ExportedRecord::new_in(

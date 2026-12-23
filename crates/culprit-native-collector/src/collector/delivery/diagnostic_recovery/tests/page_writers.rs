@@ -163,7 +163,7 @@ impl WriterArchive {
             fixture.activity_source.diagnostic_scope().unwrap(),
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus.waiter.participant.original.key.clone(),
-                statement_identity: Some(focus.waiter.participant.statement_identity.clone()),
+                statement_identity: focus.waiter.participant.statement_identity.clone(),
                 resource: focus.waiter.resource.clone(),
             }),
             culprit_model::UtcInstant::parse(&focus.waiter.participant.original_observed_at).unwrap(),

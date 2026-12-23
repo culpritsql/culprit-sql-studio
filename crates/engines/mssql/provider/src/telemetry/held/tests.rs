@@ -94,7 +94,7 @@ async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
             database_writable: read.database_writable,
             observed_at: &read.observed_from,
             actor: &original.key,
-            statement_identity: original.statement_identity.as_ref().unwrap(),
+            statement_identity: original.statement_identity.as_ref(),
         }
         .into_owned(),
         epoch: read.partition.native_epoch().unwrap().to_owned(),

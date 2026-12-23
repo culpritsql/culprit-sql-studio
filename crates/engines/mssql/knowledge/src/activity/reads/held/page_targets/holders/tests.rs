@@ -231,7 +231,7 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
         database_writable: origin.database_writable,
         observed_at: origin.observed_at,
         actor: origin.actor,
-        statement_identity: &invalid_identity,
+        statement_identity: Some(&invalid_identity),
     }
     .into_owned();
     assert!(native.read_page_task_holders(&bad_locator, native_wire_size).await.is_err());

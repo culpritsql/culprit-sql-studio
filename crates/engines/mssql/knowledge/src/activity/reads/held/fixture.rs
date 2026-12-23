@@ -55,6 +55,20 @@ pub fn metadata(id: i64) -> NativeRow {
     ])
 }
 
+/// SQL Server shows a request like this when its last statement has ended while the request itself still waits.
+pub fn awaiting_command(row: &NativeRow) -> NativeRow {
+    crate::row::replace(
+        row,
+        &[
+            ("command", Val::Text("AWAITING COMMAND".into())),
+            ("query_hash", Val::Null),
+            ("sql_handle", Val::Null),
+            ("statement_start", Val::Null),
+            ("statement_end", Val::Null),
+        ],
+    )
+}
+
 pub fn waiter_row() -> NativeRow {
     crate::row::replace(
         &metadata(42),

@@ -56,7 +56,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     let point = PostgresMaintenanceProgressObservation {
         observed_at: at.into(),
         actor: closure.focus.original.key.clone(),
-        statement: Some(closure.focus.statement_identity.clone()),
+        statement: closure.focus.statement_identity.clone(),
         database_oid: "16384".into(),
         relation_oid: "16420".into(),
         index_oid: Some("16421".into()),

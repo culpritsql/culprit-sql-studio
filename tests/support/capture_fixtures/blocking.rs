@@ -120,7 +120,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         source: original_source.source.clone(),
         epoch: EPOCH.into(),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
-        statement_identity: waiter.statement_identity.clone().unwrap(),
+        statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),
     };
     assert!(focus.matches_parent(&original_source, &waiter, &focus.parent));

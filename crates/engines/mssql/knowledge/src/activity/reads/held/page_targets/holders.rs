@@ -253,7 +253,7 @@ fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
         || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
         || !origin.partition.is_qualified()
         || origin.database_writable.is_none()
-        || RequestLocator::from_identity(origin.statement_identity).is_none()
+        || origin.statement_identity.and_then(RequestLocator::from_identity).is_none()
     {
         return Err(invalid_data());
     }

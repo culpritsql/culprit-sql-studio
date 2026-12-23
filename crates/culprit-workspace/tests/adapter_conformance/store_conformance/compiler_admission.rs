@@ -42,7 +42,7 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
         panic!()
     };
     assert_eq!(waiter.request.key, result.focus.original.key);
-    assert_eq!(waiter.request.statement_identity, Some(result.focus.statement_identity.clone()));
+    assert_eq!(waiter.request.statement_identity, result.focus.statement_identity);
     assert_eq!(waiter.observed_at, result.observed_until);
     let gateways = observations.iter().skip(1).map(|row| row.compiler_gateway_facts().unwrap()).collect::<Vec<_>>();
     assert_eq!(

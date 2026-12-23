@@ -54,7 +54,7 @@ impl Pair {
         let point = PostgresMaintenanceProgressObservation {
             observed_at: "2020-01-01T12:00:01Z".into(),
             actor: result.focus.original.key.clone(),
-            statement: Some(result.focus.statement_identity.clone()),
+            statement: result.focus.statement_identity.clone(),
             database_oid: "16384".into(),
             relation_oid: "16420".into(),
             index_oid: Some("16421".into()),

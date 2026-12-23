@@ -245,7 +245,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 // The recorded one is a label. The reader looks for the statement that the server named.
                 let statement = mssql_request_statement_identity("AABB", 0, -1, 5).unwrap();
                 wait.participant_mut().original.statement_identity = Some(statement.clone());
-                wait.participant_mut().statement_identity = statement;
+                wait.participant_mut().statement_identity = Some(statement);
                 selection
             }
             Focused::PageWaitTasks => {
@@ -262,7 +262,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                     }),
                     vec![ActivityRequestSelector {
                         key: focus.original.key.clone(),
-                        statement_identity: focus.statement_identity.clone(),
+                        statement_identity: focus.statement_identity.clone().unwrap(),
                     }],
                 )
             }

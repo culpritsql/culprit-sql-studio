@@ -65,7 +65,7 @@ impl TaskSelection<'_> {
             && same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.wait.address)
             && (row.before.request != PageWaitRequestState::SameStatement
-                || page.request.statement_identity() == Some(self.wait.origin.statement_identity))
+                || page.request.statement_identity() == self.wait.origin.statement_identity)
             && self.matches_current_task(page.task_wait.as_ref(), &row.before)
             && (row.target_state != PageWriterTargetState::CurrentMapped
                 || page.resolution == PageWaitResolution::ObservedAtBothBounds
@@ -116,6 +116,7 @@ pub(crate) fn matches_task_origin<Row>(
 impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>> {
     fn native_selection(&self) -> Option<TaskSelection<'_>> {
         if !self.participant.is_valid()
+            || self.participant.statement_identity.is_none()
             || self.participant.source != ACTIVITY_SESSIONS_SOURCE
             || self.participant.original.scope != ActivityScopeBasis::RequestDatabase
         {

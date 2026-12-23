@@ -29,7 +29,7 @@ fn a_writer_candidate_can_share_the_waiter_position_only_as_the_exact_original_r
     selected.candidates[0] = PageWaitWriterRequest {
         parent: waiter.parent.clone(),
         key: waiter.original.key.clone(),
-        statement_identity: waiter.statement_identity.clone(),
+        statement_identity: waiter.statement_identity.clone().unwrap(),
     };
     assert!(selected.is_valid());
     selected.candidates[0].statement_identity = NativeIdentity::new("other-statement");

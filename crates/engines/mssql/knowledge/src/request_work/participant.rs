@@ -115,6 +115,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
     fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool {
         self.target.engine() == crate::ID
             && self.is_valid()
+            && self.statement_identity.is_some()
             && self.original.scope == ActivityScopeBasis::RequestDatabase
             && context.has_qualified_local_owner()
             && context.target.database().is_some()
@@ -148,6 +149,7 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
 ) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
     if focus.target.engine() != crate::ID
         || !focus.is_valid()
+        || focus.statement_identity.is_none()
         || focus.original.scope != ActivityScopeBasis::RequestDatabase
         || focus.partition.native_epoch().is_none()
     {

@@ -140,7 +140,7 @@ impl OriginalFrame {
             source: source.source.clone(),
             epoch: "original-epoch".into(),
             original_observed_at: "2026-11-13T10:00:00.025Z".into(),
-            statement_identity: waiter.statement_identity.clone().unwrap(),
+            statement_identity: waiter.statement_identity.clone(),
             original: waiter,
         };
         Self { source, rows, references, original }
@@ -202,7 +202,7 @@ impl OriginalFrame {
             .collect();
         self.original.parent = self.references[0].clone();
         self.original.original = self.rows[0].clone();
-        self.original.statement_identity = self.rows[0].statement_identity.clone().unwrap();
+        self.original.statement_identity = self.rows[0].statement_identity.clone();
     }
 
     fn empty_focus(
@@ -479,7 +479,7 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
             "manifest" => focus.parent.manifest_sha256 = digest(b"foreign manifest"),
             "scope" => focus.parent.source_scope_id = digest(b"foreign source scope"),
             "request" => focus.original.key.request.as_mut().unwrap().generation = "reused-native-request".into(),
-            "statement" => focus.statement_identity = NativeIdentity::new("different-native-statement"),
+            "statement" => focus.statement_identity = Some(NativeIdentity::new("different-native-statement")),
             _ => {
                 focus.original.statement = {
                     let engine_id = culprit_portable_roster::engine_ids::MSSQL;

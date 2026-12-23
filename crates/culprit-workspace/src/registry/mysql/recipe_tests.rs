@@ -344,7 +344,7 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
             else {
                 panic!()
             };
-            focus.statement_identity = NativeIdentity::new("same-query-hash");
+            focus.statement_identity = Some(NativeIdentity::new("same-query-hash"));
             request
         },
         {

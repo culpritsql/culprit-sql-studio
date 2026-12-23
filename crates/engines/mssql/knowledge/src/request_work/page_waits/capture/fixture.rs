@@ -10,7 +10,6 @@ pub fn lookup(row: &NativeRow) -> PageWaitLookup {
     let context = authority.capture_context().unwrap();
     let target: CollectionTarget = context.database.into();
     let partition = authority.source_partition().unwrap();
-    let statement_identity = original.statement_identity.clone().unwrap();
     let wait = original.wait.as_ref().unwrap();
     let resource = wait.identified_resources[0].clone();
     PageWaitLookup {
@@ -20,7 +19,7 @@ pub fn lookup(row: &NativeRow) -> PageWaitLookup {
             database_writable: context.writable,
             observed_at: &context.at,
             actor: &original.key,
-            statement_identity: &statement_identity,
+            statement_identity: original.statement_identity.as_ref(),
         }
         .into_owned(),
         epoch: context.epoch.unwrap(),
@@ -41,7 +40,7 @@ pub fn lookup_with(
     let origin = base.origin.as_origin();
     let target = target.unwrap_or_else(|| origin.target.clone());
     let partition = partition.unwrap_or_else(|| origin.partition.clone());
-    let statement_identity = statement_identity.unwrap_or_else(|| origin.statement_identity.clone());
+    let statement_identity = statement_identity.as_ref().or(origin.statement_identity);
     PageWaitLookup {
         origin: RequestOrigin {
             target: &target,
@@ -49,7 +48,7 @@ pub fn lookup_with(
             database_writable: database_writable.unwrap_or(origin.database_writable),
             observed_at: origin.observed_at,
             actor: origin.actor,
-            statement_identity: &statement_identity,
+            statement_identity,
         }
         .into_owned(),
         epoch: epoch.unwrap_or_else(|| base.epoch.clone()),

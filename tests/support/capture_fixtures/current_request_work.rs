@@ -127,7 +127,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
             actor: focus.original.key.clone(),
             database: "db".into(),
             scope: focus.original.scope,
-            statement_identity: focus.statement_identity.clone(),
+            statement_identity: focus.statement_identity.clone().unwrap(),
             statement: DefinitionPayload::sql_with_grammar(
                 &sql,
                 roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().grammar(),
@@ -250,7 +250,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
         actor: focus.original.key.clone(),
         scope: RequestWorkScope::SessionDatabase,
         database: "db".into(),
-        statement_identity: focus.statement_identity.clone(),
+        statement_identity: focus.statement_identity.clone().unwrap(),
         statement: focus.original.statement.clone(),
         observed_at: FROM.into(),
         work: RequestCounters {
@@ -317,7 +317,7 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
         source: parent_source.source.clone(),
         epoch: EPOCH.into(),
         original_observed_at: PARENT_AT.into(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original,
     };
     assert!(focus.matches_parent(&parent_source, &focus.original, &focus.parent));

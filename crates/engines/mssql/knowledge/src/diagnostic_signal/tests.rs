@@ -115,7 +115,7 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
     let (focus, ..) = page_waits::holder();
     let signal = Signal::PageTaskWait {
         key: focus.participant.original.key.clone(),
-        statement_identity: focus.participant.statement_identity.clone(),
+        statement_identity: focus.participant.statement_identity.clone().unwrap(),
         parent: Box::new(focus.participant.parent.clone()),
         page: Box::new(focus.page.clone()),
         task: Box::new(focus.task.clone()),

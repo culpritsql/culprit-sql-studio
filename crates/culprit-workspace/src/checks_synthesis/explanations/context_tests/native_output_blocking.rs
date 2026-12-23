@@ -195,7 +195,7 @@ fn original_episode(capture: &Captured, fixture: &OutputConsumerFixture) -> (Dia
         epoch: native.epoch.clone().unwrap(),
         original_observed_at: native.at.clone(),
         original: (**waiter).clone(),
-        statement_identity: waiter.statement_identity.clone().unwrap(),
+        statement_identity: waiter.statement_identity.clone(),
     };
     assert!(focus.matches_parent(capture.source().unwrap(), waiter, &parent));
     assert_eq!(waiter.waiting_on_lock, Some(true));

@@ -25,7 +25,7 @@ fn native_lookup() -> CompilerLookup {
             database_writable: read.database_writable,
             observed_at: &read.observed_from,
             actor: &actor,
-            statement_identity: &statement_identity,
+            statement_identity: Some(&statement_identity),
         }
         .into_owned(),
         epoch,

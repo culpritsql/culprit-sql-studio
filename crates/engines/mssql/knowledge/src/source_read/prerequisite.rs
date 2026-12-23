@@ -48,11 +48,9 @@ impl<N: RequestSession, L: ActivityLock> CurrentExecutionPrerequisite<RequestPoi
         valid_work_receipt(observation)
             && request.is_valid()
             && request.target.engine() == crate::ID
-            && crate::request_work::matches_identity(
-                &request.original.key,
-                request.original.scope,
-                &request.statement_identity,
-            )
+            && request.statement_identity.as_ref().is_some_and(|statement| {
+                crate::request_work::matches_identity(&request.original.key, request.original.scope, statement)
+            })
             && request.database_writable.is_some()
             && request.partition.native_epoch().is_some()
             && Self::exchange(request) == *exchange_wait

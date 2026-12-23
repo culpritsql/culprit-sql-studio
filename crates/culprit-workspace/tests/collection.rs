@@ -1620,7 +1620,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let DiagnosticFocus::CurrentRequestWork { focus } = *focus else { panic!("PostgreSQL request work") };
     assert_eq!(focus.parent, original.first);
     assert_eq!(focus.original.key, row.key);
-    assert_eq!(Some(&focus.statement_identity), row.statement_identity.as_ref());
+    assert_eq!(focus.statement_identity, row.statement_identity);
     assert_eq!(focus.partition, source.partition);
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();

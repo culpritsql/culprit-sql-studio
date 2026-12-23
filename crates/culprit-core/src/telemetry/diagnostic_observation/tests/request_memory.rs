@@ -548,3 +548,21 @@ fn a_logical_target_without_a_native_member_cannot_authorize_a_memory_followup()
         })
     ));
 }
+
+#[test]
+fn memory_and_compilation_waits_still_need_the_statement_that_asked() {
+    for class in [ActivityWaitClass::ExecutionGrant, ActivityWaitClass::CompilationAdmission] {
+        let mut row = memory_actor();
+        row.statement_identity = None;
+        row.wait.as_mut().unwrap().class = Some(class);
+        let observed = observe(&memory_frame(1, vec![row], true), None);
+        assert!(observed.focuses.is_empty(), "{class:?}");
+        let [episode] = observed.checkpoint.episodes.as_slice() else { panic!("one wait") };
+        assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "{class:?}");
+        assert_eq!(
+            episode.issue,
+            Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement }),
+            "{class:?}"
+        );
+    }
+}

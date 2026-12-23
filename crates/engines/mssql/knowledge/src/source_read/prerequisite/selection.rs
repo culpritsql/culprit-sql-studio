@@ -95,7 +95,7 @@ impl<'a> ReadTrigger<'a> {
             (Self::WorkerQueue, MssqlPrerequisite::ObservedWorkerQueue)
             | (Self::LogRate, MssqlPrerequisite::ObservedLogRateWait) => true,
             (Self::ClientOutput { key, statement }, MssqlPrerequisite::ObservedClientOutputWait { request }) => {
-                request.original.key == *key && request.statement_identity == *statement
+                request.original.key == *key && request.statement_identity.as_ref() == Some(statement)
             }
             (Self::CurrentWork(actual), MssqlPrerequisite::ObservedCurrentRequestPlan { observation, .. })
             | (

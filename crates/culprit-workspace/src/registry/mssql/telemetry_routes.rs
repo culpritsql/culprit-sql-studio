@@ -205,7 +205,7 @@ async fn activity_focus(
         source: description.source.clone(),
         epoch: activity.epoch.clone().unwrap(),
         original_observed_at: activity.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original: *original,
     };
     assert!(focus.matches_parent(&description, &focus.original, &focus.parent));

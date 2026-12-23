@@ -148,7 +148,8 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
                 focus.is_page_wait_tasks_focus(original_context)
                     && ActivityRequestSelector::is_canonical(original_requests)
                     && original_requests.iter().any(|request| {
-                        request.key == focus.original.key && request.statement_identity == focus.statement_identity
+                        request.key == focus.original.key
+                            && focus.statement_identity.as_ref() == Some(&request.statement_identity)
                     })
             }
         }

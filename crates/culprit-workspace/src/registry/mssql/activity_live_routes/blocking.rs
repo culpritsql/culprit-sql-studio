@@ -158,7 +158,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         source: description.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
         original_observed_at: snapshot.at.clone(),
-        statement_identity: current.statement_identity.clone().unwrap(),
+        statement_identity: current.statement_identity.clone(),
         original: current,
     };
     assert!(focus.matches_parent(&description, &focus.original, &focus.parent));

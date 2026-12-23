@@ -26,7 +26,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         focus: &BlockingLookup,
         profile: Option<&super::ActivityApproval>,
     ) -> Result<BlockingRead> {
-        if RequestLocator::from_identity(focus.origin.as_origin().statement_identity).is_none() {
+        if !RequestLocator::accepts(focus.origin.as_origin().statement_identity) {
             return Err(invalid());
         }
         let mut pending = match profile {
@@ -41,10 +41,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.require_blocking_connection(connection_generation)?;
         let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
         selected.restrict(&mut pending);
+        let origin = focus.origin.as_origin();
         let lock_snapshot = if standalone
+            && origin.statement_identity.is_some()
             && selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
-            && metadata_locks::selected(&pending.baseline.frame, focus.origin.as_origin().actor)
+            && metadata_locks::selected(&pending.baseline.frame, origin.actor)
             && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
         {
             let observed = metadata_locks::read(self, &pending.baseline.frame, limit).await?;
@@ -88,13 +90,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let ordinal = frame.records.iter().position(|row| row.facts.key == *origin.actor).ok_or_else(invalid)?;
         let checks = self.request_participants(frame, &[ordinal]).await?;
         let check = checks.get(&ordinal).ok_or_else(invalid)?;
-        let state =
-            match check.verified_state(origin.actor, Some(origin.statement_identity), focus.query_hash.as_deref()) {
-                RequestState::SameStatement => BlockingRequestState::SameStatement,
-                RequestState::Missing => BlockingRequestState::Missing,
-                RequestState::Changed => BlockingRequestState::Changed,
-                RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
-            };
+        let state = match check.verified_state(origin.actor, origin.statement_identity, focus.query_hash.as_deref()) {
+            RequestState::SameStatement => BlockingRequestState::SameStatement,
+            RequestState::Missing => BlockingRequestState::Missing,
+            RequestState::Changed => BlockingRequestState::Changed,
+            RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
+        };
         Ok(FinalRequestCheck { state, at: Some(check.at.clone()) })
     }
 }
@@ -213,8 +214,7 @@ fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedReq
     Ok(match current {
         None => FocusedRequestBinding::ParticipantMissing,
         Some(row)
-            if row.facts.key == *origin.actor
-                && row.facts.statement_identity.as_ref() == Some(origin.statement_identity) =>
+            if row.facts.key == *origin.actor && row.facts.statement_identity.as_ref() == origin.statement_identity =>
         {
             FocusedRequestBinding::Matched
         }

@@ -199,7 +199,7 @@ fn participant_candidate(capture: &Captured) -> ActivityRequestFocus {
         epoch: frame.epoch.clone().unwrap(),
         original_observed_at: frame.at.clone(),
         original: row.as_ref().clone(),
-        statement_identity: row.statement_identity.clone().unwrap(),
+        statement_identity: row.statement_identity.clone(),
     }
 }
 

@@ -18,6 +18,7 @@ original_observed_at: string,
  */
 original: Row, 
 /**
- * Required source-owned native statement token; a query hash or display SQL is insufficient.
+ * The source's own token of the statement; a query hash or display SQL is insufficient. It is absent when the
+ * original row recorded a request without an active statement. A later statement never fills it.
  */
-statement_identity: NativeIdentity, };
+statement_identity?: NativeIdentity, };

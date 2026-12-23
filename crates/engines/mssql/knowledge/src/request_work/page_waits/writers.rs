@@ -50,7 +50,8 @@ impl PageWaitWriterRequest {
                     && candidate.statement_identity.is_valid()
                     && keys.insert(&candidate.key)
                     && (&candidate.key != origin.actor
-                        || candidate.parent == *waiter && &candidate.statement_identity == origin.statement_identity)
+                        || candidate.parent == *waiter
+                            && origin.statement_identity == Some(&candidate.statement_identity))
             })
     }
 }

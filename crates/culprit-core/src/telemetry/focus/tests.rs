@@ -79,7 +79,7 @@ fn focus() -> ActivityWaitFocus {
             epoch: "native-epoch".into(),
             original_observed_at: "2020-01-01T00:00:00Z".into(),
             original,
-            statement_identity,
+            statement_identity: Some(statement_identity),
         },
         resource,
     }
@@ -94,7 +94,9 @@ fn one_original_row_and_native_token_are_required_without_interpreting_provider_
         let mut changed = focus.clone();
         match field {
             "parent-key" => changed.participant.original.key.session.generation = "reused".into(),
-            "statement" => changed.participant.statement_identity.id = "different-token".into(),
+            "statement" => {
+                changed.participant.statement_identity = Some(NativeIdentity::new("different-token"));
+            }
             "wait" => changed.participant.original.wait.as_mut().unwrap().native_type = None,
             "resource" => changed.resource.native.id = "7:1:4145".into(),
             "scope" => changed.participant.original.scope = ActivityScopeBasis::OtherDatabase,
@@ -131,9 +133,16 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     assert!(reconstructed.matches_parent(&original, &row, &receipt));
     let mut without_statement = row.clone();
     without_statement.statement_identity = None;
-    let missing = references(&original, std::slice::from_ref(&without_statement)).remove(0);
-    let refused = ActivityRequestFocus::from_original(&original, &without_statement, &missing).unwrap();
-    assert_eq!(refused.unwrap_err(), MissingIdentity::Statement);
+    let recorded = references(&original, std::slice::from_ref(&without_statement)).remove(0);
+    let between = ActivityRequestFocus::from_original(&original, &without_statement, &recorded).unwrap().unwrap();
+    assert!(between.matches_parent(&original, &without_statement, &recorded));
+    assert!(!between.matches_parent(&original, &row, &recorded), "a statement can't be added to the recorded row");
+    let mut added = between.clone();
+    added.statement_identity = row.statement_identity.clone();
+    assert!(!added.is_valid(), "nor to the question about it");
+    let mut dropped = reconstructed;
+    dropped.statement_identity = None;
+    assert!(!dropped.is_valid(), "a recorded statement can't be left out either");
 
     for field in ["clock", "role", "epoch", "receipt"] {
         let mut changed = wait.clone();
@@ -178,9 +187,11 @@ fn refused(change: impl FnOnce(&mut CollectionDescription, &mut ActivityObservat
     ActivityRequestFocus::from_original(&original, &row, &receipt).unwrap().err()
 }
 
-/// A login without server rights sees neither when its server started nor whether it saw every request.
+/// SQL Server tells a login without server rights which member answered, but not when that member started or
+/// whether the login saw every request.
 fn hide_start_time(source: &mut CollectionDescription) {
-    source.partition = SourcePartition::Target;
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
+    *epoch = None;
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.epoch = None;
     snapshot.coverage = StateSourceCoverage::observed(source.source.clone(), snapshot.observations, false);
@@ -216,8 +227,23 @@ fn a_request_of_an_unproven_database_is_named_as_the_database() {
 }
 
 #[test]
-fn a_request_without_an_active_statement_is_named_as_the_statement() {
-    assert_eq!(refused(|_, row| row.statement_identity = None), Some(MissingIdentity::Statement));
+fn only_sql_server_keeps_the_identity_of_a_request_between_two_statements() {
+    let forget = |row: &mut ActivityObservation| row.statement_identity = None;
+    assert_eq!(refused(|_, row| forget(row)), None);
+    let without_request = |row: &mut ActivityObservation| {
+        forget(row);
+        row.key.request = None;
+        row.request_counters = None;
+    };
+    assert_eq!(refused(|_, row| without_request(row)), Some(MissingIdentity::Statement));
+    let on_postgres = |source: &mut CollectionDescription, row: &mut ActivityObservation| {
+        let engine = culprit_portable_roster::engine_ids::POSTGRES;
+        source.partition = SourcePartition::Target;
+        source.target = culprit_model::DatabaseIdentity::server(engine, "sample", "fixture.invalid", 5432, None).into();
+        row.key.session.generation = "2020-01-01T00:00:00.000000Z".into();
+        forget(row);
+    };
+    assert_eq!(refused(on_postgres), Some(MissingIdentity::Statement));
 }
 
 #[test]
@@ -297,7 +323,7 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
             Box::new(super::super::native_read_context::tests::read_context()),
             vec![ActivityRequestSelector {
                 key: focus().participant.original.key,
-                statement_identity: focus().participant.statement_identity,
+                statement_identity: focus().participant.statement_identity.unwrap(),
             }],
         ),
         CollectionSelection::Diagnostics {
@@ -396,7 +422,7 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
         let tasks = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             original_requests: vec![ActivityRequestSelector {
                 key: request.original.key.clone(),
-                statement_identity: request.statement_identity.clone(),
+                statement_identity: request.statement_identity.clone().unwrap(),
             }],
             original_context: Box::new(context),
             focus: Box::new(request.clone()),
@@ -455,7 +481,7 @@ fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock(
             }),
             vec![ActivityRequestSelector {
                 key: participant.original.key.clone(),
-                statement_identity: participant.statement_identity.clone(),
+                statement_identity: participant.statement_identity.clone().unwrap(),
             }],
         ),
         budget: CollectionBudget::default(),

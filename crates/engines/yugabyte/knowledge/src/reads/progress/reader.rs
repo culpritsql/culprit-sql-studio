@@ -114,7 +114,7 @@ async fn actor(
 }
 
 fn matches_actor(row: &BackendPoint, focus: RequestOrigin<'_>) -> bool {
-    &row.key == focus.actor && row.statement_identity.as_ref() == Some(focus.statement_identity)
+    &row.key == focus.actor && row.statement_identity.as_ref() == focus.statement_identity
 }
 
 fn same_actor(first: Option<&BackendPoint>, last: Option<&BackendPoint>) -> bool {

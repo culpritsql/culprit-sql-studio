@@ -119,13 +119,11 @@ fn uncertain_visibility_preserves_the_question_from_its_last_positive_native_row
 fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_positive() {
     for (missing, part) in [
         ("epoch", MissingIdentity::Epoch),
-        ("statement", MissingIdentity::Statement),
         ("request-scope", MissingIdentity::Database),
         ("wait-type", MissingIdentity::Wait),
     ] {
         let mut row = actor();
         match missing {
-            "statement" => row.statement_identity = None,
             "request-scope" => row.scope = ActivityScopeBasis::SessionDatabase,
             "wait-type" => row.wait.as_mut().unwrap().native_type = None,
             _ => (),
@@ -272,4 +270,39 @@ fn native_question_planning_does_not_promote_cost_qualification_or_repeat_termin
         observed.checkpoint.episodes[0].plan_page_wait_focus(&locks.0, &locks.2[0].1, &locks.2[0].0).unwrap(),
         PageWaitFocusPlan::NotRequired,
     );
+}
+
+/// SQL Server shows a request like this when its last statement has ended while the request itself still waits.
+fn awaiting_command(mut row: ActivityObservation) -> ActivityObservation {
+    row.command = Some("AWAITING COMMAND".into());
+    row.statement_identity = None;
+    row
+}
+
+#[test]
+fn a_page_wait_between_commands_is_followed_up_with_what_its_row_recorded() {
+    let baseline = frame(1, vec![awaiting_command(actor())], false);
+    let observed = observe(&baseline, None);
+    let episode = &observed.checkpoint.episodes[0];
+    assert_eq!((episode.analysis, &episode.issue), (DiagnosticAnalysisStatus::Pending, &None));
+    let focus = ready(episode, &baseline);
+    assert_eq!(&focus, observed.focuses[0].1.page_wait().unwrap());
+    assert!(focus.participant().statement_identity.is_none());
+    assert_eq!(focus.participant().original, baseline.2[0].1);
+
+    let started = frame(2, vec![actor()], false);
+    let later = observe(&started, Some(&observed.checkpoint));
+    let original = later.checkpoint.episodes.iter().find(|later| later.id == episode.id).unwrap();
+    assert_eq!(original.latest, episode.first, "the wait of the next command is another incident");
+    assert!(original.plan_page_wait_focus(&started.0, &started.2[0].1, &started.2[0].0).is_err());
+}
+
+#[test]
+fn a_blocked_request_between_commands_is_followed_up_too() {
+    let locks = frame(1, vec![awaiting_command(lock_wait_actor())], true);
+    let observed = observe(&locks, None);
+    let focus = observed.focuses[0].1.activity_participant().unwrap();
+    assert!(focus.is_blocking_focus());
+    assert!(focus.statement_identity.is_none());
+    assert_eq!(focus.original, locks.2[0].1);
 }

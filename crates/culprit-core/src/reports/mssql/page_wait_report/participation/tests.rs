@@ -85,7 +85,7 @@ impl Fixture {
             epoch: native.epoch.clone().unwrap(),
             original_observed_at: native.at.clone(),
             original: waiter.clone(),
-            statement_identity: waiter.statement_identity.clone().unwrap(),
+            statement_identity: waiter.statement_identity.clone(),
         };
         let page = PageWaitObservation {
             source: "page-wait-targets".into(),

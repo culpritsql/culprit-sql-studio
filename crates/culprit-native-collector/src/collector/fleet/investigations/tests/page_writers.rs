@@ -159,7 +159,7 @@ fn move_page(page: &mut PageWaitObservation, focus: &ActivityWaitFocus, seconds:
     page.observed_until = (from + chrono::Duration::milliseconds(500)).to_rfc3339();
     page.request = focus.participant.original.clone();
     page.resource = focus.resource.clone();
-    page.statement_identity = Some(focus.participant.statement_identity.clone());
+    page.statement_identity = focus.participant.statement_identity.clone();
     page.before_check.as_mut().unwrap().observed_at = page.observed_from.clone();
     page.after_check.as_mut().unwrap().observed_at = page.observed_until.clone();
 }

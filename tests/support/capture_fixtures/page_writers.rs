@@ -138,7 +138,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         epoch: parent_source.observation.activity().unwrap().epoch.clone().unwrap(),
         original_observed_at: parent_source.observation.activity().unwrap().at.clone(),
         original: page.request.clone(),
-        statement_identity: page.statement_identity.clone().unwrap(),
+        statement_identity: page.statement_identity.clone(),
     };
     let page_record = operational(page.clone());
     let SourceObservation::Snapshot {

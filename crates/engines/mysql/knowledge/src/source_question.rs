@@ -161,13 +161,15 @@ pub trait MysqlMetadataLockFocus {
 impl<N: RequestSession, L: ActivityLock> MysqlMetadataLockFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn is_metadata_lock_focus(&self) -> bool {
         self.is_blocking_focus()
-            && is_selected_metadata_wait(
-                &self.target.engine(),
-                &self.source,
-                &self.original.key,
-                &self.statement_identity,
-                self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
-            )
+            && self.statement_identity.as_ref().is_some_and(|statement| {
+                is_selected_metadata_wait(
+                    &self.target.engine(),
+                    &self.source,
+                    &self.original.key,
+                    statement,
+                    self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
+                )
+            })
     }
 }
 

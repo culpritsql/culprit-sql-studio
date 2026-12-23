@@ -51,7 +51,10 @@ fn scenario(peers: usize) -> Scenario {
 }
 
 fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
-    let mut waiter = actor();
+    scenario_of(actor(), peers, role)
+}
+
+fn scenario_of(mut waiter: ActivityObservation, peers: usize, role: Option<bool>) -> Scenario {
     waiter.command = None;
     waiter.wait.as_mut().unwrap().owners =
         vec![ActivityWaitOwner::Session { id: "52".into(), generation: Some("2020-01-01T07:00:52.1533333".into()) }];
@@ -133,6 +136,7 @@ fn rebind(baseline: &mut Baseline) {
 }
 
 fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
+    let statement_identity = original.participant().statement_identity.clone();
     PageWaitObservation {
         source: crate::source_id::PAGE_WAIT_TARGETS.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
@@ -149,8 +153,8 @@ fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
             request: PageWaitRequestState::SameStatement,
             wait: PageWaitRelation::OriginalObserved,
         }),
-        statement_identity: Some(original.participant().statement_identity.clone()),
-        plan_identity: Some(NativeIdentity::new("selected-native-plan")),
+        plan_identity: statement_identity.is_some().then(|| NativeIdentity::new("selected-native-plan")),
+        statement_identity,
         resource: original.resource.clone(),
         observed_address: Some(PageWaitAddress { database_id: 5, file_id: 1, page_id: 99 }),
         resolution: PageWaitResolution::ObservedAtBothBounds,
@@ -348,6 +352,32 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
         ))
     );
     assert_eq!(question.references().count(), MAX_PAGE_WAIT_WRITER_CANDIDATES + 1);
+}
+
+#[test]
+fn a_waiter_between_commands_leaves_only_the_other_requests_as_possible_writers() {
+    let mut waiter = actor();
+    waiter.statement_identity = None;
+    let scenario = scenario_of(waiter.clone(), 2, Some(true));
+    let mapped = &scenario.mapped.checkpoint.episodes[0];
+    assert!(mapped.report.is_some(), "the page of the wait is reported without a statement");
+    let focus = writer_focus(&scenario);
+    assert_eq!(focus.candidates.iter().map(|writer| writer.key.session.id.as_str()).collect::<Vec<_>>(), ["52", "53"]);
+    assert!(focus.is_valid());
+
+    let alone = scenario_of(waiter, 0, Some(true));
+    assert_eq!(
+        plan_page_wait_writer_focus(
+            &alone.page_source,
+            &super::page_record(&alone.page),
+            &alone.page_ref,
+            &alone.original,
+            &frame_evidence(&alone.baseline, true),
+        )
+        .unwrap(),
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
+        "nobody is left to ask about, and no later request is asked instead"
+    );
 }
 
 #[test]

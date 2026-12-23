@@ -355,7 +355,7 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
             epoch: episode.scope.native_epoch.clone().unwrap(),
             original_observed_at: episode.first_seen_at.to_string(),
             original,
-            statement_identity: token,
+            statement_identity: Some(token),
         },
         resource,
     };
@@ -408,9 +408,8 @@ fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_sc
     other_actor.participant.parent.native_key =
         NativeRecordIdentity::Activity(other_actor.participant.original.key.clone());
     let mut other_statement = focus.clone();
-    other_statement.participant.statement_identity = NativeIdentity::new("another-native-token");
-    other_statement.participant.original.statement_identity =
-        Some(other_statement.participant.statement_identity.clone());
+    other_statement.participant.statement_identity = Some(NativeIdentity::new("another-native-token"));
+    other_statement.participant.original.statement_identity = other_statement.participant.statement_identity.clone();
     let mut other_resource = focus.clone();
     other_resource.resource.native = NativeIdentity::new("5:1:43");
     other_resource.participant.original.wait.as_mut().unwrap().identified_resources =

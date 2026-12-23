@@ -108,7 +108,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoin
         row.is_valid()
             && self.membership == FocusedRequestMembership::Observed
             && if row.key == self.focus.original.key {
-                row.statement_identity.as_ref() == Some(&self.focus.statement_identity)
+                row.statement_identity == self.focus.statement_identity
                     && self.focus.target.database().is_some_and(|database| {
                         matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
                             && row.database.as_deref() == Some(database.database.as_str())

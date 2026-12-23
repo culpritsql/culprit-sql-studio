@@ -67,7 +67,7 @@ pub trait ExecutionFocus {
         self.origin().actor
     }
 
-    fn statement_identity(&self) -> &NativeIdentity {
+    fn statement_identity(&self) -> Option<&NativeIdentity> {
         self.origin().statement_identity
     }
 }
@@ -88,7 +88,10 @@ impl<N: RequestSession, L: ActivityLock> ExecutionFocus for ActivityRequestFocus
     fn fits_original_source(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && self.target.engine() == crate::ID
-            && super::matches_identity(&self.original.key, self.original.scope, &self.statement_identity)
+            && self
+                .statement_identity
+                .as_ref()
+                .is_some_and(|statement| super::matches_identity(&self.original.key, self.original.scope, statement))
             && self.request_origin().matches_scope(context)
     }
 }
@@ -469,7 +472,10 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
             && self.work.as_ref().is_none_or(|work| {
                 work.is_valid()
                     && work.checked_until == self.checked_until
-                    && work.current_plan.matches_statement(self.focus.statement_identity())
+                    && self
+                        .focus
+                        .statement_identity()
+                        .is_some_and(|statement| work.current_plan.matches_statement(statement))
                     && work.fits_context(&self.context)
             })
             && match self.membership {

@@ -272,7 +272,7 @@ fn focus(original: &PageWriterFixture, page: &PageWaitObservation, task: MssqlPa
             epoch: frame.epoch.clone().unwrap(),
             original_observed_at: frame.at.clone(),
             original: page.request.clone(),
-            statement_identity: page.statement_identity.clone().unwrap(),
+            statement_identity: page.statement_identity.clone(),
         },
         page: reference(&pages, &original.page_rows[0], 0),
         address: page.observed_address.unwrap(),

@@ -69,7 +69,7 @@ fn execution_payloads<Focus: ExecutionFocus>(
     };
     if !context.is_valid()
         || context.origin != StatementOrigin::Application
-        || !work.current_plan.matches_statement(point.focus.statement_identity())
+        || !point.focus.statement_identity().is_some_and(|statement| work.current_plan.matches_statement(statement))
         || !work.fits_context(&point.context)
         || !point.statement.is_valid()
         || !point.statement.is_available()

@@ -58,7 +58,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
                 panic!()
             };
             assert_eq!(work.actor, original.focus.original.key);
-            assert_eq!(work.statement_identity, original.focus.statement_identity);
+            assert_eq!(Some(&work.statement_identity), original.focus.statement_identity.as_ref());
             point.records[0].record.validate_retained_native_row(source).unwrap();
             let progress = &work.progress;
             assert_eq!(progress.command, PostgresCopyCommand::From);

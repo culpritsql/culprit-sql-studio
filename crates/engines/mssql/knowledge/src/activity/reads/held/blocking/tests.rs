@@ -1,9 +1,11 @@
-use super::fixture::{native_lookup, owner, reader, replies, waiter};
+use super::fixture::{bound, lookup_of, native_lookup, owner, reader, replies, waiter};
 use super::*;
 use crate::activity::reads::held::database_context::fixture::row as authority;
+use crate::activity::reads::held::fixture::{awaiting_command, details, metadata};
+use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::instance::fixture::metadata as platform;
-use crate::row::{Val, replace};
-use crate::session::ReadError;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::{ReadError, ReadResult};
 use culprit_model::DatabaseIdentity;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::RequestOrigin;
@@ -224,4 +226,76 @@ async fn a_prelogin_sentinel_in_the_live_frame_withdraws_generation_authority_be
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
     assert_eq!(current.query_count(), 4);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+/// The session that holds the lock, while it runs a statement of its own.
+fn working_owner() -> NativeRow {
+    replace(
+        &metadata(55),
+        &[
+            ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
+            ("replica_id", Val::Null),
+            ("command", Val::Text("UPDATE".into())),
+            ("state", Val::Text("running".into())),
+            ("wait_type", Val::Null),
+            ("wait_ms", Val::Null),
+            ("blocking_session_id", Val::Int(0)),
+            ("blocker_generation", Val::Null),
+        ],
+    )
+}
+fn awaiting_waiter() -> NativeRow {
+    awaiting_command(&waiter())
+}
+fn with_next_command(row: &NativeRow) -> NativeRow {
+    let text = |row: &NativeRow, name: &str| row.columns().find(|(key, _)| *key == name).unwrap().1.clone();
+    replace(row, &["sql_handle", "statement_start", "statement_end"].map(|name| (name, text(&waiter(), name))))
+}
+fn awaiting_replies(checked: &NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
+    let mut values = bound();
+    values.push(Ok(vec![awaiting_waiter(), working_owner()]));
+    values.push(Ok(vec![details(55, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
+    values.push(Ok(vec![participant(0, checked)]));
+    values.extend(bound());
+    values
+}
+
+#[tokio::test]
+async fn a_blocked_request_that_awaits_its_next_command_names_its_blocker_and_the_blockers_statement() {
+    let lookup = lookup_of(awaiting_waiter()).await;
+    assert!(lookup.origin.as_origin().statement_identity.is_none());
+    let mut current = reader(awaiting_replies(&awaiting_waiter()), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
+    assert_eq!(read.request_end, BlockingRequestState::SameStatement);
+    assert_eq!(read.closure.status, BlockingClosureStatus::Observed);
+    let row = |id: &str| read.frame.rows.iter().find(|row| row.key.session.id == id).unwrap();
+    assert!(row("42").statement_identity.is_none());
+    assert!(!row("42").statement.is_available());
+    let blocker = Some(row("55").key.session.clone());
+    assert!(row("42").wait.as_ref().unwrap().owners.iter().any(|owner| owner.session() == blocker));
+    assert!(row("55").statement_identity.is_some());
+    assert!(row("55").statement.is_available());
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_blocked_request_between_commands_is_the_same_only_while_nothing_about_it_changes() {
+    let lookup = lookup_of(awaiting_waiter()).await;
+    for current in [
+        replace(&awaiting_waiter(), &[("session_generation", Val::Text("2020-01-01T07:00:01".into()))]),
+        replace(&awaiting_waiter(), &[("request_generation", Val::Text("2020-01-01T07:58:01".into()))]),
+        with_next_command(&awaiting_waiter()),
+    ] {
+        let mut native = reader(replies(vec![current], false, false), CollectionBudget::default());
+        let read = native.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantChanged);
+        assert!(read.frame.rows.is_empty());
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+    let mut native = reader(awaiting_replies(&with_next_command(&awaiting_waiter())), CollectionBudget::default());
+    let read = native.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.request_end, BlockingRequestState::Changed, "the command started after the lock was read");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }

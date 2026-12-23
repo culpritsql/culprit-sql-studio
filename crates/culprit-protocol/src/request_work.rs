@@ -59,7 +59,8 @@ pub struct RequestOrigin<'a> {
     pub database_writable: Option<bool>,
     pub observed_at: &'a str,
     pub actor: &'a ActivityKey,
-    pub statement_identity: &'a NativeIdentity,
+    /// Absent only when the original row recorded a request without an active statement.
+    pub statement_identity: Option<&'a NativeIdentity>,
 }
 
 /// Owned native coordinates retained by a reader for a later acquisition.
@@ -71,7 +72,7 @@ pub struct NativeRequestOrigin {
     database_writable: Option<bool>,
     observed_at: String,
     actor: ActivityKey,
-    statement_identity: NativeIdentity,
+    statement_identity: Option<NativeIdentity>,
 }
 
 impl NativeRequestOrigin {
@@ -82,8 +83,15 @@ impl NativeRequestOrigin {
             database_writable: self.database_writable,
             observed_at: &self.observed_at,
             actor: &self.actor,
-            statement_identity: &self.statement_identity,
+            statement_identity: self.statement_identity.as_ref(),
         }
+    }
+}
+
+impl<'a> RequestOrigin<'a> {
+    /// A question about the statement itself cannot start from a request that had none.
+    pub fn recorded_statement(&self) -> Result<&'a NativeIdentity> {
+        self.statement_identity.ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 
@@ -95,7 +103,7 @@ impl RequestOrigin<'_> {
             database_writable: self.database_writable,
             observed_at: self.observed_at.into(),
             actor: self.actor.clone(),
-            statement_identity: self.statement_identity.clone(),
+            statement_identity: self.statement_identity.cloned(),
         }
     }
 
@@ -140,7 +148,7 @@ impl RequestOrigin<'_> {
 
     pub fn matches_point(&self, actor: &ActivityKey, statement: Option<&NativeIdentity>, observed_at: &str) -> bool {
         actor == self.actor
-            && statement == Some(self.statement_identity)
+            && statement == self.statement_identity
             && ObservationBounds::new(self.observed_at, observed_at).is_some()
     }
 }
@@ -358,7 +366,7 @@ mod tests {
             database_writable: None,
             observed_at: "2026-03-04T12:00:05Z",
             actor: &actor,
-            statement_identity: &statement_identity,
+            statement_identity: Some(&statement_identity),
         };
         assert!(!original.scope_changed(&current));
         assert!(!original.matches_scope(&current));
@@ -377,5 +385,9 @@ mod tests {
         assert!(!original.matches_scope(&current));
         assert!(original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:05Z"));
         assert!(!original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:04Z"));
+        assert!(!original.matches_point(&actor, None, "2026-03-04T12:00:05Z"));
+        original.statement_identity = None;
+        assert!(original.matches_point(&actor, None, "2026-03-04T12:00:05Z"));
+        assert!(!original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:05Z"));
     }
 }

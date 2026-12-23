@@ -82,7 +82,7 @@ fn focused_source() -> CollectionDescription {
             source: baseline.source.clone(),
             epoch,
             original_observed_at: at,
-            statement_identity: original.statement_identity.clone().unwrap(),
+            statement_identity: original.statement_identity.clone(),
             original,
         },
         resource,

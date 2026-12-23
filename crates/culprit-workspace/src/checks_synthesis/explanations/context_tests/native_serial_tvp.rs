@@ -212,7 +212,7 @@ fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result
         parent: capture.reference(*position)?,
         epoch: native.epoch.clone().ok_or_else(invalid)?,
         original_observed_at: native.at.clone(),
-        statement_identity: row.statement_identity.clone().ok_or_else(invalid)?,
+        statement_identity: row.statement_identity.clone(),
         original: (***row).clone(),
     };
     if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&focus) {

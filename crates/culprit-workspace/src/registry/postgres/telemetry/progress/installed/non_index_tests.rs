@@ -42,7 +42,7 @@ async fn manual_vacuum_retains_legacy_and_new_native_counters_without_manufactur
         assert!(!captured.coverage.complete_scope);
         let point = maintenance_point(&captured);
         assert_eq!(point.actor, original_focus().original.key);
-        assert_eq!(point.statement, Some(original_focus().statement_identity));
+        assert_eq!(point.statement, original_focus().statement_identity);
         assert_eq!(point.command, MaintenanceCommand::Vacuum);
         assert_eq!(point.index_oid, None);
         assert_eq!(point.relation_reference().unwrap().id, "16420");

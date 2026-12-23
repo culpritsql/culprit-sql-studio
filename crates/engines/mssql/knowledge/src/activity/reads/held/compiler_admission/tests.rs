@@ -24,7 +24,7 @@ fn native_lookup(database_writable: Option<bool>) -> (crate::activity::MssqlActi
             database_writable,
             observed_at: &read.observed_from,
             actor: &original.key,
-            statement_identity: &statement_identity,
+            statement_identity: Some(&statement_identity),
         }
         .into_owned(),
         epoch,

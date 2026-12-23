@@ -1,5 +1,6 @@
 use super::fixture::{lookup, lookup_with};
 use super::*;
+use crate::activity::reads::held::fixture::awaiting_command;
 use crate::activity::reads::held::page_targets::fixture::{context, page_wait, reader, successful_replies};
 use crate::row::{Val, replace};
 use crate::sql_parameter::SqlParameter;
@@ -212,4 +213,95 @@ async fn changed_request_at_the_pre_header_check_cannot_be_mapped_as_the_origina
     assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert_eq!(native.query_count(), 4);
     assert!(native.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+}
+
+/// The next command of the same request, while it still waits for the same page.
+fn next_command() -> [(&'static str, Val); 3] {
+    [("sql_handle", Val::Text("AB".repeat(64))), ("statement_start", Val::Int(0)), ("statement_end", Val::Int(-1))]
+}
+
+#[tokio::test]
+async fn a_request_that_awaits_its_next_command_is_followed_to_its_page() {
+    let row = awaiting_command(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let lookup = lookup(&row);
+    assert!(lookup.origin.as_origin().statement_identity.is_none());
+    let mut native = reader(successful_replies(vec![row]));
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert_eq!(check.request, PageWaitRequestState::SameStatement);
+    assert_eq!(check.wait, PageWaitRelation::OriginalObserved);
+    assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    let point = &capture.snapshot.observations[0];
+    assert_eq!(point.target.as_ref().unwrap().object.as_ref().unwrap().index_name.as_deref(), Some("PK_orders"));
+    assert_eq!(point.request.command.as_deref(), Some("AWAITING COMMAND"));
+    assert_eq!((&point.statement_identity, &point.plan_identity), (&None, &None), "a later statement never fills it");
+    assert!(!point.request.statement.is_available());
+    assert_eq!(native.query_count(), 9, "every page read, but no text of a statement that isn't there");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_request_between_commands_is_the_same_only_while_nothing_about_it_changes() {
+    let original = awaiting_command(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let lookup = lookup(&original);
+    let later = |name| vec![(name, Val::Text("2020-01-01T07:59:01".into()))];
+    let changed = (PageWaitRequestState::Changed, PageWaitRelation::Unqualified);
+    let same = |wait| (PageWaitRequestState::SameStatement, wait);
+    for (what, change, expected) in [
+        ("another login on the same session ID", later("session_generation"), changed),
+        ("another request with the same ID", later("request_generation"), changed),
+        ("its next command", next_command().to_vec(), changed),
+        ("no wait", vec![("wait_type", Val::Null)], same(PageWaitRelation::NoLongerObserved)),
+        ("another page", vec![("wait_resource", Val::Text("7:1:4145".into()))], same(PageWaitRelation::Different)),
+    ] {
+        let current = replace(&original, &change);
+        let mut native = reader(vec![Ok(vec![context()]), Ok(vec![current]), Ok(vec![context()])]);
+        let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+        assert_eq!((check.request, check.wait), expected, "{what}");
+        assert!(capture.snapshot.observations.is_empty(), "{what}");
+        assert_eq!(native.query_count(), 3, "{what}: no page was read");
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_starts_between_the_two_looks_stops_the_page_read() {
+    let row = awaiting_command(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let lookup = lookup(&row);
+    let mut supplied = successful_replies(vec![row]);
+    let checked = supplied[2].as_ref().unwrap()[0].clone();
+    let [(_, handle), (_, start), (_, end)] = next_command();
+    supplied[2] =
+        Ok(vec![replace(&checked, &[("checked_sql_handle", handle), ("checked_begin", start), ("checked_end", end)])]);
+    supplied.truncate(3);
+    supplied.push(Ok(vec![context()]));
+    let mut native = reader(supplied);
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert_eq!(check.request, PageWaitRequestState::Changed);
+    assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert!(capture.snapshot.observations[0].target.is_none());
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_request_between_commands_is_never_looked_up_on_another_replica_or_after_a_restart() {
+    let row = awaiting_command(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let lookup = lookup(&row);
+    for (what, change) in [
+        ("another replica", ("replica_id", "a0b1c2d3-730d-4b83-8e49-d482241c7288")),
+        ("a restart", ("physical_incarnation", "replacement")),
+    ] {
+        let moved = replace(&context(), &[(change.0, Val::Text(change.1.into()))]);
+        let mut before = reader(vec![Ok(vec![moved.clone()])]);
+        let error = before.read_page_wait_focus(&lookup, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{what}");
+        assert_eq!(before.query_count(), 1, "{what}: the session number was never asked for");
+        assert_eq!(before.close().await, SourceShutdown::Quiescent);
+
+        let mut supplied = successful_replies(vec![row.clone()]);
+        *supplied.last_mut().unwrap() = Ok(vec![moved]);
+        let mut between = reader(supplied);
+        let error = between.read_page_wait_focus(&lookup, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{what} between the reads");
+        assert_eq!(between.close().await, SourceShutdown::Quiescent);
+    }
 }

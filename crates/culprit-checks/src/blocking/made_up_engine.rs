@@ -219,7 +219,7 @@ pub(super) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
             epoch: "started".into(),
             original_observed_at: "2026-11-13T10:59:59Z".into(),
             original: waiter.clone(),
-            statement_identity: waiter.statement_identity.clone().unwrap(),
+            statement_identity: waiter.statement_identity.clone(),
         },
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

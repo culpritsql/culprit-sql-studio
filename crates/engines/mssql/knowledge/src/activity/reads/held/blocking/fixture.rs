@@ -60,15 +60,19 @@ pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>, budget: CollectionBudget
 }
 
 pub async fn native_lookup() -> BlockingLookup {
+    lookup_of(waiter()).await
+}
+
+pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
     let mut values = bound();
-    values.push(Ok(vec![waiter(), owner()]));
+    values.push(Ok(vec![waiter, owner()]));
     values.extend(bound());
     let mut original = reader(values, CollectionBudget::default());
     let frame = crate::activity::reads::held::census::capture(&mut original, None).await.unwrap();
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
     let current = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owners = current.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session).collect();
-    let statement_identity = current.statement_identity.as_ref().unwrap();
+    let statement_identity = current.statement_identity.as_ref();
     BlockingLookup {
         origin: RequestOrigin {
             target: &frame.context.target,

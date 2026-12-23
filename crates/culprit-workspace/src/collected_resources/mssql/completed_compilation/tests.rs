@@ -102,7 +102,7 @@ impl Fixture {
             database_writable: read.database_writable,
             original_observed_at: input.source.observation.activity().unwrap().at.clone(),
             original: actor.as_ref().clone(),
-            statement_identity: actor.statement_identity.clone().unwrap(),
+            statement_identity: actor.statement_identity.clone(),
         };
         let (mut gateway, mut rows) = compiler_admission_evidence();
         gateway.target = input.source.target.clone();

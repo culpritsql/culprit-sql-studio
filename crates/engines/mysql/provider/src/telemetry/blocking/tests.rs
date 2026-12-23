@@ -28,7 +28,7 @@ impl Fixture {
                 database_writable: context.database_writable,
                 observed_at: &frame.snapshot.at,
                 actor: &actor.key,
-                statement_identity: actor.statement_identity.as_ref().unwrap(),
+                statement_identity: actor.statement_identity.as_ref(),
             },
             matches!(self.detail, Detail::MetadataLocks)
                 .then(|| LocalResourceReadScope::from_context(context).unwrap()),

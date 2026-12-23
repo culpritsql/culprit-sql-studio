@@ -113,7 +113,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
             actor: focus.original.key.clone(),
             database: "db".into(),
             scope: ActivityScopeBasis::SessionDatabase,
-            statement_identity: focus.statement_identity.clone(),
+            statement_identity: focus.statement_identity.clone().unwrap(),
             statement: DefinitionPayload::sql_with_grammar(
                 &sql,
                 roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),

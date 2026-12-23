@@ -247,7 +247,7 @@ pub(in crate::telemetry) fn focus(
         source: original_source.source,
         epoch: input.context.partition.native_epoch().unwrap().into(),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
-        statement_identity: statement_identity.clone(),
+        statement_identity: Some(statement_identity.clone()),
         original,
     }
 }
@@ -603,7 +603,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
         actor: focus.original.key.clone(),
         database: focus.original.database.clone().unwrap(),
         scope: RequestWorkScope::SessionDatabase,
-        statement_identity: focus.statement_identity.clone(),
+        statement_identity: focus.statement_identity.clone().unwrap(),
         statement: focus.original.statement.clone(),
         work: RequestCounters {
             elapsed_us: Counter::new(30_000_000),

@@ -311,6 +311,10 @@ impl RequestSession for MssqlSessionContext {
     fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile> {
         (*engine == crate::ID).then_some(&PROFILE)
     }
+
+    fn waits_between_statements(engine: &EngineId) -> bool {
+        *engine == crate::ID
+    }
 }
 
 /// Session 43 inserts into the index whose page session 42 waits for.
@@ -346,7 +350,7 @@ pub fn writer() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, 
             epoch: "native-epoch".into(),
             original_observed_at: "2026-11-13T09:59:59Z".into(),
             original: page.request.clone(),
-            statement_identity: page.statement_identity.clone().unwrap(),
+            statement_identity: page.statement_identity.clone(),
         },
         resource: page.resource.clone(),
     };

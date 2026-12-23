@@ -61,7 +61,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadC
         epoch: "native-epoch".into(),
         original_observed_at: "2026-11-13T09:59:59Z".into(),
         original: page.request.clone(),
-        statement_identity: page.statement_identity.clone().unwrap(),
+        statement_identity: page.statement_identity.clone(),
     };
     let mut request = page.request.clone();
     request.key.session.id = "62".into();

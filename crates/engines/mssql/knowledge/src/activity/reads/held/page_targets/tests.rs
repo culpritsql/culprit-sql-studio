@@ -296,15 +296,16 @@ async fn an_ended_or_changed_wait_does_not_erase_checked_statement_identity_or_c
 #[tokio::test]
 async fn missing_statement_locator_keeps_independent_header_evidence_without_fetching_sql_or_forging_a_query_link() {
     let row = replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("sql_handle", Val::Null)]);
-    let mut replies = successful_replies(vec![row]);
-    let _ = replies.remove(SQL_TEXT);
-    let mut reader = reader(replies);
+    let mut reader = reader(successful_replies(vec![row]));
     let captured = reader.capture_page_wait_targets().await.unwrap();
     let observation = &captured.snapshot.observations[0];
     assert_eq!(observation.resolution, PageWaitResolution::ObservedAtBothBounds);
     assert!(observation.target.is_some());
-    assert_eq!(observation.before_check.as_ref().unwrap().request, PageWaitRequestState::Unverified);
-    assert_eq!(observation.after_check.as_ref().unwrap().wait, PageWaitRelation::Unqualified);
+    for check in [&observation.before_check, &observation.after_check] {
+        let check = check.as_ref().unwrap();
+        assert_eq!(check.request, PageWaitRequestState::SameStatement, "it still has no statement");
+        assert_eq!(check.wait, PageWaitRelation::OriginalObserved);
+    }
     assert!(observation.statement_identity.is_none());
     assert!(observation.plan_identity.is_none());
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("dm_exec_sql_text")));

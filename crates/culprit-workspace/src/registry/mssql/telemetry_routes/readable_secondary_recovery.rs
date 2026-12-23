@@ -283,7 +283,7 @@ async fn request() -> CollectionRequest {
         source: description.source.clone(),
         epoch: activity.epoch.clone().unwrap(),
         original_observed_at: activity.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original: *original,
     };
     assert!(activity_focus.matches_parent(&description, &activity_focus.original, &activity_focus.parent));

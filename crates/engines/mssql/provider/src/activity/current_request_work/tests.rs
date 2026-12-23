@@ -107,7 +107,7 @@ pub(crate) fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> 
         database_writable: owner.activity.writable,
         observed_at: "2020-01-01T05:59:59Z",
         actor: &actor,
-        statement_identity: &statement_identity,
+        statement_identity: Some(&statement_identity),
     }
     .into_owned()
 }

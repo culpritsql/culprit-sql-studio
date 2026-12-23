@@ -98,7 +98,7 @@ pub(super) async fn original(specification: &ConnectionSpec, pid: i32, cancellat
         epoch: frame.epoch.clone().unwrap(),
         original_observed_at: frame.at.clone(),
         original: row.as_ref().clone(),
-        statement_identity: row.statement_identity.clone().unwrap(),
+        statement_identity: row.statement_identity.clone(),
     };
     assert!(focus.matches_parent(source, row, &captured.reference(index)));
     assert!(matches!(focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));

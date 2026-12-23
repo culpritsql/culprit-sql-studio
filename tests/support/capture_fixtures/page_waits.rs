@@ -269,7 +269,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
                 0,
             )
             .unwrap(),
-            statement_identity: first.request.statement_identity.clone().unwrap(),
+            statement_identity: first.request.statement_identity.clone(),
             original: first.request.clone(),
         },
         resource: first.resource.clone(),

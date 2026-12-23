@@ -33,7 +33,7 @@ fn lookup(captured: &GrantRead, with_execution: bool) -> GrantLookup {
         database_writable: captured.context.database_writable,
         observed_at: &captured.context.observed_until,
         actor: &original.key,
-        statement_identity: original.statement_identity.as_ref().unwrap(),
+        statement_identity: original.statement_identity.as_ref(),
     }
     .into_owned();
     let execution = with_execution.then(|| LocalResourceReadScope::from_context(&captured.context).unwrap());

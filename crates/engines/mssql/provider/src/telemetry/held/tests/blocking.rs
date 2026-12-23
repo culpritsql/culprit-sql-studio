@@ -45,7 +45,7 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
         database_writable: frame.snapshot.database_writable,
         observed_at: &frame.snapshot.at,
         actor: &current.key,
-        statement_identity: current.statement_identity.as_ref().unwrap(),
+        statement_identity: current.statement_identity.as_ref(),
     }
     .into_owned();
     let lookup = BlockingLookup {

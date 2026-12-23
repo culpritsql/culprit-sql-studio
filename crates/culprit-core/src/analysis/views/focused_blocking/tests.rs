@@ -93,7 +93,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
         source: source.source.clone(),
         epoch: original.epoch.clone().unwrap(),
         original_observed_at: original.at.clone(),
-        statement_identity: waiter.statement_identity.clone().unwrap(),
+        statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),
     };
     let rows = vec![waiter, owner];

@@ -48,6 +48,9 @@ impl RequestSession for Session {
     fn profile_for_engine(_: &EngineId) -> Option<&'static Profile> {
         Some(&PROFILE)
     }
+    fn waits_between_statements(_: &EngineId) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, EngineOwners)]

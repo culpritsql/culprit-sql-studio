@@ -265,7 +265,9 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
             "request-generation" => {
                 other.participant.original.key.request.as_mut().unwrap().generation = "another-request".into()
             }
-            "statement" => other.participant.statement_identity = NativeIdentity::new("another-statement"),
+            "statement" => {
+                other.participant.statement_identity = Some(NativeIdentity::new("another-statement"));
+            }
             "task" => other.task.execution_context_id += 1,
             "resource" => other.task.resource.native.id = "5:1:43".into(),
             "member" => {

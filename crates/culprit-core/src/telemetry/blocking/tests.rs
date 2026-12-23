@@ -78,7 +78,7 @@ fn fixture_from(
         source: original_source.source.clone(),
         epoch: original.epoch.clone().unwrap(),
         original_observed_at: original.at.clone(),
-        statement_identity: waiter.statement_identity.clone().unwrap(),
+        statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),
     };
     assert!(focus.is_blocking_focus());

@@ -32,6 +32,7 @@ pub trait PageWaitRequest: RequestObservation {
     fn native_wait_type(&self) -> Option<&str>;
     fn native_wait_elapsed_ms(&self) -> Option<Counter>;
     fn observed_wait_resources(&self) -> &[ObservedWaitResource];
+    fn was_between_statements(&self) -> bool;
 }
 
 impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> PageWaitRequest
@@ -48,6 +49,9 @@ impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::a
     }
     fn observed_wait_resources(&self) -> &[ObservedWaitResource] {
         self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
+    }
+    fn was_between_statements(&self) -> bool {
+        self.key.request.is_some() && self.statement_identity.is_none() && !self.statement.is_available()
     }
 }
 
@@ -540,6 +544,13 @@ fn page_key(
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// Without a statement in the original row, the page point must have none either. A point that only failed to
+    /// confirm its statement still names one in its request.
+    pub fn matches_statement(&self, original: Option<&NativeIdentity>) -> bool {
+        self.statement_identity.as_ref() == original
+            && (original.is_some() || self.request.statement_identity().is_none())
+    }
+
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {
         match &self.task_wait {
             Some(task) => PageWaitObservedWait {

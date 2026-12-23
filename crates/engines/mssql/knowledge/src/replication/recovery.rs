@@ -172,7 +172,7 @@ pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
         || origin.actor.request.is_none()
         || focus.source != ACTIVITY_SESSIONS_SOURCE
         || !focus.is_valid()
-        || crate::request_work::decode_statement_identity(origin.statement_identity).is_none()
+        || origin.statement_identity.and_then(crate::request_work::decode_statement_identity).is_none()
     {
         return Err(culprit_protocol::CollectionStop::InvalidPage.error());
     }

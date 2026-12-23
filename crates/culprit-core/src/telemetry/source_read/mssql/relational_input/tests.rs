@@ -137,7 +137,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
         database_writable: Some(database_writable),
         epoch: basis_source.partition.native_epoch().unwrap().into(),
         original_observed_at: context.observed_until,
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
         original: actor.clone(),
     };
     let point = MssqlCurrentRequestWorkObservation {
@@ -145,7 +145,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
         actor: actor.key.clone(),
         database: "sample".into(),
         scope: ActivityScopeBasis::RequestDatabase,
-        statement_identity: request.statement_identity.clone(),
+        statement_identity: request.statement_identity.clone().unwrap(),
         statement: actor.statement.clone(),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,

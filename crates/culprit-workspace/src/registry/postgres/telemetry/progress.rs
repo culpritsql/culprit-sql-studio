@@ -200,7 +200,7 @@ mod tests {
                 panic!()
             };
             assert_eq!(point.actor, fixtures::original_focus().original.key);
-            assert_eq!(point.statement.as_ref(), Some(&fixtures::original_focus().statement_identity));
+            assert_eq!(point.statement, fixtures::original_focus().statement_identity);
             let queries = source.query_count();
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
             assert_eq!(source.query_count(), queries);

@@ -180,7 +180,7 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
         fixture.original.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
             key: fixture.focus.participant.original.key.clone(),
-            statement_identity: fixture.focus.participant.statement_identity.clone(),
+            statement_identity: fixture.focus.participant.statement_identity.clone().unwrap(),
             parent: Box::new(fixture.focus.participant.parent.clone()),
             page: Box::new(fixture.focus.page.clone()),
             task: Box::new(fixture.focus.task.clone()),

@@ -478,7 +478,7 @@ impl EngineFact {
             |request, statement_identity| {
                 request.redact_for_grammar(grammar);
                 crate::redact::redact_activity_context_for_sharing(request, lookup);
-                request.statement_identity = Some(statement_identity.clone());
+                request.statement_identity = statement_identity.cloned();
             },
             |row, redact_id| {
                 if let Some(fact) = row.body.engine_fact_mut() {

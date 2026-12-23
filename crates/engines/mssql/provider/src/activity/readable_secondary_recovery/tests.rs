@@ -44,7 +44,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         database_writable: Some(false),
         observed_at: "2020-01-01T05:59:59Z",
         actor: &actor,
-        statement_identity: &statement_identity,
+        statement_identity: Some(&statement_identity),
     }
     .into_owned();
     let scope = LocalResourceReadScope::from_context(&context).unwrap();

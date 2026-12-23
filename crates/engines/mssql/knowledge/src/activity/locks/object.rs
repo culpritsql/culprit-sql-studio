@@ -251,10 +251,10 @@ impl MssqlObjectLockPoint {
             && self.blockers.iter().map(|owner| &owner.context.owner).collect::<BTreeSet<_>>().len()
                 == self.blockers.len()
     }
-    pub fn fits_focus(&self, statement: &culprit_model::NativeIdentity, bounds: &ObservationBounds) -> bool {
-        self.resource
-            .as_ref()
-            .is_none_or(|resource| statement.qualifiers.get("database_id") == Some(&resource.database_id.to_string()))
+    /// Only the statement names the database that the locked object must belong to.
+    pub fn fits_focus(&self, statement: Option<&culprit_model::NativeIdentity>, bounds: &ObservationBounds) -> bool {
+        let database = statement.and_then(|statement| statement.qualifiers.get("database_id"));
+        self.resource.as_ref().is_none_or(|resource| database == Some(&resource.database_id.to_string()))
             && bounds.contains(&self.observed_at)
             && bounds.contains(&self.settled_at)
     }

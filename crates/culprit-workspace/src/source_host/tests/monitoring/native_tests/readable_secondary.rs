@@ -67,7 +67,7 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
         source: baseline.source.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
         original_observed_at: snapshot.at.clone(),
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
         original: actor.as_ref().clone(),
     };
     assert!(focus.is_readable_secondary_recovery_focus());

@@ -223,7 +223,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
         .qualified("statement_start_offset", "0")
         .qualified("statement_end_offset", "-1")
         .qualified("database_id", "7");
-    focus.statement_identity = statement_identity.clone();
+    focus.statement_identity = Some(statement_identity.clone());
     focus.original.statement_identity = Some(statement_identity);
     let parent = CollectionDescription {
         target: focus.target.clone(),
@@ -424,8 +424,8 @@ async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity
             }
             "source" => request.source = "other-source".into(),
             "statement" => {
-                request.statement_identity = NativeIdentity::new("not-a-handle");
-                request.original.statement_identity = Some(request.statement_identity.clone());
+                request.statement_identity = Some(NativeIdentity::new("not-a-handle"));
+                request.original.statement_identity = request.statement_identity.clone();
             }
             "question" => {
                 focus.question =

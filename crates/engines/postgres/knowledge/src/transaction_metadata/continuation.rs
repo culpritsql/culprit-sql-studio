@@ -82,7 +82,8 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
         if !self.is_valid()
             || !first.is_valid()
             || original.continuation().is_some()
-            || original.participant() != (&self.request.original.key, &self.request.statement_identity, self.mechanism)
+            || original.participant()
+                != (&self.request.original.key, self.request.statement_identity.as_ref(), self.mechanism)
             || !original.accepts_basis(&first.basis, &first.basis_context.target)
             || first.observation.as_ref() != Some(&self.previous)
             || first.mechanism != self.mechanism

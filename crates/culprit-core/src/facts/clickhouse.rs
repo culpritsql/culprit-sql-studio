@@ -275,7 +275,8 @@ pub fn bind_activity(
     if !focus.matches_original_scope(frame.context()) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let read = frame.focused(&focus.original.key, &focus.statement_identity)?;
+    let statement = focus.request_origin().recorded_statement()?;
+    let read = frame.focused(&focus.original.key, statement)?;
     let snapshot = CurrentRequestWorkSnapshot::from_read(
         CurrentRequestWorkProfile::ClickHouseProcess,
         read,

@@ -46,7 +46,7 @@ fn origin(captured: &PagePopulationRead) -> NativeRequestOrigin {
         database_writable: captured.context.database_writable,
         observed_at: &captured.context.observed_until,
         actor: &page.request.key,
-        statement_identity: page.request.statement_identity.as_ref().unwrap(),
+        statement_identity: page.request.statement_identity.as_ref(),
     }
     .into_owned()
 }
@@ -282,7 +282,7 @@ async fn paired_task_population_runs_in_the_same_reader_without_more_native_call
         original: Box::new(original),
         requests: vec![ActivityRequestSelector {
             key: origin.actor.clone(),
-            statement_identity: origin.statement_identity.clone(),
+            statement_identity: origin.statement_identity.unwrap().clone(),
         }],
     };
     let mut source = Reader::new(reader((0..4).map(|_| Ok(vec![context()])).collect()), population);

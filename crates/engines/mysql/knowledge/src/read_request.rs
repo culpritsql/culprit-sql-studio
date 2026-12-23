@@ -138,7 +138,8 @@ impl BlockingRequest {
         origin: RequestOrigin<'_>,
         execution: Option<LocalResourceReadScope>,
     ) -> Result<Self> {
-        if !accepts_blocking_statement(&origin.target.engine(), source, origin.actor, origin.statement_identity)
+        let statement = origin.recorded_statement()?;
+        if !accepts_blocking_statement(&origin.target.engine(), source, origin.actor, statement)
             || execution.as_ref().is_some_and(|scope| !scope.is_valid())
         {
             return Err(crate::invalid());

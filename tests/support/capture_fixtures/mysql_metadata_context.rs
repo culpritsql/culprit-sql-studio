@@ -358,7 +358,7 @@ mod original_statement_controls {
         else {
             panic!()
         };
-        request.statement_identity = NativeIdentity::new("unrelated-query-hash");
+        request.statement_identity = Some(NativeIdentity::new("unrelated-query-hash"));
         assert!(
             !focus.is_valid(),
             "the original native statement token is independently pinned by ActivityRequestFocus"

@@ -254,7 +254,7 @@ fn a_blocking_read_keeps_the_native_fact_of_its_own_request() {
     let EngineFact::Postgres(PostgresFact::MaintenanceProgress(point)) = &mut progress else { unreachable!() };
     point.observed_at.clone_from(&snapshot.at);
     point.actor = result.focus.original.key.clone();
-    point.statement = Some(result.focus.statement_identity.clone());
+    point.statement = result.focus.statement_identity.clone();
     point.command =
         culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand::CreateIndexConcurrently;
     point.phase = "waiting for writers before build".into();

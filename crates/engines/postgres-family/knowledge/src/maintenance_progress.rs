@@ -217,7 +217,9 @@ impl<Request, Row> MaintenanceProgressSnapshot<culprit_protocol::request_work::F
             visit_target(&focus.target, visit);
             visit_partition(&focus.partition, visit);
             visit(SensitiveKind::Epoch, &focus.epoch);
-            visit_native_identity(&focus.statement_identity, visit);
+            if let Some(statement) = &focus.statement_identity {
+                visit_native_identity(statement, visit);
+            }
         }
         for row in &self.observations {
             visit_row(row, visit);
@@ -232,7 +234,7 @@ impl<Request, Row> MaintenanceProgressSnapshot<culprit_protocol::request_work::F
         source: &str,
         lookup: &culprit_model::StampLookup<'_>,
         labels: &mut impl culprit_protocol::redact::SourceLabelProjector<Row = Row>,
-        mut redact_request: impl FnMut(&mut Request, &NativeIdentity),
+        mut redact_request: impl FnMut(&mut Request, Option<&NativeIdentity>),
         mut redact_row_statement: impl FnMut(&mut Row, &dyn Fn(&mut NativeIdentity)),
     ) -> Result<()>
     where
@@ -253,8 +255,10 @@ impl<Request, Row> MaintenanceProgressSnapshot<culprit_protocol::request_work::F
                 redact_target(&mut focus.target, lookup);
                 redact_partition(&mut focus.partition, lookup);
                 focus.epoch = lookup.mask(SensitiveKind::Epoch, &focus.epoch);
-                redact_native_identity(&mut focus.statement_identity, lookup);
-                redact_request(&mut focus.original, &focus.statement_identity);
+                if let Some(statement) = &mut focus.statement_identity {
+                    redact_native_identity(statement, lookup);
+                }
+                redact_request(&mut focus.original, focus.statement_identity.as_ref());
             }
             for row in &mut self.observations {
                 labels.observation(row);

@@ -43,8 +43,8 @@ async fn foreign_source_or_non_native_statement_token_is_rejected_by_binding_bef
         if foreign_source {
             focus.participant_mut().source = "foreign-native-source".into();
         } else {
-            focus.participant_mut().statement_identity = NativeIdentity::new("looks like a statement");
-            focus.participant_mut().original.statement_identity = Some(focus.participant().statement_identity.clone());
+            focus.participant_mut().statement_identity = Some(NativeIdentity::new("looks like a statement"));
+            focus.participant_mut().original.statement_identity = focus.participant().statement_identity.clone();
         }
         assert!(focus.is_valid());
         let request = CollectionRequest {
@@ -71,7 +71,19 @@ async fn foreign_source_or_non_native_statement_token_is_rejected_by_binding_bef
 
 #[tokio::test]
 async fn focused_wait_capture_binds_original_focus_scope_through_installed_binding() {
-    let row = native::page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let page = followed_page(native::page_wait(42, "PAGELATCH_EX", "7:1:4144")).await;
+    assert!(page.statement_identity.is_some());
+}
+
+#[tokio::test]
+async fn a_request_that_awaits_its_next_command_is_followed_to_its_page_through_the_installed_binding() {
+    let page = followed_page(native::awaiting_command(&native::page_wait(42, "PAGELATCH_EX", "7:1:4144"))).await;
+    assert!(page.statement_identity.is_none() && page.request.statement_identity.is_none());
+    assert_eq!(page.request.command.as_deref(), Some("AWAITING COMMAND"));
+    assert!(page.target.is_some(), "the page behind the wait is named");
+}
+
+async fn followed_page(row: culprit_mssql::row::NativeRow) -> PageWaitObservation {
     let (description, pages) = capture_page_waits(native::coordinator_replies(vec![row.clone()])).await;
     let focus = wait_focus_from(&description, &pages[0]);
     let request = CollectionRequest {
@@ -103,7 +115,17 @@ async fn focused_wait_capture_binds_original_focus_scope_through_installed_bindi
     assert_eq!(records.len(), 1);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_page_authority(&described, records.into_iter().next().unwrap());
+    let record = records.into_iter().next().unwrap();
+    let TelemetryRecord::Operational(Observation {
+        body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(page))),
+        ..
+    }) = &record
+    else {
+        panic!("focused page wait observation")
+    };
+    let page = (**page).clone();
+    assert_page_authority(&described, record);
+    page
 }
 
 #[tokio::test]

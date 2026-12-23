@@ -102,7 +102,7 @@ impl WriterSelection<'_> {
         if row.target_state == PageWriterTargetState::CurrentMapped {
             let Some(page) = &row.page else { return false };
             if page.request.key() != self.wait.origin.actor
-                || page.statement_identity.as_ref() != Some(self.wait.origin.statement_identity)
+                || !page.matches_statement(self.wait.origin.statement_identity)
                 || !page.supports_writers(self.wait.resource)
                 || !page.target.as_deref().is_some_and(|target| self.wait.matches_target(target))
             {

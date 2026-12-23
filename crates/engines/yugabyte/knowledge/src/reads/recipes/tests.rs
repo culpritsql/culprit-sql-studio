@@ -108,7 +108,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
                 database_writable: None,
                 observed_at: NOW,
                 actor: &selected.key,
-                statement_identity: selected.statement_identity.as_ref().unwrap(),
+                statement_identity: selected.statement_identity.as_ref(),
             };
             progress::capture(session, HOST, PORT, origin, &budget).await.map(drop)
         }

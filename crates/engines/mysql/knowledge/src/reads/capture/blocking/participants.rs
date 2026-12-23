@@ -108,7 +108,7 @@ fn decode(
     Ok(Frame { rows, at: at.unwrap_or(canonical_time(&meta.connection.at)?), limited })
 }
 pub(super) fn same_request(row: &MysqlActivityPoint, focus: RequestOrigin<'_>) -> bool {
-    row.key == *focus.actor && row.statement_identity.as_ref() == Some(focus.statement_identity)
+    row.key == *focus.actor && row.statement_identity.as_ref() == focus.statement_identity
 }
 pub(super) fn request_state(frame: &Frame, focus: RequestOrigin<'_>) -> BlockingRequestState {
     match frame.rows.iter().find(|row| row.key.session.id == focus.actor.session.id) {

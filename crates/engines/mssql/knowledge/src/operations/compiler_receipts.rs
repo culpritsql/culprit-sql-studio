@@ -97,7 +97,7 @@ impl<'a> CompilerPoint<'a> {
             CompilerInput::Waiter(waiter) => {
                 waiter.is_valid()
                     && waiter.request.key() == original.actor
-                    && waiter.request.statement_identity() == Some(original.statement_identity)
+                    && waiter.request.statement_identity() == original.statement_identity
                     && original
                         .target
                         .database()

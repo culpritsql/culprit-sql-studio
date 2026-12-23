@@ -178,25 +178,26 @@ pub fn successful_replies(rows: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>
         .enumerate()
         .map(|(ordinal, address)| header(ordinal, i64::from(address.page)))
         .collect::<Vec<_>>();
+    // Only a request with a statement has a text to read.
     let texts = rows
         .iter()
+        .filter(|row| !matches!(native(row, "sql_handle"), Val::Null))
         .map(|row| {
             let Val::Int(id) = native(row, "session_id") else { panic!() };
             details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
         })
-        .collect();
-    vec![
+        .collect::<Vec<_>>();
+    let texts = (!texts.is_empty()).then_some(Ok(texts));
+    let mut replies = vec![
         Ok(vec![context()]),
         Ok(rows),
         Ok(participants.clone()),
         Ok(vec![healthy_resources()]),
         Ok(headers.clone()),
-        Ok(texts),
-        Ok(vec![healthy_resources()]),
-        Ok(headers),
-        Ok(participants),
-        Ok(vec![context()]),
-    ]
+    ];
+    replies.extend(texts);
+    replies.extend([Ok(vec![healthy_resources()]), Ok(headers), Ok(participants), Ok(vec![context()])]);
+    replies
 }
 
 pub const LAYOUT: usize = 6;
