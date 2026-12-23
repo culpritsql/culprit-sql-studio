@@ -17,6 +17,20 @@ impl ReportText {
         Self(LocalizedText::engine(text))
     }
 
+    /// Word a text twice, the second time to learn its recipe, so that a shared copy can write it again.
+    pub fn worded(word: impl Fn() -> String) -> Self {
+        super::recipe(word).into()
+    }
+
+    /// Take the recipe that `recorded`, the same text worded during a recording, turned out to have.
+    pub fn keep(&mut self, recorded: &Self, recording: &super::Recording) {
+        if self.source().is_none()
+            && let Some(recipe) = recording.message(recorded, self)
+        {
+            *self = recipe.into();
+        }
+    }
+
     /// Forward the producer's recipe to a retained section without reinterpreting displayed text.
     pub fn localized(&self) -> &LocalizedText {
         &self.0
@@ -131,6 +145,23 @@ impl<'de> Deserialize<'de> for ReportText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_worded_as_plain_text_keeps_its_recipe() {
+        let word = || crate::t!("evidence.named_source_partial", name = "waits");
+        let recipe = crate::message!("evidence.named_source_partial", name = "waits");
+        assert_eq!(ReportText::worded(word).source(), Some(&recipe));
+        assert_eq!(ReportText::worded(|| "alice owes 4,217".into()).source(), None);
+
+        let word = || ReportText::display_only(word());
+        let mut kept = word();
+        let (recorded, recording) = crate::i18n::record(word);
+        kept.keep(&recorded, &recording);
+        assert_eq!(kept.source(), Some(&recipe));
+        let mut other = ReportText::display_only("alice owes 4,217");
+        other.keep(&recorded, &recording);
+        assert_eq!(other.source(), None);
+    }
 
     #[test]
     fn report_projection_preserves_only_authenticated_recorded_words() {

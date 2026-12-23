@@ -1,8 +1,8 @@
 //! Which words of a sentence a shared copy shows. One list decides for findings, sections, notes and reasons.
 
 use crate::dialect::GrammarProfile;
-use crate::i18n::{LocalizedText, Message};
-use crate::redact::{identity_kind_for_key, redact_message_with};
+use crate::i18n::{LocalizedText, Message, MessageValue};
+use crate::redact::{identity_kind_for_key, redact_message_with, redact_recorded_value};
 use crate::sql::{is_session_statement, redact_expression_for_grammar, redact_key_for_grammar, redact_sql_for_grammar};
 use crate::{REDACTED_PLACEHOLDER, without_secrets};
 
@@ -26,6 +26,7 @@ pub const NAMES: &[&str] = &[
     "column_type",
     "columns",
     "command",
+    "connection",
     "data_type",
     "destination",
     "engine",
@@ -39,6 +40,7 @@ pub const NAMES: &[&str] = &[
     "from",
     "group",
     "handle",
+    "head",
     "include",
     "index",
     "indexes",
@@ -52,12 +54,15 @@ pub const NAMES: &[&str] = &[
     "label",
     "last",
     "lead",
+    "lock",
     "log",
+    "mode",
     "name",
     "names",
     "native",
     "new",
     "object",
+    "objects",
     "old",
     "op",
     "operator",
@@ -185,6 +190,21 @@ impl Message {
             shown_argument(role, value, grammar).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
         });
         Some(shown)
+    }
+}
+
+impl MessageValue {
+    /// As [`Message::shared`], for a text that can be one measurement on its own. Plain text gives nothing.
+    pub fn shared(&self, grammar: &GrammarProfile) -> Option<Self> {
+        match self {
+            Self::Message(message) => message.shared(grammar).map(Self::from),
+            Self::Text(_) | Self::EngineError(_) => None,
+            measured => {
+                let mut shown = measured.clone();
+                redact_recorded_value(&mut shown, &|_| REDACTED_PLACEHOLDER.into());
+                Some(shown)
+            }
+        }
     }
 }
 
@@ -337,6 +357,14 @@ mod tests {
         }
         for statement in control {
             assert_eq!(shown_argument("statement", statement, &grammar).as_deref(), Some(statement));
+        }
+    }
+
+    #[test]
+    fn a_measurement_on_its_own_is_shown_and_a_plain_text_is_not() {
+        assert_eq!(MessageValue::Percent(0.42).shared(&TEST_GRAMMAR), Some(MessageValue::Percent(0.42)));
+        for text in [MessageValue::Text("42%".into()), MessageValue::EngineError("42%".into())] {
+            assert_eq!(text.shared(&TEST_GRAMMAR), None);
         }
     }
 
