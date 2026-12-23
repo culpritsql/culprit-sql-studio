@@ -3,7 +3,7 @@
 use super::shard::{Accepted, Reads, Shard, schedule};
 use super::*;
 use culprit_core::evidence::settled_diagnostic_parent;
-use culprit_protocol::CollectionStatus;
+use culprit_protocol::{CollectionStatus, OutboxCaptureState};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
@@ -103,19 +103,25 @@ impl Shard<Log> {
         Outbox::inspect(&self.config.state.join("outbox"), 1, None).await.unwrap().captures
     }
 
+    /// Asked before a run ends, because that cancels the read in progress.
+    fn assert_nothing_unexpected(&self) {
+        let unexpected = self.log.unexpected.lock().unwrap();
+        assert!(unexpected.is_empty(), "{unexpected:#?}");
+    }
+
     /// How long every poll was on time without the archive. Most reads are due every eight minutes, all at once, and
     /// the archive goes away halfway between two of those times.
     async fn covered_without_archive(&self) -> Duration {
         tokio::time::sleep(Duration::from_secs(720)).await;
         let usual = Instant::now() - Duration::from_secs(300);
-        let unexpected = self.log.unexpected.lock().unwrap().clone();
-        assert!(unexpected.is_empty(), "{unexpected:#?}");
+        self.assert_nothing_unexpected();
         assert!(self.log.longest_gap(usual) <= LONGEST_GAP, "too much for one shard");
         self.archive.answers(false);
         let gone = Instant::now();
         while self.log.longest_gap(gone) <= LONGEST_GAP {
             tokio::time::sleep(STEP).await;
         }
+        self.assert_nothing_unexpected();
         // Up to the last sample before the gap.
         gone.elapsed().saturating_sub(LONGEST_GAP)
     }
@@ -149,26 +155,36 @@ impl Shard<Log> {
         let empty = Instant::now();
         tokio::time::sleep(Duration::from_secs(300)).await;
         assert!(self.log.longest_gap(empty) <= LONGEST_GAP, "polls have to be on time again");
+        // The run ends with a sample that is still on its way to the archive.
+        let known = self.log.accepted("one");
+        while self.log.accepted("one") == known {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.assert_nothing_unexpected();
         empty - back
     }
 }
 
-/// The archive has every sample, and a diagnosis of each.
+/// Every sample is in the archive or still in the queue, and the archive has a diagnosis of each. What was collected at
+/// the very end may still be on its way.
 async fn assert_nothing_was_lost(shard: &Shard<Log>) {
-    let unexpected = shard.log.unexpected.lock().unwrap().clone();
-    assert!(unexpected.is_empty(), "{unexpected:#?}");
+    // To list a long archive takes longer than that.
+    let until = Instant::now() - Duration::from_secs(120);
+    let queue = Outbox::inspect(&shard.config.state.join("outbox"), 100, None).await.unwrap();
+    assert_eq!(queue.next_cursor, None);
+    let ready = queue.entries.into_iter().filter(|entry| entry.state == OutboxCaptureState::Ready);
+    let queued = ready.map(|entry| entry.capture.observation_id).collect::<BTreeSet<_>>();
     let (mut archived, mut diagnosed) = (BTreeSet::new(), BTreeSet::new());
     for range in shard.archived().await {
         diagnosed.extend(settled_diagnostic_parent(&range.source).map(|parent| parent.capture.observation_id.clone()));
         archived.insert(range.capture.observation_id);
     }
     let samples = shard.log.samples.lock().unwrap();
-    // What was collected at the very end may still be on its way.
-    let until = Instant::now() - Duration::from_secs(120);
-    let collected = samples.values().flatten().filter(|(at, _)| *at < until).map(|(_, id)| id).collect::<Vec<_>>();
-    let lost = |kept: &BTreeSet<String>| collected.iter().filter(|id| !kept.contains(**id)).count();
-    println!("{} samples, {} captures in the archive", collected.len(), archived.len());
-    assert_eq!((lost(&archived), lost(&diagnosed)), (0, 0), "of {} samples", collected.len());
+    let samples = samples.values().flatten().collect::<Vec<_>>();
+    println!("{} samples, {} captures in the archive", samples.len(), archived.len());
+    let lost = samples.iter().filter(|(_, id)| !archived.contains(id) && !queued.contains(id)).count();
+    let undiagnosed = samples.iter().filter(|(at, id)| *at < until && !diagnosed.contains(id)).count();
+    assert_eq!((lost, undiagnosed), (0, 0), "of {} samples", samples.len());
 }
 
 /// A sixteenth of the default queue, which on average lasts for six minutes at this load. All the reads that are due at
@@ -203,6 +219,8 @@ async fn the_default_queue_covers_more_than_an_hour_without_an_archive() {
     println!("a look at the queue takes {:?}", look.elapsed());
     drop(outbox);
 
+    // Only what the end of that run cancelled.
+    shard.log.unexpected.lock().unwrap().clear();
     let emptied = shard.during(shard.emptied_with_archive()).await;
     println!("empty again after {emptied:?}; the test took {:?}", clock.elapsed());
     assert_nothing_was_lost(&shard).await;
