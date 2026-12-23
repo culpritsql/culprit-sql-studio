@@ -996,7 +996,7 @@ fn pattern_decision(p: &UnindexedPattern<'_>) -> IndexDecision {
 
 fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     let under = format::count(FK_OWN_FINDING_ROWS);
-    let (total, unindexed) = (p.total.to_string(), p.unindexed.to_string());
+    let (total, unindexed) = (format::digits(p.total.to_string()), format::digits(p.unindexed.to_string()));
     let mut words = Words {
         title: if p.unindexed == p.total {
             t!("check.unindexed_fk.title.pattern_all", total = &total)

@@ -5,7 +5,8 @@ use culprit_check_kit::{
 use culprit_model::{
     EngineId,
     finding::Finding,
-    i18n::ReportText,
+    i18n::Message,
+    message,
     plan::{InsightArea, NoNativePlanFacts, PlanRegistration, PortablePlanRule},
 };
 
@@ -36,13 +37,13 @@ impl NativeWarning for Mismatch {
         Vec::new()
     }
     fn alternate_title(&self, subject: &str) -> Option<String> {
-        self.other_title.then(|| format!("Another title for {subject}"))
+        self.other_title.then(|| t!("check.plan_warnings.title.statistics", query = subject))
     }
     fn word(&self, _: &Wording<'_>, query: &str, tense: &str) -> Words {
         Words {
-            title: format!("{query}, {tense}"),
-            summary: "Its own.".into(),
-            fix: Some(Fix { summary: "Its fix.".into(), sql: None, cost: None }),
+            title: t!("check.plan_warnings.title.join_missing", query = query, tense = tense),
+            summary: t!("check.plan_warnings.summary.unicode"),
+            fix: Some(Fix { summary: t!("check.plan_warnings.fix.join_missing"), sql: None, cost: None }),
             ..Default::default()
         }
     }
@@ -76,8 +77,7 @@ fn only(scan: ScanFixture, readings: Vec<WarningRead>) -> Finding {
     finding
 }
 
-fn insight(rule: culprit_model::plan::PlanRuleId, title: &str) -> PlanInsight {
-    let said = |text: &str| ReportText::display_only(text);
+fn insight(rule: culprit_model::plan::PlanRuleId, title: Message) -> PlanInsight {
     PlanInsight {
         rule,
         area: InsightArea::Memory,
@@ -85,11 +85,11 @@ fn insight(rule: culprit_model::plan::PlanRuleId, title: &str) -> PlanInsight {
         impact: 1.0,
         fixed_weight: false,
         nodes: vec![1],
-        title: said(title),
-        detail: said("What it did."),
-        fix: said("What to do."),
+        title: title.into(),
+        detail: message!("check.plan_warnings.summary.unicode").into(),
+        fix: message!("check.plan_warnings.fix.statistics").into(),
         fix_sql: None,
-        verify: said("What to check."),
+        verify: message!("check.plan_warnings.verify.rescan").into(),
         index_hint: None,
         scan_context: None,
     }
@@ -161,14 +161,16 @@ fn only_a_spill_of_some_size_is_graded_by_the_time_of_its_statement() {
 #[test]
 fn a_spill_is_told_by_its_insight_where_the_plan_has_one() {
     let told = |seen, feedback| only(statements(1, 1_000.0), vec![spill(false, seen, feedback)]);
-    let seen = || insight(PortablePlanRule::Spill.id(), "The sort used 3 MB of disk");
+    let seen = || insight(PortablePlanRule::Spill.id(), message!("check.plan_warnings.summary.a_column"));
     let plain = told(None, None);
     assert!(plain.title.ends_with("has a recorded spill warning"), "{}", plain.title);
     let native = told(Some(seen()), None);
-    assert!(native.title.ends_with(": The sort used 3 MB of disk"), "{}", native.title);
-    assert_eq!(native.summary, "What it did.");
-    let fed = told(Some(seen()), Some(insight(PortablePlanRule::Spill.id(), "Grant raised")));
-    assert!(fed.summary.starts_with("What it did.") && fed.summary != "What it did.", "{}", fed.summary);
+    assert!(native.title.ends_with(": a column"), "{}", native.title);
+    let detail = t!("check.plan_warnings.summary.unicode");
+    assert_eq!(native.summary, detail);
+    let fed =
+        told(Some(seen()), Some(insight(PortablePlanRule::Spill.id(), message!("check.plan_warnings.metric.column"))));
+    assert!(fed.summary.starts_with(&detail) && fed.summary != detail, "{}", fed.summary);
     let metric = "check.plan_warnings.metric.memory_feedback";
     assert!(fed.metrics.iter().any(|reading| reading.is(metric)));
     assert!(!native.metrics.iter().any(|reading| reading.is(metric)));
@@ -199,13 +201,14 @@ fn statements_with_the_same_mismatch_share_a_finding() {
     );
     assert_eq!(shared.queries.iter().map(|query| query.id.as_str()).collect::<Vec<_>>(), ["q1", "q2"]);
     assert!(shared.title.contains("app.orders.code stops 2 queries from seeking an index"), "{}", shared.title);
-    assert!(shared.summary.starts_with("Its own. The same mismatch appears in 2 queries"), "{}", shared.summary);
+    let own = t!("check.plan_warnings.summary.unicode");
+    assert!(shared.summary.starts_with(&format!("{own} The same mismatch appears in 2 queries")), "{}", shared.summary);
     assert_eq!(shared.impact.db_time_share, Some(2.0 / 3.0));
     // Different columns, and one statement alone, keep their own.
     let apart = vec![native(0, mismatch(column, true)), native(1, mismatch(Some("app.orders.note"), true))];
     let apart = reported(statements(2, 1_000.0), apart);
     assert_eq!(apart.len(), 2);
-    assert!(apart.iter().all(|finding| finding.summary == "Its own." && finding.queries.len() == 1));
+    assert!(apart.iter().all(|finding| finding.summary == own && finding.queries.len() == 1));
     let nameless = vec![native(0, mismatch(None, true)), native(1, mismatch(None, true))];
     assert_eq!(reported(statements(2, 1_000.0), nameless).len(), 2);
 }
@@ -227,7 +230,7 @@ fn the_plan_that_proves_the_most_speaks_for_a_shared_mismatch() {
     let slowed = slows(false);
     assert_eq!((slowed.confidence, slowed.severity), (Confidence::Medium, Severity::Low));
     assert!(slowed.title.contains("app.orders.code slows down 2 queries"), "{}", slowed.title);
-    assert_eq!(slows(true).title, "Another title for app.orders.code");
+    assert_eq!(slows(true).title, "The captured plan for app.orders.code reported a statistics warning");
 }
 
 /// Two statements that take nine minutes a day each take more than ten together.
@@ -255,8 +258,8 @@ fn statements_that_stopped_are_told_in_the_past() {
         let readings = (0..count).map(|at| native(at, mismatch(Some("app.orders.code"), true))).collect();
         only(scan, readings).title
     };
-    assert!(title(&[0], 1).ends_with(", past"), "{}", title(&[0], 1));
-    assert!(title(&[], 1).ends_with(", present"), "{}", title(&[], 1));
+    assert!(title(&[0], 1).contains(" joined tables"), "{}", title(&[0], 1));
+    assert!(title(&[], 1).contains(" joins tables"), "{}", title(&[], 1));
     assert!(title(&[0, 1], 2).contains(" stopped 2 queries"), "{}", title(&[0, 1], 2));
     assert!(title(&[0], 2).contains(" stops 2 queries"), "{}", title(&[0], 2));
 }

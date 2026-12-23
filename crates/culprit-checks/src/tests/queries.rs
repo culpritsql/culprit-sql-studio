@@ -406,6 +406,7 @@ fn a_statement_held_back_by_the_log_rate_limit_says_so_and_nothing_about_commits
         let named = format!("of waiting ({name}) for this statement.");
         assert!(found.summary.contains(&named), "{}", found.summary);
         found.summary.clone_from(&without.summary);
+        found.facts.messages.summary.clone_from(&without.facts.messages.summary);
         assert_eq!(serde_json::to_value(&found).unwrap(), serde_json::to_value(&without).unwrap());
         assert_eq!(write(Some((native, 0.49))).summary, without.summary);
     }

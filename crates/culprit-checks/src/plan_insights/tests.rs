@@ -9,13 +9,14 @@ use culprit_model::{
     PlanRuleId, SqlIdent, catalog_key,
     finding::Finding,
     i18n::ReportText,
+    message,
     plan::{InsightArea, PlanAutomaticIndex, PlanIndexHint, PortablePlanRule},
 };
 
 const HOUR_A_DAY: f64 = 36_000_000.0;
 
 fn insight(rule: PortablePlanRule, change: impl FnOnce(&mut PlanInsight)) -> PlanInsight {
-    let said = || ReportText::display_only("Said.");
+    let said = || ReportText::from(message!("check.plan_insights.verify.rescan"));
     let mut insight = PlanInsight {
         rule: rule.id(),
         area: InsightArea::Statistics,
@@ -23,7 +24,7 @@ fn insight(rule: PortablePlanRule, change: impl FnOnce(&mut PlanInsight)) -> Pla
         impact: 1.0,
         fixed_weight: false,
         nodes: vec![1],
-        title: ReportText::display_only("Title"),
+        title: said(),
         detail: said(),
         fix: said(),
         fix_sql: None,

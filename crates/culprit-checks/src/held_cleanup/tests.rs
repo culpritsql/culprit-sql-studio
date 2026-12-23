@@ -28,8 +28,10 @@ static KEEPS_NOTHING: Profile = Profile {
     ..PROFILE
 };
 
-const OWN_WORDS: CleanupWords =
-    CleanupWords { title: |session, open| format!("{session} for {open}"), summary: || "Its own words.".into() };
+const OWN_WORDS: CleanupWords = CleanupWords {
+    title: |session, open| t!("check.held_cleanup.title.uncommitted", session = session, open = open),
+    summary: || t!("check.held_cleanup.summary.short"),
+};
 
 fn open(seconds: f64) -> OpenTransaction {
     OpenTransaction { session: "77".into(), seconds, ..Default::default() }
@@ -253,13 +255,13 @@ fn shared_undo_says_how_long_its_history_is_and_whose_it_is() {
         only(reported(scan, Vec::new(), Some(OWN_WORDS)))
     };
     let plain = shared(None, None);
-    assert_eq!(plain.summary, "Its own words.");
+    assert_eq!(plain.summary, "Keep transactions short.");
     assert_eq!(plain.confidence, Confidence::Medium);
     assert!(shared(Some(5.0), None).summary.contains("undo history (the whole server's) is 5 undo logs"));
-    assert_eq!(shared(Some(0.0), None).summary, "Its own words.");
+    assert_eq!(shared(Some(0.0), None).summary, "Keep transactions short.");
     assert!(shared(None, Some("billing")).summary.contains("It runs in database billing."));
-    assert_eq!(shared(None, Some("ORDERS")).summary, "Its own words.", "the scanned database itself");
+    assert_eq!(shared(None, Some("ORDERS")).summary, "Keep transactions short.", "the scanned database itself");
     let locked = only(reported(oldest(&LOCKS_THE_FILE, open(HOUR)), Vec::new(), Some(OWN_WORDS)));
-    assert!(locked.title.starts_with("77 for "), "{}", locked.title);
+    assert!(locked.title.starts_with("Session 77 has kept a transaction with uncommitted changes"), "{}", locked.title);
     assert_eq!(locked.confidence, Confidence::High);
 }

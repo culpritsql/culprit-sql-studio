@@ -274,10 +274,10 @@ fn words(case: &NearLimit<'_>) -> Words {
                 summary: [
                     t!(
                         "check.sequence_capacity.summary.recorded",
-                        current = &seq.current,
-                        increment = &seq.increment,
-                        minimum = &seq.minimum,
-                        maximum = &seq.maximum
+                        current = format::digits(seq.current.clone()),
+                        increment = format::digits(seq.increment.clone()),
+                        minimum = format::digits(seq.minimum.clone()),
+                        maximum = format::digits(seq.maximum.clone())
                     ),
                     if seq.allocated {
                         t!("check.sequence_capacity.summary.allocated")

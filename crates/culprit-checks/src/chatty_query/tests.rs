@@ -24,7 +24,7 @@ static BATCHES: Profile = Profile {
     },
     reporting: &ReportingProfile {
         many_keys_phrase: |verb| format!("{verb} by a list of keys"),
-        sequence_allocation_advice: |_| SequenceAllocationAdvice::BatchInserts("Insert in batches.".into()),
+        sequence_allocation_advice: |_| SequenceAllocationAdvice::BatchInserts(t!("check.log_volume.fix.batch_pages")),
         ..*PROFILE.reporting
     },
     ..PROFILE
@@ -113,7 +113,7 @@ fn a_repeated_write_says_what_it_changes_and_how_to_group_it() {
 fn a_counter_is_offered_a_batch_only_when_its_update_does_nothing_else() {
     let counter = only(sent(ADDS_ONE, 1.0));
     assert!(counter.summary.contains("adds to last in one row of numbers"), "{}", counter.summary);
-    assert_eq!(counter.fix.unwrap().summary, "Insert in batches.");
+    assert_eq!(counter.fix.unwrap().summary, t!("check.log_volume.fix.batch_pages"));
     let busier = only(sent("UPDATE app.numbers SET last = last + 1, seen = 1 WHERE id = 7 RETURNING last", 1.0));
     assert!(busier.fix.unwrap().summary.contains("does not establish an isolated counter-only operation"));
     // The value it returns wasn't added to.

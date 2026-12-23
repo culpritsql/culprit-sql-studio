@@ -136,7 +136,11 @@ pub fn without_a_recipe<Facts>(finding: &Finding<Facts>, messages: &FindingMessa
 /// Text arguments that a shared copy withholds, and why. Every other argument names something or has a type.
 pub const WITHHELD_ARGUMENTS: &[(&str, &str)] = &[
     ("context", "the parameters that a plan was compiled with are values"),
+    ("definition", "the condition of an index can hold a value"),
+    ("definitions", "the condition of an index can hold a value"),
     ("expression", "an expression can hold a value"),
+    ("filter", "the condition of an index can hold a value"),
+    ("hint", "a query hint can hold a value"),
     ("literals", "a statement's constants are values"),
     ("parameters", "a statement's parameters can hold a value"),
     ("predicate", "a condition can hold a value"),

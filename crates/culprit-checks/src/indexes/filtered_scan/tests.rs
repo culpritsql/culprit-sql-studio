@@ -16,8 +16,13 @@ impl Measurements for Host {
     }
 
     fn restore(&self, position: usize, include: &[String]) -> Fix {
-        Fix { summary: format!("rebuild {position} with {}", include.join(", ")), sql: None, cost: None }
+        Fix { summary: rebuilt(position, &include.join(", ")), sql: None, cost: None }
     }
+}
+
+/// What the host says of the disabled index and the columns it gets.
+fn rebuilt(position: usize, include: &str) -> String {
+    t!("common.widen_index.held", index = format!("ix_{position}"), columns = include)
 }
 
 /// A statement whose plan reads all 100,000 rows of `orders` for the few that match both columns.
@@ -88,7 +93,10 @@ fn a_disabled_index_that_would_serve_the_filter_is_rebuilt() {
             change(index);
         });
         let finding = finding(scan);
-        (finding.fix.unwrap().summary.starts_with("rebuild 0"), finding.summary.contains("Only ix_off"))
+        (
+            finding.fix.unwrap().summary.starts_with("ix_0 already has these keys"),
+            finding.summary.contains("Only ix_off"),
+        )
     };
     assert_eq!(summary(&["status", "customer_id", "day"], |_| {}), (true, true));
     assert_eq!(summary(&["customer_id", "status"], |index| index.table = "ORDERS".into()), (true, true));
@@ -160,11 +168,11 @@ fn an_index_request_for_the_same_keys_adds_its_columns() {
         });
         finding(scan).fix.unwrap().summary
     };
-    assert_eq!(carried(&|_| {}), "rebuild 0 with total", "neither a key, nor twice, nor too large");
-    assert_eq!(carried(&|hint| hint.inequality.clear()), "rebuild 0 with ");
-    assert_eq!(carried(&|hint| hint.target = None), "rebuild 0 with ");
-    assert_eq!(carried(&|hint| hint.target.as_mut().unwrap().relation = ident("invoices")), "rebuild 0 with ");
-    assert_eq!(carried(&|hint| hint.target.as_mut().unwrap().schema = Some(ident("archive"))), "rebuild 0 with ");
+    assert_eq!(carried(&|_| {}), rebuilt(0, "total"), "neither a key, nor twice, nor too large");
+    assert_eq!(carried(&|hint| hint.inequality.clear()), rebuilt(0, ""));
+    assert_eq!(carried(&|hint| hint.target = None), rebuilt(0, ""));
+    assert_eq!(carried(&|hint| hint.target.as_mut().unwrap().relation = ident("invoices")), rebuilt(0, ""));
+    assert_eq!(carried(&|hint| hint.target.as_mut().unwrap().schema = Some(ident("archive"))), rebuilt(0, ""));
 }
 
 /// The workload still remembers who created the index the catalog no longer has.

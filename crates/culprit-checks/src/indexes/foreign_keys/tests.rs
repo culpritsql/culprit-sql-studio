@@ -339,7 +339,7 @@ fn a_parent_whose_updates_move_makes_the_missing_index_worse() {
 fn a_key_checked_on_request_stays_low() {
     static ON_REQUEST: EngineAnalysisPolicy = EngineAnalysisPolicy {
         foreign_key_words: ForeignKeyWords {
-            opt_in: Some(|keys| format!("asked for {keys}")),
+            opt_in: Some(|keys| t!("check.held_cleanup.summary.tied", count = keys)),
             ..ForeignKeyWords::NONE
         },
         ..EngineAnalysisPolicy::default_for(PROFILE.id)
@@ -357,7 +357,7 @@ fn a_key_checked_on_request_stays_low() {
             run(fixture, &ForeignKeyCheck::bind(catalog, |_| true, fixture.plans(), fixture.policies()))
         });
     assert_eq!(asked[0].severity, Severity::Low);
-    assert_eq!(asked[0].caveats, ["asked for 1"]);
+    assert_eq!(asked[0].caveats, ["Retainers tied at this horizon: 1."]);
 }
 
 /// The check runs only when a parent row goes or changes its key. A week without either makes the index one for joins.

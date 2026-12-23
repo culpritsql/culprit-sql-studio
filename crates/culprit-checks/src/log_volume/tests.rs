@@ -21,7 +21,7 @@ static WRITES_AHEAD: Profile = Profile {
         ..*PROFILE.reporting
     },
     catalog: &CatalogProfile {
-        change_setting: |_, name, _| SettingChange { how: format!("Set {name}."), sql: None },
+        change_setting: |_, name, _| SettingChange { how: t!("common.cleanup_holder.session", name = name), sql: None },
         ..*PROFILE.catalog
     },
     ..PROFILE
@@ -105,7 +105,7 @@ fn a_whole_page_is_as_large_as_its_engine_says() {
 #[test]
 fn compression_is_advised_where_whole_pages_dominate_and_it_is_off() {
     let fix = |pages, compression| advice_of(wrote(UPDATE, pages), compression);
-    assert!(fix(HALF_IN_PAGES, OFF).contains("Set page_compression."));
+    assert!(fix(HALF_IN_PAGES, OFF).contains("session page_compression"));
     let unknown = t!("check.log_volume.fix.images_unknown");
     assert!(fix(HALF_IN_PAGES - 1.0, OFF).contains(&unknown));
     assert!(fix(HALF_IN_PAGES, UNREAD).contains(&unknown));

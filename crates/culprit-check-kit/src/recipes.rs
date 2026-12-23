@@ -11,10 +11,12 @@ use culprit_model::without_secrets;
 /// A shared copy shows them, like the logins, hosts and sessions of [`identity_kind_for_key`]. Any other text argument
 /// is withheld, because it can hold a value from a query.
 pub const NAMES: &[&str] = &[
+    "brin",
     "by",
     "child",
     "code",
     "column",
+    "column_type",
     "columns",
     "command",
     "data_type",
@@ -26,6 +28,8 @@ pub const NAMES: &[&str] = &[
     "event",
     "fast",
     "first",
+    "fk_columns",
+    "foreign_key",
     "format",
     "from",
     "include",
@@ -42,6 +46,7 @@ pub const NAMES: &[&str] = &[
     "log",
     "name",
     "names",
+    "native",
     "new",
     "object",
     "old",
@@ -50,7 +55,9 @@ pub const NAMES: &[&str] = &[
     "outer",
     "param",
     "parent",
+    "parent_column",
     "parent_table",
+    "parent_type",
     "plan",
     "product",
     "query",
@@ -73,8 +80,9 @@ pub const NAMES: &[&str] = &[
 ];
 
 /// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The
-/// lengths in a declaration of parameters are what its sentence is about.
-const WHOLE: &[&str] = &["by", "declaration", "declarations", "source"];
+/// lengths in a declaration of parameters are what its sentence is about, and the values that a type lists are schema.
+const WHOLE: &[&str] =
+    &["by", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
 
 /// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
 pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Option<String> {
@@ -138,7 +146,7 @@ mod tests {
     use culprit_model::{Fix, Metric, format, message, t};
 
     use super::*;
-    use crate::test_support::unworded_finding;
+    use crate::test_support::{profile::PROFILE, unworded_finding};
 
     fn pair(name: &str) -> String {
         t!("common.list.pair", first = name, last = format::percent(0.42))
@@ -159,6 +167,18 @@ mod tests {
         finding.metrics = vec![Metric::text(pair("label"), format::bytes(2048.0))];
         finding.fix = Some(Fix { summary: pair("fix"), sql: None, cost: Some(pair("cost")) });
         finding
+    }
+
+    #[test]
+    fn a_type_is_shown_whole_and_an_index_on_an_expression_without_its_value() {
+        let shown = |role, value| shown_argument(role, value, PROFILE.grammar());
+        for role in ["column_type", "data_type", "native", "parent_type"] {
+            for data_type in ["varchar(36)", "enum('new','paid')"] {
+                assert_eq!(shown(role, data_type).as_deref(), Some(data_type), "{role}");
+            }
+        }
+        assert!(!shown("index", "ix ((status = 'paid'))").unwrap().contains("paid"));
+        assert_eq!(shown("nobody_sorted_this", "paid"), None);
     }
 
     #[test]

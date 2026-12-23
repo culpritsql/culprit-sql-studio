@@ -83,7 +83,7 @@ fn an_index_is_advised_unless_its_table_is_gone() {
 fn a_concurrent_build_comes_with_a_note() {
     static NOTED: EngineAnalysisPolicy = EngineAnalysisPolicy {
         foreign_key_words: ForeignKeyWords {
-            concurrent_create: Some(|| "It waits for older transactions.".into()),
+            concurrent_create: Some(|| t!("check.held_cleanup.summary.short")),
             ..ForeignKeyWords::NONE
         },
         ..EngineAnalysisPolicy::default_for(PROFILE.id)
@@ -103,7 +103,7 @@ fn a_concurrent_build_comes_with_a_note() {
             let catalog = admitted_catalog(fixture, 10.0);
             run(fixture, &foreign_keys::ForeignKeyCheck::bind(catalog, |_| true, fixture.plans(), fixture.policies()))
         });
-        found[0].fix.as_ref().unwrap().summary.contains("It waits for older transactions.")
+        found[0].fix.as_ref().unwrap().summary.contains("Keep transactions short.")
     };
     assert_eq!((noted(&BUILDS_CONCURRENTLY), noted(&WRITES_INDEXES)), (true, false));
 }
