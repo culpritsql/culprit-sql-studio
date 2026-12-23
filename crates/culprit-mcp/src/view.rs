@@ -1010,7 +1010,7 @@ mod tests {
         let granted = test_policy(owner, AgentAccess::Query);
         let mut plan = source.portable().clone();
         let target = PlanRelationName {
-            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+            catalog: Some(SqlIdent::new("sales").unwrap()),
             schema: Some(SqlIdent::new("shop").unwrap()),
             relation: SqlIdent::new("orders").unwrap(),
         };
@@ -1018,7 +1018,7 @@ mod tests {
         plan.root.names.partition_parent = Some(target.clone());
         plan.root.names.index = Some(SqlIdent::new("customer index").unwrap());
         plan.root.names.alias = Some(SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
-        plan.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        plan.root.object = Some("sales.shop.orders".into());
         plan.root.index = Some("ix;CANARY_INDEX".into());
         let hint = PlanIndexHint {
             target: Some(target),
@@ -1037,8 +1037,7 @@ mod tests {
         mixed.index_hints.push(hint.clone());
         assert!(Plan::new(mixed).is_err(), "Showplan hints require their native owner at admission");
         plan.index_hints = vec![hint.clone()];
-        let fix_sql =
-            scope.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None).unwrap();
+        let fix_sql = scope.index_advice(&["sales", "shop", "orders"], &["customer_id".into()], &[], None).unwrap();
         let mut item =
             InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
         item.fix_sql = Some(fix_sql);
@@ -1050,27 +1049,26 @@ mod tests {
         let insights = wire.insights.as_ref().unwrap();
         let public = publish_plan(&wire, stats).unwrap();
         let projected = serde_json::to_value(&public).unwrap();
-        // The database's name is no secret. The others are no names that the engine could have reported.
+        // The engine can't have reported any of these as a name.
         let refused = |output: &str| {
-            for hidden in ["CANARY_ALIAS", "CANARY_COLUMN", "CANARY_INDEX", "CANARY_TITLE"] {
+            for hidden in ["CANARY_ALIAS", "CANARY_COLUMN", "CANARY_INDEX", "CANARY_TITLE", "\u{202e}"] {
                 assert!(!output.contains(hidden), "{hidden}: {output}");
             }
         };
         refused(&projected.to_string());
-        assert_eq!(public.root.object.as_deref(), Some("shop.orders"));
+        assert_eq!(public.root.object.as_deref(), Some("sales.shop.orders"));
         assert!(public.root.index.is_none());
         assert_eq!(public.root.names.partition_parent.as_ref().unwrap().schema.as_ref().unwrap().as_str(), "shop");
         let labels = node_label(&wire.root, stats);
-        assert!(labels.contains("shop.orders") && labels.contains("[customer index]"), "{labels}");
+        assert!(labels.contains("sales.shop.orders") && labels.contains("[customer index]"), "{labels}");
         refused(&labels);
         let summary = plan_value(view, insights, stats);
         refused(&summary.to_string());
         assert_eq!(summary["index_hints"][0]["equality"], json!(["customer_id"]));
-        assert_eq!(summary["index_hints"][0]["target"]["schema"], "shop");
+        assert_eq!(summary["index_hints"][0]["target"]["catalog"], "sales");
         let result = plan_insights_with(view, insights, stats, |_| Some(0.5)).unwrap();
         refused(&result.to_string());
         assert!(result["insights"][0]["fix_sql"].as_str().unwrap().contains("customer_id"));
-        assert!(plan_value(view, insights, granted).to_string().contains("CANARY_CATALOG"));
         assert!(node_label(&wire.root, granted).contains("CANARY_INDEX"));
 
         let mut invalid = insights.clone();

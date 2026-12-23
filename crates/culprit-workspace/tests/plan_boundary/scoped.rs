@@ -907,18 +907,17 @@ fn same_named_foreign_columns_keep_their_warning_when_only_the_local_type_change
 }
 
 #[test]
-fn shared_conversion_evidence_cannot_turn_a_database_qualified_fact_into_a_local_one() {
-    let (snapshot, _, _) = mixed_database_conversions();
+fn a_shared_plan_still_tells_the_changed_column_from_its_namesake_in_another_database() {
+    let (snapshot, local, foreign) = mixed_database_conversions();
     let roster = builtin_roster();
     let plans = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
     let plan = plans[0].as_ref().unwrap();
     assert_eq!(plan.facts().changed_columns.len(), 1);
     let shared = super::redact_fixture(PlanView::resolve(plan, &roster).unwrap());
-    assert!(shared.facts().changed_columns.is_empty());
-    let json = serde_json::to_string(&shared).unwrap();
-    assert!(!json.contains("private_conversion_owner_7823"));
-    assert!(!json.contains("other_conversion_owner_5278"));
-    assert_eq!(plan.facts().changed_columns.len(), 1);
+    assert_eq!(shared.facts().changed_columns, plan.facts().changed_columns);
+    for (expression, warnings) in [(&local, 0), (&foreign, 1)] {
+        assert_eq!(culprit_mssql_portable::plan::current_conversions(shared.portable(), expression).len(), warnings);
+    }
 }
 
 #[test]

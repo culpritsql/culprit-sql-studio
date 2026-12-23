@@ -555,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn export_redacts_sql_without_free_form_messages_or_client_labels_and_accepts_native_quoted_names() {
+    fn a_shared_log_failure_names_its_client_and_leaves_out_the_values_and_the_free_text() {
         let mut row = deadlock();
         let raw = "SELECT 'private-token' FROM items WHERE id = 42";
         row.statement = DefinitionPayload::Available {
@@ -574,7 +574,11 @@ mod tests {
         let json = serde_json::to_string(&row).unwrap();
         assert!(!json.contains("private-token"));
         let object = serde_json::to_value(&row).unwrap();
-        for absent in ["message", "detail", "context", "client", "connection_from", "remote_port"] {
+        assert_eq!(
+            (&object["client"]["application"], &object["client"]["user"]),
+            (&"billing".into(), &"reader".into())
+        );
+        for absent in ["message", "detail", "context", "connection_from", "remote_port"] {
             assert!(object.get(absent).is_none(), "{absent} is not an export field");
         }
         row.database = Some("tenant\napp".into());

@@ -339,7 +339,7 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
 }
 
 #[tokio::test]
-async fn lint_withholds_the_fix_sql_on_stats() {
+async fn lint_keeps_the_names_and_drops_a_comment_on_stats() {
     let f = fixture("lint-fix-disclosure");
     let name = "lint-orders";
     f.ws.connections()
@@ -365,13 +365,12 @@ async fn lint_withholds_the_fix_sql_on_stats() {
     let finding = &mut full["findings"][0];
     assert_eq!(finding["id"], "sql-lint:blocking-index:public.orders");
     assert_eq!(finding["fix"]["sql"], expected);
-    finding["fix"]["sql"] = Value::Null;
-    let quoted = finding["summary"].as_str().unwrap().replace("CREATE INDEX idx_review ON public.orders (id)", "…");
-    finding["summary"] = json!(quoted);
+    finding["fix"]["sql"] = json!(expected.replace("fixture_literal", "…"));
+    assert!(finding["summary"].as_str().unwrap().contains("CREATE INDEX idx_review ON public.orders (id)"));
 
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
-    assert!(!stats.to_string().contains("fixture_literal") && !stats.to_string().contains("idx_review"), "{stats}");
+    assert!(!stats.to_string().contains("fixture_literal"), "{stats}");
     assert_eq!(stats["findings"][0]["id"], "lint:sql-lint:1");
     full["findings"][0]["id"] = json!("lint:sql-lint:1");
     assert_eq!(stats, full);
@@ -3024,7 +3023,7 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
 }
 
 #[tokio::test]
-async fn a_shared_scan_says_the_version_without_the_banner_and_names_the_deadlock_and_the_replica() {
+async fn a_shared_scan_says_the_servers_version_and_names_the_deadlock_and_the_replica() {
     use culprit_model::{
         MeasurementScope,
         deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
@@ -3089,13 +3088,12 @@ async fn a_shared_scan_says_the_version_without_the_banner_and_names_the_deadloc
         ("schema", json!({ "connection": "pg-banner", "table": "public.orders" })),
     ] {
         let reply = success(&s, tool, args).await;
-        assert_eq!(reply["scan"]["server"]["version"], "16.4", "{tool} leaked server banner: {reply}");
-        assert!(!reply.to_string().contains("prod-billing-01"), "{tool} leaked hostname: {reply}");
+        let server = &reply["scan"]["server"];
+        assert_eq!((&server["product"], &server["version"]), (&json!(raw_product), &json!(raw_version)), "{tool}");
     }
 
     let dash = success(&s, "dashboard", json!({ "connection": "pg-banner", "live": false })).await;
-    assert_eq!(dash["product"], "PostgreSQL", "dashboard leaked server banner: {dash}");
-    assert!(!dash.to_string().contains("prod-billing-01"), "dashboard leaked hostname: {dash}");
+    assert_eq!(dash["product"], raw_product);
     let replication_id = |dash: &Value| {
         let tile = dash["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "replication").unwrap();
         tile["items"][0]["id"].as_str().unwrap().to_owned()
@@ -3113,10 +3111,9 @@ async fn a_shared_scan_says_the_version_without_the_banner_and_names_the_deadloc
         .iter()
         .find(|row| row["name"] == "pg-banner")
         .expect("pg-banner connection row");
-    assert_eq!(pg_row["latest_scan"]["product"], "PostgreSQL", "list_connections leaked server banner: {pg_row}");
-    assert!(!pg_row.to_string().contains("prod-billing-01"), "list_connections leaked hostname: {pg_row}");
+    assert_eq!(pg_row["latest_scan"]["product"], raw_product);
 
-    // Positive control on Query: raw product banner and raw deadlock id remain disclosed.
+    // Access to queries changes none of these.
     f.ws.set_agent_access("pg-banner", AgentAccess::Query).unwrap();
     let dash_query = success(&s, "dashboard", json!({ "connection": "pg-banner", "live": false })).await;
     assert_eq!(dash_query["product"], raw_product);

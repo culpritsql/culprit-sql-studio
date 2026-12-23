@@ -894,9 +894,11 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
         .clone();
     // The real shared demo supplies no database deadlock finding. This controlled word case supplies the scope
     // explicitly; the sample's participant/object labels never establish database membership.
-    let samples: serde_json::Value =
+    let mut samples: serde_json::Value =
         serde_json::from_str(include_str!("../../../fixtures/deadlocks.sample.json")).unwrap();
-    let sample: culprit_model::deadlock::DeadlockReport = serde_json::from_value(samples["mysql"].clone()).unwrap();
+    // The sample has the note as a reader sees it, and a record has the recipe for it.
+    samples["mysql"]["note"].take();
+    let sample: culprit_model::deadlock::DeadlockReport = serde_json::from_value(samples["mysql"].take()).unwrap();
     assert_eq!(sample.scope, Some(culprit_model::MeasurementScope::Server));
     assert!(!sample.deadlocks.is_empty());
     assert!(

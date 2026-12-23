@@ -669,7 +669,7 @@ mod tests {
             id: 0,
             names: PlanNodeNames {
                 relation: Some(PlanRelationName {
-                    catalog: Some(SqlIdent::new("private_db").unwrap()),
+                    catalog: Some(SqlIdent::new("sales").unwrap()),
                     schema: Some(SqlIdent::new("app").unwrap()),
                     relation: SqlIdent::new("orders").unwrap(),
                 }),
@@ -713,7 +713,7 @@ mod tests {
                     retrieved_from_cache: Some(true),
                     parameters: vec![PlanParameter {
                         name: Some("@tenant".into()),
-                        data_type: Some("private_db.app.TenantType".into()),
+                        data_type: Some("sales.app.TenantType".into()),
                         compiled: PlanParameterValueState::Recorded,
                         runtime: PlanParameterValueState::Recorded,
                         comparison: PlanParameterComparison::DifferentRepresentation,
@@ -733,15 +733,14 @@ mod tests {
         assert_eq!(redacted.statement.as_deref(), Some("SELECT id FROM orders WHERE token = '?'"));
         assert!(redacted.raw.is_none());
         assert_eq!(redacted.root.predicate.as_deref(), Some("(SubPlan 1) AND status = '?' AND qty = ?"));
-        assert_eq!(redacted.root.names.relation.as_ref().unwrap().catalog, None);
+        assert_eq!(redacted.root.names.relation, plan.root.names.relation);
         assert_eq!(redacted.root.props.get("Rows").map(String::as_str), Some("1200"));
         assert_eq!(redacted.root.props.get("Filter").map(String::as_str), Some("email = '?'"));
         let param = &redacted.facts.parameter_context.as_ref().unwrap().parameters[0];
         assert_eq!(param.data_type.as_deref(), Some("[app].[TenantType]"));
         assert_eq!(param.integer_values_equal, None);
         let wire = serde_json::to_string(&redacted).unwrap();
-        for canary in ["PRIVATE-STATUS-CANARY", "secret@example.test", "SECRET-SQL-CANARY", "SECRET-RAW", "private_db"]
-        {
+        for canary in ["PRIVATE-STATUS-CANARY", "secret@example.test", "SECRET-SQL-CANARY", "SECRET-RAW"] {
             assert!(!wire.contains(canary), "leaked {canary}: {wire}");
         }
     }

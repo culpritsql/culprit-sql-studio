@@ -989,11 +989,11 @@ mod tests {
         let app = test_app(test_options());
         let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Filter":"(secret = 'fixture_private_value' AND enabled = true)"}}"#).unwrap();
         let mut portable = plan.portable().clone();
-        portable.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        portable.root.object = Some("sales.shop.orders".into());
         portable.root.index = Some("ix;CANARY_INDEX".into());
         portable.root.names.alias = Some(culprit_model::SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
         portable.root.names.relation = Some(culprit_model::PlanRelationName {
-            catalog: Some(culprit_model::SqlIdent::new("CANARY_CATALOG").unwrap()),
+            catalog: Some(culprit_model::SqlIdent::new("sales").unwrap()),
             schema: Some(culprit_model::SqlIdent::new("shop").unwrap()),
             relation: culprit_model::SqlIdent::new("orders").unwrap(),
         });
@@ -1001,8 +1001,10 @@ mod tests {
         let other = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let published = super::disclosure::plan(&plan, &roster).unwrap();
-        assert!(!serde_json::to_string(&published).unwrap().contains("CANARY"));
-        assert_eq!(published.root.object.as_deref(), Some("shop.orders"));
+        // The alias and the index aren't names that an engine can report.
+        let refused = |output: &str| assert!(!output.contains("CANARY") && !output.contains('\u{202e}'), "{output}");
+        refused(&serde_json::to_string(&published).unwrap());
+        assert_eq!(published.root.object.as_deref(), Some("sales.shop.orders"));
         let diff =
             culprit_plans::compare_in((&plan, "a"), (&other, "b"), Default::default(), plan_scope(&roster)).unwrap();
         let expected = serde_json::to_value(diff).unwrap();
@@ -1037,7 +1039,7 @@ mod tests {
             assert_eq!(response.status, status, "{endpoint}");
             let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
             assert!(!json.to_string().contains("fixture_private_value"), "{endpoint}: {json}");
-            assert!(!json.to_string().contains("CANARY"), "{endpoint}: {json}");
+            refused(&json.to_string());
             if endpoint == "diff" {
                 for key in ["same_shape", "matches", "only_a", "only_b", "cost_a", "cost_b"] {
                     assert_eq!(json[key], expected[key], "{key}");

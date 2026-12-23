@@ -488,7 +488,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
         "id": "d1", "at": null, "source": "test", "pattern": "cycle", "objects": [], "headline": "N'PLANTED-headline'",
         "explanation": "N'PLANTED-explanation'", "fixes": [], "resources": [],
         "processes": [{"id": "p1", "session": "51", "statement": "UPDATE t SET a = N'PLANTED-deadlock'",
-            "procedure": null, "login": "someone@PLANTED-login.com", "host": "PLANTED-host", "application": null,
+            "procedure": null, "login": "someone@example.com", "host": "web-7", "application": null,
             "database": null, "isolation": null, "wait_mode": null, "victim": true}]
     }))
     .expect("deadlock");
@@ -507,6 +507,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
         "{}",
         &out[out.find("PLANTED").unwrap_or(0).saturating_sub(200)..][..400.min(out.len())]
     );
+    assert!(out.contains("someone@example.com") && out.contains("web-7"), "a login and a host are names");
 }
 
 #[test]

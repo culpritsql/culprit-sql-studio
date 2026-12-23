@@ -2036,7 +2036,7 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 }
 
 #[test]
-fn a_shared_drift_names_its_databases_says_its_own_sentences_and_withholds_banners() {
+fn a_shared_drift_names_its_databases_and_versions_and_says_its_own_sentences() {
     use culprit_model::Environment;
     use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
@@ -2102,21 +2102,20 @@ fn a_shared_drift_names_its_databases_says_its_own_sentences_and_withholds_banne
         disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped(), &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_secret_db_a", "canary_secret_db_b"]);
-    for canary in ["raw title", "CANARY_BANNER_HOST_A", "POISONED_DRIFT_SUMMARY_CANARY", "secret_non_ident_canary"] {
+    for canary in ["raw title", "POISONED_DRIFT_SUMMARY_CANARY", "secret_non_ident_canary"] {
         assert!(!serialized.contains(canary), "projected drift leaked `{canary}`: {serialized}");
     }
 
-    assert_eq!(projected.items[0].subject, "shop.orders.ix_orders_cust");
+    assert_eq!(projected.items[0].subject, "canary_secret_db_a.shop.orders.ix_orders_cust");
     assert_ne!(
         projected.items[0].title, projected.items[0].subject,
         "title must be product message, not subject clone"
     );
     assert!(projected.items[0].title.contains("shop.orders.ix_orders_cust"), "{}", projected.items[0].title);
-    assert_eq!(projected.items[1].subject, "shop.orders");
+    assert_eq!(projected.items[1].subject, "canary_secret_db_b.shop.orders");
     assert_ne!(projected.items[1].title, projected.items[1].subject);
     assert_eq!(projected.items[2].subject, culprit_model::REDACTED_PLACEHOLDER);
-    // Version item renders typed numeric versions only, withholding raw server banner.
-    assert_eq!(projected.items[3].a.as_deref(), Some("16.0.4295.3"));
+    assert_eq!(projected.items[3].a.as_deref(), Some("16.0.4295.3 (CANARY_BANNER_HOST_A)"));
     assert_eq!(projected.items[3].b.as_deref(), Some("16.0.4175.1"));
     assert!(projected.items[3].title.contains("16.0.4295.3") && projected.items[3].title.contains("16.0.4175.1"));
     // Summary is rebuilt from typed counts.
@@ -2124,7 +2123,7 @@ fn a_shared_drift_names_its_databases_says_its_own_sentences_and_withholds_banne
 }
 
 #[test]
-fn cli_drift_disclosure_covers_column_and_setting_items() {
+fn a_shared_drift_shows_the_types_of_columns_and_the_values_of_settings() {
     use culprit_model::Environment;
     use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
@@ -2147,8 +2146,8 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
                 presence: DriftPresence::Different,
                 subject: "canary_col_db_a.shop.orders.customer_id".into(),
                 title: "raw column canary_col_db_a".into(),
-                a: Some("varchar(255) DEFAULT 'canary_col_val_a'".into()),
-                b: Some("bigint".into()),
+                a: Some("varchar(255) NULL".into()),
+                b: Some("bigint NOT NULL".into()),
                 sql: None,
                 sql_for: None,
             },
@@ -2157,8 +2156,8 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
                 presence: DriftPresence::Different,
                 subject: "work_mem".into(),
                 title: "raw setting canary_setting_title".into(),
-                a: Some("canary_setting_val_a".into()),
-                b: Some("canary_setting_val_b".into()),
+                a: Some("4MB".into()),
+                b: Some("64MB".into()),
                 sql: None,
                 sql_for: None,
             },
@@ -2170,21 +2169,15 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
         disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped(), &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_col_db_a", "canary_col_db_b"]);
-    for canary in [
-        "raw column",
-        "canary_col_val_a",
-        "canary_setting_title",
-        "canary_setting_val_a",
-        "canary_setting_val_b",
-        "POISONED_SUMMARY",
-    ] {
+    for canary in ["raw column", "canary_setting_title", "POISONED_SUMMARY"] {
         assert!(!serialized.contains(canary), "projected drift leaked `{canary}`: {serialized}");
     }
-    assert_eq!(projected.items[0].subject, "shop.orders.customer_id");
-    assert_eq!(projected.items[0].a.as_deref(), Some("?"));
-    assert_eq!(projected.items[1].subject, "work_mem");
-    assert_eq!(projected.items[1].a.as_deref(), Some("?"));
-    assert_eq!(projected.items[1].b.as_deref(), Some("?"));
+    let shown = |item: usize| {
+        let DriftItem { subject, a, b, .. } = &projected.items[item];
+        (subject.as_str(), a.as_deref().unwrap(), b.as_deref().unwrap())
+    };
+    assert_eq!(shown(0), ("canary_col_db_a.shop.orders.customer_id", "varchar(255) NULL", "bigint NOT NULL"));
+    assert_eq!(shown(1), ("work_mem", "4MB", "64MB"));
     assert!(projected.summary.contains("2 differences"), "{}", projected.summary);
 }
 

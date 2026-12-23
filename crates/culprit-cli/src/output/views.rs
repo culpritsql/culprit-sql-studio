@@ -684,26 +684,26 @@ mod tests {
         let owner = roster.require(&plan.engine).unwrap().plan_policy();
         let policy = SqlDisclosure::redacted(owner);
         plan.root.names.relation = Some(culprit_model::PlanRelationName {
-            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+            catalog: Some(SqlIdent::new("sales").unwrap()),
             schema: Some(SqlIdent::new("shop").unwrap()),
             relation: SqlIdent::new("orders").unwrap(),
         });
         plan.root.names.alias = Some(SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
-        plan.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        plan.root.object = Some("sales.shop.orders".into());
         plan.root.index = Some("ix;CANARY_INDEX".into());
         let mut item =
             InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
-        item.fix_sql = owner.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None);
+        item.fix_sql = owner.index_advice(&["sales", "shop", "orders"], &["customer_id".into()], &[], None);
         let mut found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
         let wire = culprit_portable_roster::BuiltinPlan::new(plan).unwrap();
         let published = publish_plan(&wire, policy).unwrap();
         project_insights(&mut found, policy).unwrap();
         let view = culprit_portable_roster::PlanView::open(&published, owner).unwrap();
         let value = plan_json(view, &found).unwrap();
-        assert!(!value.to_string().contains("CANARY_ALIAS"), "{value}");
-        assert_eq!(value["root"]["object"], "shop.orders");
+        assert!(!value.to_string().contains("CANARY") && !value.to_string().contains('\u{202e}'), "{value}");
+        assert_eq!(value["root"]["object"], "sales.shop.orders");
         assert!(value["root"]["index"].is_null());
         let sql = value["insights"]["items"][0]["fix_sql"].as_str().unwrap();
-        assert!(sql.contains(r#""CANARY_CATALOG".shop.orders (customer_id)"#), "{sql}");
+        assert!(sql.contains("sales.shop.orders (customer_id)"), "{sql}");
     }
 }

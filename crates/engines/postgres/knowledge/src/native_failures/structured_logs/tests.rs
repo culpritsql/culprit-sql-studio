@@ -438,19 +438,20 @@ fn native_csv_layout_is_declared_and_never_inferred_from_a_truncated_newer_recor
 }
 
 #[test]
-fn safe_export_preserves_native_ids_and_graph_without_raw_diagnostics_client_labels_or_derived_prose() {
+fn a_shared_record_keeps_its_ids_its_graph_and_its_client_and_no_raw_diagnostics() {
     let mut value = native("40P01");
     value["message"] = json!("message-private-token");
     value["detail"] = json!(format!("{DETAIL}\nprivate-detail-token"));
     value["context"] = json!("private-context-token");
-    value["application_name"] = json!("private-app-token");
-    value["user"] = json!("private-user-token");
+    value["application_name"] = json!("billing");
+    value["user"] = json!("reader");
     value["statement"] = json!("SELECT 'sql-private-token' FROM customers WHERE id = 42");
     let record = json_batch(&[value]).records.pop().unwrap();
     let safe = record.into_observation().expect("safe native projection");
     assert!(safe.is_valid());
     assert_eq!(safe.query_id.as_deref(), Some("-9007199254740993"));
     assert_eq!(safe.timestamp_utc.as_deref(), Some("2026-11-13T12:00:01.123000000Z"));
+    assert_eq!((safe.client.application.as_deref(), safe.client.user.as_deref()), (Some("billing"), Some("reader")));
     let graph = safe.deadlock.as_ref().unwrap();
     assert_eq!(graph.processes.len(), 2);
     assert_eq!(graph.resources.len(), 2);
@@ -458,9 +459,7 @@ fn safe_export_preserves_native_ids_and_graph_without_raw_diagnostics_client_lab
     assert!(graph.processes.iter().find(|process| process.process_id == "545").unwrap().statement.is_none());
     let json = serde_json::to_value(safe).unwrap();
     let encoded = json.to_string();
-    for private in
-        ["message-private", "private-detail", "private-context", "private-app", "private-user", "sql-private"]
-    {
+    for private in ["message-private", "private-detail", "private-context", "sql-private"] {
         assert!(!encoded.contains(private), "{private}");
     }
     for derived in ["id", "headline", "explanation", "fixes", "objects", "source", "at"] {

@@ -2179,7 +2179,7 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
 }
 
 #[test]
-fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_unrecorded_prose() {
+fn a_deadlocks_story_loses_its_values_in_every_locale_and_unrecorded_prose_is_withheld() {
     use culprit_model::AdviceDisclosure;
     use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder};
     use culprit_model::i18n::{LanguageContext, languages};
@@ -2205,7 +2205,7 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
                     session: Some("539".into()),
                     victim: true,
                     statement: Some(stmt_a.into()),
-                    database: Some("canary_locale_db".into()),
+                    database: Some("sales".into()),
                     ..Default::default()
                 },
                 DeadlockProcess {
@@ -2213,7 +2213,7 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
                     session: Some("545".into()),
                     victim: false,
                     statement: Some(stmt_b.into()),
-                    database: Some("canary_locale_db".into()),
+                    database: Some("sales".into()),
                     ..Default::default()
                 },
             ],
@@ -2239,19 +2239,19 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
     };
 
     // 1. Every shipped locale: clipped AND unclipped embedded closing-quote statements, numbers,
-    // hex literals, block comments, and 3-part database qualifiers in BOTH clips, plus pass-2 exact byte idempotence.
+    // hex literals and block comments in BOTH clips, plus pass-2 exact byte idempotence.
     let cases: &[(&str, &str, &str, &[&str])] = &[
         (
             "clipped-embedded-closing-quote",
             "SELECT 'x\u{201D} CANARY_CLIP_A_999_SECRET_CUSTOMER_DATA_1234567890_PAD'",
-            "UPDATE canary_loc_db.public.orders SET v = 'y\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_CLIP_B_888_PAD_9876543210'",
-            &["CANARY_CLIP_A", "1234567890", "CANARY_CLIP_B", "9876543210", "canary_loc_db", "canary_locale_db"],
+            "UPDATE sales.public.orders SET v = 'y\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_CLIP_B_888_PAD_9876543210'",
+            &["CANARY_CLIP_A", "1234567890", "CANARY_CLIP_B", "9876543210"],
         ),
         (
             "unclipped-embedded-closing-quote-and-literals",
             "SELECT 'x\u{201D}\u{00BB}\u{300D}\u{201C} CANARY_A' /* CMT */ WHERE ssn = 987654321",
             "UPDATE orders SET v = 'y\u{201D}' WHERE pin = 0xDEADBEEF",
-            &["CANARY_A", "CMT", "987654321", "DEADBEEF", "canary_locale_db"],
+            &["CANARY_A", "CMT", "987654321", "DEADBEEF"],
         ),
     ];
 
@@ -2264,6 +2264,7 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
                 culprit_model::deadlock::redact_in(&mut dl, pg.spec());
                 let once_bytes = serde_json::to_vec(&dl).unwrap();
                 let once_json = String::from_utf8(once_bytes.clone()).unwrap();
+                assert_eq!(once_json.contains("sales.public.orders"), stmt_b.contains("sales.public.orders"));
                 for canary in canaries {
                     assert!(
                         !once_json.contains(canary),

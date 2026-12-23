@@ -178,25 +178,25 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
 }
 
 #[test]
-fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts_type_context() {
+fn a_shared_plan_loses_the_constants_and_keeps_their_comparison_and_the_type_of_a_parameter() {
     let mut plan = recorded_plan();
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.statement = Some("SELECT value FROM dbo.rows WHERE customer = N'private-value-canary'".into())
     });
     plan.facts_mut().compiled_parameters = Some("@customer = N'private-value-canary'".into());
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type =
-        Some("[private-database-canary].[dbo].[CustomerType]".into());
+        Some("[sales].[dbo].[CustomerType]".into());
     let insights = registered_insights(&plan);
     crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
     let redacted = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&plan));
     let context = redacted.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
     assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
-    assert_eq!(context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
+    assert_eq!(context.parameters[0].data_type.as_deref(), Some("[sales].[dbo].[CustomerType]"));
     assert!(context_insight(&redacted).is_some());
     let json = serde_json::to_value(&redacted).unwrap();
     let text = json.to_string();
-    assert!(!text.contains("private-value-canary") && !text.contains("private-database-canary"));
+    assert!(!text.contains("private-value-canary"));
     assert_eq!(
         json,
         serde_json::to_value(crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&redacted)))
@@ -205,20 +205,15 @@ fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts
 }
 
 #[test]
-fn parameter_types_keep_the_admitted_schema_and_type_without_a_server_or_database() {
+fn the_type_of_a_parameter_keeps_every_part_of_its_name() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut plan = recorded_plan();
     let policy = roster.require(&plan.engine).unwrap().plan_policy();
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
-    for (name, expected) in [
-        ("[CustomerType]", "[CustomerType]"),
-        ("[shop].[CustomerType]", "[shop].[CustomerType]"),
-        ("[private-db].[shop].[CustomerType]", "[shop].[CustomerType]"),
-        ("[private-host].[private-db].[shop].[CustomerType]", "[shop].[CustomerType]"),
-    ] {
+    for name in ["[CustomerType]", "[shop].[CustomerType]", "[sales].[shop].[CustomerType]"] {
         context.parameters[0].data_type = Some(name.into());
         culprit_plans::redact::redact_parameter_context(context, policy);
-        assert_eq!(context.parameters[0].data_type.as_deref(), Some(expected));
+        assert_eq!(context.parameters[0].data_type.as_deref(), Some(name));
         assert!(context.is_valid());
     }
 }

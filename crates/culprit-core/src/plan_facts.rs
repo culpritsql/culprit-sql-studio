@@ -94,7 +94,7 @@ mod redaction_round_trip_tests {
         let bytes = serde_json::to_vec(&redacted).unwrap();
         let reopened = Plan::decode_wire(&bytes, &roster, Some(&ids::MSSQL)).unwrap();
         let relation = reopened.root.names.relation.as_ref().unwrap();
-        assert!(relation.catalog.is_none());
+        assert_eq!(relation.catalog.as_ref().unwrap().as_str(), "local_catalog");
         assert_eq!(relation.schema.as_ref().unwrap().as_str(), "s.on");
         assert_eq!(relation.relation.as_str(), "a.b");
         assert_eq!(reopened.root.facts.relation_kind, Some(PlanRelationKind::IndexedView));

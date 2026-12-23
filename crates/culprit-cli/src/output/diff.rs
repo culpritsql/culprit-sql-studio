@@ -203,21 +203,19 @@ fn human_changes_keep_whole_query_tokens_and_the_same_masks_as_json() {
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/changes.sample.json")).unwrap();
     let mut changes: Changes = serde_json::from_value(source["mssql-demo"].clone()).unwrap();
-    let sql = format!(
-        "SELECT 'private-value' AS note FROM hidden_database.shop.orders WHERE [{}] = 123456",
-        "long_column".repeat(8)
-    );
+    let sql =
+        format!("SELECT 'private-value' AS note FROM sales.shop.orders WHERE [{}] = 123456", "long_column".repeat(8));
     changes.queries[0].text = sql;
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let shown =
         super::disclosure::changes(&changes, Some(CHANGE_QUERY_CHARS), &IdentityMasker::unstamped(), &roster).unwrap();
     let preview = &shown.queries[0].text;
-    assert!(preview.contains("shop.orders") && preview.ends_with('…'), "{preview}");
+    assert!(preview.contains("FROM sales.shop.orders") && preview.ends_with('…'), "{preview}");
     assert!(!preview.contains("long_col") && preview.chars().count() <= CHANGE_QUERY_CHARS);
     let json = changes_json(&changes, &IdentityMasker::unstamped(), &roster).unwrap();
     let complete = json["queries"][0]["text"].as_str().unwrap();
-    assert!(complete.contains(&"long_column".repeat(8)));
-    for secret in ["private-value", "hidden_database", "123456"] {
+    assert!(complete.contains("FROM sales.shop.orders") && complete.contains(&"long_column".repeat(8)));
+    for secret in ["private-value", "123456"] {
         assert!(!complete.contains(secret) && !preview.contains(secret));
     }
 }

@@ -52,7 +52,7 @@ fn context() -> PlanParameterContext {
         parameters: vec![PlanParameter {
             integer_values_equal: None,
             name: Some("@customer".into()),
-            data_type: Some("[private-native-database].[dbo].[CustomerType]".into()),
+            data_type: Some("[sales].[dbo].[CustomerType]".into()),
             compiled: PlanParameterValueState::Recorded,
             runtime: PlanParameterValueState::Recorded,
             comparison: PlanParameterComparison::DifferentRepresentation,
@@ -70,9 +70,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
     definition.redact();
     let proof = bind_retained_parameter_context(&source, &definition, context()).unwrap();
     assert!(parameter_context_matches_source(&proof, &source, &definition));
-    assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
-    let encoded = serde_json::to_string(&proof).unwrap();
-    assert!(!encoded.contains("private-native"));
+    assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[sales].[dbo].[CustomerType]"));
     definition.parameter_context_proof = Some(proof.clone());
     assert!(definition.is_valid());
     for changed in ["generation", "sql-handle", "native-body", "redacted-body", "facts", "source"] {
@@ -134,7 +132,7 @@ fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later()
     let mut definition = culprit_mssql::test_support::type_schema::retained();
     definition.redact();
     let mut proof = bind_retained_parameter_context(&source, &definition, context()).unwrap();
-    proof.context.parameters[0].data_type = Some("[private-native-database].[dbo].[CustomerType]".into());
+    proof.context.parameters[0].data_type = Some("varchar(9) DEFAULT 'private-value'".into());
     proof.input_sha256 =
         MssqlParameterContextProof::content_fingerprint(&proof.source_scope, &definition, &proof.context).unwrap();
     assert!(!proof.is_valid(), "content equality cannot authorize unredacted metadata");

@@ -204,12 +204,8 @@ fn assert_no_reflected_identifier(value: &impl serde::Serialize) {
 }
 
 fn admitted_audit_template(ws: &Workspace) -> (&'static str, String) {
-    let route = ws.agent_read("native-demo").unwrap();
-    let owner = ws.roster().require(&route.engine()).unwrap();
-    let identifier =
-        owner.grammar().modes.iter().all(|mode| mode.double_quote == culprit_model::DoubleQuote::Identifier);
-    let template = if identifier { FAILED_SQL } else { r#"SELECT * FROM "?""# };
-    (template, route.audit_sql_fingerprint(FAILED_SQL).unwrap())
+    // Only a name can follow FROM, also in SQLite, which can read a word in double quotes as text elsewhere.
+    (FAILED_SQL, ws.agent_read("native-demo").unwrap().audit_sql_fingerprint(FAILED_SQL).unwrap())
 }
 
 fn assert_audit_clean(ws: &Workspace, expected: usize, (template, fingerprint): (&str, String)) {

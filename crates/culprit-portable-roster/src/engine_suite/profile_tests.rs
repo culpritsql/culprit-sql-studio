@@ -60,8 +60,7 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
         if let Some(sql) = change.sql.as_ref() {
             let redacted =
                 sql.render(culprit_model::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).unwrap();
-            assert!(redacted.contains('?'), "private setting value was not masked for {engine:?}");
-            assert!(!redacted.contains(value), "private setting was copied for {engine:?}");
+            assert_eq!(Some(redacted.as_str()), expected, "a shared copy shows the value of a setting");
         }
     }
     let maria = server(culprit_portable_roster::engine_ids::MYSQL, "MariaDB", "11.4-MariaDB", vec![]);
@@ -78,15 +77,16 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
 }
 
 #[test]
-fn pragma_advice_keeps_a_private_value_as_one_literal() {
+fn pragma_advice_keeps_a_value_as_one_literal() {
     let roster = culprit_portable_roster::builtin_roster();
     let info = server(culprit_portable_roster::engine_ids::SQLITE, "SQLite", "3", vec![]);
     let profile = fixture_engine(&roster, &info.engine).spec();
     let policy = profile.server_policy(&info).unwrap();
     let sql = profile.change_setting(policy, "foreign_keys", "ON; SELECT 'canary';").sql.unwrap();
     let render = |level| sql.render(level, profile.dialect(), profile.grammar()).unwrap();
-    assert_eq!(render(culprit_model::AdviceDisclosure::Granted), "PRAGMA foreign_keys = 'ON; SELECT ''canary'';';");
-    assert_eq!(render(culprit_model::AdviceDisclosure::Redacted), "PRAGMA foreign_keys = ?;");
+    for level in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
+        assert_eq!(render(level), "PRAGMA foreign_keys = 'ON; SELECT ''canary'';';");
+    }
 }
 
 #[test]
