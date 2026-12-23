@@ -414,7 +414,7 @@ The requested overview and each exact population keep separate report IDs and ca
 by its label. Period comparisons retain their actual population, and finding/plan exports and verification address
 the exact saved report rather than a later cache entry.
 
-Snapshot index advice carries a separate `OperationalStats.index_usage_scope`. `AllReadMembers` establishes the
+Snapshot index advice carries a separate `index_usage_scope` observation. `AllReadMembers` establishes the
 read-serving population throughout the counters' recorded period; `ConnectedMember` and `ObservedMembers` preserve
 local or current-inventory observations without authorizing historical absence. Unused-index, usage-based overlap,
 advisor cleanup and native drop-index remedies share that gate. Catalog-proven duplication remains independent.
@@ -542,7 +542,7 @@ inspect historical captures. The collector-free host accepts opaque views from a
 
 Selected-database performance-counter originals use that same attachment owner. The saved connection associates
 an original capture with the report; it does not prove continuity with the current scan's database or member.
-`OperationalStats.database_performance_counters` retains either the unchanged `CapturedOperationalRead` or a typed
+The snapshot's `database_performance_counters` retains either the unchanged `CapturedOperationalRead` or a typed
 unavailable marker. Analysis keeps selected-database and shared-server reports in separate collection entries,
 with explicit native populations, original bounds and independent source outcomes. These historical inputs never
 enter workload grading, query joins or the shared-counter sample vector.
@@ -939,7 +939,7 @@ cannot acquire conventional storage-operation semantics from an engine name or a
 stays unknown. Log merging and storage grouping preserve accounting, replica, scope, reset and write operation.
 
 [The tempdb reader](../crates/engines/mssql/knowledge/src/activity/reads/held/tempdb.rs) owns task allocation/deallocation reading and reuses the page reader's extracted
-request participant checker. Scans and `TaskSpaceSource` adapt the same capture; `FrozenSource` owns paging,
+request participant checker. Scans and the selected task-space read adapt the same capture; `FrozenSource` owns paging,
 completion and close proof. Capture-local task tuples provide no task generation or allocator evidence. Current
 SQL is checked request context only. The pure `views::task_space` explanation is reused by report preparation and
 the authenticated collected-evidence API; both stores keep the existing OperationalSamples schema and proof path.
@@ -1183,19 +1183,19 @@ charts and runtime weighting. A captured cache body stays separate from the curr
 report before provider or credential resolution. Missing native estimates
 remain unknown in the shared plan projection, and redacted constants cannot establish filter selectivity.
 
-Native ASH lives in `OperationalStats::activity_history`, separate from measured `WaitStat` durations and statement
+Native ASH lives in the snapshot's `activity_history`, separate from measured `WaitStat` durations and statement
 statistics. Its bounded event groups preserve component, query identity and sampling weight in their own period.
 The waits view derives sample shares, keeps elapsed time unknown and adds no resource-pressure verdict. Local reads
 bound the native function by time; configured global views receive constant filters. UI event groups are paginated,
 and wait-tool summaries borrow operational evidence without serializing the raw history a second time.
 
-`OperationalStats::termination_history` independently retains native unexpected-termination records. Collectors
+The snapshot's `termination_history` independently retains native unexpected-termination records. Collectors
 project recognized reason codes, query IDs, timestamps and observation nodes, without transferring raw SQL or
 free-form messages. Their visibility, retention and dates stay separate from successful statement statistics;
 the dashboard does not divide them by workload calls or infer an ongoing incident. CLI output retains the bounded
 records, the UI pages them, and MCP bounds its event summary without serializing the history twice.
 
-`OperationalStats::node_resources` stores shared native node observations without turning host CPU, VM memory or
+The snapshot's `node_resources` stores shared native node observations without turning host CPU, VM memory or
 TServer allocations into database-specific `Pressure` signals. The reader projects known scalar fields only,
 validates finite values, distinguishes unlimited limits from missing data, and checks node inventory across the
 read. UI, CLI and MCP retain the source's observation interval and process scope; UI pages nodes and MCP bounds its
@@ -1533,16 +1533,16 @@ declaration names fails there. The test also lists the checks that report nothin
 | A captured plan is compared with its own variant's runs and reads, where identified; statement totals across other variants prove no row misestimate for it. Many pages for one row can be large values or index maintenance, so pages alone never prove that a row estimate is wrong, establish a lookup count or justify statistics/index/forced-plan changes. A residual filter beside high page counts needs actual operator measurements first. A handful of runs with one outlier is said as their total and slowest run. Plans retained in the app keep the measurements they were opened with across later scans and connection/window switches. | [`captured_plan_variant`](../crates/culprit-model/src/workload.rs), [`cheap_plan_runs_in`](../crates/culprit-plans/src/insights/mod.rs), [`residual_read`](../crates/culprit-checks/src/heavy_query/fix.rs), [`finding_step_share`](../crates/culprit-checks/src/views/brief/plan_share.rs) |
 | A unique-key equality lookup's estimate of one row doesn't depend on statistics. Its stored XML alone is no reason to refresh them; statements that do rely on the stale statistics are linked as evidence. | [`only_unique_lookups`](../crates/culprit-checks/src/stale_statistics.rs) |
 | A number that can't be a count (negative, or too big) is missing, never 0. SQL Server reads that decode their rows with `decode_rows` keep the row without an optional count, and leave the row out without a required one. The coverage names the column and how many rows had it. A source without some of its rows is partial, so nothing is concluded from what it doesn't list. A missing column or a wrong type still fails the read. | [`decode_rows`](../crates/engines/mssql/knowledge/src/row.rs), [`UnreadCount`](../crates/culprit-model/src/coverage.rs) |
-| Tables absent from a collected catalog, whose statements are all history, get no fix against those tables, on every query finding. A missing catalog proves no absence. | [`table_gone`](../crates/culprit-core/src/analysis/checks/indexes/mod.rs), [`try_table_gone_indexed`](../crates/culprit-checks/src/refine/mod.rs) |
+| Tables absent from a collected catalog, whose statements are all history, get no fix against those tables, on every query finding. A missing catalog proves no absence. | [`table_gone`](../crates/culprit-checks/src/indexes/mod.rs), [`IndexChanges`](../crates/culprit-checks/src/plan_advice/catalog.rs) |
 | A claim about a cause is the engine's own verdict, never inferred from a plan's shape ("stops a seek" needs SQL Server's Seek Plan warning). | [`implicit_conversion`](../crates/engines/mssql/portable/src/plan/rules/query.rs) |
 | A saved statistics warning describes compilation time, not current freshness. A seek key does not establish a histogram on that column (SQL Server builds it only on the first statistics key). Current catalog facts stay separate, and verification needs a newly compiled plan. A planner cost default alone justifies no setting change. | [`missing_statistics`](../crates/engines/mssql/portable/src/plan/rules/statistics.rs), [`warnings`](../crates/culprit-plans/src/insights/assessment.rs) |
 | Call counts do not establish a timer, how many application instances called, or transaction boundaries. Statistics maintenance is named as maintenance, and a valid empty maintenance showplan is absent operator data rather than a parse failure. | [`chatty_queries`](../crates/culprit-checks/src/chatty_query.rs), [`mssql_statistics_target`](../crates/engines/mssql/portable/src/sql_helpers.rs), [`updates_statistics`](../crates/culprit-plans/src/insights/catalog.rs) |
 | A type mismatch is a column the engine converts implicitly to match a value of another type, in the plan that runs now. | [`converts_column`](../crates/engines/mssql/portable/src/plan/conversion.rs), [`current_conversions_in`](../crates/culprit-plans/src/insights/predicates.rs), [`apply_changed_columns`](../crates/culprit-checks/src/plan_catalog.rs) |
 | An index is advice only for a filter that keeps a small share of the rows read; past that, the scan is the right plan and the advice is to read less. | [`INDEX_KEEPS_AT_MOST`, `kept_share`](../crates/culprit-model/src/plan/portable.rs) |
 | A setting is changed where the server runs: SQL on a server you manage, the platform's control on a managed one, and never to a lower value than it has. | [`setting_change`](../crates/culprit-check-kit/src/settings.rs) |
-| Severity needs an amount, not only a share: a large share of a quiet database's time is still a small number (Medium needs a minute a day of database time, High ten). Time spent since a recent change is rated over its own hours. Over a window of unknown length the amount is unknown, so the finding is Low; so are rows read in full when no share of the database's time is known. Counts are rated by what they cost (a chatty statement's round trips at about a millisecond each). An average over one or two runs that hides the spread is said as what they took ("one run waited 10.5 s"). | [`severity_for_time`, `severity_for_impact`](../crates/culprit-check-kit/src/workload_finding.rs), [`severity_for_recent_time`](../crates/culprit-check-kit/src/evidence.rs) |
+| Severity needs an amount, not only a share: a large share of a quiet database's time is still a small number (Medium needs a minute a day of database time, High ten). Time spent since a recent change is rated over its own hours. Over a window of unknown length the amount is unknown, so the finding is Low; so are rows read in full when no share of the database's time is known. Counts are rated by what they cost (a chatty statement's round trips at about a millisecond each). An average over one or two runs that hides the spread is said as what they took ("one run waited 10.5 s"). | [`severity_for_time_of`, `severity_for_impact`](../crates/culprit-check-kit/src/workload_finding.rs), [`severity_for_recent_time`](../crates/culprit-check-kit/src/evidence.rs) |
 | A number counted for the whole server (instance waits and compiles, server-wide connections, InnoDB's lock time, another database's consumers) is said as the server's and isn't graded on this database, unless this database's own statements show it. | [`grade_on_evidence`](../crates/culprit-core/src/analysis/checks/pressure/health.rs) |
-| An optimizer's default guess isn't an estimate (MySQL's fixed `filtered`, PostgreSQL's default selectivity), and what the runs measured outweighs what the plan estimated. A statement whose filter only a guess describes is not assessed for a missing index, instead of cleared. | [`fixed_filtered_guess`, `GUESSED_SELECTIVITY`](../crates/culprit-model/src/plan/portable.rs), [`measured_keeps_few`](../crates/culprit-checks/src/indexes/filter_groups.rs) |
+| An optimizer's default guess isn't an estimate (MySQL's fixed `filtered`, PostgreSQL's default selectivity), and what the runs measured outweighs what the plan estimated. A statement whose filter only a guess describes is not assessed for a missing index, instead of cleared. | [`fixed_filtered_guess`, `GUESSED_SELECTIVITY`](../crates/culprit-model/src/plan/portable.rs), [`measured_keeps_few_in`](../crates/culprit-checks/src/indexes/filtered_scan.rs) |
 | Returned-row totals under a LIMIT do not measure its filter: grouped runs can have different limits, and one sample's literal establishes no common cap. Actual operator counts can still establish selectivity. Prepare recomputes its inferred selectivity marks, withdrawing saved marks when today's evidence doesn't support them. | [`mark_measured_kept_plans`](../crates/culprit-checks/src/indexes/filtered_scan.rs), [`scan_groups`, `mark_measured_kept`](../crates/culprit-core/src/analysis/checks/indexes/filtered_scan.rs) |
 | Index keys come only from conditions an index can seek on: a plain column compared with a value. An OR across columns, `<>`, two columns compared, arithmetic or a cast on the column, a hash join's bitmap probe give none. | [`seekable_columns`](../crates/culprit-plans/src/insights/predicates.rs), [`predicate_columns`](../crates/culprit-check-kit/src/predicate_columns.rs) |
 | Statements a driver or a pool sends (BEGIN, COMMIT, SET, DISCARD ALL, `SELECT 1`) aren't the application's: no N+1, no "find it in the code". | [`is_session_statement`](../crates/culprit-model/src/sql/session.rs) |
@@ -1554,7 +1554,7 @@ declaration names fails there. The test also lists the checks that report nothin
 | A statement's share is graded as the source allows: where entries count from different moments (the plan cache counts each plan from its compile), a statement claims at most its share of the time an hour, so a plan cached for a month doesn't outweigh one compiled an hour ago by its age. | [`share_of`, `share_weight`](../crates/culprit-model/src/workload.rs), [`query_impact`](../crates/culprit-check-kit/src/workload_finding.rs) |
 | One cause, one finding. | [`refine_all`](../crates/culprit-checks/src/refine/mod.rs) |
 | A finding's share of database time counts every statement it lists, also once refine folds another finding into it (the share of all of them, not the larger of the two). Recalculation requires complete linked evidence and compatible measurement semantics. | [`Absorption`](../crates/culprit-checks/src/refine/merge.rs), [`share_of_listed`](../crates/culprit-checks/src/refine/mod.rs) |
-| A caveat adds to the finding: no sentence of it repeats the summary or the fix. | [`caveats_repeat_nothing`](../crates/culprit-core/src/analysis/refine/presentation.rs) |
+| A caveat adds to the finding: no sentence of it repeats the summary or the fix. | [`no_caveat_repeats_the_summary_or_the_fix`](../crates/culprit-workspace/tests/invariants.rs) |
 | An index finding lists a statement only where its fix serves it: one whose captured plan reads the table some other way (a hash join's side, a filter on another column) isn't listed. On MySQL, the rows a statement examined against the table's rows say whether it reads it whole (half or more a run) or through an index (under a tenth). A fix's cost says "this index" only beside the SQL that creates one. | [`through_foreign_key_in`](../crates/culprit-core/src/analysis/checks/indexes/unindexed_fk.rs), [`examined_reads_whole`](../crates/culprit-checks/src/indexes/scan_heavy.rs), [`write_cost_of`](../crates/culprit-core/src/analysis/checks/indexes/mod.rs) |
 | An event session a fix starts is one session for every finding that asks for it: created only where it isn't defined, started only where it isn't running, and the SQL says how to drop it. | [`event_session_sql`, `event_session_drop`](../crates/engines/mssql/knowledge/src/error_capture.rs) |
 | Fix SQL must never damage what exists: rebuilding an index keeps its uniqueness, filter, key order and included columns, or there is no SQL. | per fix |
@@ -1810,34 +1810,6 @@ generic Rust or UI edits**, three generated Rust/Cargo files and five changed Ty
 The portable proof also checks that a duplicate tag fails before generation and that an authored edit
 in generic plan code appears in the touchpoint count. The native service dependency graph is checked
 separately by the [final architecture gate](#native-service-graph).
-
-| Historical Phase 16.6 measure | Evidence and scope |
-|---|---|
-| New read | The throwaway SQLite read at `defb2f349` added a read-only `PRAGMA main.max_page_count` to the settings group. It changed three files, all under the engine directory. Knowledge declared and validated the setting and derived the settings budget from the roster. A provider test read a real file, checked the live value, found the row in a retained page, serialized and reopened it, then exercised owner rejection and source shutdown. It reused the existing settings presentation and fixture. |
-| Engine names outside the owner | At `b731b94d9`, the production-module walk found zero engine or product spellings in CLI, MCP, desktop and Archive Web. The front-door rule also rejects direct engine or concrete adapter dependencies, including renamed, optional and platform-specific dependencies. The same spelling inventory found 9,257 occurrences in 612 Core files, 708 in 72 Workspace files and three in two Plans files. It includes identifiers, catalog keys and string literals. These counts include both composition and interpretation. |
-| New store | The in-memory adapter experiment at `b37848eb6` adds one production Rust registration to `crates/culprit-workspace/store-registry`, feature and dependency wiring in two existing manifests, the adapter crate and its lockfile entry. Workspace wrote a publication and reopened it through an independent reader. The archive viewer resolved the same adapter with its read feature alone, accepted a valid configuration and rejected an unknown option. The CLI returned `{"backend":"memory"}` from `culprit --format json collect schema --store memory`. Both host probes use the ordinary host entry points. |
-| One-line knowledge edit | On `355517d83`, a second unchanged `cargo check --locked --workspace --exclude culprit-app --lib --bins` rebuilt zero packages. Changing only SQLite Knowledge’s metadata timeout from 250 to 249 rebuilt 16 workspace packages: SQLite Knowledge, all six providers, Core, the collector and pgwire hosts, Cloud, Query Log, Workspace, CLI, MCP and Archive Web. The experiment used default features with incremental compilation and debug information disabled. Model, Protocol, Check Kit, Checks, Plans, WASM and the other knowledge packages remained fresh. At the time of that measurement, sibling providers still reached SQLite Knowledge through Core; all six providers have since dropped their production Core dependency. |
-
-### Combined architecture measurements
-
-At `d377ec0d9`, the 62 workspace packages have 298 direct runtime or build dependency pairs,
-including 36 optional pairs. Cargo resolved 691 packages and 2,646 runtime or build pairs with
-all features enabled. The [dependency guide](DEPENDENCIES.md) lists the direct edges. The
-[measurement commands](../dev/architecture-metrics.md) describe how to reproduce these results.
-
-| Measurement | Result and scope |
-|---|---|
-| Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,928 in 505 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
-| Core size | The same walk counted 46,720 nonblank production code lines in 768 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
-| Live controls across all six engines | A one-line change to a live timeout, SQL size limit or query count used to recheck seven packages. Each edit now rechecks only the selected provider, Workspace, CLI and MCP. Core, Archive Web, Knowledge and the other five providers stay fresh. |
-| Native reader | Removing 13 direct dependencies on Read reduced the measured rebuild for a buffer change from 30 packages to 14. Services that only need cancellation use Tokio's cancellation token directly. |
-| Driver stream | The buffer subsequently moved to [Driver Stream](../crates/culprit-driver-stream/src/lib.rs). Only three packages can import it directly. The graph reaches ten possible rebuilds including Driver Stream and desktop. Core, Archive Web, SQLite and ClickHouse are outside that set. |
-
-The provider probes compare `1c0a4dc49` with `456f6a908`. The reader probes compare
-`e6c1cfc80` with `2186bebaa`, before the driver stream split. The ten packages above
-come from the current dependency graph. Every warm workspace check reused all 403 compiler artifacts
-with desktop excluded. These measurements describe compiler work. Use targeted tests for
-behavior and the combined workspace checks for integration.
 
 The [dependency checks](../dev/check-boundaries.py) limit who can import the native
 reader and concrete providers. The [source checks](../dev/boundary_driver_reads.py)

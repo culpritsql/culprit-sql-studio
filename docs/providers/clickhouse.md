@@ -171,5 +171,7 @@ To measure SQL collection overhead, run `python3 dev/benchmark-clickhouse-source
 
 `dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts, memory/group-by limit exceptions and spills from deliberately disk-backed queries, two concurrent queries sharing one CPU slot and a write waiting for a table lock (`--provider-test` also exercises the HTTP provider, archive recipe, focused lookup, read-only editor and plan parser; pass `--image` to test specific ClickHouse versions).
 
+Two more tools are for manual runs only. `dev/benchmark-clickhouse-latency.py` measures how much scheduled catalog reads slow an application's requests on a disposable two-CPU node. `dev/smoke-clickhouse-worker-pressure.py` fills the worker pools of a CPU-limited local node and checks that the automatic queue incident is reported.
+
 - Disposable smoke suite: [`dev/smoke-clickhouse-source.py`](../../dev/smoke-clickhouse-source.py)
 - Declared ClickHouse sources: [`culprit-clickhouse/src/sources.rs`](../../crates/engines/clickhouse/provider/src/sources.rs)

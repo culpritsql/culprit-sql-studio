@@ -13,7 +13,6 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
-from test_architecture_metrics import ArchitectureMetricsTests, DependencyAtlasTests
 from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
 from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
