@@ -18,6 +18,12 @@ const OWED_AFTER: Duration = Duration::from_secs(480);
 /// Without an opening until then, it goes before the next poll. That moves the polls apart, and a pool whose polls still
 /// had an opening would lose it.
 const TAKEN_AFTER: Duration = Duration::from_secs(600);
+/// How long a read waits for an opening after it was due. Then it is late and starts as soon as no poll is due, so a
+/// poll waits for one late read at most. Each read has this for itself: a read with a shorter limit finds an opening
+/// more often, and what it reads is no replacement.
+fn longest_wait(every_seconds: u32) -> Duration {
+    (Duration::from_secs(u64::from(every_seconds)) / 2).min(TAKEN_AFTER)
+}
 
 /// Which of the reads that could start now goes first. Nothing else decides between them.
 ///
@@ -28,9 +34,13 @@ const TAKEN_AFTER: Duration = Duration::from_secs(600);
 ///
 /// Query history alone can use every opening between the polls of a pool, and costly polls leave none at all. So a pool
 /// owes a turn to query history and one to the other reads from time to time.
+///
+/// Any other read is late after a while. A restart makes nearly all of them late, so they stay behind the costliest
+/// queries. The one that is late by the most of its own periods is the first, so that none waits for ever.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rank {
     Rest,
+    Late,
     TopQueries,
     FollowUp,
     Poll,
@@ -110,6 +120,8 @@ pub(super) struct PeriodicDeadlines<'a> {
     heavy: Deadlines,
     /// When the first question about a live request may start.
     followup: Option<Duration>,
+    /// When a poll is due and when it may start, if its pool has to rest in between.
+    resting_polls: Vec<[Duration; 2]>,
     last_turn: BTreeMap<&'a str, u64>,
     last_reads: BTreeMap<&'a str, LastReads>,
 }
@@ -131,9 +143,21 @@ impl PeriodicDeadlines<'_> {
         self.followup.is_none_or(|followup| followup <= start || start.saturating_add(reservation) <= followup)
     }
 
+    /// A poll whose pool still rests has already waited for a read, so a late one of another pool may not run into it.
+    fn leaves_resting_polls(&self, start: Duration, reservation: Duration) -> bool {
+        let end = start.saturating_add(reservation);
+        self.resting_polls.iter().all(|[due, ready]| start < *due || *ready <= start || end <= *ready)
+    }
+
     pub(super) fn rank<N>(&self, pending: &ScheduledJob<N>, now: Duration) -> Rank {
         let last = self.last_reads.get(pending.job.resource.as_str());
-        if last.is_some_and(|last| last.owes_turn(&pending.job.schedule, now)) { Rank::Owed } else { pending.rank() }
+        if last.is_some_and(|last| last.owes_turn(&pending.job.schedule, now)) {
+            Rank::Owed
+        } else if pending.late_at().is_some_and(|at| at <= now) {
+            pending.rank().max(Rank::Late)
+        } else {
+            pending.rank()
+        }
     }
 
     /// Poll deadlines have already been protected at admission. Within a rank, age the work
@@ -146,6 +170,7 @@ impl PeriodicDeadlines<'_> {
         rank.cmp(&self.rank(right, now))
             .then_with(|| match rank {
                 Rank::Owed => right.due.cmp(&left.due),
+                Rank::Late => left.periods_late(now).total_cmp(&right.periods_late(now)),
                 _ => left.priority(now).cmp(&right.priority(now)),
             })
             .then_with(|| last(right).cmp(&last(left)))
@@ -163,6 +188,18 @@ impl<N> ScheduledJob<N> {
         } else {
             Rank::Rest
         }
+    }
+
+    /// None for a poll, and for a read that is so long that it could cost each poll more than one turn.
+    fn late_at(&self) -> Option<Duration> {
+        let schedule = &self.job.schedule;
+        let short =
+            ScheduleClass::for_schedule(schedule) == ScheduleClass::Background && ScheduleClass::short_batch(schedule);
+        short.then(|| self.due.saturating_add(longest_wait(schedule.every_seconds)))
+    }
+
+    fn periods_late(&self, now: Duration) -> f64 {
+        now.saturating_sub(self.due).as_secs_f64() / f64::from(self.job.schedule.every_seconds)
     }
 
     /// Reserve a turn for each source at startup and for the counters that precede plan batches.
@@ -261,7 +298,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             deadlines.last_reads.extend(pool.owed().map(|last| (resource.as_str(), *last)));
         }
         for pending in self.jobs.iter().filter(|pending| !self.is_held(&pending.job)) {
-            let due = self.periodic_ready_at(pending).max(pending.protected_deadline);
+            let ready = self.periodic_ready_at(pending);
+            let due = ready.max(pending.protected_deadline);
             let class = ScheduleClass::for_schedule(&pending.job.schedule);
             if pending.attempts > 0 {
                 let last = deadlines.last_turn.entry(pending.job.target.as_str()).or_default();
@@ -269,6 +307,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
             deadlines.periodic.protect(&pending.job.resource, due, class.after_focus());
             if class == ScheduleClass::Incident {
+                if pending.due < ready {
+                    deadlines.resting_polls.push([pending.due, ready]);
+                }
                 deadlines.incidents.protect(&pending.job.resource, due, ScheduleClass::poll_gap());
             } else if !ScheduleClass::short_batch(&pending.job.schedule) {
                 deadlines.heavy.protect(&pending.job.resource, due, RESOURCE_GAP);
@@ -332,6 +373,11 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Some(at);
         }
         let last = deadlines.last_reads.get(job.resource.as_str())?;
-        Some(at.max(last.goes_before_polls_at(&job.schedule)?))
+        let pools_turn = last.goes_before_polls_at(&job.schedule).map(|turn| turn.max(at));
+        let own_turn = pending.late_at().map(|turn| turn.max(at));
+        let own_turn = own_turn.filter(|at| {
+            deadlines.leaves_followup(*at, reservation) && deadlines.leaves_resting_polls(*at, reservation)
+        });
+        pools_turn.into_iter().chain(own_turn).min()
     }
 }

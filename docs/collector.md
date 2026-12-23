@@ -1392,7 +1392,12 @@ Activity analysis uses 30 seconds for blocking and 60 seconds for running reques
 saved baseline. Short requests can finish between polls.
 
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
-look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then everything else.
+look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then late reads, and of those
+the one that is late by the most of its own periods. Everything else comes last.
+Except for polls and investigations, a read waits for an opening between the polls that is seven seconds longer than its
+time limit. Once it has waited for half its period, or for 10 minutes, it is late and starts as soon as no poll is due.
+So a poll waits for one late read at most, and with the example configuration it normally starts less than half a minute
+later.
 When a pool has read no query history for 8 minutes and some is due, the read that has waited longest gets the next
 opening between the polls. After 10 minutes it no longer waits for an opening, and the polls behind it start one read
 later. The other reads, such as tables, indexes or settings, have the same promise with a clock of their own.
@@ -1401,8 +1406,10 @@ If none comes, `culprit_collector_schedule_overdue` is 1 for its schedule. The e
 to 15 seconds.
 A pool whose polls leave no opening keeps its polls, and gives up part of the rest after them and some hours of query
 history. It takes two turns to read the counters of one hour of one database. The schedule is overdue then too.
-As a rule of thumb, allow 30 seconds between polls for each database in the largest pool, up to four databases. At
-60 seconds that is two. A third one still gets the counters of every hour, but not all of the SQL and plans.
+As a rule of thumb, polls every 60 seconds leave time for four databases in a pool, even when each poll takes 200 ms of
+CPU. The other reads then come within about twice their period, query history within about three times its own, and every
+hour gets its SQL and plans. With five databases some hours miss a part of them. This comes from simulated days, with
+read times from an elastic pool where they were measured and one second for every other read.
 An investigation still waits for a read that is already running and for the rest its pool needs.
 Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
@@ -1432,8 +1439,8 @@ enough. Poll less often, or give whole pools to another shard.
 
 After startup, a short job still waiting for its first attempt gets priority once it is half a period
 overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.
-This only orders eligible work. Every job must still fit before the next protected poll, except for one that has waited
-10 minutes as described above. Every job also respects its saved retry and pool delays.
+This only orders eligible work. Every job must still fit before the next protected poll, except for a late one as
+described above. Every job also respects its saved retry and pool delays.
 
 A longer investigation must fit before every protected deadline, including the resource cooldown.
 Settings and structural catalog refreshes may yield for at most half their configured period, capped at

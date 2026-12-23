@@ -41,6 +41,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+#[cfg(feature = "mssql")]
+mod day;
+
 struct NativeState {
     context: Mutex<NativeReadContext>,
     factories: AtomicUsize,
@@ -954,11 +957,10 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
+/// Databases with standard monitoring and two more reads, each in the pool that is given for it.
 #[cfg(feature = "mssql")]
-#[test]
-fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplemental_jobs() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut config, workspace, calls) = builtin_mssql_workspace(root.path());
+fn five_databases(root: &Path, groups: &[&str]) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
+    let (mut config, workspace, calls) = builtin_mssql_workspace(root);
     let budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() };
     config.monitoring = MonitoringPolicy::Standard { budget: budget.clone() };
     let mut template = config.inventory.targets.remove(0);
@@ -975,7 +977,7 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
             budget: budget.clone(),
         });
     }
-    for (index, group) in ["west", "west", "north", "east", "east"].into_iter().enumerate() {
+    for (index, group) in groups.iter().enumerate() {
         let name = format!("database-{index}");
         let mut stored = workspace.store.get("fixture").unwrap();
         stored.id.clear();
@@ -984,10 +986,18 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
         config.inventory.targets.push(FleetTarget {
             id: name.clone(),
             connection: name,
-            admission_group: group.into(),
+            admission_group: (*group).into(),
             ..template.clone()
         });
     }
+    (config, workspace, calls)
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplemental_jobs() {
+    let root = tempfile::tempdir().unwrap();
+    let (config, workspace, calls) = five_databases(root.path(), &["west", "west", "north", "east", "east"]);
     let preview = Enrollment::preview(&workspace, &config).unwrap();
     let enrollment = Enrollment::resolve(&workspace, &config).unwrap();
     assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&enrollment.summary).unwrap());

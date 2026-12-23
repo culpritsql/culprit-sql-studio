@@ -28,7 +28,8 @@ fn background_admission_protects_the_next_poll_without_spinning_or_charging_anot
         fleet.targets.truncate(2);
         fleet.targets[0].schedules = vec![poll()];
         fleet.targets[1].admission_group = group.into();
-        fleet.targets[1].schedules = vec![history()];
+        // A read that isn't late yet when the poll is due.
+        fleet.targets[1].schedules = vec![FleetSchedule { every_seconds: 300, ..history() }];
         for late in [false, true] {
             let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
             assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
@@ -254,6 +255,49 @@ fn five_databases_in_three_pools_keep_their_turns_during_history_backlog_and_slo
                 assert!(times.len() >= 10, "{times:?}");
                 assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= seconds(300)), "{times:?}");
             }
+        }
+    }
+}
+
+/// A late read needs no opening, so each one could make a poll wait. Only the turn that a pool owes goes before a poll.
+#[test]
+fn a_due_poll_waits_for_one_late_read_at_most() {
+    let one_pool = FleetInventory { targets: (0..3).map(|index| pool_member(index, "shared")).collect() };
+    let is_poll = |schedule: &FleetSchedule| ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
+    for (pools, fleet) in [(1, one_pool), (3, busy_shard())] {
+        for elapsed in [4, 14] {
+            let case = format!("{pools} pools, reads of {elapsed} s");
+            let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+            let (mut now, mut chosen_from_several) = (Duration::ZERO, 0);
+            let mut waits = BTreeMap::<_, usize>::new();
+            while now < seconds(3_600) {
+                now += scheduler.wait(now);
+                let deadlines = scheduler.deadlines(now, &|_| true);
+                let ready = scheduler.jobs.iter().map(|job| (job, scheduler.periodic_ready_at(job)));
+                let (polls, others) = ready.partition::<Vec<_>, _>(|(job, _)| is_poll(&job.job.schedule));
+                let polls = polls.into_iter().map(|(job, at)| (job.job.key.clone(), at)).collect::<Vec<_>>();
+                let others = others.into_iter().filter(|(_, at)| *at <= now);
+                let ranks = others.map(|(job, _)| (job.job.key.clone(), deadlines.rank(job, now)));
+                let ranks = ranks.collect::<BTreeMap<_, _>>();
+
+                let job = scheduled(scheduler.take(now).unwrap().expect("wait must identify runnable work"));
+                now += seconds(if is_poll(&job.schedule) { 2 } else { elapsed });
+                scheduler.finish(now, Outcome::Complete).unwrap();
+                match ranks.get(&job.key) {
+                    None => _ = waits.remove(&job.key),
+                    Some(Rank::Owed) => {}
+                    Some(rank) => {
+                        let late = ranks.values().filter(|other| **other == Rank::Late).count();
+                        chosen_from_several += usize::from(*rank == Rank::Late && late > 1);
+                        for (poll, _) in polls.into_iter().filter(|(_, at)| *at < now) {
+                            let reads = waits.entry(poll).or_default();
+                            *reads += 1;
+                            assert_eq!(*reads, 1, "{case}: a poll also waits for {} until {now:?}", job.schedule.id);
+                        }
+                    }
+                }
+            }
+            assert!(chosen_from_several >= 30, "{case}: {chosen_from_several}");
         }
     }
 }
