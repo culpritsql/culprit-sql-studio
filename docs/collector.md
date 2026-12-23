@@ -1417,7 +1417,8 @@ All reads of a collector share one slot, so its polls also decide whether a foll
 needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a
 poll and 2 of rest after it, there is room for about 7 polls a minute or 55 in five minutes. A database with an
 activity and a deadlock poll counts twice, so one collector can follow incidents in about 3 databases at 60 seconds
-and in about 27 at five minutes. Beyond that, poll less often, or give whole pools to another shard.
+and in about 27 at five minutes. Beyond that, an incident says that there is no gap between the polls that is long
+enough. Poll less often, or give whole pools to another shard.
 
 After startup, a short job still waiting for its first attempt gets priority once it is half a period
 overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.

@@ -193,6 +193,7 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     runtime: Runtime,
     expected_source_debts: u32,
 ) -> Runtime {
+    let crowded = runtime.crowded;
     let Harness { _directory, inventory, outbox, journal, bindings, backend } = runtime.fixture;
     drop(outbox);
     drop(journal);
@@ -213,6 +214,7 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
         investigations,
         scheduler,
         started,
+        crowded,
     }
 }
 

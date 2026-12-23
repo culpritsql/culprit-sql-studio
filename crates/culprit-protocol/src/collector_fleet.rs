@@ -425,6 +425,8 @@ pub enum MissingIdentity {
 pub enum DiagnosticAnalysisIssue {
     /// Accepted and waiting for its turn. Nothing has been read yet, so no evidence is missing.
     Queued,
+    /// The polls take so much of the time that the follow-up never fits between two of them.
+    NoGapBetweenPolls,
     CostUnqualified,
     PolicyChanged,
     MissingNativeIdentity {

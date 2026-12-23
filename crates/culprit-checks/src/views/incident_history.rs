@@ -380,6 +380,7 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
 fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
         DiagnosticAnalysisIssue::Queued => "queued",
+        DiagnosticAnalysisIssue::NoGapBetweenPolls => "no-gap",
         DiagnosticAnalysisIssue::CostUnqualified => "cost",
         DiagnosticAnalysisIssue::PolicyChanged => "policy",
         DiagnosticAnalysisIssue::MissingNativeIdentity { part } => match part {

@@ -250,6 +250,10 @@ fn every_missing_part_of_an_identity_has_its_own_sentence() {
 fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
     assert_eq!(issue_message(&DiagnosticAnalysisIssue::Queued).render(), "The follow-up is waiting for its turn.");
     assert_eq!(
+        issue_message(&DiagnosticAnalysisIssue::NoGapBetweenPolls).render(),
+        "The follow-up is still waiting. There is no gap between the collector's polls that is long enough for it."
+    );
+    assert_eq!(
         issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).render(),
         "Required original evidence was unavailable."
     );

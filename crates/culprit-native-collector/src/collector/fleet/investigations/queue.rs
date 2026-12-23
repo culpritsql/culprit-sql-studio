@@ -162,6 +162,22 @@ impl Investigations {
         Ok(enqueued)
     }
 
+    /// The connections whose follow-ups don't fit between the polls.
+    pub fn crowded(
+        &self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        scheduler: &Scheduler,
+    ) -> Result<BTreeSet<String>> {
+        let mut crowded = BTreeSet::new();
+        for target in &self.targets {
+            let Some(binding) = self.bindings.get(&target.id) else { continue };
+            if binding.budget(backend, target)?.is_some_and(|budget| !scheduler.leaves_gap(&budget)) {
+                crowded.insert(target.connection.clone());
+            }
+        }
+        Ok(crowded)
+    }
+
     /// Use the complete bounded canonical inventory; a crash between pin and enrollment leaves only a safe orphan.
     pub async fn reconcile(
         &mut self,

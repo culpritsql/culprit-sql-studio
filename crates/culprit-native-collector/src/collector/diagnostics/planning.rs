@@ -141,13 +141,20 @@ pub(super) fn qualify_questions(
             }
             DiagnosticFocusPlan::Ready(focus) => {
                 episode.analysis = DiagnosticAnalysisStatus::Deferred;
-                qualification_issue(recipes, &assignment.subject, &focus)
+                // The poll that sees a wait first can't tell yet. Its follow-up may start right behind it.
+                let waited = episode.first.capture_ref() != input.parent;
+                match qualification_issue(recipes, &assignment.subject, &focus) {
+                    DiagnosticAnalysisIssue::Queued if assignment.crowded && waited => {
+                        DiagnosticAnalysisIssue::NoGapBetweenPolls
+                    }
+                    issue => issue,
+                }
             }
         };
         episode.issue = Some(issue);
     }
     update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-recipe-policy-v1", &update.step_id, recipes))
+        &serde_json::to_vec(&("diagnostic-recipe-policy-v1", &update.step_id, recipes, assignment.crowded))
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     source_read::qualify(input, assignment, update)

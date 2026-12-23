@@ -55,6 +55,8 @@ struct DiagnosticAssignment {
     subject: CollectionSubject,
     policy: ActivityPolicy,
     recipes: Option<Vec<RecipeDescriptor>>,
+    /// The fleet's polls leave no gap that a follow-up fits into.
+    crowded: bool,
 }
 impl DiagnosticPolicies {
     pub fn for_activity(connection: &str, subject: CollectionSubject, policy: ActivityPolicy) -> Result<Self> {
@@ -64,7 +66,13 @@ impl DiagnosticPolicies {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
-            assignments: vec![DiagnosticAssignment { connection: connection.into(), subject, policy, recipes: None }],
+            assignments: vec![DiagnosticAssignment {
+                connection: connection.into(),
+                subject,
+                policy,
+                recipes: None,
+                crowded: false,
+            }],
         })
     }
     pub fn from_inventory(inventory: &FleetInventory, shard: &str) -> Result<Self> {
@@ -91,6 +99,7 @@ impl DiagnosticPolicies {
                     // This policy is consumed only for Activity. Source-native conditions keep their own evidence rules.
                     policy: activity.unwrap_or_default(),
                     recipes: None,
+                    crowded: false,
                 })
             })
             .collect();
@@ -112,6 +121,11 @@ impl DiagnosticPolicies {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(self)
+    }
+    pub(crate) fn set_crowded(&mut self, connections: &std::collections::BTreeSet<String>) {
+        for assignment in &mut self.assignments {
+            assignment.crowded = connections.contains(&assignment.connection);
+        }
     }
     pub(crate) fn connections(&self) -> std::collections::BTreeSet<&str> {
         self.assignments.iter().map(|assignment| assignment.connection.as_str()).collect()

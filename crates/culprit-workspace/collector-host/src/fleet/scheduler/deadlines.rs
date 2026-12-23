@@ -1,8 +1,8 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, Duration, FleetSchedule, FocusedJob, NextBatch, RESOURCE_GAP, ScheduleClass, ScheduledCollection,
-    ScheduledJob, Scheduler, native_reservation,
+    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusedJob, NextBatch, RESOURCE_GAP, ScheduleClass,
+    ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
 };
 use std::cmp::Ordering;
 
@@ -273,6 +273,25 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
         }
         deadlines
+    }
+
+    /// Whether a read of this size fits between the polls at all. All reads share one slot, so the polls of every pool
+    /// count, and their timers move until the free time of a round is in one place.
+    pub fn leaves_gap(&self, budget: &CollectionBudget) -> bool {
+        let polls = self
+            .jobs
+            .iter()
+            .filter(|pending| !self.held.contains(&pending.job.resource))
+            .map(|pending| &pending.job.schedule)
+            .filter(|schedule| ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident)
+            .collect::<Vec<_>>();
+        let Some(round) = polls.iter().map(|poll| poll.every_seconds).min() else { return true };
+        let rest = ScheduleClass::poll_gap();
+        let busy = polls
+            .iter()
+            .map(|poll| (ScheduleClass::healthy_step(poll) + rest).saturating_mul(round) / poll.every_seconds)
+            .fold(Duration::ZERO, Duration::saturating_add);
+        busy.saturating_add(native_reservation(budget)).saturating_add(rest) <= Duration::from_secs(u64::from(round))
     }
 
     /// The deadlines of one look at the queue, with the start of the next follow-up that hurries.

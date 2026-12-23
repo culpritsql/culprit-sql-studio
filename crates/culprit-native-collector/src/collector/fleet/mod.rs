@@ -498,6 +498,7 @@ impl<'a> FleetRunner<'a> {
     }
     /// True when the queue has no room for a diagnosis. It stays pending and comes before the next read.
     async fn analyze_pending(&mut self, cancellation: &CancellationToken) -> Result<bool> {
+        self.diagnostics.set_crowded(&self.investigations.crowded(self.backend, &self.scheduler)?);
         let analyzed = crate::collector::diagnostics::analyze_pending(
             self.storage.outbox,
             &self.diagnostics,

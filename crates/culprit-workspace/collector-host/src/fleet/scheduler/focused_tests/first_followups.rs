@@ -122,6 +122,24 @@ fn a_restart_keeps_who_is_still_a_first_question_and_how_long_its_database_rests
     assert_eq!(first.key, job(&fleet, "older", "page-target").key);
 }
 
+/// Every database has an activity poll. A follow-up reserves 12 seconds here: 5 to start, 5 to read and 2 to stop.
+#[test]
+fn a_gap_is_missing_only_when_the_polls_of_a_round_leave_too_little_time_together() {
+    let crowd = |databases: usize, every_seconds: u32| {
+        let mut fleet =
+            FleetInventory { targets: (0..databases).map(|index| pools::pool_member(index, "one-pool")).collect() };
+        for target in &mut fleet.targets {
+            target.schedules.truncate(1);
+            target.schedules[0].every_seconds = every_seconds;
+        }
+        let budget = job(&fleet, "any", "page-target").budget;
+        Scheduler::new(&fleet, "one").unwrap().leaves_gap(&budget)
+    };
+    assert!(crowd(11, 60), "11 polls take 44 of 60 seconds with their rests");
+    assert!(!crowd(12, 60));
+    assert!(crowd(12, 120));
+}
+
 /// A batch of query history reserves twenty-five seconds. Started just before the follow-up may start, it would take
 /// its slot.
 #[test]

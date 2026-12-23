@@ -36,6 +36,8 @@ pub(super) struct Runtime {
     pub(super) investigations: Investigations,
     pub(super) scheduler: Scheduler,
     pub(super) started: Instant,
+    /// The polls leave no gap for a follow-up.
+    pub(super) crowded: bool,
 }
 impl Runtime {
     async fn new() -> Self {
@@ -69,7 +71,7 @@ impl Runtime {
         let state = scheduler.initial_state(started.elapsed(), chrono::Utc::now()).unwrap();
         scheduler.persisted(fixture.journal.initialize_scheduler(state).await.unwrap()).unwrap();
         let investigations = Investigations::new(&fixture.inventory, "one");
-        Self { fixture, investigations, scheduler, started }
+        Self { fixture, investigations, scheduler, started, crowded: false }
     }
 
     pub(super) async fn baseline(&mut self) {
@@ -115,7 +117,9 @@ impl Runtime {
         let recipes = std::iter::once(self.fixture.backend.recipe.clone())
             .chain(self.fixture.backend.additional_recipes.iter().cloned())
             .collect();
-        policies.unwrap().with_recipes("saved-source", recipes).unwrap()
+        let mut policies = policies.unwrap().with_recipes("saved-source", recipes).unwrap();
+        policies.set_crowded(&self.crowded.then(|| "saved-source".to_owned()).into_iter().collect());
+        policies
     }
 
     pub(super) async fn complete_empty_baseline(&mut self) {
@@ -217,6 +221,14 @@ impl Runtime {
             )
             .await
             .unwrap();
+    }
+
+    async fn only_issue(&self) -> Option<DiagnosticAnalysisIssue> {
+        let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+        let mut episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
+        let episode = episodes.next().unwrap();
+        assert!(episodes.next().is_none());
+        episode.into_history().issue
     }
 
     /// What the fleet does right after the poll of its only database.
@@ -436,6 +448,25 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [2; 5], "two polls and no follow-up");
+}
+
+#[tokio::test]
+async fn a_follow_up_that_finds_no_gap_between_the_polls_says_so_from_the_second_poll_on() {
+    let mut runtime = Runtime::initialize(Harness::new(1).await).await;
+    // The fixture has already polled its own wait once, so this is another one.
+    let mut waiting = runtime.fixture.backend.activity.records.clone();
+    let TelemetryRecord::Activity(request) = &mut waiting[0] else { panic!() };
+    request.key.session.id = "200".into();
+    for (crowded, reason) in [
+        // Its follow-up may start right after the poll that sees it first.
+        (true, DiagnosticAnalysisIssue::Queued),
+        (true, DiagnosticAnalysisIssue::NoGapBetweenPolls),
+        (false, DiagnosticAnalysisIssue::Queued),
+    ] {
+        runtime.crowded = crowded;
+        runtime.next_baseline(waiting.clone()).await;
+        assert_eq!(runtime.only_issue().await, Some(reason));
+    }
 }
 
 #[tokio::test]
