@@ -43,6 +43,12 @@ pub const GEO: &str = r#"SELECT link_guid AS link_id, partner_server, partner_da
  CONVERT(varchar(40),last_commit,127) AS last_commit_at
  FROM sys.dm_geo_replication_link_status OPTION(MAXDOP 1)"#;
 
+/// `secondary_lag_seconds` came with SQL Server 2016. Azure SQL has it whatever version it reports.
+pub fn measures_seconds(server: &culprit_model::ServerInfo) -> bool {
+    server.platform().is_some_and(|platform| platform.is_azure_sql())
+        || culprit_model::version_at_least(&server.version, [13, 0, 0])
+}
+
 #[derive(Default)]
 pub struct AvailabilityColumns {
     pub lag: bool,
@@ -279,6 +285,21 @@ pub fn movement_suspended_guidance() -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copys_seconds_are_measured_from_2016_and_in_azure() {
+        use culprit_check_kit::test_support::ScanFixture;
+        let measured = |version: &str, platform| {
+            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE).with(|fields| {
+                fields.server.version = version.into();
+                fields.server.platform = platform;
+            });
+            measures_seconds(&scan.admit().base().fields().server)
+        };
+        assert_eq!([measured("12.0.6024.0", None), measured("13.0.1601.5", None)], [false, true]);
+        assert!(measured("12.0.2000.8", Some(culprit_model::Platform::AzureSqlDatabase)));
+        assert!(!measured("12.0.6024.0", Some(culprit_model::Platform::AmazonRds)));
+    }
 
     #[test]
     fn declared_topology_coverage_keeps_limitations_for_unavailable_sources_in_report_order() {

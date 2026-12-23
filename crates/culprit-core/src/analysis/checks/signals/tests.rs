@@ -1569,6 +1569,30 @@ fn replicas_lagging_stopped_and_slots() {
     assert!(f[0].summary.contains("1062 duplicate key"));
 }
 
+/// The engine and its version say whether the seconds of a copy are missing or never existed.
+#[test]
+fn a_copy_without_the_seconds_its_engine_measures_stays_low() {
+    let late = |engine, version: &str, role, seconds| {
+        let mut s = with_pressure(engine, |p| {
+            p.replicas = vec![Replica {
+                lag_seconds: seconds,
+                lag_bytes: Some(2.0 * GB),
+                logical: Some(false),
+                ..Replica::new("copy", role)
+            }];
+        });
+        s.server.version = version.into();
+        crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s)[0].severity
+    };
+    use Severity::{Low, Medium};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    assert_eq!(late(POSTGRES, "17.2", ReplicaRole::Replica, Some(60.0)), Medium);
+    assert_eq!(late(POSTGRES, "17.2", ReplicaRole::Replica, None), Low);
+    assert_eq!(late(POSTGRES, "17.2", ReplicaRole::ThisServer, None), Medium);
+    assert_eq!(late(MSSQL, "16.0.4150.1", ReplicaRole::Replica, None), Low);
+    assert_eq!(late(MSSQL, "12.0.6024.0", ReplicaRole::Replica, None), Medium);
+}
+
 #[test]
 fn bloated_default_partition_is_flagged() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);

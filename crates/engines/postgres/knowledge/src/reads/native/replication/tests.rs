@@ -285,6 +285,22 @@ fn negative_distances_remain_context_and_unknown_active_or_logical_flags_are_not
 }
 
 #[test]
+fn a_sender_without_a_slot_feeds_a_whole_copy() {
+    let logical = |change: fn(&mut Value)| {
+        let mut values = sender();
+        change(&mut values);
+        project(&decode(&native_row("pg_stat_replication", "42", values)).unwrap().sample).unwrap().logical
+    };
+    assert_eq!(logical(|_| ()), Some(true));
+    let unslotted = |values: &mut Value| {
+        for name in ["slot_name", "logical", "database", "database_oid"] {
+            values[name] = Value::Null;
+        }
+    };
+    assert_eq!(logical(unslotted), Some(false));
+}
+
+#[test]
 fn native_sql_uses_supported_receiver_columns_and_only_bounded_existing_views() {
     let pause_access = ReplayPauseAccess { requested: true, state: true };
     for version in [100_000, 120_000, 130_000, 140_000, 170_000, 180_000] {

@@ -644,6 +644,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         lag_bytes: None,
         unsent_bytes: None,
         error: None,
+        logical: Some(false),
         ..Replica::new("", ReplicaRole::Replica)
     }];
     r = {

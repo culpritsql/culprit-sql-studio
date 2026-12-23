@@ -102,6 +102,13 @@ impl NativeReplication for Mssql {
         culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
     }
 
+    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            measures_seconds: Some(culprit_mssql::replication::measures_seconds),
+            ..Default::default()
+        }
+    }
+
     fn coverage_limitations(&self, sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
         culprit_mssql::replication::coverage_limitations(sources)
     }

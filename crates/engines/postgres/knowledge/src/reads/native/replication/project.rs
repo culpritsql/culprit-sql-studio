@@ -14,7 +14,8 @@ pub fn project(sample: &NativeReplicationSample) -> Option<Replica> {
             sync: property(set, "sync_state"),
             lag_seconds: number(set, "lag_s"),
             lag_bytes: number(set, "behind"),
-            logical: boolean(set, "logical"),
+            // Logical decoding always reads through a slot, so a sender without one feeds a copy of the whole server.
+            logical: boolean(set, "logical").or_else(|| (!set.properties.contains_key("slot_name")).then_some(false)),
             database: property(set, "database"),
             ..Replica::new(name, ReplicaRole::Replica)
         }),

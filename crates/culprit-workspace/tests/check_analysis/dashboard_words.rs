@@ -1171,6 +1171,8 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
             let mut r = slot.clone();
             (r["name"], r["role"], r["lag_seconds"], r["lag_bytes"], r["state"], r["condition"]) =
                 (json!(name), json!(role), seconds, bytes, state, json!(condition));
+            // A sender that feeds a copy of the whole server.
+            r["logical"] = if role == "replica" { json!(false) } else { r["logical"].clone() };
             all.push(r);
         }
         v["pressure"]["replicas"] = json!(all);

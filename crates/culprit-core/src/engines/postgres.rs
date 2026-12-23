@@ -391,6 +391,8 @@ impl super::NativeReplication for Postgres {
     fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
             inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
+            // Every supported version has pg_stat_replication.replay_lag.
+            measures_seconds: Some(|_| true),
             ..Default::default()
         }
     }

@@ -19,10 +19,19 @@ fn inspect(_: &str) -> culprit_model::AdviceSql {
 
 /// Runs the check once: without the delay the bytes decide, and these scans lie between the two answers.
 fn reported(profile: &'static Profile, copy: Replica) -> Vec<Finding> {
+    reported_where(profile, copy, None)
+}
+
+fn reported_where(
+    profile: &'static Profile,
+    copy: Replica,
+    measures_seconds: Option<fn(&ServerInfo) -> bool>,
+) -> Vec<Finding> {
     let scan = ScanFixture::of(profile).pressure(|pressure| pressure.replicas.push(copy)).admit();
     let advice = NativeAdvice {
         stopped: (profile.reporting.replica_lag_kind != ReplicaLagKind::WalSlots).then_some(|| "Its own fix.".into()),
         inspect_slot: Some(inspect),
+        measures_seconds,
     };
     ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap()
 }
@@ -62,6 +71,41 @@ fn a_copy_is_behind_from_half_a_minute_or_a_gigabyte() {
     assert_eq!(behind(Some(0.1), Some(GB), None), Some(Medium));
     assert_eq!(behind(None, Some(GB), Some(3_600.0)), None);
     assert_eq!(behind(Some(30.0), Some(GB), Some(3_600.0)), Some(Medium));
+}
+
+/// Bytes are a measurement of their own where the engine has no seconds. Where it has, without them the copy may be
+/// up to date.
+#[test]
+fn a_copy_is_graded_low_without_the_seconds_its_engine_measures() {
+    let late = |measures, role, seconds| {
+        let mut copy = Replica::new("copy", role);
+        (copy.lag_seconds, copy.lag_bytes) = (seconds, Some(GB));
+        severity(&reported_where(&PROFILE, copy, measures))
+    };
+    use Severity::{High, Low, Medium};
+    assert_eq!(late(None, ReplicaRole::Replica, None), Some(Medium));
+    assert_eq!(late(Some(|_| false), ReplicaRole::Replica, None), Some(Medium));
+    assert_eq!(late(Some(|_| true), ReplicaRole::Replica, None), Some(Low));
+    assert_eq!(late(Some(|_| true), ReplicaRole::Replica, Some(600.0)), Some(High));
+    // Nobody tells a copy its own seconds.
+    assert_eq!(late(Some(|_| true), ReplicaRole::ThisServer, None), Some(Medium));
+}
+
+/// Another database's consumer isn't reported at all, so a copy that may be one never alarms.
+#[test]
+fn a_copy_is_graded_low_until_it_is_known_whose_it_is() {
+    let late = |profile, logical, database: Option<&str>| {
+        let mut copy = Replica::new("copy", ReplicaRole::Replica);
+        (copy.lag_seconds, copy.logical, copy.database) = (Some(600.0), logical, database.map(Into::into));
+        severity(&reported(profile, copy))
+    };
+    use Severity::{High, Low};
+    assert_eq!(late(&KEEPS_LOG_FOR_SLOTS, Some(false), None), Some(High));
+    assert_eq!(late(&KEEPS_LOG_FOR_SLOTS, Some(true), Some("orders")), Some(High));
+    assert_eq!(late(&KEEPS_LOG_FOR_SLOTS, Some(true), None), Some(Low));
+    assert_eq!(late(&KEEPS_LOG_FOR_SLOTS, None, None), Some(Low));
+    // An engine without slots has no such consumers.
+    assert_eq!(late(&PROFILE, None, None), Some(High));
 }
 
 #[test]
@@ -173,7 +217,7 @@ fn a_slot_needs_its_owners_statement() {
         let mut slot = Replica::new("copy", ReplicaRole::Slot);
         slot.wal_status = Some("lost".into());
         let scan = ScanFixture::healthy().pressure(|pressure| pressure.replicas.push(slot)).admit();
-        let advice = NativeAdvice { stopped: None, inspect_slot };
+        let advice = NativeAdvice { inspect_slot, ..NativeAdvice::default() };
         ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap().len()
     };
     assert_eq!(lost(Some(inspect)), 1);
