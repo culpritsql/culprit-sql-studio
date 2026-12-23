@@ -312,6 +312,8 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
             let key = culprit_model::plan::digest(keys.join("|").as_bytes());
             // Request size supplies context, not a workload identity or an elapsed query delay.
             let bulk = !g.write && g.bulk();
+            // Reads of an unknown size may be large ones too.
+            let may_be_bulk = bulk || (!g.write && g.avg_bytes().is_none());
             let shared = g.files.iter().any(|file| {
                 file.scope != Some(FileScope::Database)
                     || file.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database))
@@ -322,7 +324,7 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
                 .and_then(|at| counter_rate_per_day_since(Some(g.ms), &ResetMarker::At(at.clone()), scan.taken_at()));
             // Historical/shared averages do not establish a current incident in this database. A slow read also
             // needs an amount behind it: a thousand old reads on a mostly idle database need no urgent warning.
-            let severity = if bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {
+            let severity = if may_be_bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {
                 Severity::Low
             } else {
                 Severity::Medium

@@ -233,6 +233,7 @@ fn server_checks_change_their_mind_at_the_stated_values() {
     let read_bytes = |bytes: f64| reads_of(30_000.0, 20.0, |file| file.read_bytes = Some(30_000.0 * bytes));
     assert_eq!(severity(read_bytes(65_535.0)), Some(Medium));
     assert_eq!(severity(read_bytes(65_536.0)), Some(Low));
+    assert_eq!(severity(reads_of(30_000.0, 20.0, |file| file.read_bytes = None)), Some(Low));
     assert_eq!(severity(reads_of(30_000.0, 20.0, |file| file.database = Some("other".into()))), Some(Low));
 
     assert_eq!(severity(connection_limit(84.9, 99.9)), None);
