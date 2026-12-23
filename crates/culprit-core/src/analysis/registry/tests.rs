@@ -156,7 +156,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let access = EngineAccess::admitted(engine);
     let original = snapshot.checked_base().unwrap();
     let contributions = Contributions::default();
-    let measured = Scan::open(&original, engine, &contributions).unwrap();
+    let measured = Scan::open(&original, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
     assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Available));
     assert!(CONFIGURATION.can_assess_absence(&measured));
 
@@ -164,7 +164,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let mut fields = original.into_fields();
     fields.settings.clear();
     let base = SnapshotBase::assemble(fields, Coverage::default()).unwrap();
-    let empty = Scan::open(&base, engine, &contributions).unwrap();
+    let empty = Scan::open(&base, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
     assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
     assert!(!CONFIGURATION.can_assess_absence(&empty));
 }

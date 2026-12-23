@@ -1729,8 +1729,8 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   for interactive work. Return one `Box<dyn Provider>` from the registered factory. Use `Workspace::with_provider`
   with the engine ID and its `ProviderRegistration`. The [plugin test](../crates/culprit-workspace/tests/plugin.rs)
   exercises a provider through a full scan and checks refusals for unsupported observations.
-- **A portable check** implements `culprit_check_kit::Check`. Open the admitted scan with
-  `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
+- **A portable check** implements `culprit_check_kit::Check`. Open the admitted scan and its
+  engine's policies with `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
   A [native plugin](../crates/culprit-workspace/tests/check_analysis/plugin.rs) implements
   `culprit_core::Check` and joins the Workspace pipeline through `Workspace::with_check`.
 

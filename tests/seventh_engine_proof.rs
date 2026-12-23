@@ -289,6 +289,7 @@ mod evidence {
     use culprit_check_kit::{
         Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
         Verdict, Wording, Words, check,
+        engine_policy::AnalysisPolicies,
         evidence::RateBasis,
         sections::{SectionDecl, generic},
     };
@@ -617,8 +618,8 @@ mod evidence {
         assert_eq!(section.body.values.len(), 1);
         let contributions = Contributions { sections: vec![section], ..Default::default() };
         let base = snapshot(identity, coverage);
-        let scan = culprit_checks::open_scan(&seventh, &base, &contributions).unwrap();
-        assert!(culprit_checks::open_scan(&other, &base, &contributions).is_err());
+        let scan = culprit_checks::open_scan(&seventh, &base, &contributions, &AnalysisPolicies::default()).unwrap();
+        assert!(culprit_checks::open_scan(&other, &base, &contributions, &AnalysisPolicies::default()).is_err());
 
         let measured = MeasuredAccessCheck(CheckDecl::new(
             CheckId::parse("fixture-measured-access").unwrap(),
@@ -672,7 +673,7 @@ mod evidence {
         // Explicit LanguageContext never leaks state after exit.
         assert_eq!(LanguageContext::current().code(), "en");
         let absent = Contributions::default();
-        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent).unwrap();
+        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent, &AnalysisPolicies::default()).unwrap();
         let only_portable = culprit_checks::analyze(&empty_scan, &seventh, &[&measured]).unwrap();
         assert!(only_portable.is_empty());
     }

@@ -9,6 +9,7 @@ use culprit_model::{
 
 use crate::{
     Check, CheckDecl, ConfigCase, Contributed, Contributions, Scan,
+    engine_policy::AnalysisPolicies,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
     test_support::{ScanFixture, profile},
@@ -28,7 +29,7 @@ fn scan_refuses_a_handle_for_another_engine() {
     let foreign =
         ScanFixture::healthy().with(|fields| fields.server.engine = EngineId::from_static("other-owner")).admit();
     let contributions = Contributions::default();
-    let result = Scan::open(foreign.base(), profile::engine(), &contributions);
+    let result = Scan::open(foreign.base(), profile::engine(), &contributions, &AnalysisPolicies::default());
     assert_eq!(result.err().unwrap().code, culprit_model::Error::from(EngineRefusal::InvalidSource).code);
 }
 
@@ -38,7 +39,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
     let base = fixture.base();
     let engine = profile::engine();
     let empty = Contributions::default();
-    let scan = Scan::open(base, engine, &empty).unwrap();
+    let scan = Scan::open(base, engine, &empty, &AnalysisPolicies::default()).unwrap();
     assert!(scan.config_cases().is_none());
     assert!(scan.dashboard_signals().is_none());
     assert!(scan.jobs().is_none());
@@ -48,7 +49,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
     origin.taken_at = UtcInstant::parse("2026-10-11T13:00:00+01:00").unwrap();
     let slot = Some(Contributed::new(origin.clone(), vec![ConfigCase::WorkloadCaptureOff]));
     let slots = Contributions { config_cases: slot, ..Default::default() };
-    let scan = Scan::open(base, engine, &slots).unwrap();
+    let scan = Scan::open(base, engine, &slots, &AnalysisPolicies::default()).unwrap();
     assert_eq!(scan.config_cases(), Some([ConfigCase::WorkloadCaptureOff].as_slice()));
 
     let malformed = Contributions {
@@ -58,7 +59,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         )),
         ..Default::default()
     };
-    assert!(Scan::open(base, engine, &malformed).is_err());
+    assert!(Scan::open(base, engine, &malformed, &AnalysisPolicies::default()).is_err());
 
     for wrong in [
         SectionProvenance { scan_id: Some("another".into()), ..origin.clone() },
@@ -70,7 +71,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         SectionProvenance { engine: EngineId::from_static("other-owner"), ..origin },
     ] {
         let slots = Contributions { config_cases: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
-        assert!(Scan::open(base, engine, &slots).is_err());
+        assert!(Scan::open(base, engine, &slots, &AnalysisPolicies::default()).is_err());
     }
 }
 
@@ -80,7 +81,7 @@ fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from
     let base = fixture.base();
     let owner = profile::engine();
     let empty = Contributions::default();
-    let scan = Scan::open(base, owner, &empty).unwrap();
+    let scan = Scan::open(base, owner, &empty, &AnalysisPolicies::default()).unwrap();
     assert_eq!(scan.automatic_plan_correction(), None);
     assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
     let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
@@ -91,12 +92,15 @@ fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from
             automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
             ..Default::default()
         };
-        assert_eq!(Scan::open(base, owner, &contributions).unwrap().automatic_plan_correction(), Some(enabled));
+        assert_eq!(
+            Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).unwrap().automatic_plan_correction(),
+            Some(enabled)
+        );
     }
     let contributions =
         Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
     assert!(Scan::check_origins(base, &contributions).is_err());
-    assert!(Scan::open(base, owner, &contributions).is_err());
+    assert!(Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).is_err());
 }
 
 #[test]
@@ -209,7 +213,7 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     let fixture = ScanFixture::healthy().admit();
     let base = fixture.base();
     let slots = Contributions::default();
-    let scan = Scan::open(base, profile::engine(), &slots).unwrap();
+    let scan = Scan::open(base, profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
     let mut declaration = CheckDecl::new(
         CheckId::parse("external-example").unwrap(),
         Category::Queries,

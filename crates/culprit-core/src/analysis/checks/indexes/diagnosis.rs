@@ -281,8 +281,16 @@ mod tests {
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
         let other_pair = other.checked_pair().unwrap();
         let contributions = Contributions::default();
-        let scan = Scan::open(inputs.base(), resolved.engine(), &contributions).unwrap();
-        let another = Scan::open(other_pair.base(), resolved.engine(), &contributions).unwrap();
+        let scan =
+            Scan::open(inputs.base(), resolved.engine(), &contributions, crate::engines::builtin_analysis_policies())
+                .unwrap();
+        let another = Scan::open(
+            other_pair.base(),
+            resolved.engine(),
+            &contributions,
+            crate::engines::builtin_analysis_policies(),
+        )
+        .unwrap();
         let access = EngineAccess::admitted(resolved.engine());
         let plans = CheckEngines::Admitted(&roster).plans();
 

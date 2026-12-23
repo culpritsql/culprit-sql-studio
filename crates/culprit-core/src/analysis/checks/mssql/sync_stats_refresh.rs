@@ -104,7 +104,8 @@ mod tests {
         let mut other = snapshot.clone();
         other.id.push_str("-other");
         let pair = other.checked_pair().unwrap();
-        let scan = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+        let scan =
+            Scan::open(pair.base(), source.engine(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
         assert!(culprit_check_kit::Check::run(&check, &scan).is_err());
     }
 

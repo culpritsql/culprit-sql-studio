@@ -177,7 +177,7 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_check_kit::Contributions;
+    use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
     use culprit_model::{
         Coverage, Environment, Roster, ServerInfo, SnapshotBase, SnapshotBaseFields, UtcInstant,
         resources::{PopulationIntent, ScanRequestSummary},
@@ -257,7 +257,7 @@ mod tests {
             )
             .unwrap();
             let contributions = Contributions::default();
-            let scan = Scan::open(&base, owner, &contributions).unwrap();
+            let scan = Scan::open(&base, owner, &contributions, &AnalysisPolicies::default()).unwrap();
             let diagnosis = LogDiagnosis(Contributed::new(origin.clone(), Vec::new()));
             let err = diagnosis
                 .decide(&scan)

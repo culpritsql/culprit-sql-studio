@@ -47,7 +47,7 @@ fn only_the_first_registration_of_a_check_id_runs() {
     let base = wire.base();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&base.fields().server.engine)).unwrap();
     let contributions = Contributions::default();
-    let scan = open_scan(&roster, base, &contributions).unwrap();
+    let scan = open_scan(&roster, base, &contributions, culprit_core::engines::builtin_analysis_policies()).unwrap();
     let elected = CountedCheck::new();
     let duplicate = CountedCheck::new();
     analyze(&scan, &roster, &[&elected, &duplicate]).unwrap();
@@ -66,9 +66,9 @@ fn replay_checks_run_only_after_the_supplied_roster_admits_the_snapshot() {
     let contributions = Contributions::default();
     let check = CountedCheck::new();
 
-    assert!(open_scan(&excluded, base, &contributions).is_err());
+    assert!(open_scan(&excluded, base, &contributions, culprit_core::engines::builtin_analysis_policies()).is_err());
     assert_eq!(check.calls.load(Ordering::Relaxed), 0);
-    let scan = open_scan(&admitted, base, &contributions).unwrap();
+    let scan = open_scan(&admitted, base, &contributions, culprit_core::engines::builtin_analysis_policies()).unwrap();
     analyze(&scan, &admitted, &[&check]).unwrap();
     assert_eq!(check.calls.load(Ordering::Relaxed), 1);
 }

@@ -690,7 +690,13 @@ fn sqlite_foreign_keys_off_when_declared_and_recorded() {
         let owner = crate::analysis::checks::signals::test_access(draft).resolved();
         let snapshot = crate::Snapshot::try_from(draft.clone()).unwrap();
         let contributions = culprit_check_kit::Contributions::default();
-        let scan = culprit_check_kit::Scan::open(snapshot.base(), owner, &contributions).unwrap();
+        let scan = culprit_check_kit::Scan::open(
+            snapshot.base(),
+            owner,
+            &contributions,
+            crate::engines::builtin_analysis_policies(),
+        )
+        .unwrap();
         culprit_sqlite_knowledge::checks::ConfigDiagnosis
             .run(&scan)
             .unwrap()

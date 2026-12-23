@@ -286,9 +286,8 @@ impl FixtureScan {
     /// Open the scan through the same admission a check gets in production.
     pub fn scan(&self) -> Scan<'_> {
         self.roster.admit_value(&self.base).unwrap();
-        Scan::open(&self.base, self.engine, &self.contributions)
+        Scan::open(&self.base, self.engine, &self.contributions, &self.policies)
             .unwrap()
-            .with_analysis_policies(&self.policies)
             .with_file_stamps(Some(&self.file_stamps))
     }
 

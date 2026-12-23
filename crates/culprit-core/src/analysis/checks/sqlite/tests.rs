@@ -78,12 +78,16 @@ fn bound_file_diagnoses_reject_evidence_from_another_scan() {
 
     let contributions = culprit_check_kit::Contributions::default();
     let pair = source.checked_pair().unwrap();
-    let scan = culprit_check_kit::Scan::open(pair.base(), owner, &contributions).unwrap();
+    let scan =
+        culprit_check_kit::Scan::open(pair.base(), owner, &contributions, crate::engines::builtin_analysis_policies())
+            .unwrap();
     assert!(checks.iter().all(|check| check.run(&scan).is_ok()));
 
     let mut other = source.clone();
     other.id.push_str("-other");
     let pair = other.checked_pair().unwrap();
-    let scan = culprit_check_kit::Scan::open(pair.base(), owner, &contributions).unwrap();
+    let scan =
+        culprit_check_kit::Scan::open(pair.base(), owner, &contributions, crate::engines::builtin_analysis_policies())
+            .unwrap();
     assert!(checks.iter().all(|check| check.run(&scan).is_err()));
 }

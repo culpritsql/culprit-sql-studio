@@ -676,7 +676,9 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
         let pair = snapshot.checked_pair().unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let engine = crate::analysis::checks::signals::test_access(snapshot).resolved();
-        let scan = culprit_check_kit::Scan::open(pair.base(), engine, &supplied).unwrap();
+        let scan =
+            culprit_check_kit::Scan::open(pair.base(), engine, &supplied, crate::engines::builtin_analysis_policies())
+                .unwrap();
         DatabaseWaitWindow::for_scan(&scan)
     };
     assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));

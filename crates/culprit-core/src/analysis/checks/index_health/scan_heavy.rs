@@ -41,7 +41,9 @@ mod tests {
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = Contributions::default();
-        let scan = Scan::open(inputs.base(), source.engine(), &contributions).unwrap();
+        let scan =
+            Scan::open(inputs.base(), source.engine(), &contributions, crate::engines::builtin_analysis_policies())
+                .unwrap();
         let context = super::CheckContext::new(source, &scan).unwrap();
         let scans = context.scans().unwrap();
         let statement_count = scan.base().queries().len();
@@ -54,7 +56,9 @@ mod tests {
         shortened.workload.as_mut().unwrap().queries.pop();
         let other = crate::ResolvedSnapshot::resolve(&shortened, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(other).unwrap();
-        let incomplete = Scan::open(inputs.base(), other.engine(), &contributions).unwrap();
+        let incomplete =
+            Scan::open(inputs.base(), other.engine(), &contributions, crate::engines::builtin_analysis_policies())
+                .unwrap();
         assert_eq!(incomplete.base().queries().len(), statement_count - 1);
         assert!(check.run(&incomplete).is_err());
     }

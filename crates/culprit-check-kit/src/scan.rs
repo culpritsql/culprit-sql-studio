@@ -1,3 +1,4 @@
+use crate::engine_policy::{AnalysisPolicies, PlanAnalysisPolicy};
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::workload::QueryStat;
 use culprit_model::{
@@ -129,13 +130,19 @@ pub struct Scan<'s> {
     contributions: &'s Contributions,
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
-    plan_rules: &'static crate::engine_policy::PlanAnalysisPolicy,
+    plan_rules: &'static PlanAnalysisPolicy,
 }
 
 impl<'s> Scan<'s> {
     /// The caller admits the saved graph and supplies a roster-issued handle for the root.
     /// Contributions must originate in the paired acquisition before a check can see them.
-    pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
+    /// The policies say how the scan's engine wants its evidence read.
+    pub fn open(
+        base: &'s SnapshotBase,
+        engine: Engine,
+        contributions: &'s Contributions,
+        policies: &AnalysisPolicies,
+    ) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
         Self::check_origins(base, contributions)?;
         let scan = Self {
@@ -144,7 +151,7 @@ impl<'s> Scan<'s> {
             contributions,
             file_stamps: None,
             application_positions: OnceLock::new(),
-            plan_rules: &crate::engine_policy::PlanAnalysisPolicy::DEFAULT,
+            plan_rules: policies.plan_for_engine(engine),
         };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
@@ -157,13 +164,7 @@ impl<'s> Scan<'s> {
         Ok(scan)
     }
 
-    /// Keep a standalone scan portable until the host supplies its analysis registry.
-    pub fn with_analysis_policies(mut self, policies: &crate::engine_policy::AnalysisPolicies) -> Self {
-        self.plan_rules = policies.plan_for_engine(self.engine);
-        self
-    }
-
-    pub fn plan_rules(&self) -> &'static crate::engine_policy::PlanAnalysisPolicy {
+    pub fn plan_rules(&self) -> &'static PlanAnalysisPolicy {
         self.plan_rules
     }
 

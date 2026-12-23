@@ -144,8 +144,8 @@ fn posture_input_from_one_acquisition_cannot_answer_another() {
     let original = original.checked_pair().unwrap();
     let another = another.checked_pair().unwrap();
     let slots = Contributions::default();
-    let same = Scan::open(original.base(), owner, &slots).unwrap();
-    let different = Scan::open(another.base(), owner, &slots).unwrap();
+    let same = Scan::open(original.base(), owner, &slots, crate::engines::builtin_analysis_policies()).unwrap();
+    let different = Scan::open(another.base(), owner, &slots, crate::engines::builtin_analysis_policies()).unwrap();
     let observed = culprit_model::PostureSnapshot { public_network_access: Some(true), ..Default::default() };
     let input = PostureInput::bind(original.base(), Some(&observed));
     let bound = public_endpoint::bind(input);

@@ -2,18 +2,23 @@
 
 use std::collections::BTreeSet;
 
-use culprit_check_kit::{Check, CheckDecl, Contributions, Scan};
+use culprit_check_kit::{Check, CheckDecl, Contributions, Scan, engine_policy::AnalysisPolicies};
 use culprit_model::{CheckId, Result, Roster, SnapshotBase, finding::Finding, roster::collect_claims};
 
 /// The host authenticates the original, reconstructs the base, and attaches only proven contributions.
-pub fn open_scan<'s>(roster: &Roster, base: &'s SnapshotBase, contributions: &'s Contributions) -> Result<Scan<'s>> {
+pub fn open_scan<'s>(
+    roster: &Roster,
+    base: &'s SnapshotBase,
+    contributions: &'s Contributions,
+    policies: &AnalysisPolicies,
+) -> Result<Scan<'s>> {
     // Preflight both typed inputs before any roster lookup. Scan checks each contribution's exact origin.
     let claims = collect_claims(base)?;
     collect_claims(contributions)?;
     Scan::check_origins(base, contributions)?;
     let owner = roster.require(&base.fields().server.engine)?;
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(drop))?;
-    Scan::open(base, owner, contributions)
+    Scan::open(base, owner, contributions, policies)
 }
 
 /// A complete scan admitted against the roster that will validate each diagnosis.

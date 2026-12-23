@@ -23,7 +23,13 @@ mod tests {
         let resolved = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
         let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
-        let scan = culprit_checks::open_scan(&roster, inputs.base(), &contributions).unwrap();
+        let scan = culprit_checks::open_scan(
+            &roster,
+            inputs.base(),
+            &contributions,
+            crate::engines::builtin_analysis_policies(),
+        )
+        .unwrap();
         let mut findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
         findings.iter_mut().find(|f| f.id == "plan-regression:8").unwrap().facts.plan_timeline.take().unwrap()
     }
@@ -129,7 +135,9 @@ mod tests {
             let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
             let slots = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
-            let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
+            let scan =
+                culprit_checks::open_scan(&roster, inputs.base(), &slots, crate::engines::builtin_analysis_policies())
+                    .unwrap();
             let findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
             let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
             assert!(regression.facts.nothing_to_check.is_none());
@@ -278,7 +286,9 @@ mod tests {
         let resolved = crate::ResolvedSnapshot::open(&live.snapshot, &roster, engine).unwrap();
         let inputs = ScanInputs::new(resolved).unwrap();
         let slots = inputs.contributions(supplied).unwrap();
-        let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
+        let scan =
+            culprit_checks::open_scan(&roster, inputs.base(), &slots, crate::engines::builtin_analysis_policies())
+                .unwrap();
         let regression = PlanRegression::bind(inputs.base());
         assert!(std::ptr::eq(
             crate::analysis::checks::KitCheck::declaration(&super::PlanRegressionCheck),
@@ -294,7 +304,9 @@ mod tests {
         assert_eq!(owner_facts.plan_baseline, live_regression.facts.plan_baseline);
 
         let copy = live.snapshot.checked_pair().unwrap();
-        let other_scan = culprit_checks::open_scan(&roster, copy.base(), &slots).unwrap();
+        let other_scan =
+            culprit_checks::open_scan(&roster, copy.base(), &slots, crate::engines::builtin_analysis_policies())
+                .unwrap();
         assert!(culprit_checks::analyze(&other_scan, &roster, &[&regression]).is_err());
         assert!(culprit_checks::analyze(&other_scan, &roster, &[&advice]).is_err());
     }

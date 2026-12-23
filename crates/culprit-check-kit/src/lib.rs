@@ -3,7 +3,7 @@
 //! An external consumer receives the admitted inputs and can produce a model finding directly.
 //!
 //! ```
-//! use culprit_check_kit::{Check, Contributions, Scan};
+//! use culprit_check_kit::{Check, Contributions, Scan, engine_policy::AnalysisPolicies};
 //! use culprit_model::{Engine, Result, SnapshotBase, finding::Finding};
 //!
 //! fn analyze(
@@ -11,8 +11,9 @@
 //!     base: &SnapshotBase,
 //!     engine: Engine,
 //!     contributions: &Contributions,
+//!     policies: &AnalysisPolicies,
 //! ) -> Result<Vec<Finding>> {
-//!     check.run(&Scan::open(base, engine, contributions)?)
+//!     check.run(&Scan::open(base, engine, contributions, policies)?)
 //! }
 //! ```
 //!

@@ -53,7 +53,7 @@ fn with_context<T>(
     let pair = draft.checked_pair().expect("portable test snapshot");
     let base = pair.base();
     let supplied = culprit_check_kit::Contributions::default();
-    let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
+    let scan = Scan::open(base, access.resolved(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let diagnosis = bind(source, catalog).unwrap();
@@ -83,7 +83,8 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let roster = culprit_portable_roster::builtin_roster();
     let access = test_access(snapshot);
     let supplied = culprit_check_kit::Contributions::default();
-    let scan = Scan::open(pair.base(), access.resolved(), &supplied).unwrap();
+    let scan =
+        Scan::open(pair.base(), access.resolved(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     let source = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let diagnosis = bind(source, catalog).unwrap();
@@ -100,7 +101,8 @@ fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metada
     let source = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let supplied = culprit_check_kit::Contributions::default();
     let pair = snapshot.checked_pair().unwrap();
-    let scan = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+    let scan =
+        Scan::open(pair.base(), source.engine(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let heavy = bind(source, catalog.clone()).unwrap();
     let log = crate::analysis::checks::signals::log_volume::bind(source, catalog);
@@ -110,7 +112,8 @@ fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metada
     let mut other = snapshot.clone();
     other.indexes.clear();
     let pair = other.checked_pair().unwrap();
-    let foreign = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+    let foreign =
+        Scan::open(pair.base(), source.engine(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     assert!(heavy.decide(&foreign).is_err());
     assert!(log.decide(&foreign).is_err());
 }
