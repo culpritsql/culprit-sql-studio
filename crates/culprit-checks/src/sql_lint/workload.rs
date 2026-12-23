@@ -1,5 +1,5 @@
 //! Evidence for DDL that would break active statements.
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use culprit_check_kit::{
     sql_lint::{
@@ -85,6 +85,50 @@ where
             .filter(|query| query.touches(&target, column, limitations))
             .map(|query| QueryRef { id: query.id.to_owned(), plan_node: None, note: None })
             .collect()
+    }
+}
+
+/// Remembers each answer. A review is worded a second time for its recipes, and that search would find the same.
+pub(super) struct SearchedOnce<'a> {
+    workload: &'a dyn SqlLintWorkload,
+    answers: Mutex<Vec<Answer>>,
+}
+
+struct Answer {
+    asked: (String, String, Option<String>),
+    queries: Vec<QueryRef>,
+    limitations: Vec<SqlLintLimitation>,
+}
+
+impl<'a> SearchedOnce<'a> {
+    pub(super) fn new(workload: &'a dyn SqlLintWorkload) -> Self {
+        Self { workload, answers: Mutex::default() }
+    }
+}
+
+impl SqlLintWorkload for SearchedOnce<'_> {
+    fn active_queries_touching(&self, schema: &str, table: &str, column: Option<&str>) -> Vec<QueryRef> {
+        self.active_queries_touching_with_limitations(schema, table, column, &mut Vec::new())
+    }
+
+    fn active_queries_touching_with_limitations(
+        &self,
+        schema: &str,
+        table: &str,
+        column: Option<&str>,
+        limitations: &mut Vec<SqlLintLimitation>,
+    ) -> Vec<QueryRef> {
+        let asked = (schema.to_owned(), table.to_owned(), column.map(str::to_owned));
+        let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = answers.iter().position(|answer| answer.asked == asked).unwrap_or_else(|| {
+            let mut limitations = Vec::new();
+            let queries =
+                self.workload.active_queries_touching_with_limitations(schema, table, column, &mut limitations);
+            answers.push(Answer { asked, queries, limitations });
+            answers.len() - 1
+        });
+        limitations.extend(answers[known].limitations.iter().cloned());
+        answers[known].queries.clone()
     }
 }
 

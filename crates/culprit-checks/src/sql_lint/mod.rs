@@ -93,7 +93,8 @@ pub fn try_lint_sql_with(
     contribution: &SqlLintContribution,
     workload: &dyn SqlLintWorkload,
 ) -> std::result::Result<SqlLintOutcome, SqlLintRefusal> {
-    let lint = || lint_script(check_id, catalog, sql, profile, contribution, workload);
+    let workload = workload::SearchedOnce::new(workload);
+    let lint = || lint_script(check_id, catalog, sql, profile, contribution, &workload);
     let mut outcome = lint()?;
     let (recorded, recording) = culprit_model::i18n::record(lint);
     for (finding, recorded) in outcome.findings.iter_mut().zip(&recorded?.findings) {
