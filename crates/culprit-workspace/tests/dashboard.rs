@@ -524,6 +524,31 @@ async fn renaming_a_connection_keeps_its_saved_dashboard_refreshable() {
     assert!(refreshed.error.is_none());
 }
 
+#[tokio::test]
+async fn a_saved_report_has_the_name_and_environment_its_connection_has_today() {
+    let f = fixture("renamed-report", Ok(recorded()));
+    let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    report.snapshot.connection = "replayed".into();
+    report.snapshot.environment = culprit_model::Environment::Production;
+    culprit_workspace::reports::save(&f.ws.reports().directory("replayed").unwrap(), &report).unwrap();
+    f.ws.connections().rename("replayed", "renamed").unwrap();
+
+    // A brief says which connection to scan again, so each of its readers has to know the new name.
+    let id = &report.snapshot.id;
+    let today = f.ws.connections().get("renamed").unwrap().environment;
+    assert_ne!(today, report.snapshot.environment);
+    for read in [
+        f.ws.require_local_saved_report("renamed").unwrap().report().unwrap().unwrap(),
+        f.ws.require_local_saved_report("renamed").unwrap().select(|_| Ok(())).unwrap().unwrap().0,
+        f.ws.reports().select_at("renamed", id, |_| Ok(())).unwrap().0,
+        f.ws.reports().at("renamed", id).unwrap(),
+        f.ws.reports().latest("renamed", Default::default()).unwrap().unwrap(),
+        f.ws.agent_read("renamed").unwrap().report(None, None).unwrap().unwrap(),
+    ] {
+        assert_eq!((read.snapshot.connection.as_str(), read.snapshot.environment), ("renamed", today));
+    }
+}
+
 #[test]
 fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state() {
     use serde_json::Value;

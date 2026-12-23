@@ -170,9 +170,7 @@ impl crate::Workspace {
         let load = |route: &crate::connection::SavedRoute| -> Result<Report> {
             let saved =
                 self.connections().while_current(route, || self.reports().report_on(route, None, None, None))?;
-            let mut report = saved.ok_or_else(|| no_saved_report(&route.name))?;
-            report.snapshot.connection = route.name.clone();
-            Ok(report)
+            saved.ok_or_else(|| no_saved_report(&route.name))
         };
         let (a, b) = (load(&a.route()?)?, load(&b.route()?)?);
         let (a_engine, _) = self.reports().view_scope(&a)?;
@@ -299,6 +297,16 @@ impl<'a> RouteSelection<'a> {
     }
 }
 
+/// A saved report keeps the connection's name and environment from the day of the scan. A reader needs the ones it has
+/// today: a brief says which command to run, and after a rename the old name finds nothing.
+fn known_today(mut report: Report, name: &str, row: Option<&crate::store::StoredConnection>) -> Report {
+    report.snapshot.connection = name.to_owned();
+    if let Some(row) = row {
+        report.snapshot.environment = row.environment;
+    }
+    report
+}
+
 struct RouteReportInput {
     path: std::path::PathBuf,
     input: analysis::Input,
@@ -354,12 +362,13 @@ impl Reports<'_> {
     fn analyze_saved_file(
         &self,
         path: &std::path::Path,
+        name: &str,
         row: Option<&crate::store::StoredConnection>,
     ) -> Result<Report> {
         let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
         input.validate_retained_binding()?;
         self.bind_saved_input(&mut input, row.filter(|_| owned))?;
-        self.replay_route_input(path, input)
+        Ok(known_today(self.replay_route_input(path, input)?, name, row))
     }
 
     pub(crate) async fn background<T: Send + 'static>(
@@ -400,7 +409,7 @@ impl Reports<'_> {
     pub fn latest(&self, name: &str, options: ReportOptions<'_>) -> Result<Option<Report>> {
         let (directory, row) = self.try_reports_target(name)?;
         let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
-        self.analyze_saved_file(&path, row.as_ref()).map(Some)
+        self.analyze_saved_file(&path, name, row.as_ref()).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -428,7 +437,7 @@ impl Reports<'_> {
         else {
             return Ok(None);
         };
-        self.replay_route_input(&path, input).map(Some)
+        Ok(Some(known_today(self.replay_route_input(&path, input)?, &route.name, Some(&route.stored))))
     }
 
     fn route_report_input(
@@ -493,7 +502,7 @@ impl Reports<'_> {
     ) -> Result<Option<(Report, T)>> {
         let (directory, row) = self.try_reports_target(name)?;
         let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
-        self.select_from_saved_file(&path, row.as_ref(), select).map(Some)
+        self.select_from_saved_file(&path, name, row.as_ref(), select).map(Some)
     }
 
     pub fn select_from_file<T>(
@@ -509,12 +518,14 @@ impl Reports<'_> {
     fn select_from_saved_file<T>(
         &self,
         path: &std::path::Path,
+        name: &str,
         row: Option<&crate::store::StoredConnection>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
         self.bind_saved_input(&mut input, row.filter(|_| owned))?;
-        self.select_from_input(path, input, select)
+        let (report, selected) = self.select_from_input(path, input, select)?;
+        Ok((known_today(report, name, row), selected))
     }
 
     pub(crate) fn select_from_route<T>(
@@ -537,7 +548,7 @@ impl Reports<'_> {
         if let Some(collected) = collected {
             reports::attach_selected_collection(&path, &mut report, collected, self.roster)?;
         }
-        Ok(Some((report, selected)))
+        Ok(Some((known_today(report, &route.name, Some(&route.stored)), selected)))
     }
 
     fn select_from_input<T>(
@@ -564,7 +575,8 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (directory, row) = self.try_reports_target(name)?;
-        self.select_from_saved_file(&report_path_at(&directory, name, report_id, None)?, row.as_ref(), select)
+        let path = report_path_at(&directory, name, report_id, None)?;
+        self.select_from_saved_file(&path, name, row.as_ref(), select)
     }
 
     pub(crate) fn latest_comparison_report(&self, route: &crate::connection::SavedRoute) -> Result<Option<Report>> {
@@ -797,7 +809,7 @@ impl Reports<'_> {
     pub fn at(&self, name: &str, report_id: &str) -> Result<Report> {
         let (directory, row) = self.try_reports_target(name)?;
         let path = report_path_at(&directory, name, report_id, None)?;
-        self.analyze_saved_file(&path, row.as_ref())
+        self.analyze_saved_file(&path, name, row.as_ref())
     }
 
     fn selected(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<Report>> {
