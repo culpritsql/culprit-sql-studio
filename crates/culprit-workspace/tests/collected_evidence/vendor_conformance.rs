@@ -414,7 +414,7 @@ fn suspect_page_contracts() -> Vec<Value> {
 // Compiled source/semantic/consumer owners for the same original scheduler corpus, not native qualification.
 fn scheduler_contracts() -> Vec<Value> {
     vec![
-        json!({"path":"crates/culprit-core/src/telemetry/counters/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/counters/schedulers.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/resources/schedulers.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/resources/reads/schedulers/fields.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/resources/reads/schedulers/fields.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/resources/instance/report/operational.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/resources/instance/report/operational.rs")))}),
         json!({"path":"crates/culprit-core/src/retained_synthesis/collected_resources/mssql/instance_resources.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/retained_synthesis/collected_resources/mssql/instance_resources.rs")))}),
