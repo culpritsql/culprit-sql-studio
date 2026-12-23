@@ -8,58 +8,18 @@ use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 use futures_util::future::LocalBoxFuture;
 use serde_json::json;
-#[cfg(test)]
-use std::time::Duration;
 use std::{fmt::Debug, path::Path};
 
 mod selection;
 
 const DIAGNOSTIC_QUERY_CAP: u32 = 3;
 const EXACT_PHASE_QUERY_CAP: u32 = 2;
-#[cfg(test)]
-const EXACT_WINDOW_QUERY_CAP: u32 = 2 * EXACT_PHASE_QUERY_CAP;
-#[cfg(test)]
-const QUIET_INTERVAL_MS: u64 = 250;
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(in super::super) enum ExactCachePresence {
     Matched,
     NotFound,
-}
-#[cfg(test)]
-#[derive(Debug, serde::Serialize)]
-pub(in super::super) struct ExactCacheQuietWindow {
-    before: ExactCachePresence,
-    after: ExactCachePresence,
-    quiet_interval_ms: u64,
-    metadata_query_cap: u32,
-    metadata_reader_retired_between_checks: bool,
-    // Reader-local driver acquisition generations, never native session/login/physical-socket identities.
-    before_driver_generation_bookkeeping: Option<u64>,
-    after_driver_generation_bookkeeping: Option<u64>,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy)]
-enum CacheBoundary {
-    Before,
-    After,
-}
-#[cfg(test)]
-impl CacheBoundary {
-    fn receipt_name(self) -> &'static str {
-        match self {
-            Self::Before => "exact-cache-before-reader-retirement",
-            Self::After => "exact-cache-after-reader-reopen",
-        }
-    }
-}
-#[cfg(test)]
-#[derive(Debug, serde::Serialize)]
-struct ExactCachePhase {
-    presence: ExactCachePresence,
-    driver_connection_generation_bookkeeping: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -155,97 +115,6 @@ impl Probe {
             observed
         })
     }
-
-    /// The same pool owns two sequential original readers. One common window bounds both checks and
-    /// the cancellable quiet interval; the before reader settles before the after reader can be admitted.
-    #[cfg(test)]
-    pub(in super::super) async fn observe_exact_cache_without_collection(
-        &self,
-        original: &CachedStatementContext,
-        directory: &Path,
-    ) -> Result<ExactCacheQuietWindow> {
-        owned_case::require_active(&self.cancellation)?;
-        let policy = reader_budget();
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(policy.total_timeout_ms));
-        let before = self.observe_exact_boundary(original, directory, deadline, CacheBoundary::Before).await?;
-        owned_case::until_cancelled(&self.cancellation, async {
-            tokio::time::sleep(Duration::from_millis(QUIET_INTERVAL_MS)).await;
-            Ok(())
-        })
-        .await?;
-        let after = self.observe_exact_boundary(original, directory, deadline, CacheBoundary::After).await?;
-        owned_case::require_active(&self.cancellation)?;
-        Ok(ExactCacheQuietWindow {
-            before: before.presence,
-            after: after.presence,
-            quiet_interval_ms: QUIET_INTERVAL_MS,
-            metadata_query_cap: EXACT_WINDOW_QUERY_CAP,
-            metadata_reader_retired_between_checks: true,
-            before_driver_generation_bookkeeping: before.driver_connection_generation_bookkeeping,
-            after_driver_generation_bookkeeping: after.driver_connection_generation_bookkeeping,
-        })
-    }
-
-    #[cfg(test)]
-    async fn observe_exact_boundary(
-        &self,
-        original: &CachedStatementContext,
-        directory: &Path,
-        deadline: tokio::time::Instant,
-        boundary: CacheBoundary,
-    ) -> Result<ExactCachePhase> {
-        owned_case::require_active(&self.cancellation)?;
-        let budget = exact_boundary_budget(deadline.saturating_duration_since(tokio::time::Instant::now()))?;
-        let native_reader = self.native_work.reader();
-        let mut reader = ReadSession::new(self.pool.clone(), budget);
-        let outcome = AssertUnwindSafe(async {
-            let mut admitted = owned_case::AdmittedRead::new(&mut reader, &self.cancellation);
-            phase(boundary.receipt_name(), &admitted);
-            let presence = match boundary {
-                CacheBoundary::Before => {
-                    metadata::read(&mut admitted, self.object, Some(original)).await?;
-                    ExactCachePresence::Matched
-                }
-                CacheBoundary::After => {
-                    if metadata::find(&mut admitted, self.object, Some(original)).await?.is_some() {
-                        ExactCachePresence::Matched
-                    } else {
-                        ExactCachePresence::NotFound
-                    }
-                }
-            };
-            Ok::<_, culprit_model::Error>(ExactCachePhase {
-                presence,
-                driver_connection_generation_bookkeeping: admitted.connection_generation(),
-            })
-        })
-        .catch_unwind()
-        .await;
-        let observed = settle_observation(
-            &mut reader,
-            native_reader,
-            outcome,
-            directory,
-            boundary.receipt_name(),
-            EXACT_PHASE_QUERY_CAP,
-            self.projection,
-        )
-        .await?;
-        owned_case::require_active(&self.cancellation)?;
-        Ok(observed)
-    }
-}
-
-#[cfg(test)]
-fn exact_boundary_budget(remaining: Duration) -> Result<CollectionBudget> {
-    let mut budget = reader_budget();
-    let remaining_ms = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(remaining_ms);
-    if budget.total_timeout_ms == 0 {
-        return Err(CollectionStop::TimedOut.error());
-    }
-    budget.max_queries = EXACT_PHASE_QUERY_CAP;
-    Ok(budget)
 }
 
 async fn settle_observation<T: serde::Serialize + Debug>(
@@ -291,30 +160,4 @@ async fn settle_observation<T: serde::Serialize + Debug>(
     }
     receipt?;
     Ok(observed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn reopened_reader_consumes_only_the_common_window_remainder_and_original_bounds() {
-        let original = reader_budget();
-        assert_eq!(CacheSelection::Original.query_cap(), 2);
-        assert_eq!(CacheSelection::CurrentModule.query_cap(), 3);
-        let small = exact_boundary_budget(Duration::from_millis(17)).unwrap();
-        assert_eq!(small.total_timeout_ms, 17);
-        assert_eq!(small.max_queries, 2);
-        assert_eq!(small.statement_timeout_ms, original.statement_timeout_ms);
-        assert_eq!(small.max_snapshot_rows, original.max_snapshot_rows);
-        assert_eq!(small.page_bytes, original.page_bytes);
-        assert_eq!(small.total_bytes, original.total_bytes);
-        assert_eq!(
-            exact_boundary_budget(Duration::from_secs(u64::from(u32::MAX))).unwrap().total_timeout_ms,
-            original.total_timeout_ms
-        );
-        for elapsed in [Duration::ZERO, Duration::from_nanos(999_999)] {
-            let error = exact_boundary_budget(elapsed).unwrap_err();
-            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-        }
-    }
 }
