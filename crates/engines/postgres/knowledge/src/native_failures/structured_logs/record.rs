@@ -63,8 +63,8 @@ pub struct NativeSessionLine<'a> {
     pub line_number: &'a str,
 }
 
-/// Native/private parser output. Arbitrary message/detail/context and client labels must not be exported unchanged;
-/// the ingestion adapter owns privacy policy and uses DefinitionPayload::sql for retained SQL.
+/// Native/private parser output. A message, its detail and its context can hold values and must not be exported
+/// unchanged; the ingestion adapter owns privacy policy and uses DefinitionPayload::sql for retained SQL.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostgresLogRecord {
     pub position: u32,
@@ -103,8 +103,8 @@ impl PostgresLogRecord {
         })
     }
 
-    /// Consume private parser output into the safe export contract. Free-form diagnostics and client labels are
-    /// deliberately omitted, and retained SQL uses the same redaction boundary as ordinary collected definitions.
+    /// Consume private parser output into the safe export contract. Free-form diagnostics are deliberately omitted,
+    /// and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_observation(self) -> Result<PostgresLogFailureObservation> {
         let grammar = PROFILE.grammar();
         let statement = statement_payload(self.statement.as_deref(), grammar);
@@ -137,6 +137,7 @@ impl PostgresLogRecord {
             query_id: self.query_id,
             leader_process_id: self.leader_process_id,
             backend_type: self.backend_type,
+            client: self.client,
             statement,
             deadlock: None,
         };

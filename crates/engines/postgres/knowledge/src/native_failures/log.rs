@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     EngineOwners, Result,
-    plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
+    plan::{
+        ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern,
+        failure_position_key,
+    },
     sql::{redact_identifier_chain_for_grammar, redact_sql_for_grammar},
     time::canonical_time,
 };
@@ -49,6 +52,7 @@ pub struct PostgresLogFailureObservation {
     pub query_id: Option<String>,
     pub leader_process_id: Option<String>,
     pub backend_type: Option<String>,
+    pub client: ActivityClient,
     pub statement: DefinitionPayload,
     pub deadlock: Option<PostgresLogDeadlock>,
 }
@@ -107,6 +111,7 @@ impl PostgresLogFailureObservation {
             && self.query_id.as_deref().is_none_or(query_id)
             && self.leader_process_id.as_deref().is_none_or(process_id)
             && self.backend_type.as_deref().is_none_or(|value| native_text(value, 128))
+            && self.client.is_valid()
             && valid_statement(&self.statement)
             && self.deadlock.as_ref().is_none_or(|graph| self.valid_deadlock(graph))
     }
@@ -127,8 +132,6 @@ impl PostgresLogFailureObservation {
     /// and qualified clocks. The original observation retains native context for a granted display.
     fn redact_for_sharing(&mut self) {
         self.redact();
-        self.database = None;
-        self.backend_type = None;
         self.severity = self.severity.take().filter(|label| {
             matches!(label.as_str(), "ERROR" | "FATAL" | "PANIC" | "WARNING" | "NOTICE" | "INFO" | "LOG" | "DEBUG")
         });
@@ -330,6 +333,7 @@ mod tests {
             query_id: Some("-9007199254740993".into()),
             leader_process_id: Some("0".into()),
             backend_type: Some("client backend".into()),
+            client: ActivityClient { application: Some("billing".into()), user: Some("reader".into()), host: None },
             statement: DefinitionPayload::sql_with_grammar(
                 "SELECT 'private-token' FROM items WHERE id = 42",
                 PROFILE.grammar(),

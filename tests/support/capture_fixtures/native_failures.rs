@@ -65,6 +65,11 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
         query_id: Some(i64::MIN.to_string()),
         leader_process_id: Some("0".into()),
         backend_type: Some("client backend".into()),
+        client: ActivityClient {
+            application: Some("orders-api".into()),
+            user: Some("app_writer".into()),
+            host: Some("client.invalid".into()),
+        },
         statement,
         deadlock: None,
     };

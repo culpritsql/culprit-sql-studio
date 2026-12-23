@@ -80,11 +80,6 @@ impl culprit_model::native_failures::NativeFailureEvent for MssqlExtendedEventOb
     fn redact_event(&mut self) {
         self.redact();
     }
-    fn redact_event_for_sharing(&mut self) {
-        self.redact();
-        self.client = None;
-        self.database = None;
-    }
 }
 
 impl MssqlExtendedEventObservation {

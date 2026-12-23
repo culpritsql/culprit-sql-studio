@@ -2,7 +2,7 @@ use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
-use culprit_model::plan::MAX_NATIVE_FAILURE_OBSERVATIONS;
+use culprit_model::plan::{ActivityClient, MAX_NATIVE_FAILURE_OBSERVATIONS};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -256,6 +256,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
         query_id: None,
         leader_process_id: None,
         backend_type: None,
+        client: ActivityClient { application: None, user: None, host: None },
         statement: statement(engine_ids::POSTGRES),
         deadlock: None,
     };

@@ -851,8 +851,8 @@ resolving credentials or querying a server. The provider's parser, safe native o
 explanations are shared with other consumers. Byte, record and field limits preserve valid observations while
 reporting parse gaps. A file digest identifies the supplied bytes, never a server or incident. Native clock
 qualifications and process/session identifiers remain distinct from the local read bounds; a database label in a
-record does not bind it to a current database. Raw messages and client labels are omitted, statements are redacted,
-and deadlock graphs require supported native edges forming one closed cycle.
+record does not bind it to a current database. The login, application and host stay, raw messages are omitted,
+statements are redacted, and deadlock graphs require supported native edges forming one closed cycle.
 Recorded worker waits are accumulated native durations, not exclusive portions of statement elapsed time. Keep their
 totals when parallel workers overlap, including when the sum exceeds elapsed time. A mean divides that recorded total
 by its matching execution count; it identifies neither a particular slow execution nor the longest execution's wait.
