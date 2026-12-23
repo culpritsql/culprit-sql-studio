@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 use super::pressure_checks as kit;
 
 mod recorded;
-pub use recorded::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS, QueuePoint};
+pub use recorded::QueuePoint;
 
 const MINUTE_MS: f64 = 60_000.0;
 

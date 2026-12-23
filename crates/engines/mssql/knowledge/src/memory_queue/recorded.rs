@@ -20,8 +20,8 @@ use culprit_model::{
 use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
 
 const MAX_AFFECTED_REQUESTS: usize = 3;
-pub const MAX_DISPLAYED_CONTEXTS: usize = 5;
-pub const MAX_STATEMENT_CHARACTERS: usize = 512;
+const MAX_DISPLAYED_CONTEXTS: usize = 5;
+const MAX_STATEMENT_CHARACTERS: usize = 512;
 const MIN_CONCURRENT_RESERVATIONS: usize = 2;
 
 /// Counts come from every qualified participant at this point. Only the bounded
@@ -337,3 +337,6 @@ fn text_metric(key: &str, value: impl Into<String>) -> culprit_check_kit::Metric
         value: culprit_check_kit::MetricValue::Text(value.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;
