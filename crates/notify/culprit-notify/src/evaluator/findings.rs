@@ -78,6 +78,7 @@ impl TrackedFinding {
             environment: self.environment.as_deref(),
             observed_at,
             culprit_query,
+            availability: None,
         }
     }
 }

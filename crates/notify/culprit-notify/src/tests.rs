@@ -1306,6 +1306,45 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
 }
 
 #[test]
+fn an_availability_alert_says_the_state_and_no_other_word_of_the_batch() {
+    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+    let headline = |state: &str| {
+        let mut availability = sample_availability("2026-11-25T12:00:00Z");
+        availability.state = state.into();
+        availability.context_issues = ["login-alice", "tenant-4217", "host-web-2"].map(String::from).to_vec();
+        let batch = AlertBatchInput {
+            evaluated_at: "2026-11-25T12:00:00Z".into(),
+            availability: vec![availability],
+            ..Default::default()
+        };
+        let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
+        let wire = serde_json::to_string(&events).unwrap();
+        for private in ["alice", "4217", "web-2"] {
+            assert!(!wire.contains(private), "{wire}");
+        }
+        events[0].headline.clone()
+    };
+    let title = |state: &str| format!("Evidence availability degraded on billing-prod ({state})");
+    assert_eq!(headline("stale"), title("stale"));
+    assert_eq!(headline("collector-failing"), title("collector-failing"));
+    assert_eq!(headline("observed"), title("partial"), "current evidence with a gap");
+    assert_eq!(headline("stale for alice"), title(culprit_model::REDACTED_PLACEHOLDER));
+
+    // The words are written again from the facts when a waiting alert is read back.
+    let batch = AlertBatchInput {
+        evaluated_at: "2026-11-25T12:00:00Z".into(),
+        availability: vec![sample_availability("2026-11-25T12:00:00Z")],
+        ..Default::default()
+    };
+    let state = stage_routed_batch(batch);
+    assert_eq!(state.pending_deliveries[0].event.headline, title("stale"));
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
+    store.save(&state).unwrap();
+    assert_eq!(store.load().unwrap().state, state);
+}
+
+#[test]
 fn alert_publication_shows_two_names_withholds_other_text_and_rejects_it_on_journal_replay() {
     const PRIVATE: &str = "QqPrivateAlert7cX2";
     let at = "2026-11-25T12:00:00Z";

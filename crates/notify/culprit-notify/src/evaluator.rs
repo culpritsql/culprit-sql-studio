@@ -356,6 +356,7 @@ impl AlertEvaluator {
                 environment: regression.environment.as_deref(),
                 culprit_query: regression.query_sql.as_deref(),
                 observed_at,
+                availability: None,
             }));
         }
         Ok(())
@@ -397,6 +398,8 @@ fn availability_event(
         environment: item.environment.as_deref(),
         culprit_query: None,
         observed_at,
+        // Evidence that is current but has a gap is what the status query calls partial.
+        availability: degraded.then_some(if item.state == "observed" { "partial" } else { item.state.as_str() }),
     })
 }
 

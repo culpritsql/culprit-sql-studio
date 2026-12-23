@@ -9,6 +9,25 @@ const MAX_QUERY_CHARS: usize = 2048;
 const MAX_NAME_CHARS: usize = 128;
 const CORRELATION_DIGEST_HEX: usize = 32;
 
+/// What Culprit's own status query calls the evidence of a resource. A batch comes from outside, so any other word in
+/// its place stays hidden.
+const AVAILABILITY_STATES: [&str; 14] = [
+    "observed",
+    "stale",
+    "partial",
+    "incomplete-output",
+    "collector-failing",
+    "rules-unavailable",
+    "unknown-clock",
+    "clock-boundary",
+    "invalid-max-age",
+    "head-interpretation-unavailable",
+    "first-observation-unavailable",
+    "unknown-label",
+    "ambiguous-label",
+    "no-published-analysis",
+];
+
 /// Untrusted alert fields. Only a sanitized event may enter a delivery route.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,12 +80,13 @@ impl RedactedAlertEvent {
             environment: self.environment.as_deref(),
             observed_at: &self.observed_at,
             culprit_query: self.culprit_query.as_deref(),
+            availability: None,
         }
     }
 
     // Only closed category/transition facts can select a frame. None of the free text on *AlertInput
     // distinguishes a product sentence from untrusted engine text.
-    fn public_words(&self) -> (String, String) {
+    fn public_words(&self, availability: Option<&str>) -> (String, String) {
         let alias = &self.resource_alias;
         let headline = match self.category {
             AlertCategory::EvidenceAvailability => {
@@ -76,8 +96,9 @@ impl RedactedAlertEvent {
                         t!("notify.event.availability_recovered_summary", alias = alias),
                     )
                 } else {
+                    let state = availability.unwrap_or(REDACTED_PLACEHOLDER);
                     (
-                        t!("notify.event.availability_degraded_title", alias = alias, state = REDACTED_PLACEHOLDER),
+                        t!("notify.event.availability_degraded_title", alias = alias, state = state),
                         t!("notify.event.availability_degraded_summary", alias = alias, detail = REDACTED_PLACEHOLDER),
                     )
                 };
@@ -110,8 +131,8 @@ impl RedactedAlertEvent {
             return None;
         }
         let matches_words = || {
-            let (headline, summary) = self.public_words();
-            self.headline == headline && self.summary == summary
+            let mut states = std::iter::once(None).chain(AVAILABILITY_STATES.map(Some));
+            states.any(|state| self.public_words(state) == (self.headline.clone(), self.summary.clone()))
         };
         if !matches_words() && !i18n::languages().iter().any(|lang| i18n::scope(&lang.code, matches_words)) {
             return None;
@@ -136,12 +157,15 @@ pub(crate) struct AlertFacts<'a> {
     pub environment: Option<&'a str>,
     pub observed_at: &'a str,
     pub culprit_query: Option<&'a str>,
+    /// What the batch calls the state of the evidence.
+    pub availability: Option<&'a str>,
 }
 
 impl AlertFacts<'_> {
     pub(crate) fn publish(self, roster: &Roster, archive_origin: Option<&str>) -> SanitizedAlertEvent {
+        let state = self.availability.and_then(|state| AVAILABILITY_STATES.into_iter().find(|known| *known == state));
         let mut projected = self.project(roster, archive_origin);
-        (projected.headline, projected.summary) = projected.public_words();
+        (projected.headline, projected.summary) = projected.public_words(state);
         SanitizedAlertEvent(Arc::new(projected))
     }
 

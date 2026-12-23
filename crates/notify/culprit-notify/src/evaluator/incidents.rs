@@ -87,6 +87,7 @@ impl AlertEvaluator {
                 environment: incident.environment.as_deref(),
                 culprit_query: incident.culprit_query.as_deref(),
                 observed_at: &timestamp(row.until),
+                availability: None,
             }));
         }
         Ok(())
