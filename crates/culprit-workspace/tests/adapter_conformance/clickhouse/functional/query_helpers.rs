@@ -20,7 +20,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(output.incidents[0].entry.revision.get(), 1);
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
     let label = output.description.display.connection_alias.replace('\\', "\\\\").replace('\'', "\\'");
-    let original_time = chrono::DateTime::parse_from_rfc3339(&output.incidents[0].entry.recorded_at).unwrap();
+    let original_time = output.incidents[0].entry.recorded_at.datetime();
     let from = (original_time - chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
     let until = (original_time + chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
     let later = (original_time + chrono::Duration::days(7)).timestamp_nanos_opt().unwrap();

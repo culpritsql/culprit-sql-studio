@@ -20,7 +20,7 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
         let selected = culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap();
         assert_eq!(selected.context.source, source);
         let expected_clock = (!records.is_empty()).then_some(assertions::ACQUIRED_AT);
-        assert_eq!(selected.report.text("observed_at").map(|text| text.text()), expected_clock);
+        assert_eq!(selected.report.value("observed_at").map(|cell| cell.shown()).as_deref(), expected_clock);
 
         let requests = fixture.query.requests.lock().unwrap();
         let manifest = fixture.range.manifest();

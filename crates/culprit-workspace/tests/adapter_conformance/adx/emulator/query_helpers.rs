@@ -55,7 +55,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     assert_eq!(output.incidents[0].entry.revision.get(), 1);
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
     let label = serde_json::to_string(&output.description.display.connection_alias).unwrap();
-    let original_time = chrono::DateTime::parse_from_rfc3339(&output.incidents[0].entry.recorded_at).unwrap();
+    let original_time = output.incidents[0].entry.recorded_at.datetime();
     let from = (original_time - chrono::Duration::minutes(1)).to_rfc3339();
     let until = (original_time + chrono::Duration::minutes(1)).to_rfc3339();
     let later = (original_time + chrono::Duration::days(7)).to_rfc3339();
