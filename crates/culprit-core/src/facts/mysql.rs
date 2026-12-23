@@ -6,7 +6,7 @@ use crate::facts::singleton::snapshot_field;
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
-use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
@@ -85,6 +85,8 @@ impl RequiredAnswers for MysqlFact {
         }
         FactShareDisposition::Keep
     }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
 }
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.

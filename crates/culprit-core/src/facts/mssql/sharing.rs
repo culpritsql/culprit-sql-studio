@@ -10,7 +10,9 @@ use crate::telemetry::{
 use crate::{Observation, ObservationBody};
 use culprit_model::MeasurementScope;
 use culprit_model::redact::public;
-use culprit_model::{GrammarProfile, Result, catalog::CatalogExpression, i18n::Message, message, redact::HiddenValues};
+use culprit_model::{
+    GrammarProfile, NativeIdentity, Result, catalog::CatalogExpression, i18n::Message, message, redact::HiddenValues,
+};
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::catalog::indexes::MssqlIndexedViewCatalog;
 use culprit_mssql::operations::storage::FILE_CAPACITY;
@@ -45,6 +47,8 @@ impl RequiredAnswers for MssqlFact {
     fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
         self.snapshot_disposition()
     }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
 
     fn redact_for_sharing(
         &mut self,

@@ -3,7 +3,7 @@
 use super::{EngineFact, NativeSlot, required::RequiredAnswers};
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
-use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, Result, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_seventh_knowledge::facts::SeventhFact;
 use std::mem::discriminant;
@@ -42,4 +42,6 @@ impl RequiredAnswers for SeventhFact {
         sampled_value.clear();
         FactShareDisposition::Keep
     }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
 }

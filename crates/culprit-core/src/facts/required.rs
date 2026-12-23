@@ -3,7 +3,7 @@
 use super::NativeSlot;
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
-use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, Result, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 /// No answer here has a default. An engine with nothing to hide says so itself, and a new engine doesn't compile until
@@ -27,4 +27,6 @@ pub(super) trait RequiredAnswers {
         source: &mut ObservedSourceId,
         labels: &mut SourceLabels,
     ) -> FactShareDisposition;
+    /// Hide what is private in the statement that a running maintenance command belongs to.
+    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity));
 }

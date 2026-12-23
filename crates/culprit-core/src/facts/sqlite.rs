@@ -9,7 +9,7 @@ use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 use std::mem::discriminant;
@@ -60,6 +60,8 @@ impl RequiredAnswers for SqliteFact {
     ) -> FactShareDisposition {
         crate::redact::redact_counter_reference(&mut self.file_health_mut().before)
     }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
 }
 
 snapshot_field!(Sqlite, SqliteFact::FileHealth(SqliteFileHealth) => file_health,

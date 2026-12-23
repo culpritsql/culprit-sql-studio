@@ -8,7 +8,7 @@ use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use culprit_protocol::CollectionSubject;
@@ -74,6 +74,8 @@ impl RequiredAnswers for ClickhouseFact {
     ) -> FactShareDisposition {
         FactShareDisposition::Keep
     }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
 }
 
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.

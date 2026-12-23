@@ -232,6 +232,7 @@ impl Observation {
         match &self.body {
             ObservationBody::Engine(fact) if fact.engine() != *engine => false,
             ObservationBody::OperationalSpace(_) if !samples.accepts_space() => false,
+            // Every other body is checked by its own rule, which names them all.
             _ => self.is_valid_sample(),
         }
     }
@@ -344,7 +345,17 @@ impl ObservationBody {
             Self::CatalogCounters(point) => point.counters.scope,
             Self::RuntimeDistribution(point) => point.scope,
             Self::Engine(fact) => fact.sample_payload().map_or(MeasurementScope::Unknown, |owner| owner.sample_scope()),
-            _ => MeasurementScope::Database,
+            Self::Sequence(_)
+            | Self::DiagnosticRevision(_)
+            | Self::DeclaredSample(_)
+            | Self::Space(_)
+            | Self::Counter(_)
+            | Self::LogFailure(_)
+            | Self::IndexUsageScope(_)
+            | Self::Posture(_)
+            | Self::StatementWork(_)
+            | Self::SourceAcquisition(_)
+            | Self::ProviderAcquisition(_) => MeasurementScope::Database,
         }
     }
 
@@ -381,7 +392,7 @@ impl ObservationBody {
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
-            Self::Engine(fact) => fact.redact_sample(profile),
+            Self::Engine(fact) => fact.redact_sample(profile.grammar()),
             // The archive refuses these. They belong to a scan (`accepts_portable_sample`).
             Self::Space(_)
             | Self::Counter(_)
@@ -421,7 +432,23 @@ impl ObservationBody {
             .flatten()
             .collect(),
             Self::Engine(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
-            _ => Vec::new(),
+            // They name no definition. A new kind of row has to be judged here.
+            Self::Space(_)
+            | Self::Counter(_)
+            | Self::Sequence(_)
+            | Self::LogFailure(_)
+            | Self::IndexUsageScope(_)
+            | Self::Posture(_)
+            | Self::StatementWork(_)
+            | Self::SourceAcquisition(_)
+            | Self::ProviderAcquisition(_)
+            | Self::OperationalSpace(_)
+            | Self::CounterSample(_)
+            | Self::CounterSet(_)
+            | Self::StatementCounters(_)
+            | Self::RuntimeDistribution(_)
+            | Self::DiagnosticRevision(_)
+            | Self::DeclaredSample(_) => Vec::new(),
         }
     }
 }

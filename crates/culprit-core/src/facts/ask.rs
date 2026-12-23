@@ -41,7 +41,5 @@ macro_rules! ask {
     (investigations, $($ask:tt)+) => { ask!(@ [Mssql] $($ask)+) };
     // Replicas and their links.
     (replication, $($ask:tt)+) => { ask!(@ [Mssql] $($ask)+) };
-    // The engine's own tuning advice.
-    (tuning, $($ask:tt)+) => { ask!(@ [Mssql] $($ask)+) };
 }
 pub(crate) use ask;

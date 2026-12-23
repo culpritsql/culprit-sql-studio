@@ -8,7 +8,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
@@ -116,6 +116,10 @@ impl RequiredAnswers for PostgresFact {
         _: &mut SourceLabels,
     ) -> FactShareDisposition {
         self.redact_for_sharing(source)
+    }
+
+    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
+        self.redact_maintenance_statement(redact);
     }
 }
 

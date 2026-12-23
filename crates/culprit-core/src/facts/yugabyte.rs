@@ -72,12 +72,19 @@ impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
         self.redact_presentation(grammar);
         FactShareDisposition::Keep
     }
+
+    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
+        if let Self::MaintenanceProgress(point) = self
+            && let Some(statement) = &mut point.statement
+        {
+            redact(statement);
+        }
+    }
 }
 
 // The shared host owns the authenticated description and retained row population.
 pub(super) trait YugabyteEnvelope {
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
@@ -87,14 +94,6 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
                 point.fits_capture(&source.target, &source.partition, &source.source, snapshot)
             }),
             _ => false,
-        }
-    }
-
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity)) {
-        if let Self::MaintenanceProgress(point) = self
-            && let Some(statement) = &mut point.statement
-        {
-            redact_fn(statement);
         }
     }
 }

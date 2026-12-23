@@ -43,7 +43,7 @@ impl TuningFact {
 
     pub fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         match self {
-            Self::Engine(fact) => fact.redact_tuning(grammar),
+            Self::Engine(fact) => fact.redact_sample(grammar),
         }
     }
 

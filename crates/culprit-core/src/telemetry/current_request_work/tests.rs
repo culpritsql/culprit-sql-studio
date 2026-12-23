@@ -650,7 +650,7 @@ fn every_engine_binds_its_running_request_and_masks_the_statement_it_shows() {
             fact.definition_fields("/fact").iter().any(|field| field.payload == &unmasked),
             "{engine:?} publishes the statement as a definition"
         );
-        fact.redact_sample(crate::test_support::engine(&roster, &engine).spec());
+        fact.redact_sample(crate::test_support::engine(&roster, &engine).grammar());
         let Some(DefinitionPayload::Available { text, .. }) = fact.current_request_statement() else {
             panic!("{engine:?} keeps the shape of the statement")
         };

@@ -190,8 +190,8 @@ impl EngineFact {
         ask!(samples, self, |fact| Some(fact), None)
     }
 
-    pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
-        ask!(every, self, |fact| RequiredAnswers::redact_sample(fact, profile.grammar()))
+    pub(crate) fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
+        ask!(every, self, |fact| RequiredAnswers::redact_sample(fact, grammar))
     }
 
     pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
@@ -291,7 +291,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.scope_activity_focus(),
             Self::Mysql(fact) => fact.scope_activity_focus(),
-            _ => None,
+            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
@@ -305,6 +305,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.scope_partition_is_consistent(source, snapshot),
             Self::Mysql(fact) => fact.matches_selection_scope(source, snapshot),
             Self::Clickhouse(fact) => fact.scope_partition_is_consistent(source, snapshot),
+            // A refusal: an engine that doesn't answer has no capture with such a scope.
             _ => false,
         }
     }
@@ -318,7 +319,7 @@ impl EngineFact {
                 .selection_recipe_kind(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
                 .map(crate::telemetry::FocusedRecipeKind::Mssql),
             Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
-            _ => None,
+            Self::Postgres(_) | Self::Mysql(_) | Self::Yugabyte(_) | Self::Sqlite(_) => None,
         }
     }
 
@@ -332,7 +333,8 @@ impl EngineFact {
             Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, row).map(Some),
             Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Mysql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
-            _ => Ok(None),
+            // The rule for rows without a scope decides instead.
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => Ok(None),
         }
     }
 
@@ -344,6 +346,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset),
             Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset),
+            // A refusal: the row isn't admitted.
             _ => false,
         }
     }
@@ -354,6 +357,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.fits_unscoped_operational_source(source),
             Self::Yugabyte(fact) => fact.fits_unscoped_operational_source(source),
             Self::Clickhouse(fact) => fact.fits_unscoped_operational_source(source),
+            // A refusal: the row isn't admitted.
             _ => false,
         }
     }
@@ -427,6 +431,7 @@ impl EngineFact {
             (None, Self::Yugabyte(fact)) => fact.maintenance_point().is_some_and(|point| {
                 result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
             }),
+            // A refusal: another engine's profile, or work that nobody follows.
             _ => false,
         }
     }
@@ -435,7 +440,7 @@ impl EngineFact {
         &mut self,
         redact_fn: &dyn Fn(&mut culprit_model::identity::NativeIdentity),
     ) {
-        ask!(maintenance, self, |fact| fact.redact_maintenance_statement(redact_fn), ())
+        ask!(every, self, |fact| RequiredAnswers::redact_maintenance_statement(fact, redact_fn))
     }
 
     pub(crate) fn redact_maintenance_progress_for_sharing(
@@ -461,10 +466,6 @@ impl EngineFact {
                 }
             },
         )
-    }
-
-    pub(crate) fn redact_tuning(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        ask!(tuning, self, |fact| fact.redact_sample(grammar), ())
     }
 }
 
@@ -575,6 +576,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.cleanup_observation(),
             Self::Postgres(fact) => fact.cleanup_observation(),
+            // The report on cleanup then has no row of this engine.
             _ => None,
         }
     }
@@ -591,6 +593,7 @@ impl EngineFact {
             Self::Yugabyte(fact) => {
                 fact.is_commit_observation().then(|| crate::CommitPipelineFact::Engine { original, fact: self.clone() })
             }
+            // The report on commits then has no row of this engine.
             _ => None,
         }
     }
@@ -600,6 +603,7 @@ impl EngineFact {
             Self::Mssql(fact) => fact.commit_context_summary(),
             Self::Postgres(fact) => fact.commit_context_summary(),
             Self::Yugabyte(fact) => fact.commit_context_summary(),
+            // Only a row of that report has a summary, and only these engines have rows there.
             _ => None,
         }
     }
@@ -671,6 +675,7 @@ impl SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
                 .try_map_native(crate::telemetry::NativeDataset::mssql)
                 .is_some_and(|dataset| fact.is_valid_snapshot_selection(subject, dataset)),
             Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
+            // A refusal: an engine that doesn't answer has nothing to select.
             _ => false,
         }
     }
