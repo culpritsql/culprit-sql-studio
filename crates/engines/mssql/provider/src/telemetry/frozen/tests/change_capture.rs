@@ -74,7 +74,7 @@ fn declaration(family: MssqlChangeCaptureFamily, budget: CollectionBudget) -> Ca
 
 fn authority(at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(3),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
         &[
             ("selected_database_id", Val::Int(5)),
             ("catalog_database_id", Val::Int(5)),

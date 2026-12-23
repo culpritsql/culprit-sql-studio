@@ -185,7 +185,7 @@ mod tests {
         let (_, located) = decode(9, tree(&locked).unwrap(), &[row()]).unwrap();
         let witness = located.branch.unwrap();
         let header = replace(
-            &crate::activity::page_targets::tests::header(0, 150),
+            &culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::header(0, 150),
             &[
                 ("page_type", Val::Int(2)),
                 ("page_level", Val::Int(1)),

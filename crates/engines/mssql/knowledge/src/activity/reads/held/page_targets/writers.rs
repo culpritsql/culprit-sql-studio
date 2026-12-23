@@ -1,4 +1,6 @@
 //! Separately admitted, original-roster investigation. Ordinary page collection never calls this reader.
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod plan;
 pub mod sql;
 
@@ -428,3 +430,6 @@ fn finish(
     }
     Ok(PageWaitWriterCapture { read: WriterRead { context, observation }, guard })
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,8 @@
 use super::*;
-use crate::{activity::memory::focus::tests::replies, read::ReadError};
+use crate::read::ReadError;
 use culprit_model::Counter;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{context, reader_with_identity, row};
+use culprit_mssql_knowledge::request_work::memory::capture::fixture::replies;
 
 fn output() -> Rec {
     replace(&row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])

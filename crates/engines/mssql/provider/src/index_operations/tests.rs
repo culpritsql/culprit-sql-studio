@@ -1,5 +1,3 @@
-pub(crate) use super::fixture::layout_row;
-pub(crate) use super::fixture::row;
 use super::*;
 use crate::read::ReadError;
 use crate::{
@@ -10,6 +8,8 @@ use crate::{
 use culprit_model::Counter;
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter::{self, *};
+pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row;
+pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row;
 use culprit_mssql_knowledge::catalog::{index_operations::summary, reads::index_operations::MAX_APPLICATION_ROWS};
 use culprit_protocol::CollectionStop;
 async fn layout(sequential: bool, missing: &[&str]) -> Layout {

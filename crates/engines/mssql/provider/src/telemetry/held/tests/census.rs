@@ -1,6 +1,8 @@
 mod instance;
 use super::{Reader as HeldReader, *};
-use crate::{activity::tests::metadata, resources::test_support::replace, value::Val};
+use crate::resources::test_support::replace;
+use crate::value::Val;
+use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
 use culprit_mssql_knowledge::activity::reads::{census_scope::CensusScope, held::telemetry::participants::Census};
 
 type CensusReader<R> = HeldReader<R, Census>;

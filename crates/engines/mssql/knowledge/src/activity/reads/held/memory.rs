@@ -3,6 +3,8 @@
 //! another request's wait, and absent/masked Resource Governor identifiers never become Azure pool identities.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-memory-grants-transact-sql
 pub mod fields;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod focus;
 pub mod resource;
 pub mod sql;
@@ -339,3 +341,6 @@ fn decode(
     }
     Ok(Some((grant, request)))
 }
+
+#[cfg(test)]
+mod tests;

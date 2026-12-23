@@ -20,7 +20,7 @@ use std::sync::{Arc, atomic::Ordering};
 const RECIPE: &str = "mssql.cleanup";
 
 fn authority() -> Rec {
-    crate::activity::database_context::tests::row(3)
+    culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)
 }
 pub(super) fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
     let mut replies = vec![
@@ -50,7 +50,7 @@ fn azure_platform() -> Rec {
     crate::instance::test_support::azure_metadata()
 }
 pub(super) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
-    azure_replies_from(&crate::activity::database_context::tests::row(5))
+    azure_replies_from(&culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5))
 }
 fn azure_replies_from(primary: &Rec) -> Vec<ReadResult<Vec<Rec>>> {
     let after = replace(primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
@@ -299,9 +299,12 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
     let bounded = bounded(RECIPE, &CollectionBudget { page_rows: 1, ..Default::default() });
     for hyperscale in [true, false] {
         let azure_primary = if hyperscale {
-            crate::activity::database_context::tests::row(5)
+            culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5)
         } else {
-            replace(&crate::activity::database_context::tests::row(5), &[("replica_id", Val::Null)])
+            replace(
+                &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+                &[("replica_id", Val::Null)],
+            )
         };
         let rows = azure_replies_from(&azure_primary);
         let mut original = FakeRead::new(vec![Ok(vec![platform.clone()]), Ok(vec![azure_primary])]).with_generation(1);
@@ -332,7 +335,7 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
     }
 
     let readonly = replace(
-        &crate::activity::database_context::tests::row(5),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
         &[("replica_id", Val::Null), ("updateability", Val::Text("READ_ONLY".into()))],
     );
     let (mut refused, trace) = capture(vec![Ok(vec![platform]), Ok(vec![readonly])], &CollectionBudget::default());

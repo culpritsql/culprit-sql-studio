@@ -1,11 +1,11 @@
 use super::{Reader as HeldReader, *};
-use crate::activity::blocking::tests::{bound, owner, reader, replies, unconfirmed_reader, waiter};
+use crate::activity::blocking::tests::unconfirmed_reader;
 use crate::read::ReadSession;
-use crate::{
-    activity::{blocking::metadata_locks::tests as schema_lock, page_targets::tests::participant},
-    resources::test_support::replace,
-    value::{Rec, Val},
-};
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{bound, owner, reader, replies, waiter};
+use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::{
     activity::{
         blocking::{BlockingLookup, BlockingRead},
@@ -178,13 +178,18 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
 /// A request waits for a schema lock whose owner waits too, which is when the locks themselves are read.
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
-    let sessions = schema_lock::actors();
+    let sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
     let texts = [details(42, "SELECT id FROM dbo.orders"), details(55, "ALTER TABLE dbo.orders ADD pending int NULL")];
     let session = || {
         server.answering(vec![
             (&["sys.dm_db_resource_stats"], vec![crate::telemetry::history_tests::pressure()]),
-            (&["@locks table"], schema_lock::endpoint(schema_lock::entries())),
+            (
+                &["@locks table"],
+                culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::endpoint(
+                    culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::entries(),
+                ),
+            ),
             (&["sys.dm_exec_sql_text("], texts.to_vec()),
             (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(0, &sessions[0])]),
             (&["sys.dm_exec_sessions"], sessions.clone()),

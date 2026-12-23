@@ -1,16 +1,14 @@
 //! Run every declared recipe against a scripted server and compare what it sent with what its row says.
 use super::*;
-use crate::{
-    activity::{fixture_metadata::waiter_row, tests::details},
-    capture_budgets::bounded,
-    local_source,
-    resources::test_support::FakeRead,
-    telemetry::{
-        frozen::tests as frozen, history_tests::declared as history, resources::declared as resources,
-        streamed::tests::declared as streamed,
-    },
-};
+use crate::capture_budgets::bounded;
+use crate::local_source;
+use crate::resources::test_support::FakeRead;
+use crate::telemetry::frozen::tests as frozen;
+use crate::telemetry::history_tests::declared as history;
+use crate::telemetry::resources::declared as resources;
+use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{details, waiter_row};
 use culprit_mssql_knowledge::{
     activity::reads::held::telemetry::{
         pages::{HolderRequest, WriterRequest},

@@ -9,6 +9,10 @@ use culprit_protocol::CollectionStop;
 
 pub const MAX_APPLICATION_ENTRIES: usize = 10_000;
 use crate::plan_cache::reads::cached_statements::{MAX_HASH_SELECTORS, bind_hashes, hash_placeholders, valid_hash};
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const COLUMNS: [&str; 8] = [
     "total_grant_kb",
     "total_used_grant_kb",

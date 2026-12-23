@@ -1,13 +1,12 @@
 pub(in crate::telemetry) mod native_catalog;
 use super::*;
+use crate::operations::native;
 use crate::resources::test_support::refusal;
-use crate::{
-    operations::native,
-    resources::test_support::{FakeRead, latest_row, replace},
-    telemetry::frozen::tests::{Scripted, opening, scripted},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::frozen::tests::{Scripted, opening, scripted};
+use crate::value::{Rec, Val};
 use culprit_model::Counter;
+use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::{
     catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
     operations::{queues::QueueKind, reads::current::OperationalRequest, storage::OperationalRows},

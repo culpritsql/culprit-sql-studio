@@ -56,8 +56,10 @@ pub(crate) fn native_rows() -> Vec<Rec> {
 }
 
 pub(crate) async fn focus() -> CacheEntryMemoryFocus {
-    let mut reader =
-        FakeRead::new(vec![Ok(vec![crate::grants::tests::platform()]), Ok(vec![crate::grants::tests::authority(AT)])]);
+    let mut reader = FakeRead::new(vec![
+        Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
+        Ok(vec![crate::grants::tests::authority(AT)]),
+    ]);
     let owner = crate::local_source::Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
     CacheEntryMemoryFocus {
         context: NativeReadContext {

@@ -1,18 +1,15 @@
 use super::*;
-use crate::{
-    activity::{
-        compiler_admission::tests::{replies, waiter_row},
-        memory::tests::{context, reader_with_identity},
-    },
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
 use culprit_model::{ActivityKey, NativeActivityIdentity, identity::FocusedRequestMembership};
+use culprit_mssql_knowledge::activity::reads::held::compiler_admission::fixture::replies;
+use culprit_mssql_knowledge::activity::reads::held::fixture::waiter_row;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{context, reader_with_identity};
 use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
 use culprit_protocol::request_work::RequestOrigin;
 
 fn native_lookup() -> CompilerLookup {
-    let authority = crate::local_source::test_azure_authority(&context()).unwrap();
+    let authority = culprit_mssql_knowledge::local_source::fixture::test_azure_authority(&context()).unwrap();
     let read = authority.completed(&authority).unwrap();
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T07:00:00.1533333".into() },

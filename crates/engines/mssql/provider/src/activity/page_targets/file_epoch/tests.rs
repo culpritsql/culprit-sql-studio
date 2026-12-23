@@ -1,17 +1,13 @@
 use super::*;
-use crate::{
-    activity::{
-        ActivityReader, IdentityDetail, ReadOptions,
-        page_targets::{
-            self, context,
-            shared_tempdb::tests::{replies, resource, tempdb, tempdb_header},
-            tests::{boxed_context, page_wait, participant},
-        },
-    },
-    instance::test_support::{epoch, metadata},
-    read::{NativeRead, Parameter, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
+use crate::activity::page_targets::context;
+use crate::activity::{ActivityReader, IdentityDetail, ReadOptions, page_targets};
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::{NativeRead, Parameter, ReadResult};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{boxed_context, page_wait, participant};
+use culprit_mssql_knowledge::activity::reads::held::page_targets::shared_tempdb::fixture::{
+    replies, resource, tempdb, tempdb_header,
 };
 use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql_knowledge::session::SqlServerSession;

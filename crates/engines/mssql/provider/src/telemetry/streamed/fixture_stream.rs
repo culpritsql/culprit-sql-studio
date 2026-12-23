@@ -1,11 +1,10 @@
 //! Scripted native batch reader shared by logical read and paid-phase fixtures.
 use super::*;
 use crate::read::ReadBatch;
-use crate::{
-    read::ReadResult,
-    resources::test_support::{FakeRead, latest_row, replace},
-    value::{Rec, Val},
-};
+use crate::read::ReadResult;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use std::collections::VecDeque;
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::activity::page_server_reads::{self, Availability};
 use crate::resources::test_support::refusal;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
 
 fn page_fields(row: &Rec, capability: i64, value: Val) -> Rec {
     let mut fields = row

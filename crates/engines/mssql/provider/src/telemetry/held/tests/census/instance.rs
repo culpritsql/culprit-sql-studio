@@ -66,13 +66,13 @@ fn platform(edition: i64) -> Rec {
 }
 fn authority(edition: i64, at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[("major", Val::Int(if edition == 8 { 12 } else { 16 })), ("observed_at", Val::Text(at.into()))],
     )
 }
 fn actor(request: i64, database: &str, native_database: i64) -> Rec {
     replace(
-        &crate::activity::tests::metadata(42),
+        &culprit_mssql_knowledge::activity::reads::held::fixture::metadata(42),
         &[
             ("edition", Val::Int(8)),
             ("major", Val::Int(12)),

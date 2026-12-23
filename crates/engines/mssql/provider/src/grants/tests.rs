@@ -12,8 +12,8 @@ use culprit_model::{
 pub(crate) use super::fixture::authority;
 pub(crate) use super::fixture::layout;
 pub(crate) use super::fixture::layout_row;
-pub(crate) use super::fixture::platform;
 pub(crate) use super::fixture::row;
+pub(crate) use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 fn fact(values: &[(&str, Val)]) -> StatementGrantStatistics {
     decode(&replace(&row(), values), &layout()).unwrap()
 }

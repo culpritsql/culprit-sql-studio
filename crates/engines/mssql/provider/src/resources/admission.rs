@@ -5,6 +5,7 @@ mod tests {
     use super::*;
     use crate::read::ReadError;
     use crate::{resources::test_support::*, value::Val};
+    use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
     use culprit_protocol::CollectionStop;
     #[tokio::test]
     async fn database_cpu_saturation_refuses_new_source_work_even_when_host_cpu_is_low() {

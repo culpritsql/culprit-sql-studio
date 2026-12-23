@@ -29,7 +29,7 @@ async fn native_platform_permission_policy_preserves_boxed_managed_instance_and_
             &[("edition", Val::Int(edition)), ("major", Val::Text(major.to_string()))],
         );
         let frame = replace(
-            &crate::activity::database_context::tests::row(edition),
+            &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
             &[("major", Val::Int(i64::from(major))), ("observed_at", Val::Text("2020-01-01T06:00:00Z".into()))],
         );
         let data = if edition == 5 {

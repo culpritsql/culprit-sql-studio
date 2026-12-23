@@ -2,6 +2,8 @@ use super::*;
 use crate::instance::test_support::{epoch, metadata};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, SharedResourceKind};
+use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{columns, context, row};
 
 fn budget() -> CollectionBudget {
     CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() }
@@ -19,7 +21,7 @@ fn reader(replies: Vec<Vec<Rec>>) -> GrantReader<FakeRead> {
 
 fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
     vec![
-        vec![crate::grants::tests::platform()],
+        vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()],
         vec![context()],
         columns(),
         vec![native],
@@ -32,7 +34,7 @@ fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
 async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_and_nine_query_bound() {
     for writable in ["READ_WRITE", "READ_ONLY"] {
         let owner = replace(
-            &crate::activity::database_context::tests::row(3),
+            &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
             &[("updateability", Val::Text(writable.into()))],
         );
         let native = replace(
@@ -93,8 +95,10 @@ async fn factory_options_preserve_azure_logical_and_physical_identity_after_endp
 #[tokio::test]
 async fn endpoint_discovery_does_not_bypass_azure_primary_or_known_platform_admission() {
     for role in [Val::Text("READ_ONLY".into()), Val::Null] {
-        let mut source =
-            reader(vec![vec![crate::grants::tests::platform()], vec![replace(&context(), &[("updateability", role)])]]);
+        let mut source = reader(vec![
+            vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()],
+            vec![replace(&context(), &[("updateability", role)])],
+        ]);
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 2, "no column inventory or grant read follows an unknown/secondary role");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

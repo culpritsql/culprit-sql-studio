@@ -13,6 +13,8 @@ use culprit_protocol::activity::NativeBlockingOwnerContext;
 use data::{NativeLock, Snapshot};
 use std::collections::BTreeMap;
 pub mod data;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod proof;
 pub mod sql;
 
@@ -105,3 +107,6 @@ pub fn attach(frame: &mut ActivityFrame, first: &Snapshot, last: &Snapshot) -> R
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

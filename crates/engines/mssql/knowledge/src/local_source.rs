@@ -10,6 +10,8 @@ use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod process;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -389,3 +391,6 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     };
     if identity == IdentityDetail::AzureDatabase { format!("{}{query}", process::AZURE_READ) } else { query }
 }
+
+#[cfg(test)]
+mod tests;

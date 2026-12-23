@@ -20,7 +20,7 @@ pub(crate) const SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-cur
 pub(crate) const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#;
 pub(crate) fn authority(at: &str, role: Option<&str>) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(3),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
         &[
             ("observed_at", Val::Text(at.into())),
             ("updateability", role.map(|v| Val::Text(v.into())).unwrap_or(Val::Null)),

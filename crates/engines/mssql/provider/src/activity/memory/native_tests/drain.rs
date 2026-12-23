@@ -115,7 +115,7 @@ mod tests {
     use super::*;
 
     async fn original() -> NativeExecutionGrant {
-        let mut reader = crate::activity::memory::tests::successful();
+        let mut reader = culprit_mssql_knowledge::activity::reads::held::memory::fixture::successful();
         let captured = reader.capture_memory().await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         captured.observations.into_iter().next().unwrap()
@@ -178,7 +178,7 @@ mod tests {
     async fn native_shortfall_rejects_non_shortfall_zero_required_and_non_next_candidate_waiters() {
         use crate::{activity::memory::tests, resources::test_support::replace, value::Val};
         let holder = replace(
-            &tests::row(),
+            &culprit_mssql_knowledge::activity::reads::held::memory::fixture::row(),
             &[
                 ("edition", Val::Int(3)),
                 ("major", Val::Int(16)),
@@ -203,11 +203,11 @@ mod tests {
                 ("grant_is_next_candidate", Val::Int(1)),
             ],
         );
-        let mut reader = tests::reader(vec![
+        let mut reader = culprit_mssql_knowledge::activity::reads::held::memory::fixture::reader(vec![
             Ok(vec![crate::instance::test_support::metadata()]),
             Ok(vec![crate::instance::test_support::epoch(100)]),
-            Ok(vec![crate::activity::database_context::tests::row(3)]),
-            Ok(tests::columns()),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)]),
+            Ok(culprit_mssql_knowledge::activity::reads::held::memory::fixture::columns()),
             Ok(vec![holder, waiter]),
         ]);
         let frame = reader.observe_memory().await.unwrap();

@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::*,
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::resources::reads::history::fixture::{latest_row, row};
 
 fn identity() -> Rec {
     Rec::of(&[

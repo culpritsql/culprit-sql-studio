@@ -1,13 +1,13 @@
 use super::*;
-use crate::{
-    activity::{page_targets::tests::participant, tempdb::tests::task, tests::details},
-    instance::test_support::{epoch, metadata},
-    local_source::Context,
-    read::{Parameter, ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::local_source::Context;
+use crate::read::{Parameter, ReadError, ReadResult};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, SharedResourceKind};
+use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
+use culprit_mssql_knowledge::activity::reads::held::tempdb::fixture::task;
 use culprit_mssql_knowledge::{request_work::task_space::TaskSpaceRead, session::SqlServerSession};
 use culprit_protocol::{CollectionStop, LocalResourceReadScope};
 use std::sync::{
@@ -51,7 +51,7 @@ fn platform(edition: i64, major: i64) -> Rec {
 }
 
 fn authority(edition: i64, major: i64) -> Rec {
-    let row = crate::activity::database_context::tests::row(edition);
+    let row = culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition);
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.push(("task_space_permission", Val::Int(1)));
     replace(&Rec::of(&fields), &[("major", Val::Int(major))])

@@ -1,6 +1,9 @@
 use super::*;
-use crate::activity::page_targets::writers::test_replies;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
+    context, page_wait, reader, successful_replies,
+};
+use culprit_mssql_knowledge::activity::reads::held::page_targets::writers::fixture::replies as test_replies;
 use culprit_mssql_knowledge::request_work::page_waits::writers::{
     NativeWriterObservation, PageWaitWriterRequest, WriterLookup,
 };

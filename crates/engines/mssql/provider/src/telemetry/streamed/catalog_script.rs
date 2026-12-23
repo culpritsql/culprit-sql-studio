@@ -12,7 +12,7 @@ pub fn row(read: CatalogRead) -> NativeRow {
     match read {
         CatalogRead::Tables => crate::tables::fixture::row(),
         CatalogRead::Indexes => crate::indexes::fixture::row(),
-        CatalogRead::IndexOperations => crate::index_operations::fixture::row(),
+        CatalogRead::IndexOperations => culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(),
         CatalogRead::Partitions => crate::partitions::fixture::row(),
         CatalogRead::Columns => crate::columns::fixture::row(),
         CatalogRead::Statistics => crate::statistics::fixture::row(),
@@ -26,7 +26,7 @@ pub fn without_full_text(availability: i64) -> NativeRow {
     crate::tables::fixture::without_full_text(availability)
 }
 pub fn index_operation_layout() -> NativeRow {
-    crate::index_operations::fixture::layout_row(true, &[])
+    culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])
 }
 pub fn clock(at: &str) -> NativeRow {
     fixture_stream::clock(at)

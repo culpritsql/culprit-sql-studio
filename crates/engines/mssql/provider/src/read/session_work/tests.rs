@@ -1,13 +1,11 @@
 use super::Observation;
 use super::*;
-use crate::{
-    activity::database_context::tests::row,
-    instance::test_support::{epoch, metadata},
-    read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
 use crate::{local_source::Context, value::Rec};
+use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
 use culprit_mssql_knowledge::resources::session_read::{
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary, SourceSessionWork,
     qualification::SourceReadMetrics,
@@ -20,7 +18,7 @@ use std::sync::Arc;
 
 fn authority(at: u32) -> Context {
     let row = replace(&row(5), &[("observed_at", Val::Text(format!("2020-01-01T06:00:{at:02}Z")))]);
-    crate::local_source::test_azure_authority(&row).unwrap()
+    culprit_mssql_knowledge::local_source::fixture::test_azure_authority(&row).unwrap()
 }
 fn self_row(cpu: Option<i64>, memory: Option<i64>) -> Rec {
     Rec::of(&[
@@ -101,7 +99,7 @@ fn a_boundary_never_repairs_an_original_scope_session_counter_or_settlement_fail
         boundary(&mut work, 0, 5, 0);
         if failure != "missing-context" {
             let source = if failure == "scope" {
-                crate::local_source::test_azure_authority(&replace(
+                culprit_mssql_knowledge::local_source::fixture::test_azure_authority(&replace(
                     &row(5),
                     &[
                         ("updateability", Val::Text("READ_ONLY".into())),
@@ -226,7 +224,7 @@ fn role_member_or_process_change_is_retained_even_after_returning_to_original_co
     ] {
         let mut work = SessionWork::default();
         work.observe(sample(&authority(0), &self_row(Some(10), Some(30)), 3, 1));
-        let changed = crate::local_source::test_azure_authority(&replace(
+        let changed = culprit_mssql_knowledge::local_source::fixture::test_azure_authority(&replace(
             &row(5),
             &[(field, value), ("observed_at", Val::Text("2020-01-01T06:00:01Z".into()))],
         ))
@@ -282,7 +280,11 @@ fn disjoint_initial_and_final_counters_are_unavailable_not_a_measured_zero() {
 
 #[test]
 fn unknown_initial_scope_or_later_permission_gap_does_not_borrow_a_later_good_owner() {
-    let unknown = crate::local_source::test_azure_authority(&replace(&row(5), &[("replica_id", Val::Null)])).unwrap();
+    let unknown = culprit_mssql_knowledge::local_source::fixture::test_azure_authority(&replace(
+        &row(5),
+        &[("replica_id", Val::Null)],
+    ))
+    .unwrap();
     for unknown_first in [true, false] {
         let mut work = SessionWork::default();
         let initial = authority(0);

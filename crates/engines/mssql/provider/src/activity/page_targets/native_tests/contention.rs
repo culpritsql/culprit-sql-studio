@@ -323,18 +323,20 @@ mod tests {
     }
 
     async fn indexes() -> BTreeMap<String, MssqlIndexOperations> {
-        let layout =
-            index_operations::Layout::read(&mut FakeRead::new(vec![Ok(vec![index_operations::tests::layout_row(
-                true,
-                &[],
-            )])]))
-            .await
-            .unwrap();
+        let layout = index_operations::Layout::read(&mut FakeRead::new(vec![Ok(vec![
+            culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[]),
+        ])]))
+        .await
+        .unwrap();
         ["page_fixture_hot", "page_fixture_split", "page_fixture_select"]
             .into_iter()
             .enumerate()
             .map(|(ordinal, name)| {
-                let mut row = index_operations::decode(&index_operations::tests::row(), &layout).unwrap();
+                let mut row = index_operations::decode(
+                    &culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(),
+                    &layout,
+                )
+                .unwrap();
                 row.identity.object_id += ordinal as u32;
                 row.object = Some(name.into());
                 row.counters.insert(MssqlIndexCounter::LeafInserts, Some(Counter::new(1)));

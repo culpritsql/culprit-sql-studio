@@ -104,10 +104,8 @@ fn an_unobserved_grant_is_unknown_and_a_wait_sentinel_does_not_identify_a_blocke
 }
 
 fn preparation_reader() -> crate::resources::test_support::FakeRead {
-    use crate::{
-        activity::database_context::tests::row,
-        instance::test_support::{epoch, metadata},
-    };
+    use crate::instance::test_support::{epoch, metadata};
+    use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
     crate::resources::test_support::FakeRead::new(vec![
         Ok(vec![Rec::of(&[("session_id", Val::Int(71)), ("login_time", Val::Text("2020-01-01T05:30:00.003".into()))])]),
         Ok(vec![metadata()]),
@@ -138,10 +136,8 @@ async fn preparation_uses_the_explicit_source_endpoint_and_preserves_the_callers
 
 #[tokio::test]
 async fn an_independent_observer_qualifies_its_native_owner_without_charging_or_replacing_source_work() {
-    use crate::{
-        activity::database_context::tests::row,
-        instance::test_support::{epoch, metadata},
-    };
+    use crate::instance::test_support::{epoch, metadata};
+    use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
     let mut owner = preparation_reader();
     let prepared = prepare(&mut owner, "routed-source.invalid", 3344).await.unwrap();
     let mut observer = crate::resources::test_support::FakeRead::new(vec![
@@ -159,11 +155,9 @@ async fn an_independent_observer_qualifies_its_native_owner_without_charging_or_
 
 #[tokio::test]
 async fn equal_endpoint_labels_cannot_repair_foreign_unknown_or_reversed_observer_scope() {
-    use crate::{
-        activity::database_context::tests::row,
-        instance::test_support::{epoch, metadata},
-        resources::test_support::replace,
-    };
+    use crate::instance::test_support::{epoch, metadata};
+    use crate::resources::test_support::replace;
+    use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
     let mut owner = preparation_reader();
     let original = prepare(&mut owner, "routed-source.invalid", 3344).await.unwrap().context;
     for change in ["member", "process", "database", "role", "unknown-owner", "unknown-role", "clock"] {

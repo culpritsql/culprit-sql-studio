@@ -1,5 +1,7 @@
 use super::*;
 use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{columns, context, reader_with_identity, row};
 use culprit_mssql_knowledge::request_work::memory::ExecutionGrantState;
 
 fn reader(final_context: Rec) -> GrantReader<FakeRead> {
@@ -15,7 +17,7 @@ fn reader(final_context: Rec) -> GrantReader<FakeRead> {
     );
     let reader = reader_with_identity(
         vec![
-            Ok(vec![crate::grants::tests::platform()]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![row(), other]),
@@ -61,7 +63,7 @@ async fn non_azure_database_profiles_keep_their_original_refusal_before_grant_re
         vec![
             Ok(vec![native]),
             Ok(vec![crate::instance::test_support::epoch(100)]),
-            Ok(vec![crate::activity::database_context::tests::row(8)]),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(8)]),
         ],
         IdentityDetail::AzureDatabase,
     );

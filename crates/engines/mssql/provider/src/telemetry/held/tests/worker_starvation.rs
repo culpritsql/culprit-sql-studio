@@ -1,13 +1,9 @@
 use super::*;
-use crate::{
-    activity::{
-        page_targets::tests::participant,
-        tests::details,
-        worker_starvation::tests::{context_from_owner, replies, row},
-    },
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
+use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
+use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::{context_from_owner, replies, row};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope},

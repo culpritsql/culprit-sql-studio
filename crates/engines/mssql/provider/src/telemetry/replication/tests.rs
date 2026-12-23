@@ -1,17 +1,16 @@
 use super::*;
+use crate::instance::test_support::{epoch, metadata_of};
+use crate::read::{ReadError, ReadResult};
 use crate::read::{ReadSession, SqlServerSession};
+use crate::replication::tests::{availability, geo, layout, primary, unavailable};
 use crate::resources::test_support::refusal;
-use crate::{
-    activity::database_context::tests::row,
-    instance::test_support::{epoch, metadata_of},
-    read::{ReadError, ReadResult},
-    replication::tests::{availability, geo, layout, primary, unavailable},
-    resources::test_support::{FakeRead, latest_row, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, SourceState};
+use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
 use culprit_mssql_knowledge::replication::samples::{MSSQL_AZURE_REPLICA_STATE_SOURCE, OwnedSample};
+use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_protocol::{CollectionStop, SourcePartition, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 

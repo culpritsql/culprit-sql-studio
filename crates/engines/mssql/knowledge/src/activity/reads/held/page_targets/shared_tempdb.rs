@@ -11,6 +11,9 @@ use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds, Result,
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const TEMPDB_DATABASE_ID: u32 = 2;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -262,3 +265,6 @@ OPTION(MAXDOP 1,LOOP JOIN)"#,
 fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
+
+#[cfg(test)]
+mod tests;

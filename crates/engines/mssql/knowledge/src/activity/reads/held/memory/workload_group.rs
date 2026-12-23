@@ -7,6 +7,9 @@ const STORED_OBJECT: &str = "sys.resource_governor_workload_groups";
 pub use crate::activity::supports_workload_group as supports_platform;
 use crate::activity::{WORKLOAD_GROUP_EDITIONS as NATIVE_EDITIONS, WORKLOAD_GROUP_MIN_MAJOR as MIN_NATIVE_MAJOR};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const KEYS: &[&str] = &["group_id", "pool_id"];
 
 pub struct Field {
@@ -180,3 +183,6 @@ fn stored_limits(
         _ => Err(invalid_data()),
     }
 }
+
+#[cfg(test)]
+mod tests;

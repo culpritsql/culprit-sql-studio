@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 
@@ -60,7 +61,10 @@ async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_cur
         if missing == "process" {
             for index in [0, 2] {
                 let rows = native[index].as_mut().unwrap();
-                rows[0] = replace(&rows[0], &crate::activity::database_context::tests::epoch_fields(false));
+                rows[0] = replace(
+                    &rows[0],
+                    &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::epoch_fields(false),
+                );
             }
         }
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
@@ -146,11 +150,11 @@ async fn reconnecting_during_boxed_authority_acquisition_stops_before_projection
     let native = vec![
         Ok(vec![platform]),
         Ok(vec![crate::instance::test_support::epoch(100)]),
-        Ok(vec![crate::activity::database_context::tests::row(3)]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)]),
         Ok(vec![local]),
         Ok(vec![other_platform]),
         Ok(vec![crate::instance::test_support::epoch(100)]),
-        Ok(vec![crate::activity::database_context::tests::row(3)]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)]),
     ];
     let base = reader(native, IdentityDetail::Endpoint);
     let (inner, options) = base.fixture_parts();

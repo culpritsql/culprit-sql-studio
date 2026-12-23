@@ -6,6 +6,9 @@ use crate::row::{NativeRow, Val};
 use crate::row::{optional_counter, optional_signed_integer, optional_text};
 use culprit_model::ActivityKey;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const FIELDS: &[(&str, &str, &str)] = &[
     ("task_address", "varchar(16)", "CONVERT(varchar(16),w.waiting_task_address,2)"),
     ("task_session_id", "smallint", "w.session_id"),
@@ -232,3 +235,6 @@ pub fn no_task(row: &NativeRow) -> NativeRow {
     fields.push(("task_visibility", Val::Bool(true)));
     NativeRow::of(&fields)
 }
+
+#[cfg(test)]
+mod tests;

@@ -19,6 +19,8 @@ pub mod resources;
 pub mod rows;
 pub mod worker_starvation;
 pub use session_context::{ESTABLISHED_SESSION_SQL, established_login};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod statement_identity;
 pub mod tempdb;
 

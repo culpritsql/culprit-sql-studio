@@ -18,7 +18,10 @@ fn budget() -> CollectionBudget {
     CollectionBudget::default()
 }
 fn authority(at: &str) -> Rec {
-    replace(&crate::activity::database_context::tests::row(3), &[("observed_at", Val::Text(at.into()))])
+    replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
+        &[("observed_at", Val::Text(at.into()))],
+    )
 }
 fn control() -> Rec {
     Rec::of(&[

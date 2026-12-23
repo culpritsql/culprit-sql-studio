@@ -1,11 +1,12 @@
 use super::*;
-use crate::{
-    activity::memory::tests::{closed, columns, context, reader, reader_with_options, row, set_shutdown, successful},
-    resources::test_support::replace,
-    value::Val,
-};
+use crate::activity::memory::tests::{closed, set_shutdown};
+use crate::resources::test_support::replace;
+use crate::value::Val;
 use culprit_model::Counter;
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{
+    columns, context, reader, reader_with_options, row, successful,
+};
 
 fn state(coverage: &Coverage) -> SourceState {
     coverage.outcomes().into_iter().find(|source| source.source == sources::CURRENT_REQUEST_MEMORY.name).unwrap().state
@@ -79,7 +80,7 @@ async fn opt_in_spec_an_explicit_scan_stages_grants_through_identity_verificatio
 async fn unassigned_grants_remain_visible_as_partial_evidence_without_a_database_measurement() {
     let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T07:59:00".into()))]);
     let mut reader = reader(vec![
-        Ok(vec![crate::grants::tests::platform()]),
+        Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
         Ok(vec![context()]),
         Ok(columns()),
         Ok(vec![unassigned]),
@@ -104,7 +105,7 @@ async fn an_unconfirmed_shutdown_discards_staged_grants_and_terminal_reads_never
     assert_eq!(closed(&uncertain), 1);
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         let mut reader = reader(vec![
-            Ok(vec![crate::grants::tests::platform()]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
             Ok(vec![context()]),
             Ok(columns()),
             Err(crate::read::ReadError::Stopped(stop)),
@@ -118,13 +119,12 @@ async fn an_unconfirmed_shutdown_discards_staged_grants_and_terminal_reads_never
 }
 
 fn boxed_reader(caller: &CollectionBudget) -> ActivityReader<crate::resources::test_support::FakeRead> {
-    use crate::{
-        activity::{ReadOptions, tests::details},
-        instance::test_support::{epoch, metadata},
-        resources::test_support::FakeRead,
-    };
+    use crate::activity::ReadOptions;
+    use crate::instance::test_support::{epoch, metadata};
+    use crate::resources::test_support::FakeRead;
+    use culprit_mssql_knowledge::activity::reads::held::fixture::details;
     let budget = bounded_budget(caller);
-    let authority = crate::activity::database_context::tests::row(3);
+    let authority = culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3);
     let native = replace(&row(), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let replies = vec![
         Ok(vec![metadata()]),

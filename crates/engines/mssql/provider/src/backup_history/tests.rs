@@ -31,7 +31,7 @@ pub(crate) fn platform(edition: i64, at: &str) -> Rec {
 }
 pub(crate) fn local(edition: i64, at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[
             ("database_guid", Val::Text(DATABASE.into())),
             ("recovery_fork_guid", Val::Text(FORK.into())),

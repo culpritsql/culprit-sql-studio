@@ -1,15 +1,8 @@
 use super::*;
-use crate::{
-    activity::{
-        memory::{
-            tests::{columns, context, reader_with_identity, row},
-            workload_group,
-        },
-        tests::details,
-    },
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::columns;
 use culprit_mssql_knowledge::{
     capture_recipes::Selects,
     request_work::memory::capture::{GrantLookup, GrantParticipants, GrantRead},
@@ -62,14 +55,21 @@ fn inventories(server: Server) -> Vec<(Server, Vec<Rec>)> {
         (Server::Boxed(12), oldest),
         (server, database),
         (server, columns()),
-        (Server::Boxed(17), workload_group::tests::columns(false)),
-        (Server::Boxed(17), workload_group::tests::columns(true)),
+        (
+            Server::Boxed(17),
+            culprit_mssql_knowledge::activity::reads::held::memory::workload_group::fixture::columns(false),
+        ),
+        (
+            Server::Boxed(17),
+            culprit_mssql_knowledge::activity::reads::held::memory::workload_group::fixture::columns(true),
+        ),
     ]
 }
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
     let waiting = [("wait_type", Val::Text("RESOURCE_SEMAPHORE".into())), ("blocking_session_id", Val::Int(0))];
-    let grant = replace(&workload_group::tests::row(), &waiting);
+    let grant =
+        replace(&culprit_mssql_knowledge::activity::reads::held::memory::workload_group::fixture::row(), &waiting);
     let sources = |frame: &GrantRead| vec![frame.coverage().unwrap().source];
     let mut captures = Vec::new();
     for (server, columns) in inventories(server) {

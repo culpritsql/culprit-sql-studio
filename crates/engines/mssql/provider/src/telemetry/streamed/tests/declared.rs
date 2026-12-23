@@ -82,7 +82,13 @@ pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead)
             let mut answers = admitted();
             answers.extend::<[Answer; 5]>([
                 (&["sys.dm_user_db_resource_governance"], vec![identity()]),
-                (&["AS sequential_option"], vec![crate::index_operations::fixture::layout_row(sequential, &[])]),
+                (
+                    &["AS sequential_option"],
+                    vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(
+                        sequential,
+                        &[],
+                    )],
+                ),
                 (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
                 (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
                 (&[], vec![in_this_database(&rows::row(kind))]),

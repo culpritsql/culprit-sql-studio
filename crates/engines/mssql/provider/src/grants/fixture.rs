@@ -39,13 +39,9 @@ pub(crate) fn layout_row(visible: bool, available: &[&str]) -> Rec {
     Rec::of(&fields)
 }
 
-pub(crate) fn platform() -> Rec {
-    crate::instance::test_support::azure_metadata()
-}
-
 pub(crate) fn authority(at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::fixture::row(5),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
         &[
             ("observed_at", Val::Text(at.into())),
             ("selected_database_id", Val::Int(5)),

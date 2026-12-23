@@ -56,8 +56,10 @@ fn reader(replies: Vec<ReadResult<Vec<Rec>>>, shutdown: SourceShutdown) -> (Gate
 }
 
 fn preparation_point(reader: &mut GatedRead<OriginalRead>) {
-    let authority =
-        crate::local_source::test_azure_authority(&crate::activity::database_context::tests::row(5)).unwrap();
+    let authority = culprit_mssql_knowledge::local_source::fixture::test_azure_authority(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+    )
+    .unwrap();
     session_work::observe(
         reader,
         &authority,
@@ -190,9 +192,12 @@ async fn a_dispatch_preparation_deadline_signals_cancellation_then_awaits_the_sa
 
 #[test]
 fn native_population_receipts_distinguish_exact_matching_from_identity_filters_and_empty_populations() {
-    use crate::activity::page_targets::{task_waits, tests::context};
     use crate::resources::test_support::replace;
-    let task = task_waits::test_task_row("0000000000000101", 1);
+    use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::context;
+    let task = culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::task_row(
+        "0000000000000101",
+        1,
+    );
     let facts = crate::activity::rows::record(&task).unwrap().unwrap().facts;
     let selector = ActivityRequestSelector { key: facts.key, statement_identity: facts.statement_identity.unwrap() };
     let changed_statement = replace(&task, &[("statement_start", Val::Int(2))]);

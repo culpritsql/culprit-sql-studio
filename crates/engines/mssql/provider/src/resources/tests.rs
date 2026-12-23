@@ -7,6 +7,7 @@ use culprit_model::{
     resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit, signal_id::DATA_IO},
 };
 use culprit_mssql_knowledge::resources::readable_history::MssqlResourceReplicaRole;
+use culprit_mssql_knowledge::resources::reads::history::fixture::{latest_row, row};
 
 #[tokio::test]
 async fn native_tick_resource_bounds_match_inventory_pages_and_preserve_the_receipt() {

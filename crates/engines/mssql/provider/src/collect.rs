@@ -306,10 +306,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_shared_resource_read_populates_both_snapshot_consumers_and_coverage() {
-        use crate::resources::{
-            self,
-            test_support::{FakeRead, row},
-        };
+        use crate::resources;
+        use crate::resources::test_support::FakeRead;
+        use culprit_mssql_knowledge::resources::reads::history::fixture::row;
         let mut io = FakeRead::new(vec![Ok(vec![row("2020-01-01T06:00:15Z")])]);
         let samples = resources::retained(&mut io).await.map_err(crate::read::ReadError::into_error).unwrap();
         let part = super::resource_part(Ok(samples), true, "GRANT VIEW DATABASE STATE TO [monitor];");

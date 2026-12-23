@@ -121,3 +121,6 @@ fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBloc
     }
     Ok(point)
 }
+
+#[cfg(test)]
+mod tests;

@@ -18,6 +18,8 @@ pub mod sql;
 pub use sql::focused_observation;
 pub mod task_waits;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod writers;
 
 use super::{ActivityContext, ActivityFrame, ActivityReader};
@@ -753,3 +755,6 @@ fn target_kind(header: &PageHeaderFacts, index_type: Option<i32>) -> PageWaitTar
         kind => kind,
     }
 }
+
+#[cfg(test)]
+mod tests;

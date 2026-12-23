@@ -14,7 +14,7 @@ const UNTIL: &str = "2020-01-01T06:02:01Z";
 
 fn local_authority(edition: i64, at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::fixture::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[
             ("database_name", Val::Text("fixture".into())),
             ("catalog_database_name", Val::Text("fixture".into())),
@@ -49,7 +49,8 @@ fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     }
     replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
     if D::READ == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![crate::index_operations::fixture::layout_row(true, &[])]));
+        replies
+            .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
     }
     replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
     replies.extend(local_owner(edition, local_authority(edition, UNTIL)));
@@ -67,7 +68,8 @@ fn azure_replies(read: CatalogRead) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![pressure()]),
     ];
     if read == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![crate::index_operations::fixture::layout_row(true, &[])]));
+        replies
+            .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
     }
     replies.extend([Ok(vec![pressure()]), Ok(vec![identity()]), Ok(vec![clock(UNTIL)])]);
     replies
@@ -186,7 +188,7 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     let mut ops = reader(
         IndexOperations,
         FakeRead::new(azure_replies(CatalogRead::IndexOperations)),
-        vec![batch(crate::index_operations::fixture::row(), true)],
+        vec![batch(culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(), true)],
         false,
         CollectionBudget::default(),
     );

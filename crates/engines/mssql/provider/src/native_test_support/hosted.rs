@@ -33,13 +33,13 @@ pub mod scripted {
         crate::instance::test_support::epoch(ticks)
     }
     pub fn database_context(edition: i64) -> NativeRow {
-        crate::activity::database_context::fixture::row(edition)
+        culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition)
     }
     pub fn instance_pressure() -> NativeRow {
         crate::resources::test_support::instance_pressure_row()
     }
     pub fn activity_metadata(session: i64) -> NativeRow {
-        crate::activity::fixture_metadata::metadata(session)
+        culprit_mssql_knowledge::activity::reads::held::fixture::metadata(session)
     }
     pub fn activity_memory_columns() -> Vec<NativeRow> {
         crate::activity::memory::fields::columns()

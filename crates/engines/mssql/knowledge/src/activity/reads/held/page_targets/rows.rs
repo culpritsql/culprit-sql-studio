@@ -121,3 +121,6 @@ impl PageAddress {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -313,7 +313,7 @@ fn owned_reader(native: Rec, after: crate::read::ReadResult<Vec<Rec>>) -> FakeRe
     let platform = crate::instance::test_support::azure_metadata();
     FakeRead::new(vec![
         Ok(vec![platform]),
-        Ok(vec![crate::activity::database_context::tests::row(5)]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5)]),
         Ok(vec![layout()]),
         Ok(vec![Rec::of(&[("value", Val::Int(1))])]),
         Ok(vec![native.clone()]),
@@ -325,7 +325,10 @@ fn owned_reader(native: Rec, after: crate::read::ReadResult<Vec<Rec>>) -> FakeRe
 #[tokio::test]
 async fn retained_plan_provenance_keeps_read_owner_and_statement_identity_without_borrowing_execution_time() {
     let native = owned_payload();
-    let mut reader = owned_reader(native.clone(), Ok(vec![crate::activity::database_context::tests::row(5)]));
+    let mut reader = owned_reader(
+        native.clone(),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5)]),
+    );
     let result =
         super::super::read_retained_plan(&mut reader, "fixture.invalid", 1433, &request(Some("9")), 2 * 1024 * 1024)
             .await
@@ -343,11 +346,12 @@ async fn retained_plan_provenance_keeps_read_owner_and_statement_identity_withou
 
 #[tokio::test]
 async fn an_expected_database_mismatch_stops_after_native_metadata_without_reading_plan_layout_or_payload() {
-    let mut expected =
-        crate::activity::database_context::test_azure_authority(&crate::activity::database_context::tests::row(5))
-            .unwrap()
-            .activity
-            .database;
+    let mut expected = culprit_mssql_knowledge::activity::reads::held::database_context::fixture::test_azure_authority(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+    )
+    .unwrap()
+    .activity
+    .database;
     expected.incarnation = Some("another-logical-database-incarnation".into());
     let mut selected = request(Some("9"));
     selected.expected_target = Some(expected.into());
@@ -357,7 +361,10 @@ async fn an_expected_database_mismatch_stops_after_native_metadata_without_readi
         culprit_mssql_knowledge::query_store::identity::plan_identity_for_query(&native, "query_store_", query.clone())
             .unwrap();
     selected.expected_query = Some(query);
-    let mut reader = owned_reader(owned_payload(), Ok(vec![crate::activity::database_context::tests::row(5)]));
+    let mut reader = owned_reader(
+        owned_payload(),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5)]),
+    );
     let error = super::super::read_retained_plan(&mut reader, "fixture.invalid", 1433, &selected, 2 * 1024 * 1024)
         .await
         .err()
@@ -377,7 +384,10 @@ async fn a_changed_connected_member_or_role_withholds_a_previously_read_actual_p
         ("updateability", Val::Text("READ_ONLY".into())),
         ("local_process_id", Val::Int(12)),
     ] {
-        let after = replace(&crate::activity::database_context::tests::row(5), &[(name, value)]);
+        let after = replace(
+            &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+            &[(name, value)],
+        );
         let mut reader = owned_reader(owned_payload(), Ok(vec![after]));
         let error = super::super::read_retained_plan(
             &mut reader,
@@ -422,7 +432,10 @@ async fn cached_plan_parse_failure_reports_where_without_repeating_the_document(
     let xml = "<ShowPlanXML>\n<marker-plan value='marker-plan'></wrong></ShowPlanXML>";
     let bytes = xml.encode_utf16().count() as i64 * 2;
     let native = replace(&owned_payload(), &[("query_plan", Val::Text(xml.into())), ("plan_bytes", Val::Int(bytes))]);
-    let mut reader = owned_reader(native, Ok(vec![crate::activity::database_context::tests::row(5)]));
+    let mut reader = owned_reader(
+        native,
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5)]),
+    );
     let refused = super::super::read_retained_plan(&mut reader, "fixture.invalid", 1433, &request(Some("9")), 1_000)
         .await
         .err()

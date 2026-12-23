@@ -1,13 +1,11 @@
 use super::*;
+use crate::instance::test_support::azure_metadata as platform;
 use crate::read::SqlServerSession;
+use crate::read::{ReadError, ReadResult};
 use crate::resources::test_support::refusal;
-use crate::{
-    activity::database_context::tests::row,
-    instance::test_support::azure_metadata as platform,
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
+use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
 use culprit_protocol::SourceShutdown;
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";

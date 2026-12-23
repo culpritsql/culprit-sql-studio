@@ -13,11 +13,6 @@ pub(crate) fn scripted_azure_context(row: &Rec) -> Result<NativeReadContext> {
 }
 
 #[cfg(test)]
-pub(crate) fn test_azure_authority(row: &Rec) -> Result<Context> {
-    decode(&crate::activity::tests::authority(row), "fixture.invalid", 1433, IdentityDetail::AzureDatabase, None, None)
-}
-
-#[cfg(test)]
 mod native_tests;
 #[cfg(test)]
 mod tests;

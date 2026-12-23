@@ -1,6 +1,7 @@
 use super::*;
-use crate::activity::memory::focus::tests::{native_row, replies};
 use culprit_model::Counter;
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{context, reader_with_identity};
+use culprit_mssql_knowledge::request_work::memory::capture::fixture::{native_row, replies};
 
 pub(super) async fn native_lookup(row: &Rec, with_execution: bool) -> GrantLookup {
     let mut probe =

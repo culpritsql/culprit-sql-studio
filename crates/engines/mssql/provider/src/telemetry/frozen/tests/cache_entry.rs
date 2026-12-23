@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, Sour
 fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let statement = crate::cached_statements::context(&crate::cache_entry_memory::tests::statement_row(0, 14)).unwrap();
     vec![
-        Ok(vec![crate::grants::tests::platform()]),
+        Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
         Ok(vec![crate::grants::tests::authority(AT)]),
         Ok(native_rows()),
         Ok(final_rows),
@@ -109,7 +109,7 @@ async fn an_original_known_role_or_future_point_is_checked_before_any_entry_look
             original.context.database_writable = Some(false);
         }
         let reader = FakeRead::new(vec![
-            Ok(vec![crate::grants::tests::platform()]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
             Ok(vec![crate::grants::tests::authority(AT)]),
         ]);
         let mut source = capture(reader, original, &CollectionBudget::default()).unwrap();

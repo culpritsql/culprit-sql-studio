@@ -13,7 +13,7 @@ pub fn grant_authority(at: &str) -> NativeRow {
     crate::grants::fixture::authority(at)
 }
 pub fn grant_platform() -> NativeRow {
-    crate::grants::fixture::platform()
+    culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()
 }
 pub fn grant_columns(available: bool) -> NativeRow {
     crate::grants::fixture::columns(available)

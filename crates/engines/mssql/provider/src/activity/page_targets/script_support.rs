@@ -1,10 +1,8 @@
 //! Scripted native page-target rows for Workspace binding conformance tests.
 use super::{fields, rows::PageAddress, task_waits};
-use crate::{
-    activity::{database_context, fixture_metadata::metadata as activity_metadata},
-    read::ReadError,
-    value::Val,
-};
+use crate::read::ReadError;
+use crate::value::Val;
+use culprit_mssql_knowledge::activity::reads::held::fixture::metadata as activity_metadata;
 use culprit_mssql_knowledge::row::{NativeRow, replace as replace_native};
 use std::collections::BTreeSet;
 
@@ -34,7 +32,7 @@ pub fn platform_azure() -> NativeRow {
 }
 
 pub fn context() -> NativeRow {
-    let base = database_context::fixture::row(5);
+    let base = culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5);
     let mut values = base.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     values.extend([
         ("page_info_available", Val::Int(1)),
@@ -63,7 +61,7 @@ pub fn details(id: i64, sql: &str) -> NativeRow {
 
 fn healthy_resources_rec() -> NativeRow {
     replace_native(
-        &crate::resources::test_support::latest_row("2020-01-01T05:59:59Z"),
+        &culprit_mssql_knowledge::resources::reads::history::fixture::latest_row("2020-01-01T05:59:59Z"),
         &[
             ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
             ("avg_cpu_percent", Val::Float(0.0)),

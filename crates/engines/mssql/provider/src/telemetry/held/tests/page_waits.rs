@@ -2,12 +2,12 @@ use super::*;
 mod holders;
 pub(super) mod script;
 mod writers;
-use crate::{
-    activity::page_targets::tests::{context, page_wait, reader, reader_with_native, successful_replies},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
+    context, page_wait, reader, reader_with_native, successful_replies,
+};
 use culprit_mssql_knowledge::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
     capture::{ActivityRequestSelector, PagePopulation, PagePopulationRead, PageWaitLookup},
@@ -206,13 +206,14 @@ async fn source_changes_after_frozen_page_delivery_cannot_verify_the_capture() {
 #[tokio::test]
 async fn scans_and_frozen_collection_produce_the_same_exact_index_point_and_qualification() {
     let rows = vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")];
-    let mut scan_reader = reader(crate::activity::page_targets::tests::index_operations::replies(rows.clone()));
+    let mut scan_reader =
+        reader(culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::replies(rows.clone()));
     let (scan, coverage) =
         culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut scan_reader, false).await;
     let scan = scan.unwrap();
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
     assert_eq!(crate::activity::memory::tests::closed(&scan_reader), 1);
-    let mut supplied = crate::activity::page_targets::tests::index_operations::replies(rows);
+    let mut supplied = culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::replies(rows);
     supplied.push(Ok(vec![context()]));
     let mut source = Reader::new(reader(supplied), PagePopulation::Database);
     let captured = source.observe().await.unwrap();

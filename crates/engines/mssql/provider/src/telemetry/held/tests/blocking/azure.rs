@@ -1,14 +1,12 @@
 use super::*;
-use crate::{
-    activity::{
-        database_context::tests::row,
-        tests::{details, metadata},
-    },
-    resources::test_support::{FakeRead, replace},
-    telemetry::{history_tests::pressure, scripted_profile::builtin},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::history_tests::pressure;
+use crate::telemetry::scripted_profile::builtin;
+use crate::value::{Rec, Val};
 use culprit_model::identity::FocusedRequestBinding;
+use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::owner;
+use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{details, metadata};
 
 fn azure_platform() -> Rec {
     crate::instance::test_support::azure_metadata()
@@ -36,7 +34,7 @@ async fn capture(authority: Rec, load: Rec, after: Rec) -> (Result<BlockingRead>
         Ok(vec![load]),
         Ok(participants()),
         Ok(vec![details(42, "SELECT 42")]),
-        Ok(vec![crate::activity::page_targets::tests::participant(0, &metadata(42))]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant(0, &metadata(42))]),
         Ok(vec![after]),
     ])
     .with_generation(1);

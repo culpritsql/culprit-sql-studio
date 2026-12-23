@@ -1,8 +1,6 @@
-use crate::{
-    activity::tests::metadata,
-    value::{Rec, Val},
-};
+use crate::value::{Rec, Val};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
+use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
 use culprit_protocol::SessionActionTarget;
 
 pub(crate) fn platform() -> Rec {
@@ -10,11 +8,11 @@ pub(crate) fn platform() -> Rec {
 }
 
 pub(crate) fn authority() -> Rec {
-    crate::activity::tests::authority(&metadata(0))
+    culprit_mssql_knowledge::activity::reads::held::fixture::authority(&metadata(0))
 }
 
 pub(crate) fn target() -> SessionActionTarget {
-    let authority = crate::local_source::test_azure_authority(&metadata(0)).unwrap();
+    let authority = culprit_mssql_knowledge::local_source::fixture::test_azure_authority(&metadata(0)).unwrap();
     let row = metadata(42);
     let time = |name| crate::sql_time::native_time(&crate::read::text(&row, name).unwrap()).unwrap();
     SessionActionTarget {

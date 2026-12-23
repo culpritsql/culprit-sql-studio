@@ -162,7 +162,10 @@ pub(super) fn login(id: i64) -> String {
     format!("2020-01-01T05:30:00.{:03}0000", id - 68)
 }
 pub(super) fn authority(at: &str, id: i64, cpu: i64) -> Rec {
-    let row = replace(&crate::activity::database_context::fixture::row(5), &[("observed_at", Val::Text(at.into()))]);
+    let row = replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+        &[("observed_at", Val::Text(at.into()))],
+    );
     let mut fields = row.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     fields.extend([
         ("collector_session_id", Val::Int(id)),

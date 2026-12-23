@@ -11,6 +11,8 @@ use culprit_protocol::activity::{
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod metadata_locks;
 pub mod output_context;
 
@@ -233,3 +235,6 @@ fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingConte
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

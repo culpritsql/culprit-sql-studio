@@ -1,8 +1,9 @@
-pub(crate) use super::fixture_metadata::metadata;
 use super::*;
 use crate::resources::test_support::refusal;
 use crate::{read::ReadResult, value::Val};
 use culprit_model::{ActivityScopeBasis, SourceState, wait_resources::WaitResourceKind};
+pub(crate) use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, details};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{SourcePartition, activity::ActivityPopulation};
 use std::collections::VecDeque;
@@ -117,18 +118,6 @@ fn idle(id: i64) -> Rec {
         ],
     )
 }
-pub(crate) fn details(id: i64, sql: &str) -> Rec {
-    Rec::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
 fn xml_parameter(call: &Call) -> &str {
     match &call.parameters[0] {
         Parameter::Text(value) => value,
@@ -136,21 +125,6 @@ fn xml_parameter(call: &Call) -> &str {
     }
 }
 
-pub(crate) fn authority(row: &Rec) -> Rec {
-    let mut columns: Vec<_> = row.columns().map(|(name, value)| (name, value.clone())).collect();
-    columns.extend([
-        ("selected_database_id", Val::Int(7)),
-        ("catalog_database_id", Val::Int(7)),
-        ("catalog_database_name", Val::Text(crate::read::text(row, "database_name").unwrap())),
-        ("database_created_without_offset", Val::Text("2019-01-01T00:00:00".into())),
-        ("database_file_guid", Val::Text("11111111-2222-3333-4444-555555555555".into())),
-        ("database_file_create_lsn", Val::Null),
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-    ]);
-    columns.extend(crate::activity::database_context::tests::epoch_fields(true));
-    Rec::of(&columns)
-}
 fn baseline_reader(rows: Vec<Rec>) -> ActivityReader<FakeRead> {
     let after = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T06:00:01Z".into()))]));
     let before = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]));

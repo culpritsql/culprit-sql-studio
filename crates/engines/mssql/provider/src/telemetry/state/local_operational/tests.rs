@@ -29,7 +29,7 @@ fn budget() -> CollectionBudget {
 }
 fn authority(edition: i64, at: &str, writable: bool) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[
             ("observed_at", Val::Text(at.into())),
             ("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into())),

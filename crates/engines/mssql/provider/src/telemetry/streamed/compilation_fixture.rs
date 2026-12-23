@@ -15,7 +15,10 @@ pub(super) const FIRST: &str = "2020-01-01T08:01:00Z";
 pub(super) const LAST: &str = "2020-01-01T08:01:01Z";
 
 pub(super) fn authority(at: &str) -> Rec {
-    replace(&crate::activity::database_context::fixture::row(5), &[("observed_at", Val::Text(at.into()))])
+    replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+        &[("observed_at", Val::Text(at.into()))],
+    )
 }
 pub(super) fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
     with_authority(before, after, shutdown, true)

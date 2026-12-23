@@ -39,7 +39,10 @@ impl SqlServerSession for Reader {
 
 impl NativeRead for Reader {}
 pub(crate) fn authority(at: &str) -> Rec {
-    replace(&crate::activity::database_context::tests::row(3), &[("observed_at", Val::Text(at.into()))])
+    replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
+        &[("observed_at", Val::Text(at.into()))],
+    )
 }
 pub(crate) fn frame(name: &str) -> Rec {
     let row = replace(

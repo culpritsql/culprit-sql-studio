@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::identity::SessionLifecycle;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{details, metadata};
 use culprit_mssql_knowledge::activity::session_context::MssqlIdleSessionConnection;
 use culprit_protocol::activity::ActivityBlockingStatus;
 

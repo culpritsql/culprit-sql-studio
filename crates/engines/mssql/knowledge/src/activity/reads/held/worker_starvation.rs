@@ -18,6 +18,8 @@ use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
 pub mod decode;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 
 pub struct Capture {
@@ -284,3 +286,6 @@ fn checked_requests(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

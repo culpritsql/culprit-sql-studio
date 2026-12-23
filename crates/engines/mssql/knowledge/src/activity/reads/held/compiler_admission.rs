@@ -12,6 +12,9 @@ use culprit_protocol::activity::ActivityWaitClass;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_focused_compiler_admission(
         &mut self,
@@ -142,3 +145,6 @@ fn native_id(value: &str) -> Result<i64> {
     }
     Ok(i64::from(id))
 }
+
+#[cfg(test)]
+mod tests;

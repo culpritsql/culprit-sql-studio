@@ -256,7 +256,10 @@ async fn an_equal_native_tuple_on_a_replaced_control_connection_cannot_authorize
 async fn boxed_native_owner_checks_and_dispatch_fit_the_same_eight_query_budget() {
     use crate::instance::test_support::{epoch, metadata};
     use culprit_mssql_knowledge::local_source::Context;
-    let database = replace(&crate::activity::database_context::tests::row(3), &[("replica_id", Val::Null)]);
+    let database = replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
+        &[("replica_id", Val::Null)],
+    );
     let mut original = FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![database.clone()])]);
     let context = Context::read(&mut original, "fixture.invalid", 1433).await.unwrap();
     let mut target = target();

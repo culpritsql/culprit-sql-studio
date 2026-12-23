@@ -1,13 +1,10 @@
 //! A server that answers by what a statement asks, so a script holds facts instead of the order of the calls.
 use super::*;
-use crate::{
-    activity::database_context,
-    grants::tests::platform,
-    instance::test_support::{epoch, metadata},
-    read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult},
-    resources::test_support::replace,
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult};
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     instance::AUTHORITY_CHECKS,
@@ -109,7 +106,9 @@ impl Server {
             .into_iter()
             .any(|identity| details.into_iter().any(|detail| sql == local_source::query(identity, detail)))
             .then(|| {
-                let row = self.reports(&database_context::tests::row(self.edition()));
+                let row = self.reports(
+                    &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(self.edition()),
+                );
                 let columns = row.columns().map(|(name, value)| (name, value.clone()));
                 let allowed = ["page_info_available", "page_permission", "task_space_permission"];
                 Rec::new(columns.chain(allowed.map(|name| (name, Val::Int(1)))))

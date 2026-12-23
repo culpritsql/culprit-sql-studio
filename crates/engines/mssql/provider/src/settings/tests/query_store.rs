@@ -1,12 +1,10 @@
 use super::*;
+use crate::instance::test_support::{epoch, metadata};
+use crate::query_store::options::tests::row;
 use crate::read::SqlServerSession;
 use crate::resources::test_support::refusal;
-use crate::{
-    activity::database_context::tests::row as authority,
-    instance::test_support::{epoch, metadata},
-    query_store::options::tests::row,
-};
 use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row as authority;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 fn framed(row: &Rec) -> Rec {

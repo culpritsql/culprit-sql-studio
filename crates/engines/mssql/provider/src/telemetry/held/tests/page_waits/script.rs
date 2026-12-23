@@ -1,19 +1,12 @@
 //! The waits and pages that each declared page read finds on a scripted server.
 use super::{holders::holder_lookup, writers::writer_lookup, *};
-use crate::{
-    activity::{
-        page_targets::{
-            holders::tests as holder_rows,
-            shared_tempdb::tests::{tempdb, tempdb_header},
-            task_waits::tests as task_waits,
-            tests::{header, healthy_resources, participant},
-            writers::tests as writer_rows,
-        },
-        tests::{details, metadata},
-    },
-    index_operations::{targeted::tests::point_row, tests::layout_row},
-    value::Rec,
-};
+use crate::value::Rec;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{details, metadata};
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::page_wait;
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{header, healthy_resources, participant};
+use culprit_mssql_knowledge::activity::reads::held::page_targets::shared_tempdb::fixture::{tempdb, tempdb_header};
+use culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row;
+use culprit_mssql_knowledge::catalog::reads::index_operations::targeted::fixture::point_row;
 use culprit_mssql_knowledge::{capture_recipes::Selects, focused_recipe::MssqlFocusedRecipeKind};
 
 const PAGES: usize = 8;
@@ -33,7 +26,10 @@ impl Waiting {
         match self {
             Self::Request => page_wait(session, "PAGELATCH_EX", address),
             Self::Task => {
-                let task = task_waits::task_row(&format!("{session:016X}"), 1);
+                let task = culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::task_row(
+                    &format!("{session:016X}"),
+                    1,
+                );
                 let columns = task.columns().filter(|(name, _)| name.starts_with("task_"));
                 let task = columns.map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
                 let own =
@@ -47,7 +43,13 @@ impl Waiting {
     fn checked(self, waits: &[Rec]) -> Answer {
         match self {
             Self::Request => (&["/activity/row"], numbered(waits, participant)),
-            Self::Task => (&["@tasks.nodes("], numbered(waits, task_waits::checked)),
+            Self::Task => (
+                &["@tasks.nodes("],
+                numbered(
+                    waits,
+                    culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::checked,
+                ),
+            ),
         }
     }
 }
@@ -156,10 +158,13 @@ fn every_population() -> impl Iterator<Item = (usize, Waiting)> {
 }
 
 pub(in crate::telemetry::held::tests) async fn page_holders(read: &CaptureRead, server: Server) -> Captured {
-    let task = holder_rows::task_row();
+    let task = culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::task_row();
     let answers = || {
-        let point = holder_rows::point(&task, &[metadata(43)]);
-        let checked = holder_rows::point(&task, &[]);
+        let point = culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::point(
+            &task,
+            &[metadata(43)],
+        );
+        let checked = culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::point(&task, &[]);
         let mut answers: Vec<Answer> = vec![
             (&["holder_task_address"], point.iter().map(|row| server.reports(row)).collect()),
             (&["@tasks.nodes("], checked),
@@ -179,9 +184,18 @@ pub(in crate::telemetry::held::tests) async fn page_writers(read: &CaptureRead, 
         earlier(server.answering(database_pages(server, 1, Waiting::Request)), PagePopulation::Database).await;
     let request = WriterRequest { lookup: writer_lookup(&original), wire_size: writers::wire_size };
     let (writer, wait) = (metadata(43), page_wait(42, "PAGELATCH_EX", "7:1:4144"));
-    let points = [writer_rows::metadata_point(0, &writer), writer_rows::metadata_point(1, &wait)];
+    let points = [
+        culprit_mssql_knowledge::activity::reads::held::page_targets::writers::fixture::metadata_point(0, &writer),
+        culprit_mssql_knowledge::activity::reads::held::page_targets::writers::fixture::metadata_point(1, &wait),
+    ];
     let mut answers: Vec<Answer> = vec![
-        (&["<writers>"], vec![writer_rows::payload(writer_rows::STATEMENT, &writer_rows::write_plan())]),
+        (
+            &["<writers>"],
+            vec![culprit_mssql_knowledge::activity::reads::held::page_targets::writers::fixture::payload(
+                culprit_mssql_knowledge::activity::reads::held::page_targets::writers::fixture::STATEMENT,
+                &culprit_mssql_knowledge::activity::reads::held::page_targets::writers::fixture::write_plan(),
+            )],
+        ),
         (&["/activity/row", "native_observed_at"], points.iter().map(|row| server.reports(row)).collect()),
         (&["/activity/row", "session=\"43\""], vec![participant(0, &writer), participant(1, &wait)]),
     ];

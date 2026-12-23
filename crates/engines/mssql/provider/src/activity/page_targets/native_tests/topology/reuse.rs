@@ -266,7 +266,9 @@ mod tests {
     }
     #[test]
     fn unchanged_mapping_or_only_content_changes_do_not_prove_native_mapping_reuse() {
-        let original = HeaderRecord::decode(&crate::activity::page_targets::tests::header(0, 42)).unwrap();
+        let original =
+            HeaderRecord::decode(&culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::header(0, 42))
+                .unwrap();
         let mut changed = original.clone();
         changed.observed_at = "2026-11-21T01:00:00Z".into();
         changed.header.lsn = Some("different-page-contents".into());

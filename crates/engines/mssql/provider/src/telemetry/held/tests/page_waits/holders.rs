@@ -1,13 +1,12 @@
 use super::*;
 use crate::resources::test_support::refusal;
-use crate::{
-    activity::page_targets::holders::test_replies,
-    value::{Rec, Val},
-};
+use crate::value::{Rec, Val};
 use culprit_model::{
     ErrorCode,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{context, reader, reader_with_native};
+use culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::replies as test_replies;
 use culprit_mssql_knowledge::request_work::page_waits::{
     PageWaitRelation,
     holders::{HolderLookup, NativeHolderObservation, PageTaskHolderRelation},

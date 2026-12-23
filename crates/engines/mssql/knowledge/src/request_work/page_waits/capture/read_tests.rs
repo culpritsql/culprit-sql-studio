@@ -1,0 +1,215 @@
+use super::fixture::{lookup, lookup_with};
+use super::*;
+use crate::activity::reads::held::page_targets::fixture::{context, page_wait, reader, successful_replies};
+use crate::row::{Val, replace};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::NativeIdentity;
+use culprit_protocol::{CollectionStop, SourceShutdown};
+
+#[tokio::test]
+async fn focus_uses_only_the_original_native_request_and_retains_baseline_context_separately() {
+    let original_row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let original_app = crate::activity::reads::held::rows::record(&original_row)
+        .unwrap()
+        .unwrap()
+        .facts
+        .client
+        .and_then(|client| client.application);
+    let lookup = lookup(&original_row);
+    let current_row = replace(&original_row, &[("program_name", Val::Text("later native client".into()))]);
+    let mut native = reader(successful_replies(vec![current_row]));
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    let point = &capture.snapshot.observations[0];
+    assert!(point.target.is_some());
+    assert_eq!(point.request.client.as_ref().unwrap().application.as_deref(), Some("later native client"));
+    assert_eq!(original_app.as_deref(), Some("app"));
+    let query = &native.session().calls[1];
+    assert!(query.sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
+    assert!(!query.sql.contains("LIKE 'PAGELATCH"));
+    assert_eq!(query.parameters.len(), 3);
+    for (parameter, expected) in query.parameters.iter().zip([1, 42, 0]) {
+        assert!(matches!(parameter, SqlParameter::Integer(value) if *value == expected));
+    }
+    assert_eq!(native.query_count(), 10, "same bounded deep phases, without a broad population read");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn focused_work_rejects_a_changed_role_on_the_same_member_and_process_before_request_or_sql_reads() {
+    let original = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let changed = replace(&context(), &[("updateability", Val::Text("READ_ONLY".into()))]);
+    let authority = crate::activity::reads::held::database_context::fixture::test_azure_authority(&changed).unwrap();
+    assert_eq!(
+        authority.source_partition().unwrap(),
+        *original.origin.as_origin().partition,
+        "role is deliberately excluded the member/epoch key"
+    );
+    let mut owner = reader(vec![Ok(vec![changed])]);
+    let error = owner.read_page_wait_focus(&original, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(owner.query_count(), 1);
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn unknown_original_or_current_role_never_authorizes_focused_request_sql_or_page_reads() {
+    let base = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let missing_role = lookup_with(&base, None, None, Some(None), None, None);
+    let mut owner = reader(vec![]);
+    let error = owner.read_page_wait_focus(&missing_role, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    assert_eq!(owner.query_count(), 0);
+    let unknown = replace(&context(), &[("updateability", Val::Null)]);
+    let mut owner = reader(vec![Ok(vec![unknown])]);
+    let error = owner.read_page_wait_focus(&base, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    assert_eq!(owner.query_count(), 1);
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_reader() {
+    let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let local = replace(&original, &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
+    let platform = crate::instance::fixture::metadata();
+    let ticks = crate::instance::fixture::epoch(100);
+    let authority_row = crate::activity::reads::held::page_targets::fixture::boxed_context();
+    let mut authority_reader =
+        reader(vec![Ok(vec![platform.clone()]), Ok(vec![ticks.clone()]), Ok(vec![authority_row.clone()])]);
+    authority_reader.fixture_options_mut().identity = crate::activity::reads::held::IdentityDetail::Endpoint;
+    let native_authority =
+        crate::activity::reads::held::database_context::initial(&mut authority_reader).await.unwrap();
+    let authority = native_authority.capture_context().unwrap();
+    let lookup = lookup_with(
+        &lookup(&original),
+        Some(authority.database.into()),
+        Some(native_authority.source_partition().unwrap()),
+        None,
+        None,
+        Some(authority.epoch.unwrap()),
+    );
+    let mut supplied = successful_replies(vec![local]);
+    supplied.remove(6).unwrap();
+    supplied.remove(3).unwrap();
+    supplied[0] = Ok(vec![authority_row.clone()]);
+    let last = supplied.len() - 1;
+    supplied[last] = Ok(vec![authority_row]);
+    supplied.insert(0, Ok(vec![ticks.clone()]));
+    supplied.insert(0, Ok(vec![platform.clone()]));
+    let last = supplied.len() - 1;
+    supplied.insert(last, Ok(vec![platform]));
+    supplied.insert(last + 1, Ok(vec![ticks]));
+    let mut native = reader(supplied);
+    native.fixture_options_mut().identity = crate::activity::reads::held::IdentityDetail::Endpoint;
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert!(capture.snapshot.observations[0].target.is_some());
+    assert!(capture.context.database.incarnation.is_none());
+    assert_eq!(
+        capture.snapshot.observations[0].target.as_ref().unwrap().database.qualifiers["database_guid"],
+        "native-database-guid"
+    );
+    assert_eq!(native.query_count(), 12);
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replacement_reads() {
+    let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let lookup = lookup(&original);
+    for (field, value, request, wait) in [
+        (
+            "session_generation",
+            Val::Text("2020-01-01T07:01:00".into()),
+            PageWaitRequestState::Changed,
+            PageWaitRelation::Unqualified,
+        ),
+        (
+            "request_generation",
+            Val::Text("2020-01-01T07:59:00".into()),
+            PageWaitRequestState::Changed,
+            PageWaitRelation::Unqualified,
+        ),
+        ("statement_start", Val::Int(2), PageWaitRequestState::Changed, PageWaitRelation::Unqualified),
+        ("statement_start", Val::Null, PageWaitRequestState::Unverified, PageWaitRelation::Unqualified),
+        ("wait_type", Val::Null, PageWaitRequestState::SameStatement, PageWaitRelation::NoLongerObserved),
+        (
+            "wait_resource",
+            Val::Text("7:1:4145".into()),
+            PageWaitRequestState::SameStatement,
+            PageWaitRelation::Different,
+        ),
+    ] {
+        let changed = replace(&original, &[(field, value)]);
+        let mut native = reader(vec![Ok(vec![context()]), Ok(vec![changed]), Ok(vec![context()])]);
+        let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+        assert_eq!(check.request, request, "{field}");
+        assert_eq!(check.wait, wait, "{field}");
+        assert!(capture.snapshot.observations.is_empty());
+        assert_eq!(native.query_count(), 3);
+        assert!(
+            native
+                .session()
+                .calls
+                .iter()
+                .all(|call| !call.sql.contains("sys.dm_db_page_info(") && !call.sql.contains("sys.dm_exec_sql_text("))
+        );
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn absent_original_does_not_get_replaced_by_another_active_page_waiter() {
+    let lookup = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let mut native = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert_eq!(check.request, PageWaitRequestState::Missing);
+    assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert!(capture.snapshot.observations.is_empty());
+    assert_eq!(native.query_count(), 3);
+    assert!(native.session().calls[1].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
+}
+
+#[tokio::test]
+async fn source_epoch_or_target_change_stops_before_the_original_target_query() {
+    let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let lookup = lookup(&original);
+    for (field, value) in [("physical_incarnation", "replacement"), ("database_name", "another-db")] {
+        let mut native = reader(vec![Ok(vec![replace(&context(), &[(field, Val::Text(value.into()))])])]);
+        let error = native.read_page_wait_focus(&lookup, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert_eq!(native.query_count(), 1);
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_non_native_statement_token_is_rejected_before_any_work() {
+    let base = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let invalid = lookup_with(&base, None, None, None, Some(NativeIdentity::new("looks like a statement")), None);
+    let mut native = reader(vec![]);
+    assert!(native.read_page_wait_focus(&invalid, None).await.is_err());
+    assert_eq!(native.query_count(), 0);
+}
+
+#[tokio::test]
+async fn changed_request_at_the_pre_header_check_cannot_be_mapped_as_the_original_wait() {
+    let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let lookup = lookup(&row);
+    let mut supplied = successful_replies(vec![row]);
+    let checked = supplied[2].as_ref().unwrap()[0].clone();
+    supplied[2] = Ok(vec![replace(&checked, &[("checked_begin", Val::Int(2))])]);
+    supplied.truncate(3);
+    supplied.push(Ok(vec![context()]));
+    let mut native = reader(supplied);
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    let point = &capture.snapshot.observations[0];
+    assert!(point.target.is_none());
+    assert_eq!(point.before_check.as_ref().unwrap().request, PageWaitRequestState::Changed);
+    assert_eq!(check.request, PageWaitRequestState::Changed);
+    assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert_eq!(native.query_count(), 4);
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+}

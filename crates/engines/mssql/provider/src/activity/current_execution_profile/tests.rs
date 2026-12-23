@@ -1,12 +1,11 @@
 use super::*;
+use crate::activity::ReadOptions;
+use crate::activity::current_request_work::tests as current;
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::{ReadError, ReadResult};
 use crate::resources::test_support::refusal;
-use crate::{
-    activity::{ReadOptions, current_request_work::tests as current, worker_starvation::tests as workers},
-    instance::test_support::{epoch, metadata},
-    read::{ReadError, ReadResult},
-    resources::test_support::replace,
-    value::{Rec, Val},
-};
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, ErrorCode, NativeIdentity, plan::NodeKind};
 use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
@@ -86,7 +85,7 @@ pub(crate) fn layout(visible: bool, available: bool) -> Rec {
 }
 pub(crate) fn task(at: &str, address: i64) -> Rec {
     replace(
-        &workers::row(3),
+        &culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::row(3),
         &[
             ("observed_at", Val::Text(at.into())),
             ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),

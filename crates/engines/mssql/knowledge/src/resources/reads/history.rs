@@ -12,6 +12,8 @@ use culprit_model::resources::DataIoAccounting;
 use culprit_model::time::canonical_time;
 use culprit_model::{Result, UtcInstant};
 use culprit_protocol::CollectionStop;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod inventory;
 pub mod managed_instance;
 pub mod pool;

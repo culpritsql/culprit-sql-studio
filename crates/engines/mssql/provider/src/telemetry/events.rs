@@ -160,16 +160,15 @@ fn fixture_with_approval<R: NativeRead>(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::resources::test_support::{FakeRead, replace};
     use crate::telemetry::{
         held::tests::{Captured, budget as declared_budget},
         history_tests::declared::captured,
         scripted_profile,
     };
-    use crate::{
-        resources::test_support::{FakeRead, latest_row, replace},
-        value::{Rec, Val},
-    };
+    use crate::value::{Rec, Val};
     use culprit_mssql_knowledge::capture_recipes::CaptureRead;
+    use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
     const FROM: &str = "2020-01-01T06:00:00Z";
     const UNTIL: &str = "2020-01-01T06:01:00Z";
     fn budget() -> CollectionBudget {

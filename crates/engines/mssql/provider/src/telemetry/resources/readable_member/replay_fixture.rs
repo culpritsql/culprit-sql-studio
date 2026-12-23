@@ -1,9 +1,8 @@
 //! Synthetic native history rows for the decoder and authenticated writer fixtures.
-use crate::{
-    read::ReadResult,
-    resources::test_support::{inventory_row, replace, row},
-    value::{Rec, Val},
-};
+use crate::read::ReadResult;
+use crate::resources::test_support::{inventory_row, replace};
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::resources::reads::history::fixture::row;
 
 pub(super) const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";
 pub(super) const PHYSICAL: &str = "22222222-2222-2222-2222-222222222222";
@@ -18,7 +17,7 @@ pub(super) fn governance() -> Rec {
 }
 pub(super) fn authority(at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::fixture::row(5),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
         &[
             ("incarnation", Val::Text(LOGICAL.into())),
             ("physical_incarnation", Val::Text(PHYSICAL.into())),

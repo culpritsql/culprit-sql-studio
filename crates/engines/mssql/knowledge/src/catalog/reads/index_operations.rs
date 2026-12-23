@@ -1,4 +1,6 @@
 //! One database-scoped native relation supplies scan projections and streamed index observations.
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod layout;
 pub mod targeted;
 use crate::catalog::index_operations::{MssqlIndexOperations, summary};

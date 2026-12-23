@@ -1,9 +1,7 @@
 //! Driver-side Query Store history reader tests (native metadata, SQL, bounds and retired futures).
 use super::query_history::{HistoryReader, HistorySelection};
-use crate::{
-    resources::test_support::{FakeRead, latest_row, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_model::{
     Result,
     runtime_measurement::{RuntimeMetricKey, WaitMeasurement},
@@ -13,6 +11,7 @@ use culprit_mssql_knowledge::query_store::{
     fragment::QueryStoreFragment,
     history::{HistoryPage, HistoryRow},
 };
+use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream, wait_semantics::WaitCaptureState,
 };
@@ -52,7 +51,7 @@ pub(super) fn native_platform(edition: i64) -> Rec {
 }
 pub(super) fn authority(edition: i64) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[
             ("database_name", Val::Text("fixture".into())),
             ("catalog_database_name", Val::Text("fixture".into())),

@@ -19,7 +19,10 @@ pub fn row() -> NativeRow {
 }
 pub fn original_waiter() -> (NativeReadContext, MssqlActivityPoint) {
     (
-        crate::local_source::scripted_azure_context(&crate::activity::database_context::fixture::row(5)).unwrap(),
+        crate::local_source::scripted_azure_context(
+            &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+        )
+        .unwrap(),
         crate::activity::fixture_metadata::compiler_waiter(),
     )
 }
