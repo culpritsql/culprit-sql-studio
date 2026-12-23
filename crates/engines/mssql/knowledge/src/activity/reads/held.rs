@@ -20,7 +20,11 @@ pub mod rows;
 pub mod worker_starvation;
 pub use session_context::{ESTABLISHED_SESSION_SQL, established_login};
 #[cfg(any(test, feature = "native-test-support"))]
+pub mod current_request_work_fixture;
+#[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod readable_secondary_recovery_fixture;
 pub mod statement_identity;
 pub mod tempdb;
 
@@ -482,3 +486,12 @@ impl<R> ActivityReader<R> {
         self.request_page_server_read_capability
     }
 }
+
+#[cfg(test)]
+mod current_request_work_tests;
+
+#[cfg(test)]
+mod readable_secondary_recovery_tests;
+
+#[cfg(test)]
+mod tests;

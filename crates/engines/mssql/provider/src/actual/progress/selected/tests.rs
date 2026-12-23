@@ -1,11 +1,9 @@
 use super::*;
+use crate::activity::current_execution_profile::tests as profile;
+use crate::instance::test_support::{epoch, metadata};
 use crate::read::SqlServerSession;
-use crate::{
-    activity::{current_execution_profile::tests as profile, current_request_work::tests as current},
-    instance::test_support::{epoch, metadata},
-    resources::test_support::replace,
-    value::Val,
-};
+use crate::resources::test_support::replace;
+use crate::value::Val;
 
 #[test]
 fn both_projection_modes_share_native_request_ownership_while_thread_mode_retains_native_rows_and_mars_selection() {
@@ -40,14 +38,20 @@ fn both_projection_modes_share_native_request_ownership_while_thread_mode_retain
 }
 #[tokio::test]
 async fn held_profile_read_uses_original_nine_bound_parameters_and_final_guard_even_when_empty() {
-    let mut io = current::io(vec![
+    let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![current::authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::authority(
+            "2020-01-01T06:00:00Z",
+            Some("READ_WRITE"),
+        )]),
         Ok(vec![profile::guard()]),
     ]);
     let owner = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
-    let original = Check::decode(&current::point("2020-01-01T06:00:00.1Z")).unwrap();
+    let original = Check::decode(&culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
+        "2020-01-01T06:00:00.1Z",
+    ))
+    .unwrap();
     let (_, plan) = original.identities(&original).unwrap();
     let observed = read(&mut io, &owner, &original, &plan.unwrap(), 16).await.unwrap();
     let SelectedProfiles::Observed(observed) = observed else { panic!() };
@@ -59,7 +63,11 @@ async fn held_profile_read_uses_original_nine_bound_parameters_and_final_guard_e
 #[tokio::test]
 async fn missing_guard_native_scope_or_changed_native_request_cannot_hide_behind_empty_profile_rows() {
     for defect in ["guard", "scope", "role", "generation", "clock", "absent"] {
-        let original = Check::decode(&current::point("2020-01-01T06:00:00.1Z")).unwrap();
+        let original =
+            Check::decode(&culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
+                "2020-01-01T06:00:00.1Z",
+            ))
+            .unwrap();
         let changed = match defect {
             "scope" => replace(&profile::guard(), &[("selected_database_id", Val::Int(9))]),
             "role" => replace(&profile::guard(), &[("database_updateability", Val::Text("READ_ONLY".into()))]),
@@ -75,10 +83,13 @@ async fn missing_guard_native_scope_or_changed_native_request_cannot_hide_behind
             }
             _ => profile::guard(),
         };
-        let mut io = current::io(vec![
+        let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(vec![
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
-            Ok(vec![current::authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::authority(
+                "2020-01-01T06:00:00Z",
+                Some("READ_WRITE"),
+            )]),
         ]);
         let owner = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
         let result = decode(&owner, &original, 16, if defect == "guard" { vec![] } else { vec![changed] });

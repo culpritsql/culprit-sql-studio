@@ -102,3 +102,6 @@ impl FileEpoch {
         self.observed.clone()
     }
 }
+
+#[cfg(test)]
+mod tests;

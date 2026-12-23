@@ -10,8 +10,6 @@ use rows::PageAddress;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
-pub(crate) mod file_epoch;
-#[cfg(test)]
 pub(crate) mod rows;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod task_waits;

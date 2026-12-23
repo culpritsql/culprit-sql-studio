@@ -394,3 +394,6 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;

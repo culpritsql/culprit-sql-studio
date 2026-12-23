@@ -1,26 +1,25 @@
+use super::current_request_work_fixture::Io;
+use super::readable_secondary_recovery_fixture::replies;
 use super::*;
-use crate::{
-    activity::{
-        IdentityDetail, ReadOptions,
-        current_request_work::tests::{self as fixture, Io},
-    },
-    instance::test_support::{epoch, metadata},
-    read::{ReadError, ReadResult},
-    resources::test_support::replace,
-    value::{Rec, Val},
-};
+use crate::activity::reads::held::{IdentityDetail, ReadOptions};
+use crate::instance::fixture::{epoch, metadata};
+use crate::local_source::Context;
+use crate::replication::recovery::RecoveryRead;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::{ReadError, ReadResult};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
-use culprit_protocol::{
-    CollectionBudget, NativeReadContext, SourceShutdown,
-    request_work::{NativeRequestOrigin, RequestOrigin},
-};
+use culprit_protocol::request_work::{NativeRequestOrigin, RequestOrigin};
+use culprit_protocol::{CollectionBudget, LocalResourceReadScope, NativeReadContext, SourceShutdown};
 use std::sync::atomic::Ordering;
 
 async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
-    let mut reader = fixture::io(vec![
+    let mut reader = crate::activity::reads::held::current_request_work_fixture::io(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![fixture::authority("2020-01-01T06:00:00Z", Some("READ_ONLY"))]),
+        Ok(vec![crate::activity::reads::held::current_request_work_fixture::authority(
+            "2020-01-01T06:00:00Z",
+            Some("READ_ONLY"),
+        )]),
     ]);
     let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
     let partition = owner.source_partition().unwrap();
@@ -37,7 +36,8 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
         transaction: None,
     };
-    let statement_identity = crate::activity::RequestLocator::from_native("AABB".into(), 0, -1, 7).unwrap().identity();
+    let statement_identity =
+        crate::activity::reads::held::RequestLocator::from_native("AABB".into(), 0, -1, 7).unwrap().identity();
     let origin = RequestOrigin {
         target: &target,
         partition: &partition,
@@ -51,59 +51,12 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
     (origin, scope)
 }
 
-pub(crate) fn ag(at: &str) -> Rec {
-    let original = culprit_mssql_knowledge::replication::reads::fixture::availability();
-    let original = replace(&original, &[("database_id", Val::Int(7)), ("is_local", Val::Int(1))]);
-    let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-    fields.push(("recovery_observed_at", Val::Text(at.into())));
-    Rec::of(&fields)
-}
-fn selected(at: &str) -> Rec {
-    replace(&fixture::point(at), &[("updateability", Val::Text("READ_ONLY".into()))])
-}
-pub(crate) fn redo_row(at: &str) -> Rec {
-    Rec::of(&[
-        ("observed_at", Val::Text(at.into())),
-        ("selected_database_id", Val::Int(7)),
-        ("updateability", Val::Text("READ_ONLY".into())),
-        ("redo_session_id", Val::Int(19)),
-        ("redo_request_id", Val::Int(0)),
-        ("redo_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
-        ("redo_started", Val::Text("2020-01-01T05:58:00.0030000".into())),
-        ("redo_command", Val::Text("DB STARTUP".into())),
-        ("redo_wait_type", Val::Text("LCK_M_SCH_M".into())),
-        ("redo_wait_ms", Val::Int(3)),
-        ("redo_wait_resource", Val::Text("OBJECT: 7:42000:0".into())),
-        ("redo_blocker", Val::Int(42)),
-        ("reader_session_id", Val::Int(42)),
-        ("reader_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
-    ])
-}
-pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
-    let layout = || culprit_mssql_knowledge::replication::reads::fixture::layout(Val::Int(1), 1);
-    vec![
-        Ok(vec![metadata()]),
-        Ok(vec![epoch(100)]),
-        Ok(vec![fixture::authority("2020-01-01T06:00:00Z", Some("READ_ONLY"))]),
-        Ok(vec![selected("2020-01-01T06:00:00.1Z")]),
-        Ok(vec![layout()]),
-        Ok(vec![ag("2020-01-01T06:00:00.2Z")]),
-        Ok(vec![redo_row("2020-01-01T06:00:00.3Z")]),
-        Ok(vec![layout()]),
-        Ok(vec![ag("2020-01-01T06:00:00.4Z")]),
-        Ok(vec![redo_row("2020-01-01T06:00:00.5Z")]),
-        Ok(vec![selected("2020-01-01T06:00:00.6Z")]),
-        Ok(vec![metadata()]),
-        Ok(vec![epoch(100)]),
-        Ok(vec![fixture::authority("2020-01-01T06:00:01Z", Some("READ_ONLY"))]),
-    ]
-}
 async fn capture(
-    replies: Vec<ReadResult<Vec<Rec>>>,
+    replies: Vec<ReadResult<Vec<NativeRow>>>,
 ) -> (Result<RecoveryRead>, NativeRequestOrigin, ActivityReader<Io>) {
     let (origin, scope) = native_origin_and_scope().await;
     let mut reader = ActivityReader::new(
-        fixture::io(replies),
+        crate::activity::reads::held::current_request_work_fixture::io(replies),
         ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,

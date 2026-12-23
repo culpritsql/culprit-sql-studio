@@ -1,0 +1,63 @@
+use crate::instance::fixture::{epoch, metadata};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::ReadResult;
+
+pub fn ag(at: &str) -> NativeRow {
+    let original = crate::replication::reads::fixture::availability();
+    let original = replace(&original, &[("database_id", Val::Int(7)), ("is_local", Val::Int(1))]);
+    let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    fields.push(("recovery_observed_at", Val::Text(at.into())));
+    NativeRow::of(&fields)
+}
+
+pub fn selected(at: &str) -> NativeRow {
+    replace(
+        &crate::activity::reads::held::current_request_work_fixture::point(at),
+        &[("updateability", Val::Text("READ_ONLY".into()))],
+    )
+}
+
+pub fn redo_row(at: &str) -> NativeRow {
+    NativeRow::of(&[
+        ("observed_at", Val::Text(at.into())),
+        ("selected_database_id", Val::Int(7)),
+        ("updateability", Val::Text("READ_ONLY".into())),
+        ("redo_session_id", Val::Int(19)),
+        ("redo_request_id", Val::Int(0)),
+        ("redo_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
+        ("redo_started", Val::Text("2020-01-01T05:58:00.0030000".into())),
+        ("redo_command", Val::Text("DB STARTUP".into())),
+        ("redo_wait_type", Val::Text("LCK_M_SCH_M".into())),
+        ("redo_wait_ms", Val::Int(3)),
+        ("redo_wait_resource", Val::Text("OBJECT: 7:42000:0".into())),
+        ("redo_blocker", Val::Int(42)),
+        ("reader_session_id", Val::Int(42)),
+        ("reader_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
+    ])
+}
+
+pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
+    let layout = || crate::replication::reads::fixture::layout(Val::Int(1), 1);
+    vec![
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![crate::activity::reads::held::current_request_work_fixture::authority(
+            "2020-01-01T06:00:00Z",
+            Some("READ_ONLY"),
+        )]),
+        Ok(vec![selected("2020-01-01T06:00:00.1Z")]),
+        Ok(vec![layout()]),
+        Ok(vec![ag("2020-01-01T06:00:00.2Z")]),
+        Ok(vec![redo_row("2020-01-01T06:00:00.3Z")]),
+        Ok(vec![layout()]),
+        Ok(vec![ag("2020-01-01T06:00:00.4Z")]),
+        Ok(vec![redo_row("2020-01-01T06:00:00.5Z")]),
+        Ok(vec![selected("2020-01-01T06:00:00.6Z")]),
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![crate::activity::reads::held::current_request_work_fixture::authority(
+            "2020-01-01T06:00:01Z",
+            Some("READ_ONLY"),
+        )]),
+    ]
+}

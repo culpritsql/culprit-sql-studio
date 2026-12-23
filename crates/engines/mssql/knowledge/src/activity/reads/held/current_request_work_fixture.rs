@@ -1,0 +1,183 @@
+use crate::instance::fixture::{epoch, metadata};
+use crate::local_source::Context;
+use crate::request_work::mssql_request_statement_identity;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
+use culprit_protocol::request_work::{NativeRequestOrigin, RequestOrigin};
+use culprit_protocol::{CollectionTarget, SourceShutdown};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+pub const SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'";
+
+pub const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+pub fn authority(at: &str, role: Option<&str>) -> NativeRow {
+    replace(
+        &crate::activity::reads::held::database_context::fixture::row(3),
+        &[
+            ("observed_at", Val::Text(at.into())),
+            ("updateability", role.map(|v| Val::Text(v.into())).unwrap_or(Val::Null)),
+        ],
+    )
+}
+
+#[derive(Default)]
+pub struct Trace {
+    pub calls: Mutex<Vec<String>>,
+    pub closes: AtomicU32,
+    pub retired_after_error: AtomicBool,
+    pub reads_requiring_replacement: AtomicU32,
+}
+
+pub struct Io {
+    pub inner: FakeRead,
+    pub trace: Arc<Trace>,
+    pub generation: Option<u64>,
+    pub change_at: Option<u32>,
+}
+
+#[async_trait::async_trait]
+impl SqlServerSession for Io {
+    fn engine(&self) -> culprit_model::Engine {
+        crate::test_support::engine()
+    }
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
+        self.trace.calls.lock().unwrap().push(sql.into());
+        // ReadSession retires its held client on a Source error. Record any later invocation that
+        // would require replacement acquisition; this fake never opens a connection or invents SET work.
+        if self.trace.retired_after_error.load(Ordering::SeqCst) {
+            self.trace.reads_requiring_replacement.fetch_add(1, Ordering::SeqCst);
+        }
+        let result = self.inner.query(sql, parameters, limit).await;
+        if matches!(&result, Err(ReadError::Source(_))) {
+            self.trace.retired_after_error.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+    fn queries(&self) -> u32 {
+        self.inner.queries()
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        self.generation.map(|n| n + u64::from(self.change_at.is_some_and(|at| self.queries() >= at)))
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.trace.closes.fetch_add(1, Ordering::SeqCst);
+        self.inner.close().await
+    }
+}
+
+pub fn io(replies: Vec<ReadResult<Vec<NativeRow>>>) -> Io {
+    Io { inner: FakeRead::new(replies), trace: Arc::default(), generation: Some(1), change_at: None }
+}
+
+pub async fn native_origin() -> NativeRequestOrigin {
+    native_origin_for_role(true).await
+}
+
+pub async fn native_origin_for_role(writable: bool) -> NativeRequestOrigin {
+    native_origin_for_statement(writable, None).await
+}
+
+pub async fn native_origin_for_statement(writable: bool, statement: Option<&NativeIdentity>) -> NativeRequestOrigin {
+    let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
+    let mut reader =
+        io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
+    origin_on(&Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap(), statement)
+}
+
+/// The request that these fixtures select, as this server's database ran it.
+pub fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeRequestOrigin {
+    let target: CollectionTarget = owner.activity.database.clone().into();
+    let partition = owner.source_partition().unwrap();
+    let actor = ActivityKey {
+        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T04:00:00.0030000".into() },
+        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
+        transaction: None,
+    };
+    let statement_identity =
+        statement.cloned().unwrap_or_else(|| mssql_request_statement_identity("AABB", 0, -1, 7).unwrap());
+    RequestOrigin {
+        target: &target,
+        partition: &partition,
+        database_writable: owner.activity.writable,
+        observed_at: "2020-01-01T05:59:59Z",
+        actor: &actor,
+        statement_identity: Some(&statement_identity),
+    }
+    .into_owned()
+}
+
+pub fn point(at: &str) -> NativeRow {
+    NativeRow::of(&[
+        ("ordinal", Val::Int(0)),
+        ("observed_at", Val::Text(at.into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+        ("checked_session_id", Val::Int(42)),
+        ("checked_session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
+        ("checked_request_id", Val::Int(0)),
+        ("checked_request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
+        ("checked_sql_handle", Val::Text("AABB".into())),
+        ("checked_begin", Val::Int(0)),
+        ("checked_end", Val::Int(-1)),
+        ("checked_database_id", Val::Int(7)),
+        ("checked_plan_handle", Val::Text("CCDD".into())),
+        ("checked_query_hash", Val::Text("0123456789ABCDEF".into())),
+        ("checked_plan_hash", Val::Text("0123456789ABCDEF".into())),
+        ("checked_wait_type", Val::Null),
+        ("checked_wait_resource", Val::Null),
+        ("work_database_id", Val::Int(7)),
+        ("work_elapsed_ms", Val::Int(60000)),
+        ("work_cpu_ms", Val::Int(3200)),
+        ("work_reads", Val::Int(9007199254740993)),
+        ("work_writes", Val::Int(0)),
+        ("work_logical_reads", Val::Null),
+        ("work_rows_returned", Val::Int(42)),
+    ])
+}
+
+pub fn cache(at: &str, generation: i64) -> NativeRow {
+    NativeRow::of(&[
+        ("ordinal", Val::Int(0)),
+        ("observed_at", Val::Text(at.into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+        ("plan_handle", Val::Text("0xCCDD".into())),
+        ("sql_handle", Val::Text("0xAABB".into())),
+        ("statement_start_offset", Val::Int(0)),
+        ("statement_end_offset", Val::Int(-1)),
+        ("creation_time", Val::Text("2020-01-01T05:59:00.003".into())),
+        ("plan_generation_num", Val::Int(generation)),
+        ("database_id", Val::Int(7)),
+        ("query_hash", Val::Text("0x0123456789ABCDEF".into())),
+        ("source_text_bytes", Val::Int((SQL.encode_utf16().count() * 2) as i64)),
+        ("text_complete", Val::Bool(true)),
+        ("text_prefix", Val::Text(SQL.into())),
+        ("engine_internal", Val::Int(0)),
+        ("cloud_internal", Val::Int(0)),
+        ("statement_bytes", Val::Int((SQL.encode_utf16().count() * 2) as i64)),
+        ("statement", Val::Text(SQL.into())),
+        ("plan_bytes", Val::Int((XML.encode_utf16().count() * 2) as i64)),
+        ("plan", Val::Text(XML.into())),
+        ("encrypted", Val::Bool(false)),
+    ])
+}
+
+pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
+    vec![
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
+        Ok(vec![point("2020-01-01T06:00:00.1Z")]),
+        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
+        Ok(vec![cache("2020-01-01T06:00:00.3Z", 4)]),
+        Ok(vec![point("2020-01-01T06:00:00.4Z")]),
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_WRITE"))]),
+    ]
+}
+
+pub const MAX_REQUEST_CAPTURE_FUTURE_BYTES: usize = 4 * 1024;

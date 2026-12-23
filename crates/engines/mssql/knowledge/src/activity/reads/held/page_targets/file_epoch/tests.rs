@@ -1,18 +1,14 @@
 use super::*;
-use crate::activity::page_targets::context;
-use crate::activity::{ActivityReader, IdentityDetail, ReadOptions, page_targets};
-use crate::instance::test_support::{epoch, metadata};
-use crate::read::{NativeRead, Parameter, ReadResult};
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Val;
-use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{boxed_context, page_wait, participant};
-use culprit_mssql_knowledge::activity::reads::held::page_targets::shared_tempdb::fixture::{
-    replies, resource, tempdb, tempdb_header,
-};
-use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
-use culprit_mssql_knowledge::session::SqlServerSession;
-
-use culprit_mssql_knowledge::request_work::page_waits::PageWaitResolution;
+use crate::activity::reads::held::page_targets::context;
+use crate::activity::reads::held::page_targets::fixture::{boxed_context, page_wait, participant};
+use crate::activity::reads::held::page_targets::shared_tempdb::fixture::{replies, resource, tempdb, tempdb_header};
+use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions, page_targets};
+use crate::instance::fixture::{epoch, metadata};
+use crate::request_work::page_waits::{MappedPageIdentity, PageWaitResolution};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 struct ConnectionRead {
@@ -23,9 +19,9 @@ struct ConnectionRead {
 #[async_trait::async_trait]
 impl SqlServerSession for ConnectionRead {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.native.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
@@ -40,9 +36,8 @@ impl SqlServerSession for ConnectionRead {
     }
 }
 
-impl NativeRead for ConnectionRead {}
 fn reader(
-    rows: Vec<ReadResult<Vec<Rec>>>,
+    rows: Vec<ReadResult<Vec<NativeRow>>>,
     generation: Option<u64>,
     changed_at: Option<usize>,
 ) -> ActivityReader<ConnectionRead> {
@@ -63,7 +58,7 @@ async fn authority(generation: Option<u64>) -> LookupContext {
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     context
 }
-fn primary_header(page: u32, page_type: i64) -> Rec {
+fn primary_header(page: u32, page_type: i64) -> NativeRow {
     replace(
         &tempdb_header(0),
         &[
@@ -77,7 +72,7 @@ fn primary_header(page: u32, page_type: i64) -> Rec {
         ],
     )
 }
-fn witnessed(context: &LookupContext, row: &Rec) -> HeaderRecord {
+fn witnessed(context: &LookupContext, row: &NativeRow) -> HeaderRecord {
     let mut header = HeaderRecord::decode(row).unwrap();
     header.file_epoch = FileEpoch::select(context, &header);
     header
@@ -170,7 +165,7 @@ async fn runtime_guid_and_primary_lifetime_cannot_substitute_for_each_other_at_m
     assert!(!primary.same_mapping(&witnessed(&another, &primary_header(1, 11))));
 }
 
-fn capture_replies() -> Vec<ReadResult<Vec<Rec>>> {
+fn capture_replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut scripted = replies();
     let wait = replace(&page_wait(42, "PAGELATCH_EX", "2:1:1"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     scripted[4] = Ok(vec![wait.clone()]);
@@ -201,7 +196,7 @@ async fn shared_capture_and_final_file_verification_use_the_same_null_preserving
     assert_eq!(row.target.as_ref().unwrap().identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
     assert!(verified.unwrap());
     assert_eq!(reader.query_count(), 18);
-    let Parameter::Text(files) = &reader.session().native.calls.last().unwrap().parameters[0] else {
+    let SqlParameter::Text(files) = &reader.session().native.calls.last().unwrap().parameters[0] else {
         panic!("file roster")
     };
     assert_eq!(files, "<files><file id=\"1\"/></files>");

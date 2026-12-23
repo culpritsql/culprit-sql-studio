@@ -1,6 +1,5 @@
 use super::*;
 use crate::activity::ReadOptions;
-use crate::activity::current_request_work::tests as current;
 use crate::instance::test_support::{epoch, metadata};
 use crate::read::{ReadError, ReadResult};
 use crate::resources::test_support::refusal;
@@ -50,7 +49,12 @@ async fn native_focus_for_role(writable: bool) -> NativeExecutionFocus {
     native_focus_for_statement(writable, None).await
 }
 async fn native_focus_for_statement(writable: bool, statement: Option<&NativeIdentity>) -> NativeExecutionFocus {
-    focus_on(current::native_origin_for_statement(writable, statement).await)
+    focus_on(
+        culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::native_origin_for_statement(
+            writable, statement,
+        )
+        .await,
+    )
 }
 pub(crate) fn focus_on(origin: NativeRequestOrigin) -> NativeExecutionFocus {
     let parent = native_parent(&origin);
@@ -59,7 +63,7 @@ pub(crate) fn focus_on(origin: NativeRequestOrigin) -> NativeExecutionFocus {
 
 pub(crate) fn cache(at: &str, generation: i64) -> Rec {
     let row = replace(
-        &current::cache(at, generation),
+        &culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::cache(at, generation),
         &[
             ("plan", Val::Text(XML.into())),
             ("plan_bytes", Val::Int((XML.encode_utf16().count() * 2) as i64)),
@@ -131,7 +135,8 @@ pub(crate) fn profile(thread: i64, rows: i64) -> Rec {
     ])
 }
 pub(crate) fn guard() -> Rec {
-    let row = current::point("2020-01-01T06:00:00.5Z");
+    let row =
+        culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point("2020-01-01T06:00:00.5Z");
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([
         ("row_kind", Val::Text("guard".into())),
@@ -151,24 +156,36 @@ pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![current::authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
-        Ok(vec![current::point("2020-01-01T06:00:00.1Z")]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::authority(
+            "2020-01-01T06:00:00Z",
+            Some("READ_WRITE"),
+        )]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
+            "2020-01-01T06:00:00.1Z",
+        )]),
         Ok(vec![task("2020-01-01T06:00:00.15Z", 1), task("2020-01-01T06:00:00.15Z", 2)]),
         Ok(vec![layout(true, true)]),
         Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
         Ok(vec![profile(1, 1), profile(2, 9007199254740993), guard()]),
         Ok(vec![task("2020-01-01T06:00:00.6Z", 1), task("2020-01-01T06:00:00.6Z", 2)]),
         Ok(vec![cache("2020-01-01T06:00:00.7Z", 4)]),
-        Ok(vec![current::point("2020-01-01T06:00:00.8Z")]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
+            "2020-01-01T06:00:00.8Z",
+        )]),
         Ok(vec![culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
             &crate::cached_statements::context(&cache("2020-01-01T06:00:00.7Z", 4)).unwrap(),
         )]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![current::authority("2020-01-01T06:00:01Z", Some("READ_WRITE"))]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::authority(
+            "2020-01-01T06:00:01Z",
+            Some("READ_WRITE"),
+        )]),
     ]
 }
-pub(crate) fn reader(io: current::Io) -> ActivityReader<current::Io> {
+pub(crate) fn reader(
+    io: culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::Io,
+) -> ActivityReader<culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::Io> {
     ActivityReader::new(
         io,
         ReadOptions {
@@ -195,7 +212,8 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
                 );
             }
         }
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         let point = reader.read_current_execution_profile(&focus).await.unwrap();
         assert!(point.is_valid());
         assert_eq!(reader.query_count(), 15);
@@ -245,7 +263,8 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
             native[5] = Ok(vec![layout(unavailable != "hidden", false)]);
             native.remove(7).unwrap();
         }
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
         assert_eq!(point.work.as_ref().unwrap().reads, Some(Counter::new(9_007_199_254_740_993)));
         let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
@@ -264,7 +283,8 @@ async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_fi
     for index in [4, 5, 6, 7, 8, 9, 10, 11, 14] {
         let mut native = replies();
         native[index] = Err(refusal(ErrorCode::QueryFailed, 208));
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         assert!(reader.read_current_execution_profile(&native_focus().await).await.is_err());
         assert_eq!(reader.query_count(), index as u32 + 1);
         assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
@@ -273,7 +293,8 @@ async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_fi
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
         let mut native = replies();
         native[7] = Err(ReadError::Stopped(stop));
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         let error = reader.read_current_execution_profile(&native_focus().await).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.query_count(), 8);
@@ -296,12 +317,18 @@ async fn replaced_actor_plan_or_cache_generation_never_becomes_a_bound_operator_
                 "statement" => vec![("checked_sql_handle", Val::Text("EEFF".into()))],
                 _ => vec![("checked_plan_handle", Val::Text("EEFF".into()))],
             };
-            native[10] = Ok(vec![replace(&current::point("2020-01-01T06:00:00.8Z"), &changes)]);
+            native[10] = Ok(vec![replace(
+                &culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
+                    "2020-01-01T06:00:00.8Z",
+                ),
+                &changes,
+            )]);
         }
         if defect != "guard-plan" {
             native.remove(11).unwrap();
         }
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
         if matches!(defect, "login" | "request" | "statement") {
             assert_eq!(point.membership, FocusedRequestMembership::NotObserved);
@@ -344,7 +371,7 @@ async fn reused_worker_tokens_and_unaligned_endpoint_clocks_withhold_attribution
                 ]);
             }
         }
-        let mut io = current::io(native);
+        let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native);
         if defect == "generation" {
             io.change_at = Some(8);
         }
@@ -378,7 +405,8 @@ async fn profile_native_null_negative_width_duplicate_and_lookahead_have_explici
         } else {
             vec![row, profile(2, 10), guard()]
         });
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         if defect == "lookahead" {
             reader.fixture_options_mut().budget.max_snapshot_rows = 4;
         }
@@ -430,7 +458,8 @@ async fn unknown_or_internal_selected_origin_keeps_native_profiles_but_never_spe
         native[6] = Ok(vec![replace(&cache("2020-01-01T06:00:00.2Z", 4), &flags)]);
         native[9] = Ok(vec![replace(&cache("2020-01-01T06:00:00.7Z", 4), &flags)]);
         native.remove(11).unwrap(); // The genuine source predicate refuses provenance before requesting its independent verifier.
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
         assert!(point.is_valid());
         assert!(matches!(point.profiles, MssqlExecutionProfiles::Observed { .. }));

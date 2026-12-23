@@ -16,7 +16,7 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
     assert_eq!(statements.len(), 4);
     for inner in statements {
         assert!(ordinary.contains(&format!("N'{}'", inner.replace('\'', "''"))));
-        let provenance = crate::statement_origin::read(&native_flags, Some(&inner));
+        let provenance = culprit_mssql_knowledge::statement_origin::fixture::read(&native_flags, Some(&inner));
         assert_eq!(provenance.origin, StatementOrigin::CulpritMonitoring);
         assert!(provenance.template_id.is_some());
         let comments = culprit_model::sql::lexer::block_comments_for_grammar(&inner, crate::DRIVER.owner().grammar())
@@ -25,5 +25,8 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
         assert!(comments.contains(&crate::statement_origin::MONITORING_QUERY_MARKER));
     }
     // The outer builder cannot grant inner ownership: quoted markers are not comments in the outer batch.
-    assert_eq!(crate::statement_origin::read(&native_flags, Some(&ordinary)).origin, StatementOrigin::Culprit);
+    assert_eq!(
+        culprit_mssql_knowledge::statement_origin::fixture::read(&native_flags, Some(&ordinary)).origin,
+        StatementOrigin::Culprit
+    );
 }

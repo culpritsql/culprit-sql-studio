@@ -1,10 +1,8 @@
 use super::{Reader as HeldReader, *};
-use crate::{
-    activity::{current_execution_profile::tests as native, current_request_work::tests as current},
-    read::ReadError,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::activity::current_execution_profile::tests as native;
+use crate::read::ReadError;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
 use culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus;
 use culprit_protocol::CollectionStop;
 use std::sync::atomic::Ordering;
@@ -23,7 +21,7 @@ fn with_io<R: NativeRead + 'static>(io: R, focus: NativeExecutionFocus, budget: 
 
 #[tokio::test]
 async fn exact_frozen_original_verify_reuses_completed_final_proof_without_extra_native_work() {
-    let io = current::io(native::replies());
+    let io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
     let trace = io.trace.clone();
     let mut reader = with_io(io, native::native_focus().await, &CollectionBudget::default());
     let point = reader.observe().await.unwrap();
@@ -40,7 +38,7 @@ async fn exact_frozen_original_verify_reuses_completed_final_proof_without_extra
 async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or_expand_declared_profile() {
     let budget = CollectionBudget { max_queries: 15, ..CollectionBudget::default() };
     let reader_limit = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
-    let mut io = current::io(native::replies());
+    let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
     io.inner = FakeRead::new(native::replies()).with_query_limit(reader_limit);
     let trace = io.trace.clone();
     let mut reader = with_io(io, native::native_focus().await, &budget);
@@ -63,7 +61,7 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
         let mut replies = native::replies();
         replies[7] = Err(ReadError::Stopped(stop));
-        let io = current::io(replies);
+        let io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(replies);
         let trace = io.trace.clone();
         let mut reader = with_io(io, focus.clone(), &CollectionBudget::default());
         let error = reader.observe().await.err().unwrap();
@@ -73,7 +71,7 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closes.load(Ordering::SeqCst), 1);
     }
-    let mut io = current::io(native::replies());
+    let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
     io.inner = FakeRead::new(native::replies()).pause_on_query(7);
     io.inner.shutdown = SourceShutdown::Unconfirmed;
     let trace = io.trace.clone();
@@ -86,7 +84,7 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
 
 #[tokio::test]
 async fn retry_failure_retires_the_completed_point_before_another_native_read() {
-    let mut io = current::io(native::replies());
+    let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
     io.inner = FakeRead::new(native::replies()).with_query_limit(15);
     let mut reader = with_io(io, native::native_focus().await, &CollectionBudget::default());
     reader.observe().await.unwrap();
@@ -99,7 +97,11 @@ async fn retry_failure_retires_the_completed_point_before_another_native_read() 
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     const AT: &str = "2020-01-01T06:00:00Z";
-    let focus = native::focus_on(current::origin_on(&owner(server).await, None));
+    let focus =
+        native::focus_on(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(
+            &owner(server).await,
+            None,
+        ));
     let now = |row| {
         let times = [("observed_at", Val::Text(AT.into())), ("profiles_observed_from", Val::Text(AT.into()))];
         server.reports(&replace(&row, &times))
@@ -117,7 +119,10 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
         (&["worker.worker_address=task.worker_address"], vec![now(native::task(AT, 1)), now(native::task(AT, 2))]),
         (&["sys.dm_exec_query_stats"], vec![plan]),
         (&["@plans xml"], vec![module]),
-        (&["work_elapsed_ms"], vec![now(current::point(AT))]),
+        (
+            &["work_elapsed_ms"],
+            vec![now(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(AT))],
+        ),
     ]);
     // The frame names no source. The capture that is made of it does.
     let source = culprit_mssql_knowledge::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;

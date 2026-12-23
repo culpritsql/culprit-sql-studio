@@ -1,18 +1,23 @@
-use super::*;
+use crate::activity::MssqlActivityPoint;
+use crate::activity::reads::IdentityDetail;
+use crate::activity::reads::held::ActivityReader;
+use crate::activity::reads::held::fixture::{FakeRead, authority, metadata, reader, replace};
+use crate::row::{NativeRow, Val};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
 use culprit_model::SourceState;
-use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
-use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 
-fn replies(row: Rec) -> Vec<ReadResult<Vec<Rec>>> {
+fn replies(row: NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(vec![authority(&row)]), Ok(vec![row.clone()]), Ok(vec![authority(&row)])]
 }
 
-async fn captured(row: Rec) -> NativeActivityFrame<MssqlActivityPoint> {
+async fn captured(row: NativeRow) -> NativeActivityFrame<MssqlActivityPoint> {
     let mut owner = reader(replies(row), IdentityDetail::AzureDatabase);
-    let frame = crate::activity::census::capture(&mut owner, None).await.unwrap();
+    let frame = crate::activity::reads::held::census::capture(&mut owner, None).await.unwrap();
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     frame
 }
@@ -36,14 +41,14 @@ async fn native_members_partition_one_logical_database_while_observed_roles_do_n
 #[tokio::test]
 async fn native_process_restart_changes_the_scope_epoch_without_inventing_a_new_compute_member() {
     let mut first = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
-    let before = crate::activity::census::capture(&mut first, None).await.unwrap();
+    let before = crate::activity::reads::held::census::capture(&mut first, None).await.unwrap();
     let mut restarted = replies(metadata(42));
     for index in [0, 2] {
         let rows = restarted[index].as_mut().unwrap();
         rows[0] = replace(&rows[0], &[("local_started_ticks", Val::Int(200))]);
     }
     let mut restarted = reader(restarted, IdentityDetail::AzureDatabase);
-    let after = crate::activity::census::capture(&mut restarted, None).await.unwrap();
+    let after = crate::activity::reads::held::census::capture(&mut restarted, None).await.unwrap();
     assert!(before.context.partition.same_member(&after.context.partition));
     assert_ne!(before.context.partition, after.context.partition);
     assert_ne!(before.snapshot.epoch, after.snapshot.epoch);
@@ -61,14 +66,12 @@ async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_cur
         if missing == "process" {
             for index in [0, 2] {
                 let rows = native[index].as_mut().unwrap();
-                rows[0] = replace(
-                    &rows[0],
-                    &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::epoch_fields(false),
-                );
+                rows[0] =
+                    replace(&rows[0], &crate::activity::reads::held::database_context::fixture::epoch_fields(false));
             }
         }
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
-        let frame = crate::activity::census::capture(&mut owner, None).await.unwrap();
+        let frame = crate::activity::reads::held::census::capture(&mut owner, None).await.unwrap();
         assert_eq!(frame.rows.len(), 1);
         assert!(!frame.context.partition.is_qualified(), "{missing}");
         assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
@@ -93,7 +96,7 @@ async fn member_role_and_native_process_changes_during_one_reader_stop_publicati
         let rows = native[2].as_mut().unwrap();
         rows[0] = replace(&rows[0], &[(field, value)]);
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
-        let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
+        let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(owner.query_count(), 3);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -107,9 +110,9 @@ struct Reconnecting {
 #[async_trait::async_trait]
 impl SqlServerSession for Reconnecting {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.inner.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
@@ -123,14 +126,12 @@ impl SqlServerSession for Reconnecting {
     }
 }
 
-impl NativeRead for Reconnecting {}
-
 #[tokio::test]
 async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earlier_reader_authority() {
     let base = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
     let (inner, options) = base.fixture_parts();
     let mut owner = ActivityReader::new(Reconnecting { inner, after: 2 }, options, "fixture.invalid".into(), 1433);
-    let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
+    let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 3);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -138,7 +139,7 @@ async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earl
 
 #[tokio::test]
 async fn reconnecting_during_boxed_authority_acquisition_stops_before_projection_or_baseline_work() {
-    let platform = crate::instance::test_support::metadata();
+    let platform = crate::instance::fixture::metadata();
     let other_platform = replace(
         &platform,
         &[
@@ -149,17 +150,17 @@ async fn reconnecting_during_boxed_authority_acquisition_stops_before_projection
     let local = replace(&metadata(42), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let native = vec![
         Ok(vec![platform]),
-        Ok(vec![crate::instance::test_support::epoch(100)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)]),
+        Ok(vec![crate::instance::fixture::epoch(100)]),
+        Ok(vec![crate::activity::reads::held::database_context::fixture::row(3)]),
         Ok(vec![local]),
         Ok(vec![other_platform]),
-        Ok(vec![crate::instance::test_support::epoch(100)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)]),
+        Ok(vec![crate::instance::fixture::epoch(100)]),
+        Ok(vec![crate::activity::reads::held::database_context::fixture::row(3)]),
     ];
     let base = reader(native, IdentityDetail::Endpoint);
     let (inner, options) = base.fixture_parts();
     let mut owner = ActivityReader::new(Reconnecting { inner, after: 2 }, options, "fixture.invalid".into(), 1433);
-    let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
+    let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 2, "ownership loss cannot start database projection or replacement baseline work");
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -173,7 +174,7 @@ async fn terminal_authority_and_replica_baseline_cancellation_preserve_source_fe
         native[stage] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
         owner.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
-        let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
+        let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(owner.query_count(), stage as u32 + 1);
         assert_eq!(owner.close().await, SourceShutdown::Unconfirmed);

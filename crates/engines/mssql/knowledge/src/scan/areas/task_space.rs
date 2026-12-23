@@ -77,3 +77,6 @@ pub async fn collect_from<R: SqlServerSession>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

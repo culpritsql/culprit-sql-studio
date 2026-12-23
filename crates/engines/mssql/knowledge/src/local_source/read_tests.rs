@@ -1,15 +1,13 @@
+use super::fixture::azure_platform;
 use super::*;
-use crate::instance::test_support::{epoch, metadata};
-use crate::read::{NativeRead, ReadError};
-use crate::read::{Parameter, ReadResult};
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Val;
+use crate::activity::reads::held::database_context::fixture::row;
+use crate::instance::fixture::{epoch, metadata};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
 use culprit_model::{Error, ErrorCode};
-use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
-use culprit_mssql_knowledge::local_source::fixture::azure_platform;
-use culprit_mssql_knowledge::session::SqlServerSession;
-use culprit_protocol::CollectionStop;
-use culprit_protocol::SourceShutdown;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
 async fn a_backwards_observation_clock_or_changed_transport_cannot_finish_the_source_context() {
@@ -36,9 +34,9 @@ struct GenerationalRead {
 #[async_trait::async_trait]
 impl SqlServerSession for GenerationalRead {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.inner.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
@@ -52,8 +50,6 @@ impl SqlServerSession for GenerationalRead {
     }
 }
 
-impl NativeRead for GenerationalRead {}
-
 /// Script the same current-owned transition as ReadSession, including legitimate first acquisition.
 struct HeldEpochRead {
     inner: FakeRead,
@@ -63,14 +59,14 @@ struct HeldEpochRead {
 #[async_trait::async_trait]
 impl SqlServerSession for HeldEpochRead {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
     async fn query(
         &mut self,
         sql: &str,
-        parameters: Vec<Parameter>,
+        parameters: Vec<SqlParameter>,
         limit: usize,
-    ) -> crate::read::ReadResult<Vec<Rec>> {
+    ) -> crate::session::ReadResult<Vec<NativeRow>> {
         let result = self.inner.query(sql, parameters, limit).await;
         match self.inner.queries() {
             1 if result.is_ok() => self.held = Some(1),
@@ -91,7 +87,6 @@ impl SqlServerSession for HeldEpochRead {
     }
 }
 
-impl NativeRead for HeldEpochRead {}
 #[tokio::test]
 async fn optional_epoch_transport_loss_stops_before_projection_and_preserves_the_original_error() {
     for failure in [false, true] {

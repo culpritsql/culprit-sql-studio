@@ -1,4 +1,10 @@
+use crate::activity::reads::IdentityDetail;
+use crate::activity::reads::held::{ActivityReader, ReadOptions};
 use crate::row::{NativeRow, Val};
+use crate::session::{ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use std::collections::VecDeque;
 
 pub fn metadata(id: i64) -> NativeRow {
     NativeRow::of(&[
@@ -106,4 +112,152 @@ pub fn authority(row: &NativeRow) -> NativeRow {
     ]);
     columns.extend(crate::activity::reads::held::database_context::fixture::epoch_fields(true));
     NativeRow::of(&columns)
+}
+
+pub struct Call {
+    pub sql: String,
+    pub parameters: Vec<SqlParameter>,
+    pub limit: usize,
+}
+
+pub struct FakeRead {
+    pub replies: VecDeque<ReadResult<Vec<NativeRow>>>,
+    pub calls: Vec<Call>,
+    pub closed: u32,
+    pub shutdown: SourceShutdown,
+}
+
+#[async_trait::async_trait]
+impl SqlServerSession for FakeRead {
+    fn engine(&self) -> culprit_model::Engine {
+        crate::test_support::engine()
+    }
+    async fn query(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        row_limit: usize,
+    ) -> ReadResult<Vec<NativeRow>> {
+        self.calls.push(Call { sql: sql.to_owned(), parameters, limit: row_limit });
+        self.replies.pop_front().expect("unexpected native read")
+    }
+    fn queries(&self) -> u32 {
+        self.calls.len() as u32
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.closed += 1;
+        self.shutdown
+    }
+}
+
+pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>, identity: IdentityDetail) -> ActivityReader<FakeRead> {
+    ActivityReader::new(
+        FakeRead { replies: replies.into(), calls: Vec::new(), closed: 0, shutdown: SourceShutdown::Quiescent },
+        ReadOptions { budget: CollectionBudget::default(), identity },
+        "fixture.invalid".into(),
+        1433,
+    )
+}
+
+pub fn replace(row: &NativeRow, values: &[(&str, Val)]) -> NativeRow {
+    NativeRow::of(
+        &row.columns()
+            .map(|(name, value)| {
+                (name, values.iter().find(|(key, _)| *key == name).map(|(_, value)| value).unwrap_or(value).clone())
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+pub fn healthy(id: i64) -> NativeRow {
+    replace(
+        &metadata(id),
+        &[
+            ("elapsed_ms", Val::Int(100)),
+            ("wait_type", Val::Null),
+            ("wait_ms", Val::Null),
+            ("blocking_session_id", Val::Int(0)),
+            ("blocker_generation", Val::Null),
+        ],
+    )
+}
+
+pub fn idle(id: i64) -> NativeRow {
+    replace(
+        &metadata(id),
+        &[
+            ("request_id", Val::Null),
+            ("request_generation", Val::Null),
+            ("no_current_request", Val::Int(1)),
+            ("scope_basis", Val::Int(2)),
+            ("command", Val::Null),
+            ("state", Val::Text("sleeping".into())),
+            ("elapsed_ms", Val::Null),
+            ("request_cpu_ms", Val::Null),
+            ("request_logical_reads", Val::Null),
+            ("request_physical_reads", Val::Null),
+            ("request_writes", Val::Null),
+            ("wait_type", Val::Null),
+            ("wait_ms", Val::Null),
+            ("blocking_session_id", Val::Int(0)),
+            ("blocker_generation", Val::Null),
+            ("query_hash", Val::Null),
+            ("sql_handle", Val::Null),
+            ("statement_start", Val::Null),
+            ("statement_end", Val::Null),
+            ("request_database_id", Val::Null),
+        ],
+    )
+}
+
+pub fn baseline_reader(rows: Vec<NativeRow>) -> ActivityReader<FakeRead> {
+    let after = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T06:00:01Z".into()))]));
+    let before = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]));
+    reader(vec![Ok(vec![before]), Ok(rows), Ok(vec![after])], IdentityDetail::AzureDatabase)
+}
+
+pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
+    let base = metadata(id);
+    let mut columns = base.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    columns.extend([
+        ("session_context_collected", Val::Int(1)),
+        ("session_database_id", Val::Int(7)),
+        ("session_database_name", Val::Text("shop".into())),
+        ("native_session_state", Val::Text(native_state.into())),
+        ("client_interface_name", Val::Text("owned driver library".into())),
+        ("host_process_id", Val::Int(0)),
+        ("client_version", Val::Null),
+        ("session_elapsed_ms", Val::Int(123456)),
+        (
+            "request_connection_id",
+            if request.is_some() { Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()) } else { Val::Null },
+        ),
+    ]);
+    let row = NativeRow::of(&columns);
+    if let Some(request) = request {
+        return replace(&row, &[("request_id", Val::Int(request))]);
+    }
+    replace(
+        &row,
+        &[
+            ("request_id", Val::Null),
+            ("request_database_id", Val::Null),
+            ("request_generation", Val::Null),
+            ("no_current_request", Val::Int(1)),
+            ("scope_basis", Val::Int(3)),
+            ("state", Val::Text("sleeping".into())),
+            ("command", Val::Null),
+            ("open_transaction_count", Val::Int(0)),
+            ("transaction_id", Val::Null),
+            ("transaction_start", Val::Null),
+            ("elapsed_ms", Val::Null),
+            ("wait_type", Val::Null),
+            ("wait_ms", Val::Null),
+            ("blocking_session_id", Val::Null),
+            ("query_hash", Val::Null),
+            ("sql_handle", Val::Null),
+            ("statement_start", Val::Null),
+            ("statement_end", Val::Null),
+        ],
+    )
 }

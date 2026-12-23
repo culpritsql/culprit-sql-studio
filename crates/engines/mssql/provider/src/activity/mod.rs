@@ -49,8 +49,6 @@ use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
 use crate::value::Rec;
 #[cfg(test)]
 use culprit_model::ErrorCode;
-#[cfg(test)]
-use culprit_protocol::activity::ActivityWaitOwner;
 
 #[cfg(test)]
 pub(crate) mod blocking;
@@ -62,8 +60,6 @@ pub(crate) mod current_request_work;
 pub(crate) mod memory;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod page_targets;
-#[cfg(test)]
-pub(crate) mod readable_secondary_recovery;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod tempdb;
 

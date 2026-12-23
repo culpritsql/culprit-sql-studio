@@ -1,6 +1,10 @@
 //! One owner for SQL tagging, template identity and provenance decoding, shared by every native source.
 use crate::row::{NativeRow, integer};
 use culprit_model::workload::StatementOrigin;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const PROVENANCE_PREFIX_CHARACTERS: usize = 2048;
 /// Native boxed editions have no cloud-internal query population. Other products remain unknown.
 /// https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-query-store-query-transact-sql
@@ -115,3 +119,6 @@ fn template(comments: &[&str]) -> Option<String> {
     }
     found.map(str::to_owned)
 }
+
+#[cfg(test)]
+mod tests;

@@ -180,7 +180,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                     .payloads(&[definition.id.parse().unwrap()], definitions::PayloadRead::Inline(256 * 1024), false)
                     .unwrap();
                 let rows = reader.read(&sql, params, 1).await.unwrap();
-                let provenance = crate::statement_origin::read(&rows[0], rows[0].str("payload").as_deref());
+                let provenance = culprit_mssql_knowledge::statement_origin::fixture::read(
+                    &rows[0],
+                    rows[0].str("payload").as_deref(),
+                );
                 assert_eq!(provenance.template_id, Some(crate::statement_origin::template_id(monitoring_sql)));
                 collector_visible = true;
             }

@@ -14,5 +14,3 @@ pub(crate) fn scripted_azure_context(row: &Rec) -> Result<NativeReadContext> {
 
 #[cfg(test)]
 mod native_tests;
-#[cfg(test)]
-mod tests;
