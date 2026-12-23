@@ -223,3 +223,6 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             && self.unqualified_requests as usize <= MAX_WORKER_REQUESTS
     }
 }
+
+#[cfg(test)]
+mod tests;

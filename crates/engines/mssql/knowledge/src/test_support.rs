@@ -9,6 +9,7 @@ pub mod page_waits;
 pub mod process_cpu;
 pub mod request_memory;
 pub mod type_schema;
+pub mod workers;
 
 use culprit_model::{Digest, plan::DefinitionPayload};
 
