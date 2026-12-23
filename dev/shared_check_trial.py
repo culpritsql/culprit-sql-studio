@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TRIAL = ROOT / "dev/shared_check_trial"
 UNNOTICED = "UNNOTICED"
 OWN_TESTS = "\n#[cfg(test)]\n"
-DIGEST = re.compile(r' *"[0-9a-f]{64}"')
+DIGEST = re.compile(r' *"[0-9a-f]{64}",?')
 PYTHON = (sys.executable, "-B")
 
 FAST = {
@@ -62,7 +62,7 @@ def copy_checkout(source, target):
 def with_line(text, step):
     """Add the step's line after its anchor, looking only inside the list that `within` opens.
 
-    A `pinned` step only stands for its edit: the digest it replaces has to follow the anchor, and stays as it is."""
+    A step without a line to insert stands for a digest to replace: it has to follow the anchor, and stays as it is."""
     lines = text.split("\n")
 
     def moved(wanted, problem):

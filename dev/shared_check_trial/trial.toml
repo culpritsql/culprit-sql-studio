@@ -41,8 +41,15 @@ file = "crates/culprit-core/src/analysis/checks/mod.rs"
 after = "        Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,"
 insert = "        Shared::TrialOftenRun => signals::trial_often_run::TrialOftenRunCheck,"
 
-# Any new check changes these digests, and their tests print the new ones to paste. They count as edits. Leaving one out
-# isn't tried, because that takes all of Core's tests.
+# Steps that only Core's tests ask for. Leaving one out isn't tried, because that takes all of them.
+[[step]]
+name = "engine-table"
+file = "crates/culprit-core/src/analysis/registry/tests.rs"
+after = "    untrusted-constraint       mssql postgres yugabyte"
+insert = "    trial-often-run            mssql postgres yugabyte mysql sqlite clickhouse"
+pinned = "Core's every_check_runs_on_the_engines_in_the_table"
+
+# Any new check changes these digests, and their tests print the new ones to paste. Each test counts as one edit.
 [[step]]
 name = "catalog-digest"
 file = "crates/culprit-core/src/analysis/checks/signals/tests.rs"
@@ -50,15 +57,9 @@ after = "        culprit_model::plan::digest(catalog.as_bytes()),"
 pinned = "Core's builtin_check_catalog_keeps_the_full_roster_applicability"
 
 [[step]]
-name = "report-digest"
+name = "report-digests"
 file = "crates/culprit-core/src/analysis/pipeline/owner_output_tests.rs"
-after = "        culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),"
-pinned = "Core's admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines"
-
-[[step]]
-name = "advice-digest"
-file = "crates/culprit-core/src/analysis/pipeline/owner_output_tests.rs"
-after = "        culprit_model::plan::digest(presented.as_bytes()),"
+after = "        ["
 pinned = "Core's admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines"
 
 [[step]]

@@ -88,10 +88,9 @@ fn often(runs: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use culprit_check_kit::test_support::ScanFixture;
+    use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings};
 
     use super::*;
-    use crate::test_scan::{assert_reports, findings};
 
     #[test]
     fn a_statement_that_ran_a_million_times_is_reported() {

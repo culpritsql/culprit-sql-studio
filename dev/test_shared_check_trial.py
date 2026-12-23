@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -151,6 +152,17 @@ class SharedCheckTrial(unittest.TestCase):
         self.assertEqual(trial.reason("thread 'a' panicked at lib.rs:3:5:\nkeys not in English\nnote: run with"),
                          "keys not in English")
         self.assertEqual(trial.reason("loading\nnot listed"), "not listed")
+
+
+class TodaysSource(unittest.TestCase):
+    def test_every_step_still_finds_its_place(self):
+        """Needs no scratch copy and no compiler, so a moved line is noticed in the change that moves it."""
+        today = trial.Trial(trial.TRIAL, trial.ROOT)
+        self.assertNotEqual(today.files(), today.before)
+        expected = tomllib.loads((trial.TRIAL / "expected.toml").read_text(encoding="utf-8"))
+        self.assertEqual(len(today.steps), expected["hand_edits"])
+        left_out = {step["name"] for step in today.steps if "pinned" not in step}
+        self.assertEqual(expected["noticed_by"].keys(), left_out | {"own tests", "abandoned halfway", "generate"})
 
 
 if __name__ == "__main__":
