@@ -71,7 +71,7 @@ fn answer(name: &str, value: &str) -> Vec<u8> {
 }
 
 /// One packet of a reply that goes on.
-async fn part(client: &mut TcpStream, body: &[u8]) {
+pub(crate) async fn part(client: &mut TcpStream, body: &[u8]) {
     let size = u16::try_from(8 + body.len()).unwrap().to_be_bytes();
     client.write_all(&[&[0x04, 0, size[0], size[1], 0, 0, 1, 0], body].concat()).await.unwrap();
 }

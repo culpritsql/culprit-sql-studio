@@ -317,10 +317,12 @@ impl ConnectionWork<'_> {
     fn begin_login(&mut self) {
         self.started = true;
     }
-    fn login_error(&mut self, error: &tiberius::error::Error) {
-        // Only a definitive rejection during login establishes that this endpoint admitted no session.
-        // A lost reply, an unknown server error or the same code during SET still fences the pool.
-        if matches!(error, tiberius::error::Error::Routing { .. }) || error.code().is_some_and(is_login_rejection) {
+    /// The driver returns a server error or a redirect only after the whole answer. SQL Server answers a login
+    /// once its logon triggers have run, and the settings once their batch has, so nothing runs there any more.
+    /// A lost or incomplete answer proves nothing and closes the pool.
+    /// <https://learn.microsoft.com/en-us/sql/relational-databases/triggers/logon-triggers>
+    fn answered(&mut self, error: &tiberius::error::Error) {
+        if matches!(error, tiberius::error::Error::Routing { .. } | tiberius::error::Error::Server(_)) {
             self.confirmed();
         }
     }
@@ -420,7 +422,7 @@ async fn open_tcp(
         Box::pin(Client::connect(config, tcp.compat_write())),
     )
     .await
-    .inspect_err(|error| work.login_error(error));
+    .inspect_err(|error| work.answered(error));
     Ok(connected.map(|client| MsClient::new(client, monitor)))
 }
 
@@ -522,8 +524,10 @@ async fn connect(
         SessionKind::User => USER_SESSION_SETUP,
     };
     let recorded = accounting.map(|accounting| accounting.begin(setup)).transpose()?;
-    let result =
-        native_phase(observed, ReadConnectionStage::SessionSetup, execute(&mut client, setup)).await.map_err(map_error);
+    let result = native_phase(observed, ReadConnectionStage::SessionSetup, execute(&mut client, setup))
+        .await
+        .inspect_err(|error| work.answered(error))
+        .map_err(map_error);
     if let Some(recorded) = recorded {
         recorded.finish(result.is_ok());
     }
@@ -719,10 +723,6 @@ fn is_firewall_denial(code: u32) -> bool {
 
 fn is_authentication_denial(code: u32) -> bool {
     matches!(code, 18456 | 18452 | 18470 | 18486 | 18487 | 18488)
-}
-
-fn is_login_rejection(code: u32) -> bool {
-    is_firewall_denial(code) || is_authentication_denial(code) || code == DATABASE_LOGIN_DENIED
 }
 
 const DATABASE_LOGIN_DENIED: u32 = 4060;

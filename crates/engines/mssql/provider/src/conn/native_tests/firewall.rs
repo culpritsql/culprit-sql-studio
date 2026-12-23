@@ -3,7 +3,10 @@ use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use tokio::net::TcpListener;
 
-use crate::scripted_tds::{DONE, batch, login, rejection, reply};
+use crate::{
+    interactive_tests::part,
+    scripted_tds::{DONE, batch, login, rejection, reply},
+};
 
 const REJECTION: &str = "Client IP denied by the SQL firewall";
 
@@ -70,32 +73,87 @@ async fn rejected_logins_keep_their_cause_without_fencing_an_unopened_session() 
     server.await.unwrap();
 }
 
+/// During a failover or at a limit, SQL Server refuses the login. No statement of ours has been sent by then.
 #[tokio::test]
-async fn an_ambiguous_server_error_during_login_keeps_the_pool_fenced() {
+async fn a_login_the_server_refuses_for_any_reason_admits_the_next_read() {
+    let codes = [40613, 40501, 40197, 10928, 10929, 17892, 50000];
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pool = pool(&listener);
     let server = tokio::spawn(async move {
-        reply(&mut login(&listener).await, &rejection(50000, REJECTION)).await;
+        for code in codes {
+            reply(&mut login(&listener).await, &rejection(code, REJECTION)).await;
+        }
     });
-    assert_eq!(CollectionStop::from_error(&read_error(&pool).await), CollectionStop::CancellationUnconfirmed);
-    assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed);
+    for code in codes {
+        let error = read_error(&pool).await;
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "{code}");
+    }
     server.await.unwrap();
 }
 
 #[tokio::test]
-async fn the_same_server_error_during_session_setup_keeps_unconfirmed_work_fenced() {
+async fn settings_the_server_refuses_admit_the_next_read() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pool = pool(&listener);
     let server = tokio::spawn(async move {
-        let mut client = login(&listener).await;
-        reply(&mut client, &DONE).await;
-        assert!(batch(&mut client).await.contains("SET LOCK_TIMEOUT"));
-        reply(&mut client, &rejection(40615, REJECTION)).await;
+        for _ in 0..2 {
+            let mut client = login(&listener).await;
+            reply(&mut client, &DONE).await;
+            assert!(batch(&mut client).await.contains("SET LOCK_TIMEOUT"));
+            reply(&mut client, &rejection(40615, REJECTION)).await;
+        }
     });
-    let error = read_error(&pool).await;
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
-    assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed);
+    for _ in 0..2 {
+        let error = read_error(&pool).await;
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(40615)));
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
+    }
     server.await.unwrap();
+}
+
+/// What the server sends before the connection closes.
+#[derive(Clone, Copy, Debug)]
+enum Lost {
+    Nothing,
+    /// An error, but not the end of the answer.
+    PartOfTheAnswer,
+}
+
+async fn send_and_close(client: &mut tokio::net::TcpStream, lost: Lost) {
+    if let Lost::PartOfTheAnswer = lost {
+        let answer = rejection(40613, REJECTION);
+        part(client, &answer[..answer.len() - DONE.len()]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_login_without_a_complete_answer_closes_the_pool() {
+    for lost in [Lost::Nothing, Lost::PartOfTheAnswer] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pool = pool(&listener);
+        let server = tokio::spawn(async move { send_and_close(&mut login(&listener).await, lost).await });
+        assert_eq!(CollectionStop::from_error(&read_error(&pool).await), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed, "{lost:?}");
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn settings_without_a_complete_answer_close_the_pool() {
+    for lost in [Lost::Nothing, Lost::PartOfTheAnswer] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pool = pool(&listener);
+        let server = tokio::spawn(async move {
+            let mut client = login(&listener).await;
+            reply(&mut client, &DONE).await;
+            batch(&mut client).await;
+            send_and_close(&mut client, lost).await;
+        });
+        assert_eq!(CollectionStop::from_error(&read_error(&pool).await), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed, "{lost:?}");
+        server.await.unwrap();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
