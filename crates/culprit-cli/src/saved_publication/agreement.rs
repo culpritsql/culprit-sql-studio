@@ -32,6 +32,15 @@ const OWN_WORDS: &[(&str, &str)] = &[
     ("locked.needs", "words for the codes in `missing`, which the app shows as they are"),
 ];
 
+/// Impacts that an export hides as "…", with the reason. This list only gets shorter.
+const HIDDEN_IMPACTS: [(&str, &str); 4] = [
+    ("800K rows unindexed", HIDDEN_COUNT),
+    ("247K rows per run", HIDDEN_COUNT),
+    ("126K dead rows", HIDDEN_COUNT),
+    ("200K rows unindexed", HIDDEN_COUNT),
+];
+const HIDDEN_COUNT: &str = "only a count, but hidden like a customer's value";
+
 /// Tools this test doesn't ask, with the reason. This list only gets shorter.
 const NOT_ASKED: &[(&str, &str)] = &[
     ("list_connections", "connections, not a scan"),
@@ -258,8 +267,20 @@ fn says(line: &str, masked: &str) -> bool {
     rest.is_some()
 }
 
+/// The last cell of a Markdown table's row, as a reader sees it.
+fn last_cell(row: &str) -> String {
+    let cell = row.strip_suffix(" |").and_then(|row| row.rsplit_once(" | ")).map_or(row, |(_, cell)| cell);
+    let mut text = String::new();
+    let mut letters = cell.chars();
+    while let Some(letter) = letters.next() {
+        text.extend(if letter == '\\' { letters.next() } else { Some(letter) });
+    }
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
 /// The texts a person reads hold the record's facts too: each finding, and each statement's share and time.
-async fn texts(workspace: &SavedWorkspace, record: &Value) -> Vec<String> {
+/// An export says each impact in the app's words.
+async fn texts(workspace: &SavedWorkspace, record: &Value, app: &Value, own: &mut BTreeSet<String>) -> Vec<String> {
     let mut wrong = Vec::new();
     let findings = record["findings"].as_array().unwrap();
     let text = workspace.publish(&["--format", "text", "findings", "demo"]).await;
@@ -268,13 +289,18 @@ async fn texts(workspace: &SavedWorkspace, record: &Value) -> Vec<String> {
     if table.len() != findings.len() {
         wrong.push(format!("the export has {} rows for {} findings", table.len(), findings.len()));
     }
-    for (row, finding) in table.iter().zip(findings) {
+    for ((row, finding), known) in table.iter().zip(findings).zip(app["findings"].as_array().unwrap()) {
         let [id, title, impact] =
-            [&finding["id"], &finding["title"], &finding["impact"]["label"]].map(|said| said.as_str().unwrap());
+            [&finding["id"], &finding["title"], &known["impact"]["label"]].map(|said| said.as_str().unwrap());
         if !text.contains(id) || !text.contains(title) {
             wrong.push(format!("the text of the findings lacks {title:?}"));
         }
-        if !says(row, title) || !says(row, impact) {
+        let shown = last_cell(row);
+        let hidden = shown == "…" && HIDDEN_IMPACTS.iter().any(|(label, _)| *label == impact);
+        if hidden {
+            own.insert(impact.to_string());
+        }
+        if !says(row, title) || (shown != impact && !hidden) {
             wrong.push(format!("the export's row {row:?} doesn't say {title:?} and {impact:?}"));
         }
     }
@@ -330,7 +356,7 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
         let masked = workspace.json(&["--format", "json", "findings", "demo"]).await;
         let mut changed = Vec::new();
         masked_only("report", &masked, &app, &mut own, &mut changed);
-        changed.extend(texts(&workspace, &masked).await);
+        changed.extend(texts(&workspace, &masked, &app, &mut own).await);
         wrong.extend(changed.into_iter().map(|line| format!("{name}: {line}")));
 
         for access in [AgentAccess::Stats, AgentAccess::Query] {
@@ -370,7 +396,7 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
     }
     let fields: BTreeSet<_> = QueryDetail::Whole.names().map(str::to_string).collect();
     assert_eq!(documented_query_fields(), fields, "docs/agents.md names the fields of a statement");
-    let listed = OWN_WORDS.iter().chain(&MASKING_WRITES);
+    let listed = OWN_WORDS.iter().chain(&MASKING_WRITES).chain(&HIDDEN_IMPACTS);
     let unused = listed.filter(|(word, _)| !own.contains(*word));
     wrong.splice(..0, unused.map(|(word, _)| format!("{word} is in the record's words now, so take it off the list")));
     assert!(wrong.is_empty(), "{} fields disagree:\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
