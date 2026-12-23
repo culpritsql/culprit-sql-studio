@@ -307,7 +307,7 @@ async fn read_tools_answer_from_the_saved_report() {
     let (err, body) = call(&s, "finding", args.clone()).await;
     assert!(!err);
     let masked = body["brief"].as_str().unwrap().to_string();
-    assert!(masked.contains("## What's happening") && masked.contains("## Verify"), "{masked}");
+    assert!(masked.contains("## What's happening") && masked.contains("## How to verify"), "{masked}");
 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (err, body) = call(&s, "finding", args).await;
