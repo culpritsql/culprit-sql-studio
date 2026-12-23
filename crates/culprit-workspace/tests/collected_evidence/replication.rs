@@ -304,7 +304,7 @@ async fn azure_local_state_replays_nullable_identity_wide_progress_and_missing_o
             };
             assert_eq!(field("group_id"), None);
             assert_eq!(field("group_database_id"), None);
-            assert_eq!(field("redo_queue_kb"), point.progress.redo_queue_kb);
+            assert_eq!(field("redo_queue_kb"), point.progress.redo_queue_kb.map(String::from));
             assert_eq!(field("recovery_lsn"), point.progress.recovery_lsn);
             assert_eq!(field("last_commit_without_offset"), point.progress.last_commit_without_offset);
             assert_eq!(entry.investigation, culprit_model::t!("view.replication.mssql.azure_local.investigate"));

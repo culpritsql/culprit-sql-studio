@@ -19,7 +19,7 @@ async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_
     assert_eq!(row.progress.last_hardened_lsn.as_deref(), Some("0"));
     assert!(row.progress.truncation_lsn.is_none() && row.progress.last_received_without_offset.is_none());
     assert_eq!(row.progress.last_sent_without_offset.as_deref(), Some("2020-01-01T01:00:00.0030000"));
-    assert_eq!(row.progress.filestream_send_rate_kb_per_second.as_deref(), Some("0"));
+    assert_eq!(row.progress.filestream_send_rate_kb_per_second, Some(Counter::new(0)));
     assert_eq!(row.progress.is_commit_participant, Some(false));
     assert_eq!(row.progress.database_state, Some(0));
     let group = row.group.as_ref().unwrap();
@@ -27,7 +27,7 @@ async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_
     assert_eq!(group.synchronization_health, Some(1), "group rollup is not this database's synchronization health");
     assert_eq!(row.progress.synchronization_health, Some(0));
     assert!(group.secondary_recovery_health.is_none(), "primary-side unknowns remain unknown");
-    assert_eq!(group.configuration_sequence.as_deref(), Some("9007199254740993"));
+    assert_eq!(group.configuration_sequence, Some(Counter::new(9_007_199_254_740_993)));
     let replica = row.replica.as_ref().unwrap();
     assert_eq!(replica.connected_state, Some(0));
     assert_eq!(replica.operational_state, None, "remote operational state is not borrowed from the local primary");

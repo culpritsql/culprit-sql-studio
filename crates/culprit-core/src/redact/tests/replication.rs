@@ -1,5 +1,6 @@
 use crate::SnapshotDraft;
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::{MeasurementScope, error::ErrorCode, identity::DatabaseIdentity, time::ResetMarker};
 use culprit_model::{
     NativeActivityIdentity,
@@ -106,7 +107,7 @@ fn availability() -> AvailabilityReplicaSample {
             synchronization_health: Some(1),
             native_synchronization_health: Some("PARTIALLY_HEALTHY".into()),
             failure_condition_level: Some(3),
-            health_check_timeout_ms: Some("30000".into()),
+            health_check_timeout_ms: Some(Counter::new(30_000)),
             automated_backup_preference: Some(2),
             native_automated_backup_preference: Some("SECONDARY".into()),
             is_distributed: Some(false),
@@ -115,8 +116,8 @@ fn availability() -> AvailabilityReplicaSample {
             database_failover: Some(true),
             cluster_type: Some(2),
             native_cluster_type: Some("EXTERNAL".into()),
-            required_synchronized_secondaries_to_commit: Some("0".into()),
-            configuration_sequence: Some("9007199254740993".into()),
+            required_synchronized_secondaries_to_commit: Some(Counter::new(0)),
+            configuration_sequence: Some(Counter::new(9_007_199_254_740_993)),
         })),
         replica: Some(Box::new(AvailabilityReplicaContext {
             catalog_observed: true,
@@ -135,7 +136,7 @@ fn availability() -> AvailabilityReplicaSample {
             last_connect_error_without_offset: Some("2026-11-16T08:59:00.0030000".into()),
             failover_mode: Some(1),
             native_failover_mode: Some("MANUAL".into()),
-            session_timeout_seconds: Some("10".into()),
+            session_timeout_seconds: Some(Counter::new(10)),
             primary_role_allow_connections: Some(3),
             native_primary_role_allow_connections: Some("ALL".into()),
             secondary_role_allow_connections: Some(1),
@@ -160,8 +161,8 @@ fn availability() -> AvailabilityReplicaSample {
             native_suspend_reason: Some("SUSPEND_FROM_REDO".into()),
             synchronization_health: Some(0),
             native_synchronization_health: Some("NOT_HEALTHY".into()),
-            log_send_queue_kb: Some("9007199254740993".into()),
-            redo_queue_kb: Some("0".into()),
+            log_send_queue_kb: Some(Counter::new(9_007_199_254_740_993)),
+            redo_queue_kb: Some(Counter::new(0)),
             recovery_lsn: Some("9999999999999999999999999".into()),
             last_sent_lsn: Some("9007199254740993".into()),
             last_redone_lsn: Some("0".into()),
@@ -707,7 +708,10 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
         observed_at: FROM.into(),
         group_id: None,
         group_database_id: None,
-        progress: MssqlReplicaDatabaseProgress { redo_queue_kb: Some("9007199254740993".into()), ..Default::default() },
+        progress: MssqlReplicaDatabaseProgress {
+            redo_queue_kb: Some(Counter::new(9_007_199_254_740_993)),
+            ..Default::default()
+        },
     };
     let mut read = carrier(
         context,

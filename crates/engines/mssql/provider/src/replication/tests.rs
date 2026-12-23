@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 use culprit_model::resources::{ReplicaCondition, ReplicaRole};
 mod breadth;
 use crate::{
@@ -167,9 +168,9 @@ async fn native_ag_identity_direction_units_and_optional_layout_are_shared_with_
         assert!(reader.calls[1].sql.contains("LEFT JOIN sys.availability_replicas"));
         assert_eq!(reader.calls[1].sql.contains("drs.secondary_lag_seconds"), lag == 1);
         let OwnedSample::Availability(raw) = &facts[0] else { panic!("AG") };
-        assert_eq!(raw.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
+        assert_eq!(raw.progress.log_send_queue_kb, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(raw.progress.log_send_rate_kb_per_second, None);
-        assert_eq!(raw.progress.redo_rate_kb_per_second.as_deref(), Some("0"));
+        assert_eq!(raw.progress.redo_rate_kb_per_second, Some(Counter::new(0)));
         let app = facts[0].scan_summary().unwrap();
         assert_eq!(app.role, ReplicaRole::Replica);
         assert_eq!(app.condition, ReplicaCondition::Stopped);
@@ -267,7 +268,7 @@ async fn malformed_rows_duplicates_and_overflow_fail_instead_of_producing_a_clea
     let OwnedSample::Availability(raw) = &fact else {
         panic!("availability replica");
     };
-    assert_eq!(raw.progress.redo_queue_kb.as_deref(), Some(i64::MAX.to_string().as_str()));
+    assert_eq!(raw.progress.redo_queue_kb, Some(Counter::new(i64::MAX as u64)));
     assert_eq!(fact.scan_summary().unwrap().lag_bytes, None, "native KB overflow is not a display value");
 }
 

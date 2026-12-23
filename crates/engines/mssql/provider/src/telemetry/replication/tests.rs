@@ -9,6 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::replication::samples::{MSSQL_AZURE_REPLICA_STATE_SOURCE, OwnedSample};
 use culprit_protocol::SourcePartition;
@@ -90,7 +91,7 @@ async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_w
         assert_eq!(frame.sources.len(), if edition == 8 { 2 } else { 1 });
         assert!(frame.sources.iter().all(|coverage| coverage.complete_scope));
         let OwnedSample::Availability(native) = &frame.rows[1].fact else { panic!() };
-        assert_eq!(native.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
+        assert_eq!(native.progress.log_send_queue_kb, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(native.is_local, Some(false));
         assert_eq!(native.progress.is_primary, Some(false));
         assert!(reader.verify().await.unwrap());

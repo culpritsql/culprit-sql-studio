@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_protocol::SourceShutdown;
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 pub(crate) fn row() -> Rec {
@@ -90,8 +91,8 @@ async fn original_local_rows_preserve_null_group_ids_and_exact_progress_without_
     assert!(!complete);
     let OwnedSample::AzureLocal(point) = &facts[0] else { panic!() };
     assert!(point.group_id.is_none() && point.group_database_id.is_none());
-    assert_eq!(point.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.progress.redo_queue_kb.as_deref(), Some("0"));
+    assert_eq!(point.progress.log_send_queue_kb, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(point.progress.redo_queue_kb, Some(Counter::new(0)));
     assert_eq!(reader.queries(), 1);
     assert_eq!(reader.calls[0].limit, 2);
     let sql = &reader.calls[0].sql;

@@ -1,6 +1,7 @@
 //! Composed replication binding, export receipts and scope checks through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::registry::mssql::MssqlBinding;
@@ -391,7 +392,7 @@ async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_w
         let ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(native))) = &remote.fact else {
             panic!()
         };
-        assert_eq!(native.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
+        assert_eq!(native.progress.log_send_queue_kb, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(native.is_local, Some(false));
         assert_eq!(native.progress.is_primary, Some(false));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

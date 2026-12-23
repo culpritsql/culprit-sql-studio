@@ -1,8 +1,8 @@
 //! Source-owned replication samples and the population each sample can establish.
 use super::hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope};
 use super::reads::Selection;
-use crate::row::valid_counter;
 use culprit_model::{
+    Counter,
     identity::native_guid,
     time::{ObservationBounds, canonical_time},
 };
@@ -44,7 +44,7 @@ pub struct AvailabilityGroupContext {
     pub synchronization_health: Option<u8>,
     pub native_synchronization_health: Option<String>,
     pub failure_condition_level: Option<u8>,
-    pub health_check_timeout_ms: Option<String>,
+    pub health_check_timeout_ms: Option<Counter>,
     pub automated_backup_preference: Option<u8>,
     pub native_automated_backup_preference: Option<String>,
     pub is_distributed: Option<bool>,
@@ -53,8 +53,8 @@ pub struct AvailabilityGroupContext {
     pub database_failover: Option<bool>,
     pub cluster_type: Option<u8>,
     pub native_cluster_type: Option<String>,
-    pub required_synchronized_secondaries_to_commit: Option<String>,
-    pub configuration_sequence: Option<String>,
+    pub required_synchronized_secondaries_to_commit: Option<Counter>,
+    pub configuration_sequence: Option<Counter>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -77,7 +77,7 @@ pub struct AvailabilityReplicaContext {
     pub last_connect_error_without_offset: Option<String>,
     pub failover_mode: Option<u8>,
     pub native_failover_mode: Option<String>,
-    pub session_timeout_seconds: Option<String>,
+    pub session_timeout_seconds: Option<Counter>,
     pub primary_role_allow_connections: Option<u8>,
     pub native_primary_role_allow_connections: Option<String>,
     pub secondary_role_allow_connections: Option<u8>,
@@ -104,7 +104,7 @@ pub struct GeoReplicationSample {
     pub state: Option<u8>,
     pub native_state: Option<String>,
     /// These measurements are available on the primary only; absence is never zero lag.
-    pub lag_seconds: Option<String>,
+    pub lag_seconds: Option<Counter>,
     pub last_replication_at: Option<String>,
     pub secondary_allow_connections: Option<u8>,
     pub native_secondary_allow_connections: Option<String>,
@@ -127,14 +127,6 @@ impl AvailabilityGroupContext {
             .into_iter()
             .flatten()
             .all(|value| native_name(value))
-            && [
-                &self.health_check_timeout_ms,
-                &self.required_synchronized_secondaries_to_commit,
-                &self.configuration_sequence,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| valid_counter(value))
             && (self.state_observed
                 || (self.primary_replica.is_none()
                     && self.primary_recovery_health.is_none()
@@ -180,7 +172,6 @@ impl AvailabilityReplicaContext {
             .into_iter()
             .flatten()
             .all(|value| native_name(value))
-            && self.session_timeout_seconds.as_deref().is_none_or(valid_counter)
             && [&self.last_connect_error_without_offset, &self.created_without_offset, &self.modified_without_offset]
                 .into_iter()
                 .flatten()
@@ -247,19 +238,19 @@ pub struct MssqlReplicaDatabaseProgress {
     #[serde(deserialize_with = "Option::deserialize")]
     pub native_suspend_reason: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub log_send_queue_kb: Option<String>,
+    pub log_send_queue_kb: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub redo_queue_kb: Option<String>,
+    pub redo_queue_kb: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub log_send_rate_kb_per_second: Option<String>,
+    pub log_send_rate_kb_per_second: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub redo_rate_kb_per_second: Option<String>,
+    pub redo_rate_kb_per_second: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub secondary_lag_seconds: Option<String>,
+    pub secondary_lag_seconds: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub filestream_send_rate_kb_per_second: Option<String>,
+    pub filestream_send_rate_kb_per_second: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub low_water_mark_for_ghosts: Option<String>,
+    pub low_water_mark_for_ghosts: Option<Counter>,
     /// Numeric(25,0) native log positions. Only last_redone_lsn/last_commit_lsn are actual LSNs;
     /// the others are padded log-block identifiers. None supports byte subtraction.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -302,18 +293,6 @@ impl MssqlReplicaDatabaseProgress {
         .into_iter()
         .flatten()
         .all(|value| native_name(value))
-            && [
-                &self.log_send_queue_kb,
-                &self.redo_queue_kb,
-                &self.log_send_rate_kb_per_second,
-                &self.redo_rate_kb_per_second,
-                &self.secondary_lag_seconds,
-                &self.filestream_send_rate_kb_per_second,
-                &self.low_water_mark_for_ghosts,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| valid_counter(value))
             && [
                 &self.recovery_lsn,
                 &self.truncation_lsn,
@@ -434,7 +413,6 @@ impl GeoReplicationSample {
             .into_iter()
             .flatten()
             .all(|value| native_name(value))
-            && self.lag_seconds.as_deref().is_none_or(valid_counter)
             && self.last_replication_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
             && self.last_commit_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
             && (self.role == Some(0) || (self.lag_seconds.is_none() && self.last_replication_at.is_none()))

@@ -5,6 +5,7 @@ use super::samples::{
     MssqlAzureReplicaState, MssqlReplicaDatabaseProgress, Sample,
 };
 use culprit_check_kit::replication::{Details, native};
+use culprit_model::Counter;
 use culprit_model::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, format, t};
 use culprit_model::{i18n::Message, message};
@@ -146,7 +147,7 @@ fn geo(sample: &GeoReplicationSample) -> Details {
         number(
             "lag_seconds",
             t!("view.replication.mssql.field.geo_lag"),
-            if primary { sample.lag_seconds.as_deref() } else { None },
+            if primary { sample.lag_seconds } else { None },
         ),
         native(
             "last_replication_at",
@@ -264,6 +265,6 @@ fn azure_local(point: &MssqlAzureReplicaState) -> Details {
 }
 
 /// Exact integer and decimal measurements are formatted directly from native text, without an f64 round trip.
-fn number(key: &str, label: String, value: Option<&str>) -> ReplicationField {
+fn number(key: &str, label: String, value: Option<Counter>) -> ReplicationField {
     ReplicationField { key: key.into(), label, value: value.map(|value| format::digits(value.into())) }
 }

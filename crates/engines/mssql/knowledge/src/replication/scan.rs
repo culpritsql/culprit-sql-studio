@@ -1,5 +1,6 @@
 //! Interpret native replica direction and lag for the ordinary scan.
 use super::samples::{AvailabilityReplicaSample, GeoReplicationSample};
+use culprit_model::Counter;
 use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
 
 impl AvailabilityReplicaSample {
@@ -21,9 +22,9 @@ impl AvailabilityReplicaSample {
             },
             state: self.progress.native_state.clone(),
             sync,
-            lag_seconds: number(&self.progress.secondary_lag_seconds),
-            lag_bytes: bytes(&self.progress.redo_queue_kb),
-            unsent_bytes: bytes(&self.progress.log_send_queue_kb),
+            lag_seconds: number(self.progress.secondary_lag_seconds),
+            lag_bytes: bytes(self.progress.redo_queue_kb),
+            unsent_bytes: bytes(self.progress.log_send_queue_kb),
             ..Replica::new(
                 self.native_name.as_deref().unwrap_or(&self.replica_id),
                 if local { ReplicaRole::ThisServer } else { ReplicaRole::Replica },
@@ -54,7 +55,7 @@ impl GeoReplicationSample {
         Some(Replica {
             state: self.native_state.clone(),
             sync: Some(culprit_model::t!("provider.mssql.replication.asynchronous")),
-            lag_seconds: number(&self.lag_seconds),
+            lag_seconds: number(self.lag_seconds),
             ..Replica::new(name, role)
         })
     }
@@ -68,11 +69,11 @@ impl GeoReplicationSample {
     }
 }
 
-fn number(value: &Option<String>) -> Option<f64> {
-    value.as_ref()?.parse::<u64>().ok().map(|value| value as f64)
+fn number(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
-fn bytes(value: &Option<String>) -> Option<f64> {
-    value.as_ref()?.parse::<u64>().ok()?.checked_mul(1024).map(|value| value as f64)
+fn bytes(kibibytes: Option<Counter>) -> Option<f64> {
+    kibibytes?.get().checked_mul(1024).map(|value| value as f64)
 }
 
 impl super::samples::OwnedSample {
