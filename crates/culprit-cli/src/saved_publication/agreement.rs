@@ -266,16 +266,16 @@ async fn texts(workspace: &SavedWorkspace, record: &Value) -> Vec<String> {
     let export = workspace.publish(&["export", "demo"]).await;
     let table: Vec<_> = export.lines().filter(|line| line.starts_with("| ")).skip(1).collect();
     if table.len() != findings.len() {
-        wrong.push(format!("culprit export: {} rows for {} findings", table.len(), findings.len()));
+        wrong.push(format!("the export has {} rows for {} findings", table.len(), findings.len()));
     }
     for (row, finding) in table.iter().zip(findings) {
         let [id, title, impact] =
             [&finding["id"], &finding["title"], &finding["impact"]["label"]].map(|said| said.as_str().unwrap());
         if !text.contains(id) || !text.contains(title) {
-            wrong.push(format!("culprit findings: no finding {title:?}"));
+            wrong.push(format!("the text of the findings lacks {title:?}"));
         }
         if !says(row, title) || !says(row, impact) {
-            wrong.push(format!("culprit export: {row:?} doesn't say {title:?} and {impact:?}"));
+            wrong.push(format!("the export's row {row:?} doesn't say {title:?} and {impact:?}"));
         }
     }
     let text = workspace.publish(&["--format", "text", "top", "demo"]).await;
@@ -286,7 +286,7 @@ async fn texts(workspace: &SavedWorkspace, record: &Value) -> Vec<String> {
         let time = cost["mean_ms"].as_f64().map(format::duration);
         for said in [share, time, row["id"].as_str().map(str::to_string)].into_iter().flatten() {
             if !line.contains(&said) {
-                wrong.push(format!("culprit top: {line:?} doesn't say {said:?}"));
+                wrong.push(format!("the text of the statements has {line:?}, without {said:?}"));
             }
         }
     }
