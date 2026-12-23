@@ -10,7 +10,7 @@ use crate::request_work::task_space::{
     TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
 };
 use crate::row::NativeRow;
-use crate::row::{boolean, integer, invalid_data, optional_counter, optional_text};
+use crate::row::{boolean, integer, invalid_data, optional_count, optional_counter, optional_text};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
@@ -286,10 +286,10 @@ fn decode(
         task,
         native_database_id: integer(row, "task_database_id")?.to_string(),
         bytes_per_page: NATIVE_PAGE_BYTES,
-        user_allocated_pages: optional_counter(row, "user_allocated_pages")?,
-        user_deallocated_pages: optional_counter(row, "user_deallocated_pages")?,
-        internal_allocated_pages: optional_counter(row, "internal_allocated_pages")?,
-        internal_deallocated_pages: optional_counter(row, "internal_deallocated_pages")?,
+        user_allocated_pages: optional_count(row, "user_allocated_pages")?,
+        user_deallocated_pages: optional_count(row, "user_deallocated_pages")?,
+        internal_allocated_pages: optional_count(row, "internal_allocated_pages")?,
+        internal_deallocated_pages: optional_count(row, "internal_deallocated_pages")?,
         request: request.as_ref().map(|record| record.facts.clone()),
         before_check: None,
         after_check: None,

@@ -4,6 +4,7 @@
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
 
+use culprit_model::Counter;
 use culprit_mssql::request_work::{memory::ExecutionGrantState, task_space::TaskRequestState};
 
 use super::*;
@@ -119,20 +120,20 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         };
         match case {
             TaskFollowupCase::InternalSortHashSpool => {
-                task.user_allocated_pages = Some("0".into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = Some("4096".into());
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(0));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = Some(Counter::new(4096));
+                task.internal_deallocated_pages = Some(Counter::new(0));
                 task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "SELECT customer_id, SUM(total) FROM dbo.orders GROUP BY customer_id ORDER BY SUM(total) DESC",
                     crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 );
             }
             TaskFollowupCase::UserTempObjectsLaterWaitfor => {
-                task.user_allocated_pages = Some("2048".into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = Some("0".into());
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(2048));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = Some(Counter::new(0));
+                task.internal_deallocated_pages = Some(Counter::new(0));
                 // Current SQL is a later WAITFOR DELAY statement in the batch after earlier #temp allocation.
                 task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "WAITFOR DELAY '00:00:10'",
@@ -140,16 +141,16 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 );
             }
             TaskFollowupCase::MixedAllocations => {
-                task.user_allocated_pages = Some("1024".into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = Some("2048".into());
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(1024));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = Some(Counter::new(2048));
+                task.internal_deallocated_pages = Some(Counter::new(0));
             }
             TaskFollowupCase::RequestReused => {
-                task.user_allocated_pages = Some("0".into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = Some("4096".into());
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(0));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = Some(Counter::new(4096));
+                task.internal_deallocated_pages = Some(Counter::new(0));
                 task.after_check.as_mut().unwrap().state = TaskRequestState::Changed;
                 task.request.as_mut().unwrap().statement =
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
@@ -157,10 +158,10 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 task.plan_identity = None;
             }
             TaskFollowupCase::MissingTaskGeneration => {
-                task.user_allocated_pages = Some("1024".into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = Some("0".into());
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(1024));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = Some(Counter::new(0));
+                task.internal_deallocated_pages = Some(Counter::new(0));
                 task.request = None;
                 task.before_check = None;
                 task.after_check = None;
@@ -168,10 +169,10 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 task.plan_identity = None;
             }
             TaskFollowupCase::EndedRequest => {
-                task.user_allocated_pages = Some("512".into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = Some("0".into());
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(512));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = Some(Counter::new(0));
+                task.internal_deallocated_pages = Some(Counter::new(0));
                 task.after_check.as_mut().unwrap().state = TaskRequestState::Missing;
                 task.request.as_mut().unwrap().statement =
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };

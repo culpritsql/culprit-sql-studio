@@ -4,6 +4,7 @@ use super::{
 };
 use crate::capture_fixtures::{activity_sample, assert_operational_capture, fixture};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -34,15 +35,15 @@ pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     unassigned.internal_deallocated_pages = None;
     partial.push(record(unassigned));
     let mut quiet_checked = observation("0");
-    quiet_checked.user_allocated_pages = Some("0".into());
-    quiet_checked.user_deallocated_pages = Some("0".into());
-    quiet_checked.internal_allocated_pages = Some("0".into());
-    quiet_checked.internal_deallocated_pages = Some("0".into());
+    quiet_checked.user_allocated_pages = Some(Counter::new(0));
+    quiet_checked.user_deallocated_pages = Some(Counter::new(0));
+    quiet_checked.internal_allocated_pages = Some(Counter::new(0));
+    quiet_checked.internal_deallocated_pages = Some(Counter::new(0));
     let mut ordinary_unassigned = unassigned_observation("5");
-    ordinary_unassigned.user_allocated_pages = Some("64".into());
-    ordinary_unassigned.user_deallocated_pages = Some("0".into());
-    ordinary_unassigned.internal_allocated_pages = Some("0".into());
-    ordinary_unassigned.internal_deallocated_pages = Some("0".into());
+    ordinary_unassigned.user_allocated_pages = Some(Counter::new(64));
+    ordinary_unassigned.user_deallocated_pages = Some(Counter::new(0));
+    ordinary_unassigned.internal_allocated_pages = Some(Counter::new(0));
+    ordinary_unassigned.internal_deallocated_pages = Some(Counter::new(0));
     [
         (full, culprit_model::SourceState::Collected),
         (partial, culprit_model::SourceState::Partial),
@@ -106,10 +107,10 @@ fn observation(execution: &str) -> TaskSpaceObservation {
         },
         native_database_id: "2".into(),
         bytes_per_page: 8192,
-        user_allocated_pages: Some("9223372036854775807".into()),
-        user_deallocated_pages: Some("0".into()),
+        user_allocated_pages: Some(Counter::new(9_223_372_036_854_775_807)),
+        user_deallocated_pages: Some(Counter::new(0)),
         internal_allocated_pages: None,
-        internal_deallocated_pages: Some("9007199254740993".into()),
+        internal_deallocated_pages: Some(Counter::new(9_007_199_254_740_993)),
         request: Some(request),
         before_check: Some(TaskRequestCheck {
             observed_at: "2020-01-01T12:00:00.300000000Z".into(),

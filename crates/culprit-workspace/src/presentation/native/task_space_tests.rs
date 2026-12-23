@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use culprit_core::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
@@ -20,10 +21,10 @@ fn observation() -> TaskSpaceObservation {
     else {
         unreachable!()
     };
-    task.user_allocated_pages = Some("0".into());
-    task.user_deallocated_pages = Some("0".into());
-    task.internal_allocated_pages = Some("0".into());
-    task.internal_deallocated_pages = Some("0".into());
+    task.user_allocated_pages = Some(Counter::new(0));
+    task.user_deallocated_pages = Some(Counter::new(0));
+    task.internal_allocated_pages = Some(Counter::new(0));
+    task.internal_deallocated_pages = Some(Counter::new(0));
     *task
 }
 
@@ -59,10 +60,10 @@ fn user_internal_and_mixed_allocation_classes_keep_the_shared_explanation_and_co
     ] {
         let mut row = observation();
         if user {
-            row.user_allocated_pages = Some("9007199254740993".into());
+            row.user_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
         }
         if internal {
-            row.internal_allocated_pages = Some("9007199254740993".into());
+            row.internal_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
         }
         let report = report(&[row], SourceState::Collected);
         assert_eq!(report.entries[0].activity, activity);
@@ -82,7 +83,7 @@ fn changed_or_missing_current_request_context_does_not_displace_recorded_allocat
         (TaskRequestState::Missing, "view.task_space.context.missing"),
     ] {
         let mut row = observation();
-        row.user_allocated_pages = Some("9007199254740993".into());
+        row.user_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
         row.after_check.as_mut().unwrap().state = state;
         row.request.as_mut().unwrap().statement =
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
@@ -131,7 +132,7 @@ fn task_details_and_entry_counts_keep_the_common_cli_output_limits_without_expor
         .map(|index| {
             let mut row = observation();
             row.task.execution_context_id = index.to_string();
-            row.user_allocated_pages = Some("9007199254740993".into());
+            row.user_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
             row
         })
         .collect::<Vec<_>>();

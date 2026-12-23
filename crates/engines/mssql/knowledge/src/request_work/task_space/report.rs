@@ -7,7 +7,7 @@ use culprit_model::{
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
+    Counter, Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
     dialect::GrammarProfile,
     locate_error,
     plan::{ActivityClient, DefinitionPayload},
@@ -106,7 +106,7 @@ pub fn explain<R: TaskSpaceRequest>(
         ReportText::from(message!("view.task_space.limit.context")),
         ReportText::from(message!("view.task_space.limit.non_atomic")),
     ];
-    if observations.iter().any(|row| counters(row).into_iter().any(Option::is_none)) {
+    if observations.iter().any(|row| counters(row).iter().any(Option::is_none)) {
         limitations.push(ReportText::from(message!("view.task_space.limit.incomplete_counters")));
     }
     match source.map(|source| source.state) {
@@ -228,27 +228,20 @@ fn qualified<R: TaskSpaceRequest>(
 }
 
 fn allocation_activity<R>(row: &TaskSpaceObservation<R>) -> TaskAllocationActivity {
-    let positive = |counts: [&Option<String>; 2]| {
-        counts.into_iter().flatten().any(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
-    };
-    let user = positive([&row.user_allocated_pages, &row.user_deallocated_pages]);
-    let internal = positive([&row.internal_allocated_pages, &row.internal_deallocated_pages]);
+    let positive = |counts: [Option<Counter>; 2]| counts.into_iter().flatten().any(|count| count.get() > 0);
+    let user = positive([row.user_allocated_pages, row.user_deallocated_pages]);
+    let internal = positive([row.internal_allocated_pages, row.internal_deallocated_pages]);
     match (user, internal) {
         (true, true) => TaskAllocationActivity::Mixed,
         (true, false) => TaskAllocationActivity::UserObjects,
         (false, true) => TaskAllocationActivity::InternalObjects,
-        (false, false) if counters(row).into_iter().all(Option::is_some) => TaskAllocationActivity::NoRecordedActivity,
+        (false, false) if counters(row).iter().all(Option::is_some) => TaskAllocationActivity::NoRecordedActivity,
         (false, false) => TaskAllocationActivity::Unknown,
     }
 }
 
-fn counters<R>(row: &TaskSpaceObservation<R>) -> [&Option<String>; 4] {
-    [
-        &row.user_allocated_pages,
-        &row.user_deallocated_pages,
-        &row.internal_allocated_pages,
-        &row.internal_deallocated_pages,
-    ]
+fn counters<R>(row: &TaskSpaceObservation<R>) -> [Option<Counter>; 4] {
+    [row.user_allocated_pages, row.user_deallocated_pages, row.internal_allocated_pages, row.internal_deallocated_pages]
 }
 
 fn activity_summary(activity: TaskAllocationActivity) -> Message {
@@ -302,10 +295,10 @@ mod tests {
             },
             native_database_id: "2".into(),
             bytes_per_page: 8192,
-            user_allocated_pages: Some("10".into()),
-            user_deallocated_pages: Some("0".into()),
+            user_allocated_pages: Some(Counter::new(10)),
+            user_deallocated_pages: Some(Counter::new(0)),
             internal_allocated_pages: None,
-            internal_deallocated_pages: Some("5".into()),
+            internal_deallocated_pages: Some(Counter::new(5)),
             request: None,
             before_check: None,
             after_check: None,
@@ -328,9 +321,9 @@ mod tests {
         assert!(report.limitations.iter().any(|text| text == &t!("view.task_space.limit.incomplete_counters")));
 
         let mut zero = row();
-        zero.user_allocated_pages = Some("0".into());
-        zero.internal_allocated_pages = Some("0".into());
-        zero.internal_deallocated_pages = Some("0".into());
+        zero.user_allocated_pages = Some(Counter::new(0));
+        zero.internal_allocated_pages = Some(Counter::new(0));
+        zero.internal_deallocated_pages = Some(Counter::new(0));
         let zero_report = explain(&[&zero], None, grammar).unwrap();
         assert_eq!(zero_report.entries[0].activity, TaskAllocationActivity::NoRecordedActivity);
         assert!(zero_report.limitations.iter().any(|text| text == &t!("view.task_space.limit.source_unknown")));

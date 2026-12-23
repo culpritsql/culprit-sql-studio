@@ -2,6 +2,7 @@ use super::{
     ActivitySessionContext, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceObservation,
     checked_context, entry, explain, grammar, measured_zero, source, t,
 };
+use culprit_model::Counter;
 use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
@@ -10,7 +11,7 @@ use culprit_mssql::request_work::task_space::TaskRequestState;
 
 fn current() -> TaskSpaceObservation {
     let mut row = measured_zero();
-    row.internal_allocated_pages = Some("9007199254740993".into());
+    row.internal_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
     checked_context(&mut row);
     row
 }
@@ -44,7 +45,7 @@ fn changed_missing_and_unverified_checks_withhold_current_sql_without_erasing_al
         let entry = entry(&row);
         assert!(entry.current_request.is_none());
         assert_eq!(entry.activity, TaskAllocationActivity::InternalObjects);
-        assert_eq!(row.internal_allocated_pages.as_deref(), Some("9007199254740993"));
+        assert_eq!(row.internal_allocated_pages, Some(Counter::new(9_007_199_254_740_993)));
     }
     let mut row = current();
     row.before_check = None;

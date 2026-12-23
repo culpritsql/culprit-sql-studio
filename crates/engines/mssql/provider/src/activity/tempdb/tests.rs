@@ -10,6 +10,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::CollectionBudget;
 
@@ -64,10 +65,10 @@ async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocatio
     assert!(!captured.limited && captured.context_complete);
     let rows = &captured.snapshot.observations;
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].user_allocated_pages.as_deref(), Some("9223372036854775807"));
-    assert_eq!(rows[0].user_deallocated_pages.as_deref(), Some("0"));
+    assert_eq!(rows[0].user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
+    assert_eq!(rows[0].user_deallocated_pages, Some(Counter::new(0)));
     assert_eq!(rows[0].internal_allocated_pages, None);
-    assert_eq!(rows[0].internal_deallocated_pages.as_deref(), Some("9007199254740993"));
+    assert_eq!(rows[0].internal_deallocated_pages, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(rows[0].bytes_per_page, 8192);
     assert_ne!(rows[0].key().unwrap(), rows[1].key().unwrap());
     assert!(rows.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds));
@@ -103,7 +104,7 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
         assert!(!row.request.as_ref().unwrap().statement.is_available());
         assert!(row.statement_identity.is_none() && row.plan_identity.is_none());
         assert!(!captured.context_complete);
-        assert_eq!(row.user_allocated_pages.as_deref(), Some("9223372036854775807"));
+        assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
     }
 }
 
@@ -179,7 +180,7 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     assert_eq!(captured.context_error_code, Some(culprit_model::ErrorCode::PermissionDenied));
     assert!(!captured.context_complete);
     let row = &captured.snapshot.observations[0];
-    assert_eq!(row.user_allocated_pages.as_deref(), Some("9223372036854775807"));
+    assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
     assert!(!row.request.as_ref().unwrap().statement.is_available());
     assert!(row.statement_identity.is_none());
     let mut sequence = replies(vec![task(0)]);

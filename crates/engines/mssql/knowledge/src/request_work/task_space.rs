@@ -3,7 +3,7 @@
 use super::participant::{RequestCapture, RequestObservation};
 use crate::row::valid_counter;
 use culprit_model::{
-    ActivityScopeBasis, NativeIdentity, Result,
+    ActivityScopeBasis, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
     ids::valid_evidence_key as valid_key,
     plan::digest,
@@ -104,10 +104,10 @@ pub struct TaskSpaceObservation<Request> {
     /// Native temporary database identifier, not ownership of the selected application database or Azure pool.
     pub native_database_id: String,
     pub bytes_per_page: u32,
-    pub user_allocated_pages: Option<String>,
-    pub user_deallocated_pages: Option<String>,
-    pub internal_allocated_pages: Option<String>,
-    pub internal_deallocated_pages: Option<String>,
+    pub user_allocated_pages: Option<Counter>,
+    pub user_deallocated_pages: Option<Counter>,
+    pub internal_allocated_pages: Option<Counter>,
+    pub internal_deallocated_pages: Option<Counter>,
     /// Native joined request context remains useful even when later checks cannot establish continuity.
     pub request: Option<Request>,
     pub before_check: Option<TaskRequestCheck>,
@@ -192,10 +192,10 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
         let request = self.request.as_ref()?.borrow();
         RetainedTaskAllocation {
-            user_allocated: self.user_allocated_pages.as_deref(),
-            user_released: self.user_deallocated_pages.as_deref(),
-            internal_allocated: self.internal_allocated_pages.as_deref(),
-            internal_released: self.internal_deallocated_pages.as_deref(),
+            user_allocated: self.user_allocated_pages,
+            user_released: self.user_deallocated_pages,
+            internal_allocated: self.internal_allocated_pages,
+            internal_released: self.internal_deallocated_pages,
             checked_at_both_bounds: self.request_context() == TaskRequestContext::CheckedAtBounds,
             statement: self.statement_identity.as_ref(),
         }
@@ -240,15 +240,6 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
             && self.native_database_id != "0"
             && self.bytes_per_page.is_power_of_two()
             && (512..=1_048_576).contains(&self.bytes_per_page)
-            && [
-                &self.user_allocated_pages,
-                &self.user_deallocated_pages,
-                &self.internal_allocated_pages,
-                &self.internal_deallocated_pages,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| valid_counter(value))
             && [&self.before_check, &self.after_check].into_iter().flatten().all(TaskRequestCheck::is_valid)
             && (self.request.is_some()
                 || [&self.before_check, &self.after_check]

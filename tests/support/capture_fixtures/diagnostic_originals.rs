@@ -9,6 +9,7 @@ use crate::capture_fixtures::{
     observations::memory_failure_evidence,
     task_space::task_space_evidence_cases,
 };
+use culprit_model::Counter;
 use culprit_model::{coverage::StateSourceCoverage, identity::SessionLifecycle, plan::digest, time::SourceContinuity};
 use culprit_mssql::native_failures::extended_events::MSSQL_DATABASE_EVENTS_SOURCE;
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
@@ -199,10 +200,10 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
                 else {
                     unreachable!()
                 };
-                task.user_allocated_pages = Some(if case == TemporaryZero { "0" } else { "64" }.into());
-                task.user_deallocated_pages = Some("0".into());
-                task.internal_allocated_pages = if case == TemporaryUnknown { None } else { Some("0".into()) };
-                task.internal_deallocated_pages = Some("0".into());
+                task.user_allocated_pages = Some(Counter::new(if case == TemporaryZero { 0 } else { 64 }));
+                task.user_deallocated_pages = Some(Counter::new(0));
+                task.internal_allocated_pages = if case == TemporaryUnknown { None } else { Some(Counter::new(0)) };
+                task.internal_deallocated_pages = Some(Counter::new(0));
             }
             if case == TemporaryNegativePeer {
                 let TelemetryRecord::Operational(row) = &mut rows[1] else { unreachable!() };

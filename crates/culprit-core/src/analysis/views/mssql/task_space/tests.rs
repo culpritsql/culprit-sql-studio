@@ -1,4 +1,5 @@
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::t;
@@ -22,10 +23,10 @@ fn observation() -> TaskSpaceObservation {
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
         native_database_id: "2".into(),
         bytes_per_page: 8192,
-        user_allocated_pages: Some("18446744073709551615".into()),
-        user_deallocated_pages: Some("0".into()),
+        user_allocated_pages: Some(Counter::new(u64::MAX)),
+        user_deallocated_pages: Some(Counter::new(0)),
         internal_allocated_pages: None,
-        internal_deallocated_pages: Some("9007199254740993".into()),
+        internal_deallocated_pages: Some(Counter::new(9_007_199_254_740_993)),
         request: None,
         before_check: None,
         after_check: None,
@@ -52,17 +53,17 @@ fn task_explanation_references_original_rows_without_net_footprint_timing_or_all
     assert!(report.limitations.iter().any(|text| text.contains("not an atomic snapshot")));
     assert!(report.limitations.iter().any(|text| text.contains("no generation timestamp")));
     assert!(report.entries[0].verify.contains("do not subtract"));
-    assert_eq!(row.user_allocated_pages.as_deref(), Some("18446744073709551615"));
-    assert_eq!(row.user_deallocated_pages.as_deref(), Some("0"));
+    assert_eq!(row.user_allocated_pages, Some(Counter::new(u64::MAX)));
+    assert_eq!(row.user_deallocated_pages, Some(Counter::new(0)));
     assert_eq!(row.internal_allocated_pages, None);
 }
 
 fn measured_zero() -> TaskSpaceObservation {
     TaskSpaceObservation {
-        user_allocated_pages: Some("0".into()),
-        user_deallocated_pages: Some("0".into()),
-        internal_allocated_pages: Some("0".into()),
-        internal_deallocated_pages: Some("0".into()),
+        user_allocated_pages: Some(Counter::new(0)),
+        user_deallocated_pages: Some(Counter::new(0)),
+        internal_allocated_pages: Some(Counter::new(0)),
+        internal_deallocated_pages: Some(Counter::new(0)),
         ..observation()
     }
 }
@@ -74,14 +75,14 @@ fn entry(row: &TaskSpaceObservation) -> TaskSpaceExplanation {
 #[test]
 fn user_internal_and_overlapping_activity_choose_different_investigations_without_summing_counters() {
     let mut row = measured_zero();
-    row.user_allocated_pages = Some("9007199254740993".into());
+    row.user_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
     let original = row.clone();
     let user = entry(&row);
     assert_eq!(user.activity, TaskAllocationActivity::UserObjects);
     assert_eq!(user.investigation, t!("view.task_space.investigate.user"));
 
-    row.user_allocated_pages = Some("0".into());
-    row.internal_allocated_pages = Some("9007199254740993".into());
+    row.user_allocated_pages = Some(Counter::new(0));
+    row.internal_allocated_pages = Some(Counter::new(9_007_199_254_740_993));
     let internal = entry(&row);
     assert_eq!(internal.activity, TaskAllocationActivity::InternalObjects);
     assert_eq!(internal.investigation, t!("view.task_space.investigate.internal"));
@@ -93,20 +94,20 @@ fn user_internal_and_overlapping_activity_choose_different_investigations_withou
     assert_eq!(mixed.activity, TaskAllocationActivity::Mixed);
     assert_eq!(mixed.investigation, t!("view.task_space.investigate.mixed"));
     assert_eq!(mixed.observation_key, original.key().unwrap());
-    assert_eq!(original.user_allocated_pages.as_deref(), Some("9007199254740993"));
+    assert_eq!(original.user_allocated_pages, Some(Counter::new(9_007_199_254_740_993)));
     assert!(!serde_json::to_string(&mixed).unwrap().contains("18014398509481986"));
 }
 
 #[test]
 fn deallocation_only_counts_remain_positive_activity_without_an_allocated_minus_deallocated_footprint() {
     let mut row = measured_zero();
-    row.user_deallocated_pages = Some("18446744073709551615".into());
+    row.user_deallocated_pages = Some(Counter::new(u64::MAX));
     assert_eq!(entry(&row).activity, TaskAllocationActivity::UserObjects);
-    row.user_deallocated_pages = Some("0".into());
-    row.internal_deallocated_pages = Some("9007199254740993".into());
+    row.user_deallocated_pages = Some(Counter::new(0));
+    row.internal_deallocated_pages = Some(Counter::new(9_007_199_254_740_993));
     assert_eq!(entry(&row).activity, TaskAllocationActivity::InternalObjects);
-    assert_eq!(row.internal_allocated_pages.as_deref(), Some("0"));
-    assert_eq!(row.internal_deallocated_pages.as_deref(), Some("9007199254740993"));
+    assert_eq!(row.internal_allocated_pages, Some(Counter::new(0)));
+    assert_eq!(row.internal_deallocated_pages, Some(Counter::new(9_007_199_254_740_993)));
 }
 
 #[test]
@@ -121,7 +122,7 @@ fn measured_zero_missing_and_positive_partial_counters_never_invent_a_healthy_or
     assert_eq!(partial.source_state, Some(SourceState::Partial));
     assert!(partial.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.incomplete_counters")));
 
-    row.user_allocated_pages = Some("1".into());
+    row.user_allocated_pages = Some(Counter::new(1));
     let positive = explain(&[&row], Some(&source(SourceState::Partial)), grammar()).unwrap();
     assert_eq!(positive.entries[0].activity, TaskAllocationActivity::UserObjects);
     assert!(positive.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.incomplete_counters")));
@@ -157,7 +158,7 @@ fn checked_context(row: &mut TaskSpaceObservation) {
 #[test]
 fn checked_or_changed_current_sql_never_selects_the_allocating_mechanism_or_a_maintenance_owner() {
     let mut row = measured_zero();
-    row.internal_allocated_pages = Some("10".into());
+    row.internal_allocated_pages = Some(Counter::new(10));
     checked_context(&mut row);
     let checked = entry(&row);
     assert_eq!(checked.activity, TaskAllocationActivity::InternalObjects);
@@ -191,12 +192,12 @@ fn checked_or_changed_current_sql_never_selects_the_allocating_mechanism_or_a_ma
 #[test]
 fn reused_task_tuple_cannot_borrow_request_generation_or_become_two_independent_allocation_populations() {
     let mut first = measured_zero();
-    first.user_allocated_pages = Some("5".into());
+    first.user_allocated_pages = Some(Counter::new(5));
     checked_context(&mut first);
     let mut reused = first.clone();
     reused.request.as_mut().unwrap().key.session.generation = "new-login".into();
     reused.request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "new-request".into();
-    reused.user_allocated_pages = Some("1".into());
+    reused.user_allocated_pages = Some(Counter::new(1));
     assert!(reused.is_valid());
     assert_eq!(entry(&first).activity, entry(&reused).activity);
     assert_eq!(first.key().unwrap(), reused.key().unwrap());
@@ -216,16 +217,11 @@ fn empty_unknown_and_unavailable_reads_remain_distinct_from_absent_tempdb_work()
 }
 
 #[test]
-fn duplicate_identity_conflicting_source_or_invalid_native_counter_is_rejected() {
+fn duplicate_identity_or_conflicting_source_is_rejected() {
     let row = observation();
     assert!(explain(&[&row, &row], Some(&source(SourceState::Partial)), grammar()).is_err());
     assert!(explain(&[&row], Some(&source(SourceState::Unavailable)), grammar()).is_err());
     let mut wrong = row.clone();
     wrong.source = "other-source".into();
     assert!(explain(&[&wrong], Some(&source(SourceState::Collected)), grammar()).is_err());
-    for invalid in ["-1", "1.5", "18446744073709551616", "NaN"] {
-        let mut wrong = row.clone();
-        wrong.internal_allocated_pages = Some(invalid.into());
-        assert!(explain(&[&wrong], Some(&source(SourceState::Partial)), grammar()).is_err());
-    }
 }

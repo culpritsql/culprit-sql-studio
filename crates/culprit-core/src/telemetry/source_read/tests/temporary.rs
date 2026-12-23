@@ -137,10 +137,10 @@ fn task(execution: u32) -> TaskSpaceObservation {
         },
         native_database_id: "2".into(),
         bytes_per_page: 8192,
-        user_allocated_pages: Some("9007199254740993".into()),
-        user_deallocated_pages: Some("9007199254740993".into()),
-        internal_allocated_pages: Some("32".into()),
-        internal_deallocated_pages: Some("0".into()),
+        user_allocated_pages: Some(Counter::new(9_007_199_254_740_993)),
+        user_deallocated_pages: Some(Counter::new(9_007_199_254_740_993)),
+        internal_allocated_pages: Some(Counter::new(32)),
+        internal_deallocated_pages: Some(Counter::new(0)),
         request: Some(request),
         before_check: Some(TaskRequestCheck {
             observed_at: "2020-01-01T12:00:02.3Z".into(),
@@ -520,7 +520,7 @@ fn sparse_task_replay_requires_the_original_prefix_and_a_possible_count_after_th
         .map(|id| {
             let mut row = task(id);
             if id >= 10 {
-                row.user_allocated_pages = Some("0".into());
+                row.user_allocated_pages = Some(Counter::new(0));
             }
             row
         })

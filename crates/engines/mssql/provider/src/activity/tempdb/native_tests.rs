@@ -101,12 +101,12 @@ async fn compare_native_task(pool: Arc<Pool>, observed: &TaskSpaceObservation) {
     let native = native.unwrap();
     let [native] = native.as_slice() else { panic!("the owned native task disappeared before comparison") };
     for (field, observed) in [
-        ("user_objects_alloc_page_count", &observed.user_allocated_pages),
-        ("user_objects_dealloc_page_count", &observed.user_deallocated_pages),
-        ("internal_objects_alloc_page_count", &observed.internal_allocated_pages),
-        ("internal_objects_dealloc_page_count", &observed.internal_deallocated_pages),
+        ("user_objects_alloc_page_count", observed.user_allocated_pages),
+        ("user_objects_dealloc_page_count", observed.user_deallocated_pages),
+        ("internal_objects_alloc_page_count", observed.internal_allocated_pages),
+        ("internal_objects_dealloc_page_count", observed.internal_deallocated_pages),
     ] {
-        assert_eq!(&optional_counter(native, field).unwrap(), observed, "native {field}");
+        assert_eq!(optional_counter(native, field).unwrap(), observed.map(String::from), "native {field}");
     }
 }
 
@@ -167,7 +167,7 @@ async fn prove_task_space(
         .iter()
         .find(|row| row.task.session_id == session && row.task.execution_context_id == "0")
         .expect("the owned request has a native coordinator task");
-    assert!(task.user_allocated_pages.as_deref().unwrap().parse::<u64>().unwrap() > 0);
+    assert!(task.user_allocated_pages.unwrap().get() > 0);
     assert_eq!(task.bytes_per_page, 8192);
     assert_eq!(task.request_context(), TaskRequestContext::CheckedAtBounds);
     assert!(task.before_check.as_ref().unwrap().observed_at >= task.observed_at);
