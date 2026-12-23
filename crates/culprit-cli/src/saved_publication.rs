@@ -9,7 +9,7 @@ use culprit_workspace::{Workspace, reports::fixtures::ReportFixture, secrets::Me
 
 use crate::{Cli, Out, dispatch};
 
-use crate::test_support::{disclosure_probe, disclosure_snapshot};
+use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan};
 
 mod agreement;
 mod plan_parity;
@@ -108,7 +108,7 @@ async fn a_plan_of_another_engine_is_masked_in_the_records_of_its_scan() {
                 ..Default::default()
             })
             .unwrap();
-        let snapshot = disclosure_snapshot::snapshot_with_a_foreign_plan(&engine);
+        let snapshot = foreign_plan::snapshot_with_a_foreign_plan(&engine);
         let owner = ws.roster().require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
         reports::save_for_connection(ws, "shop", &report).unwrap();

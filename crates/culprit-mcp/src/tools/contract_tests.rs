@@ -17,6 +17,8 @@ mod disclosure_event;
 mod disclosure_probe;
 #[path = "../../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
+#[path = "../../../../tests/support/foreign_plan.rs"]
+mod foreign_plan;
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {
@@ -774,7 +776,7 @@ async fn query_access_to_a_scan_withholds_a_plan_of_another_engine() {
     let mut leaks = Vec::new();
     for engine in disclosure_snapshot::engines() {
         let host = Host::new();
-        let (server, report) = server_with_scan(&host, disclosure_snapshot::snapshot_with_a_foreign_plan(&engine));
+        let (server, report) = server_with_scan(&host, foreign_plan::snapshot_with_a_foreign_plan(&engine));
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
         let query = &report.snapshot.queries()[0];
         assert_ne!(query.plan.as_ref().unwrap().engine, engine);
