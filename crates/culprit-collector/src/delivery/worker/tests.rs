@@ -480,6 +480,20 @@ async fn a_range_that_was_retired_while_a_page_was_on_its_way_is_not_sent_again(
     assert_eq!(warehouse.sent(&range.range_id).len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_never_waits_for_a_page_of_a_slow_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = ScriptedStore::new();
+    store.page_takes = secs(1_000);
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let (result, ended) = run(&mut worker, sleep(secs(20))).await;
+    result.unwrap();
+    assert_eq!(ended, 20);
+}
+
 #[test]
 fn a_full_outbox_never_stops_the_worker_that_empties_it() {
     let policy = DeliveryPolicy { max_attempts: 2, ..Default::default() };

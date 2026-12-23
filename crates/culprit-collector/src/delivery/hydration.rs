@@ -12,6 +12,7 @@ use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{DeliveryPhase, RangeDomain};
+use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
 const DISCOVERY_PAGE: u32 = 128;
@@ -34,16 +35,16 @@ impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
             historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical),
         }
     }
-    pub async fn step(&mut self, now: i64, report: &Report<'_>) -> Result<()> {
+    pub async fn step(&mut self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<()> {
         self.journal.bind_store(self.store.id()).await?;
         // Only here, before a page is read: a range that this forgets is no longer on any page that follows, so it
         // can't be taken for one that delivery never had.
         self.journal.compact_retired(COMPACTED_A_TURN).await?;
-        let current = self.current.step(self.journal, self.store, self.policy, now, report).await;
+        let current = self.current.step(self.journal, self.store, self.policy, now, cancellation, report).await;
         if current.as_ref().err().is_some_and(fatal) {
             return current;
         }
-        let historical = self.historical.step(self.journal, self.store, self.policy, now, report).await;
+        let historical = self.historical.step(self.journal, self.store, self.policy, now, cancellation, report).await;
         if historical.as_ref().err().is_some_and(fatal) {
             return historical;
         }
@@ -71,6 +72,7 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
         store: &dyn RecoveryStore<D>,
         policy: DeliveryPolicy,
         now: i64,
+        cancellation: &CancellationToken,
         report: &Report<'_>,
     ) -> Result<()> {
         if now < self.next_attempt {
@@ -80,7 +82,10 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
             Some(candidate) => candidate,
             None if now < self.next_scan => return Ok(()),
             None => {
-                let mut page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order).await?;
+                let page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order);
+                let Some(mut page) = until_stopped(cancellation, page).await? else {
+                    return Ok(());
+                };
                 for index in &page.lost {
                     let lost = DeliveryProblem::Integrity.error();
                     pass_over(journal, index, locate_error!(lost, "delivery.archive.commit_index"), report).await?;
@@ -90,13 +95,16 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
                         self.finish_page(page.next_cursor, now);
                         return Ok(());
                     };
-                    match culprit_evidence::delivery::recovery::reopen(store, &id).await {
+                    let range = culprit_evidence::delivery::recovery::reopen(store, &id);
+                    match until_stopped(cancellation, range).await {
                         // It stays on the list, so the ranges behind it can't wait for it.
                         Err(error) if is_lost(&error) => {
                             pass_over(journal, &id, error, report).await?;
                             page.range_ids.retain(|other| *other != id);
                         }
-                        range => break range?,
+                        Err(error) => return Err(error),
+                        Ok(Some(range)) => break range,
+                        Ok(None) => return Ok(()),
                     }
                 }
             }
@@ -119,6 +127,13 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
     }
 }
 
+/// None when a stop came first. A page of a slow archive takes longer than a stop may, and reading changes nothing.
+async fn until_stopped<T>(
+    cancellation: &CancellationToken,
+    read: impl Future<Output = Result<T>>,
+) -> Result<Option<T>> {
+    tokio::select! {biased;()=cancellation.cancelled()=>Ok(None),read=read=>read.map(Some)}
+}
 /// The archive can't give it back. That is said once.
 async fn pass_over(
     journal: &DeliveryJournal,

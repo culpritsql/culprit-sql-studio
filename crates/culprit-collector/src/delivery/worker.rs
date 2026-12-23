@@ -121,7 +121,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         let scans = async {
             let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
-                let result = self.scans.step(clock(), &report).await;
+                let result = self.scans.step(clock(), cancellation, &report).await;
                 wait(cancellation, handle_turn(result, &report, self.analytical.policy, "scan", &mut failed_turns)?)
                     .await;
             }
@@ -150,7 +150,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         if cancellation.is_cancelled() {
             return Ok(());
         }
-        let scanned = self.scans.step(now, report).await;
+        let scanned = self.scans.step(now, cancellation, report).await;
         if scanned.as_ref().err().is_some_and(fatal) {
             return scanned;
         }
