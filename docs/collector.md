@@ -1388,10 +1388,16 @@ for running requests. These thresholds do not filter the saved baseline. Short r
 
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
 look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then everything else.
-When a pool has read nothing but polls and query history for 8 minutes and something else is due, such as tables,
-indexes or settings, the read that has waited longest gets the next opening between the polls. After 10 minutes it no
-longer waits for an opening, and the polls behind it start one read later. A read with a time limit of more than
-30 seconds always waits for an opening, because it could cost several polls.
+When a pool has read no query history for 8 minutes and some is due, the read that has waited longest gets the next
+opening between the polls. After 10 minutes it no longer waits for an opening, and the polls behind it start one read
+later. The other reads, such as tables, indexes or settings, have the same promise with a clock of their own.
+A read with a time limit of more than 30 seconds always waits for an opening, because it could cost several polls.
+If none comes, `culprit_collector_schedule_overdue` is 1 for its schedule. The example configuration limits every read
+to 15 seconds.
+A pool whose polls leave no opening keeps its polls, and gives up part of the rest after them and some hours of query
+history. It takes two turns to read the counters of one hour of one database. The schedule is overdue then too.
+As a rule of thumb, allow 30 seconds between polls for each database in the largest pool, up to four databases. At
+60 seconds that is two. A third one still gets the counters of every hour, but not all of the SQL and plans.
 An investigation still waits for a read that is already running and for the rest its pool needs.
 Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.

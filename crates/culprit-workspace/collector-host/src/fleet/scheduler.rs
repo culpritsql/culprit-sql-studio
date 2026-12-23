@@ -24,7 +24,7 @@ use super::admission_state::{
 };
 pub(super) use cadence::ScheduleClass;
 pub(super) use checkpoint::native_reservation;
-use deadlines::{PeriodicDeadlines, Rank};
+use deadlines::{LastReads, PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
 
@@ -185,8 +185,7 @@ struct ResourceAdmission {
     pressure_failures: u32,
     attempts: u64,
     max_reservation: Duration,
-    /// When a read other than polls and query history last started here, or when this run began.
-    others_read: Duration,
+    last_reads: LastReads,
 }
 /// A read that could start now, if there is room for it.
 pub enum Due<'a, N> {
@@ -454,8 +453,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         let reservation = native_reservation(&schedule.budget);
         let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation)?;
-        if pending.is_other() && !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
-            resource.others_read = now.saturating_sub(elapsed);
+        if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
+            resource.last_reads.record(schedule, now.saturating_sub(elapsed));
         }
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })

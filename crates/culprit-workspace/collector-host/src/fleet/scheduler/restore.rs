@@ -271,7 +271,7 @@ fn restore_resources<N>(
                     pressure_failures: saved.pressure_failures,
                     attempts: saved.attempts,
                     max_reservation,
-                    others_read: now,
+                    last_reads: LastReads::none_since(now),
                 },
             ))
         })
