@@ -36,7 +36,7 @@ fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
             }
             Err(error) => {
                 assert!(!admitted);
-                assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Capacity)));
+                assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::BytesFull)));
                 let allocated: (u32, i64, i64) = journal
                     .conn
                     .query_row("SELECT (SELECT count(*) FROM captures),owner_epoch,sequence FROM metadata", [], |row| {

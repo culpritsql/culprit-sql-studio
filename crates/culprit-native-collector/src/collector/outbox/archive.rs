@@ -6,9 +6,16 @@ use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 impl Files {
-    pub(super) fn next_archive(&mut self) -> Result<Option<String>> {
-        self.materialize_connection_control()?;
-        self.journal.next_archive()
+    /// A control record that does not fit waits, with its refusal: archiving the rest makes room for it.
+    pub(super) fn next_archive(&mut self) -> Result<(Option<String>, Option<culprit_model::Error>)> {
+        let refused = match self.materialize_connection_control() {
+            Err(error) if OutboxProblem::refused_for_room(&error) => Some(error),
+            result => {
+                result?;
+                None
+            }
+        };
+        Ok((self.journal.next_archive()?, refused))
     }
     pub(crate) fn archive_range(&self, id: &str) -> Result<Option<String>> {
         self.journal.archive_range(id)

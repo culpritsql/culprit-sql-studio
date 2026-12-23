@@ -240,6 +240,6 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
         } else {
             Outcome::Complete
         },
-        pause_all: false,
+        refused: None,
     }
 }

@@ -38,7 +38,8 @@ pub(super) struct WorkResult {
     pub source: Option<CollectionDescription>,
     pub outcome: Outcome,
     pub cost: culprit_protocol::read_metrics::ReadCost,
-    pub pause_all: bool,
+    /// The full queue that refused this read. No other read would fit either.
+    pub refused: Option<Error>,
 }
 pub(super) struct WorkIdentity<'a> {
     target: &'a str,
@@ -167,7 +168,7 @@ pub(super) fn completed_for(
         },
         outcome,
         cost,
-        pause_all: false,
+        refused: None,
     })
 }
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, gap: Option<TelemetryRange>) -> Result<WorkResult> {
@@ -203,11 +204,17 @@ pub(super) fn failure_for(
     }
     if let Some(ErrorDetail::Outbox(problem)) = error.detail
         && problem != OutboxProblem::Capacity
+        && !problem.is_full()
     {
         return Err(error);
     }
     let stopped = CollectionStop::from_error(&error);
-    let outcome = Outcome::after_stop(stopped, Some(error.code), source_work);
+    let refused = OutboxProblem::refused_for_room(&error);
+    let outcome = if refused && source_work == Some(SourceWorkState::NotStarted) {
+        Outcome::NoRoom
+    } else {
+        Outcome::after_stop(stopped, Some(error.code), source_work)
+    };
     Ok(WorkResult {
         source: None,
         event: FleetCollectionEvent {
@@ -224,7 +231,7 @@ pub(super) fn failure_for(
         },
         outcome,
         cost: Default::default(),
-        pause_all: error.detail == Some(ErrorDetail::Outbox(OutboxProblem::Capacity)),
+        refused: refused.then_some(error),
     })
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {

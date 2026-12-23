@@ -258,6 +258,17 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
+    fn outbox_full(&self, error: &culprit_model::error::Error) -> Result<()> {
+        if self.out.format() == Format::Json {
+            self.out.event(error_fields(
+                serde_json::json!({"kind":"outbox-full","code":error.code,"detail":error.detail}),
+                error,
+            ))
+        } else {
+            self.out.warning(&error.message);
+            Ok(())
+        }
+    }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         if self.out.format() == Format::Json {
             self.out.event(serde_json::json!({"kind":"collection","event":event}))

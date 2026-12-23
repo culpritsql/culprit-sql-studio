@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 /// Only the local activity fixture may resolve a database credential. The warehouse
 /// cannot contact a remote endpoint even if delivery races the last collection event.
 #[derive(Clone, Default)]
-struct LocalProfiles {
+pub(super) struct LocalProfiles {
     database_reads: Arc<AtomicUsize>,
 }
 
@@ -88,14 +88,14 @@ impl ServiceReporter for SingleCapture {
     }
 }
 
-struct ActivityService {
-    fixture: QualificationFixture,
+pub(super) struct ActivityService {
+    pub(super) fixture: QualificationFixture,
     credentials: Arc<LocalProfiles>,
     reporter: SingleCapture,
 }
 
 impl ActivityService {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             fixture: QualificationFixture::baseline_activity(QualificationFixtureCase::Approve),
             credentials: Arc::new(LocalProfiles::default()),

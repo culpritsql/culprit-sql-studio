@@ -391,6 +391,28 @@ async fn live_capture_is_not_recovered_by_delivery_and_unconfirmed_settlement_st
     assert!(outbox.reserve("next-native", &original_request()).await.is_err());
 }
 #[tokio::test]
+async fn a_control_record_that_does_not_fit_leaves_the_archive_running() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let admission = crate::collector::capture::test_capture_admission;
+    let mut outbox = Outbox::create(admission(), &path, OutboxLimits::default()).unwrap();
+    let ready = super::super::tests::complete(&mut outbox).await.capture;
+    attempt(&mut outbox, Case::FactoryFailure).await;
+    let full = serde_json::to_string(&OutboxLimits { max_captures: 2, ..Default::default() }).unwrap();
+    let shrink = move |files: &mut Files| {
+        files.journal.test_conn().execute("UPDATE metadata SET limits_json=?1", [full]).map_err(|_| storage())
+    };
+    outbox.files.run(|| shrink).await.unwrap();
+    drop(outbox);
+    let mut outbox = Outbox::open(admission(), &path).unwrap();
+    outbox.recover().await.unwrap();
+    let delivery = outbox.delivery();
+    assert_eq!(delivery.next_archive().await.unwrap(), Some(ready.observation_id));
+    let refusal = delivery.refusal().unwrap();
+    assert_eq!(refusal.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::CapturesFull)));
+    assert_eq!(delivery.status(10, None).await.unwrap().connection_controls_pending, 1);
+}
+#[tokio::test]
 async fn control_archive_expires_only_positively_empty_preidentity_and_keeps_partial_native_originals() {
     use crate::collector::delivery::recovery::stage_and_commit;
     for case in [Case::FactoryFailure, Case::Partial, Case::Unconfirmed] {
@@ -432,7 +454,7 @@ async fn output_headroom_refuses_before_native_open_and_pending_metadata_remains
         .await
         .err()
         .unwrap();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::CapturesFull)));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
     drop(outbox);
     let root = tempfile::tempdir().unwrap();

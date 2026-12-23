@@ -63,7 +63,8 @@ impl Investigations {
                 {
                     Ok(Some(_)) => {
                         record_attempt(
-                            storage.outbox,
+                            storage,
+                            cancellation,
                             &intent,
                             None,
                             SourceWorkState::NotStarted,
@@ -94,7 +95,8 @@ impl Investigations {
             }
         };
         record_attempt(
-            storage.outbox,
+            storage,
+            cancellation,
             &intent,
             None,
             SourceWorkState::NotStarted,
@@ -124,7 +126,8 @@ impl Investigations {
                 let issue = capture_failure_issue(&error, attempt.as_ref(), source_work);
                 // Persist the owner receipt before failure classification can stop the fleet for uncertain closure.
                 record_attempt(
-                    storage.outbox,
+                    storage,
+                    cancellation,
                     &intent,
                     attempt.clone(),
                     source_work,
@@ -183,7 +186,8 @@ impl Investigations {
             Some(result) => {
                 if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
                     record_attempt(
-                        storage.outbox,
+                        storage,
+                        cancellation,
                         &intent,
                         Some(attempt),
                         admitted.source_work(),
@@ -197,9 +201,10 @@ impl Investigations {
                 let CollectionStatus::Incomplete(stopped) = completed.event.status else {
                     return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 };
-                let issue = stopped_issue(stopped, completed.event.error_code, completed.pause_all);
+                let issue = stopped_issue(stopped, completed.event.error_code);
                 record_attempt(
-                    storage.outbox,
+                    storage,
+                    cancellation,
                     &intent,
                     Some(attempt.clone()),
                     admitted.source_work(),
@@ -336,15 +341,27 @@ fn missing_evidence(cancellation: &CancellationToken) -> Revalidation {
     }
 }
 
+/// A question that never reached its capture gives its turn back when the queue is full. The receipt of a
+/// capture has to be kept, so it waits for the archive beside this fleet to make room.
 async fn record_attempt(
-    outbox: &mut crate::collector::outbox::Outbox,
+    storage: &mut CaptureStorage<'_, NativeRange>,
+    cancellation: &CancellationToken,
     intent: &DiagnosticInvestigationIntent,
     attempt: Option<DiagnosticAttemptReceipt>,
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
 ) -> Result<()> {
+    let waits = attempt.is_some() && storage.recovery.is_some();
     let event = intent.record_attempt(attempt, source_work, outcome)?;
-    record_investigation(outbox, event).await
+    let mut freed = storage.outbox.room_freed();
+    loop {
+        match record_investigation(storage.outbox, event.clone()).await {
+            Err(error) if waits && !cancellation.is_cancelled() && storage.outbox.refused_for_room(&error) => {
+                tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
+            }
+            result => return result,
+        }
+    }
 }
 
 /// A recovered row may lack local authority for a saved route. Only a refusal before
@@ -357,21 +374,15 @@ fn capture_failure_issue(
     if source_work == SourceWorkState::NotStarted && attempt.is_none() && super::evidence::evidence_unavailable(error) {
         return DiagnosticAnalysisIssue::EvidenceUnavailable;
     }
-    stopped_issue(
-        CollectionStop::from_error(error),
-        Some(error.code),
-        error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)),
-    )
-}
-
-fn stopped_issue(
-    stopped: CollectionStop,
-    code: Option<culprit_model::ErrorCode>,
-    capacity: bool,
-) -> DiagnosticAnalysisIssue {
-    if capacity {
+    if OutboxProblem::refused_for_room(error)
+        || error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity))
+    {
         return DiagnosticAnalysisIssue::Capacity;
     }
+    stopped_issue(CollectionStop::from_error(error), Some(error.code))
+}
+
+fn stopped_issue(stopped: CollectionStop, code: Option<culprit_model::ErrorCode>) -> DiagnosticAnalysisIssue {
     match stopped {
         CollectionStop::SourceChanged => DiagnosticAnalysisIssue::SourceChanged,
         CollectionStop::Cancelled => DiagnosticAnalysisIssue::Interrupted,
@@ -394,7 +405,7 @@ fn withheld(job: &FocusedJob, issue: &DiagnosticAnalysisIssue) -> Result<WorkRes
     failed(job, stopped.error(), None, SourceWorkState::NotStarted)
 }
 
-fn failed(
+pub(in crate::collector::fleet) fn failed(
     job: &FocusedJob,
     error: culprit_model::Error,
     attempt: Option<CaptureIdentity>,
@@ -411,6 +422,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::More | Outcome::NotReady => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
         Outcome::NotStarted => FocusRetry::NotStarted,
+        Outcome::NoRoom => FocusRetry::NoRoom,
         Outcome::ReadUnavailable => FocusRetry::ReadUnavailable,
         Outcome::Failed => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),

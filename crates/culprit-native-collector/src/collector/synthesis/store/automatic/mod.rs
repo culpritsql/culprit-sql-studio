@@ -141,9 +141,7 @@ impl OutboxDelivery {
                     if files.synthesis_output_started(&job.primary.capture.observation_id)? {
                         return Err(stopped.unwrap_or(error));
                     }
-                    if stopped.is_none()
-                        && error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity))
-                    {
+                    if stopped.is_none() && OutboxProblem::refused_for_room(&error) {
                         return Ok(CaptureWork::Read(SynthesisTurn::Deferred {
                             reason: SynthesisDeferral::QueueBackpressure,
                         }));

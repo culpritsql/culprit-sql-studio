@@ -6,6 +6,7 @@ use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
 mod collection;
+mod full_queue;
 
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters<Workspace>) {
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))

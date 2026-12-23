@@ -12,7 +12,7 @@ use crate::lifecycle::with_background;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
@@ -207,7 +207,8 @@ fn handle_turn(
         }
         // Supervisor failures have no retained range. Range retries have their own journal budget.
         *failed_turns = failed_turns.saturating_add(1);
-        if *failed_turns >= policy.max_attempts {
+        // A full outbox is waiting for this worker, so giving up here would keep it full.
+        if *failed_turns >= policy.max_attempts && !OutboxProblem::refused_for_room(&error) {
             return Err(locate_error!(DeliveryProblem::Capacity.error(), "delivery.worker.retry_limit"));
         }
         let delay = super::operation::retry_delay_ms(worker, *failed_turns, policy.retry_delay_ms, &error);
@@ -220,14 +221,18 @@ async fn wait(cancellation: &CancellationToken, delay: Duration) {
     tokio::select! {biased;_=cancellation.cancelled()=>{},_=tokio::time::sleep(delay)=>{}}
 }
 pub(super) fn fatal(error: &culprit_model::Error) -> bool {
-    !matches!(
-        error.detail,
-        Some(culprit_model::ErrorDetail::Delivery(
-            DeliveryProblem::Transport
-                | DeliveryProblem::NotReady
-                | DeliveryProblem::Capacity
-                | DeliveryProblem::Conflict
-                | DeliveryProblem::Integrity
-        ))
-    )
+    !OutboxProblem::refused_for_room(error)
+        && !matches!(
+            error.detail,
+            Some(culprit_model::ErrorDetail::Delivery(
+                DeliveryProblem::Transport
+                    | DeliveryProblem::NotReady
+                    | DeliveryProblem::Capacity
+                    | DeliveryProblem::Conflict
+                    | DeliveryProblem::Integrity
+            ))
+        )
 }
+
+#[cfg(test)]
+mod tests;

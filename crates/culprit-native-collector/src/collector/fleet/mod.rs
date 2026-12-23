@@ -25,11 +25,12 @@ use crate::collector::outbox::Outbox;
 use async_trait::async_trait;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
-use culprit_model::{Error, Result};
+use culprit_model::{Error, Result, error_detail::OutboxProblem};
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
 use schedule::{Scheduler, Work};
 use std::time::Duration;
 use storage::CaptureStorage;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// The selected operation retains its persisted window and, when available, a frozen saved-route revision.
@@ -248,9 +249,7 @@ impl<'a> FleetRunner<'a> {
                 self.scheduler.persisted(clock)?;
             }
         }
-        self.investigations
-            .reconcile(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
-            .await?;
+        self.reconcile(cancellation).await?;
         self.initialized = true;
         Ok(())
     }
@@ -276,13 +275,16 @@ impl<'a> FleetRunner<'a> {
             return Ok(summary);
         }
         self.initialize(cancellation, restored_retry).await?;
+        let mut freed = self.storage.outbox.room_freed();
         while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
-            self.analyze_pending(cancellation).await?;
+            // Room freed from here on wakes whatever this turn has to leave waiting.
+            freed.mark_unchanged();
+            let diagnosis_waits = self.analyze_pending(cancellation).await?;
             if cancellation.is_cancelled() {
                 break;
             }
             let Some((job, admitted_at)) = self.next_work(cancellation).await? else {
-                wait(cancellation, self.next_delay()).await;
+                wait(cancellation, self.next_delay(), diagnosis_waits.then_some(&mut freed)).await;
                 continue;
             };
             self.save_admission(admitted_at).await?;
@@ -302,21 +304,16 @@ impl<'a> FleetRunner<'a> {
             let maintain_investigations = matches!(&job, Work::Focused(_))
                 || matches!(&job, Work::Scheduled(job)
                     if investigations::is_baseline(job));
-            let result = self.execute_work(&job, admitted_at, cancellation).await?;
+            let result = match self.execute_work(&job, admitted_at, cancellation).await {
+                // The receipt of this read never found room. Its saved admission stands, as after a crash.
+                Err(error) if cancellation.is_cancelled() && OutboxProblem::refused_for_room(&error) => break,
+                result => result?,
+            };
             self.scheduler.finish_with_cost(self.started.elapsed(), result.outcome, result.cost)?;
             self.save_completion().await?;
             self.analyze_pending(cancellation).await?;
             if maintain_investigations {
-                self.investigations
-                    .reconcile(
-                        self.backend,
-                        self.journal,
-                        &mut self.storage,
-                        &mut self.scheduler,
-                        self.started,
-                        cancellation,
-                    )
-                    .await?;
+                self.reconcile(cancellation).await?;
             }
             summary.attempts =
                 summary.attempts.checked_add(1).ok_or_else(|| locate_error!(admission_state::state_failed()))?;
@@ -326,9 +323,10 @@ impl<'a> FleetRunner<'a> {
                 summary.incomplete += 1;
             }
             report(&result.event)?;
-            if result.pause_all {
+            if let Some(error) = result.refused {
                 // Delivery uses separate dependencies and remains runnable while source capacity is exhausted.
-                wait(cancellation, Duration::from_secs(60)).await;
+                self.storage.outbox.refused_for_room(&error);
+                wait(cancellation, Duration::from_secs(60), Some(&mut freed)).await;
             }
         }
         Ok(summary)
@@ -341,9 +339,11 @@ impl<'a> FleetRunner<'a> {
         let mut admitted_at = self.started.elapsed();
         let mut next = self.scheduler.take_allowed(admitted_at, |job| self.investigations.route_available(job))?;
         if next.is_none() && self.next_delay() >= self.investigations.planning_time() {
-            self.investigations
+            let prepared = self
+                .investigations
                 .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
-                .await?;
+                .await;
+            self.unless_full(prepared.map(drop))?;
             admitted_at = self.started.elapsed();
             next = self.scheduler.take_allowed(admitted_at, |job| self.investigations.route_available(job))?;
         }
@@ -369,26 +369,59 @@ impl<'a> FleetRunner<'a> {
                 Ok(result)
             }
             Work::Focused(job) => {
-                self.investigations
+                let result = self
+                    .investigations
                     .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
-                    .await
+                    .await;
+                match result {
+                    Err(error)
+                        if backend.source_work() == SourceWorkState::NotStarted
+                            && OutboxProblem::refused_for_room(&error) =>
+                    {
+                        investigations::failed(job, error, None, SourceWorkState::NotStarted)
+                    }
+                    result => result,
+                }
             }
         }
     }
-    async fn analyze_pending(&mut self, cancellation: &CancellationToken) -> Result<()> {
-        crate::collector::diagnostics::analyze_pending(
+    /// True when the queue has no room for a diagnosis. It stays pending and comes before the next read.
+    async fn analyze_pending(&mut self, cancellation: &CancellationToken) -> Result<bool> {
+        let analyzed = crate::collector::diagnostics::analyze_pending(
             self.storage.outbox,
             &self.diagnostics,
             cancellation,
             MAX_DIAGNOSTIC_INPUTS as u32,
             self.storage.recovery,
         )
-        .await?;
-        Ok(())
+        .await;
+        self.unless_full(analyzed.map(drop))
+    }
+    /// A full queue skips the rest of this round. Parents it already pinned are released by a later one.
+    async fn reconcile(&mut self, cancellation: &CancellationToken) -> Result<()> {
+        let reconciled = self
+            .investigations
+            .reconcile(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
+            .await;
+        self.unless_full(reconciled).map(drop)
+    }
+    /// Only a recovery store has an archive beside this fleet that can make room, so without one the caller is told.
+    fn unless_full(&self, result: Result<()>) -> Result<bool> {
+        match result {
+            Err(error) if self.storage.recovery.is_some() && self.storage.outbox.refused_for_room(&error) => Ok(true),
+            result => result.map(|()| false),
+        }
     }
 }
-async fn wait(cancellation: &CancellationToken, delay: Duration) {
-    tokio::select! {biased; _=cancellation.cancelled()=>{}, _=tokio::time::sleep(delay)=>{}}
+/// Work that a full queue refused resumes as soon as there is room again.
+async fn wait(cancellation: &CancellationToken, delay: Duration, freed: Option<&mut watch::Receiver<()>>) {
+    let room = async {
+        match freed {
+            Some(freed) => _ = freed.changed().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {biased; _=cancellation.cancelled()=>{}, _=room=>{}, _=tokio::time::sleep(delay)=>{}}
 }
 
 #[cfg(test)]

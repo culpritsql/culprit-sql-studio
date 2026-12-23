@@ -741,7 +741,7 @@ async fn quota_is_reserved_before_work_and_status_is_readable_while_owner_holds_
     let path = temp.path().join("outbox");
     let limits = OutboxLimits { max_bytes: 1024 * 1024, max_captures: 1 };
     let mut outbox = Outbox::create(crate::collector::capture::test_capture_admission(), &path, limits).unwrap();
-    assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::Capacity);
+    assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::BytesFull);
     assert_eq!(Outbox::inspect(&path, 10, None).await.unwrap().captures, 0);
     assert_eq!(
         kind(&Outbox::open(crate::collector::capture::test_capture_admission(), &path).err().unwrap()),

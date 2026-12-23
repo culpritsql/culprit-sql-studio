@@ -40,7 +40,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         .unwrap();
         assert_eq!(result.event.status, CollectionStatus::Complete);
         assert_eq!(result.event.native_coverage, Some(expected));
-        assert!(!result.pause_all);
+        assert!(result.refused.is_none());
         assert!(journal.load(&job.key).await.unwrap().pending.is_none());
 
         *backend.status.lock().unwrap() = CollectionStatus::Incomplete(CollectionStop::RowLimit);

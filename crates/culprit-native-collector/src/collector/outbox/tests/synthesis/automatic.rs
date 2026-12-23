@@ -526,7 +526,7 @@ async fn registration_is_before_sources_and_input_backpressure_preserves_a_real_
     install(&mut outbox, &observer).await;
     complete(&mut outbox).await;
     complete(&mut outbox).await;
-    assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::Capacity);
+    assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::CapturesFull);
     assert_eq!(counts(&outbox).await, (2, 0, 0, 2));
     assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
     assert_eq!(outbox.status(10, None).await.unwrap().source_debts, 0);

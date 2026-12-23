@@ -352,7 +352,7 @@ fn diagnostic_enrollment_charges_the_retained_update_once_at_the_exact_reservati
     };
     let mut short = reopen(files, exact - 1);
     let error = short.commit_diagnostics(input.clone(), update.clone()).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::BytesFull)));
     let after = short.status(1, None).unwrap();
     assert_eq!(after.charged_bytes, before.charged_bytes);
     assert_eq!((after.captures, after.unfinished), (1, 0));

@@ -78,6 +78,8 @@ pub enum Outcome {
     ReadUnavailable,
     /// Admission expired or was canceled before any native work. Only this job owes a retry.
     NotStarted,
+    /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
+    NoRoom,
     Failed,
     Pressure,
     Skipped {
@@ -96,6 +98,7 @@ pub enum Outcome {
 pub enum FocusRetry {
     More,
     NotStarted,
+    NoRoom,
     ReadUnavailable,
     Failed,
     Pressure,
@@ -105,6 +108,7 @@ enum OutcomeKind {
     Complete,
     NotReady,
     NotStarted,
+    NoRoom,
     ReadUnavailable,
     Failed,
     Pressure,
@@ -116,7 +120,7 @@ impl OutcomeKind {
             Self::Failed | Self::NotStarted | Self::ReadUnavailable | Self::Pressure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
-            Self::NotReady => Ok(previous),
+            Self::NotReady | Self::NoRoom => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
     }
@@ -145,6 +149,7 @@ impl Outcome {
                 OutcomeKind::ReadUnavailable
             }
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
+            Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
@@ -342,7 +347,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.finish_with_cost(now, outcome, ReadCost::default())
     }
     pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
-        if matches!(outcome.kind(), OutcomeKind::NotStarted)
+        if matches!(outcome.kind(), OutcomeKind::NotStarted | OutcomeKind::NoRoom)
             && (cost != ReadCost::default()
                 || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
         {
@@ -376,8 +381,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut pending = self.jobs[index].clone();
         let elapsed = self.elapsed(now)?;
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
-        pending.awaiting_first_attempt = false;
         let kind = outcome.kind();
+        pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
         pending.failures = kind.failures_after(pending.failures)?;
         pending.continuation = pending.continuation_after(outcome)?;
         let delay = pending.next_delay(outcome);
@@ -451,7 +456,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
-        if !matches!(outcome, OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted) {
+        if !matches!(outcome, OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom) {
             let poll_delay = match outcome {
                 OutcomeKind::Pressure => {
                     resource.pressure_failures = resource.pressure_failures.saturating_add(1);
@@ -513,7 +518,7 @@ impl<N> ScheduledJob<N> {
     }
 
     fn next_delay(&self, outcome: &Outcome) -> Duration {
-        if matches!(outcome.kind(), OutcomeKind::Skipped { more: true }) {
+        if matches!(outcome.kind(), OutcomeKind::Skipped { more: true } | OutcomeKind::NoRoom) {
             return Duration::ZERO;
         }
         if self.continuation {

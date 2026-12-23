@@ -125,7 +125,7 @@ async fn custom_complete_without_reference_integrity_keeps_the_original_interval
         .unwrap();
         assert_eq!(refused.event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
         assert!(matches!(refused.outcome, scheduler::Outcome::Failed));
-        assert!(!refused.pause_all);
+        assert!(refused.refused.is_none());
         assert_eq!(refused.source, None);
         assert_eq!(journal.gaps(None, 10).await.unwrap().gaps.len(), 0);
         *backend.reference_coverage.lock().unwrap() =

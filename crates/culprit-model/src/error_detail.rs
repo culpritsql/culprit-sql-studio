@@ -72,7 +72,11 @@ impl From<LexError> for Error {
 #[engine_owners(api = crate, generic_id)]
 pub enum OutboxProblem {
     Locked,
+    /// One entry is over a fixed limit, so waiting cannot help it.
     Capacity,
+    CapturesFull,
+    BytesFull,
+    AnalysisFull,
     RecoveryRequired,
     SourceUnconfirmed,
     Integrity,
@@ -83,10 +87,22 @@ pub enum OutboxProblem {
 }
 #[cfg(not(culprit_browser_catalog))]
 impl OutboxProblem {
+    /// Refused for now: delivery or analysis of what is already queued makes room.
+    pub fn is_full(self) -> bool {
+        matches!(self, Self::CapturesFull | Self::BytesFull | Self::AnalysisFull)
+    }
+
+    pub fn refused_for_room(error: &Error) -> bool {
+        matches!(error.detail, Some(ErrorDetail::Outbox(problem)) if problem.is_full())
+    }
+
     pub fn error(self) -> Error {
         let message = match self {
             Self::Locked => crate::message!("outbox.locked"),
             Self::Capacity => crate::message!("outbox.capacity"),
+            Self::CapturesFull => crate::message!("outbox.captures_full"),
+            Self::BytesFull => crate::message!("outbox.bytes_full"),
+            Self::AnalysisFull => crate::message!("outbox.analysis_full"),
             Self::RecoveryRequired => crate::message!("outbox.recovery_required"),
             Self::SourceUnconfirmed => crate::message!("outbox.source_unconfirmed"),
             Self::Integrity => crate::message!("outbox.integrity"),

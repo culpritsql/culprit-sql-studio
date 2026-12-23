@@ -53,6 +53,7 @@ pub use qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
+mod room;
 mod runtime;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) mod saved_binding;

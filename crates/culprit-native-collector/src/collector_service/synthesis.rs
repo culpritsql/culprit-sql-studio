@@ -6,7 +6,10 @@ use crate::collector::{
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
 use culprit_model::limits::OperationGuard;
-use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, OutboxProblem},
+};
 use std::time::Duration;
 
 // These are cumulative local file/CPU allowances. They never authorize or widen a database read.
@@ -43,9 +46,12 @@ pub(super) async fn run(
         let work = delivery.synthesize_pending(automatic, guard.handle(), ());
         let turn = match settle(cancellation, guard, work).await {
             Err(error) if cancelled(&error, cancellation) => return Ok(()),
-            Err(error) => budget_deferral(error)?,
+            Err(error) => deferral(error)?,
             Ok(turn) => turn,
         };
+        if matches!(turn, SynthesisTurn::Committed { .. } | SynthesisTurn::Failed { .. }) {
+            delivery.free_room();
+        }
         health.synthesis(&turn)?;
         reporter.synthesis(&turn)?;
         if cancellation.is_cancelled() {
@@ -56,7 +62,7 @@ pub(super) async fn run(
         let backlog = match settle(cancellation, guard, backlog).await {
             Err(error) if cancelled(&error, cancellation) => return Ok(()),
             Err(error) => {
-                let deferred = budget_deferral(error)?;
+                let deferred = deferral(error)?;
                 health.synthesis(&deferred)?;
                 reporter.synthesis(&deferred)?;
                 pause(cancellation).await;
@@ -74,7 +80,12 @@ pub(super) async fn run(
     Ok(())
 }
 
-fn budget_deferral(error: culprit_model::error::Error) -> Result<SynthesisTurn> {
+fn deferral(error: culprit_model::error::Error) -> Result<SynthesisTurn> {
+    if OutboxProblem::refused_for_room(&error) {
+        return Ok(SynthesisTurn::Deferred {
+            reason: crate::collector::synthesis::SynthesisDeferral::QueueBackpressure,
+        });
+    }
     if matches!(
         CollectionStop::from_error(&error),
         CollectionStop::TimedOut | CollectionStop::ByteLimit | CollectionStop::RowLimit

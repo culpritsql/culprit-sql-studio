@@ -664,7 +664,7 @@ async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_
         source: None,
         cost: Default::default(),
         outcome: Outcome::More,
-        pause_all: false,
+        refused: None,
     };
     for (work, route, bound) in [
         (FleetWork::SkipCommitted, None, true),

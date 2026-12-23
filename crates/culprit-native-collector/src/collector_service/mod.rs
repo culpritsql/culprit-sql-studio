@@ -191,7 +191,7 @@ async fn run_configured<H: SourceHost>(
     health.initialized()?;
     let background = with_background(
         run.cancellation,
-        readers.refresh(health, run.cancellation),
+        readers.refresh(&run.observed, run.cancellation),
         synthesis::run(outbox.delivery(), &automatic, run.cancellation, health, &run.observed),
     );
     let work = run_workers(run, &sources, outbox, &recovery, delivery);
@@ -209,7 +209,8 @@ async fn run_workers<H: SourceHost>(
         let source = fleet.runner(outbox, recovery)?;
         return CollectorService::new(source, delivery).run(run.cancellation, run.max_work, &run.observed).await;
     }
-    run_delivery(&mut delivery, run.cancellation, &run.observed).await?;
+    let diagnoses = restore::finish_pending(outbox, run.config, recovery, run.cancellation);
+    with_background(run.cancellation, run_delivery(&mut delivery, run.cancellation, &run.observed), diagnoses).await?;
     if let Some(reason) = sources.pause_reason() {
         return Err(reason);
     }

@@ -15,7 +15,7 @@ async fn operator_discard_reclaims_quota_without_reusing_the_revision() {
     crate::collector::record_verification::create(&directory, request(), id.clone(), None).unwrap().finish(0).unwrap();
     lease.finish().await.unwrap();
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
-    assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::Capacity);
+    assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::CapturesFull);
 
     outbox.discard_incomplete(&id.observation_id).await.unwrap();
     assert!(!directory.exists());

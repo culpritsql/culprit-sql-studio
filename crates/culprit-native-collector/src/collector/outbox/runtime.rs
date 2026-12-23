@@ -1,14 +1,14 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
 
-use super::{Files, OutboxQuarantines, Reservation, extensions, problem};
+use super::{Files, OutboxQuarantines, Reservation, extensions, problem, room::Room};
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
     capture::CaptureAdmission,
 };
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
+use culprit_model::{Error, Result};
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
@@ -21,6 +21,7 @@ pub struct Outbox {
     pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     root: Arc<Path>,
+    room: Room,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -29,6 +30,7 @@ pub struct OutboxDelivery {
     pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     pub(super) root: Arc<Path>,
+    room: Room,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -108,7 +110,16 @@ impl Outbox {
             files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))),
             recovery_store_id,
             root,
+            room: Room::default(),
         }
+    }
+    /// Room freed after this call wakes the receiver, so take it before trying.
+    pub(crate) fn room_freed(&self) -> tokio::sync::watch::Receiver<()> {
+        self.room.freed()
+    }
+    /// True when the queue is only full for now, so the caller can keep its work and try again.
+    pub(crate) fn refused_for_room(&self, error: &Error) -> bool {
+        self.room.refused(error)
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -133,6 +144,7 @@ impl Outbox {
             files: self.files.clone(),
             recovery_store_id: self.recovery_store_id.clone(),
             root: self.root.clone(),
+            room: self.room.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -195,7 +207,9 @@ impl Outbox {
     /// capture cannot be discarded. Recovery completes a deletion after its intent is durable.
     pub async fn discard_incomplete(&mut self, observation_id: &str) -> Result<()> {
         let id = observation_id.to_owned();
-        self.files.run(|| move |files| files.discard_incomplete(&id)).await
+        self.files.run(|| move |files| files.discard_incomplete(&id)).await?;
+        self.room.free();
+        Ok(())
     }
     pub(crate) async fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
         self.files.run(|| |files| files.journal.saved_quarantines()).await
@@ -314,7 +328,18 @@ impl OutboxDelivery {
     }
 
     pub(crate) async fn next_archive(&self) -> Result<Option<String>> {
-        self.files.run(|| |files| files.next_archive()).await
+        let (next, refused) = self.files.run(|| |files| files.next_archive()).await?;
+        if let Some(error) = refused {
+            self.room.refused(&error);
+        }
+        Ok(next)
+    }
+    /// The limit that refused the last write, until something frees room.
+    pub(crate) fn refusal(&self) -> Option<Error> {
+        self.room.refusal()
+    }
+    pub(crate) fn free_room(&self) {
+        self.room.free();
     }
     #[cfg(test)]
     pub(crate) async fn archive_range(&self, id: &str) -> Result<Option<String>> {
@@ -331,7 +356,9 @@ impl OutboxDelivery {
                 let range = range.clone();
                 move |files| files.mark_archived(&range)
             })
-            .await
+            .await?;
+        self.room.free();
+        Ok(())
     }
     pub(crate) async fn quarantine_archive(
         &self,
@@ -359,12 +386,17 @@ impl OutboxDelivery {
     }
     /// Returns false while the capture is the latest activity checkpoint required by the next source poll.
     pub async fn evict(&self, committed: &culprit_core::evidence::CommittedRange) -> Result<bool> {
-        self.files
+        let evicted = self
+            .files
             .run(|| {
                 let committed = committed.clone();
                 move |files| files.evict(&committed)
             })
-            .await
+            .await?;
+        if evicted {
+            self.room.free();
+        }
+        Ok(evicted)
     }
     pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.files

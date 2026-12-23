@@ -278,7 +278,7 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
             }
             Err(error) => {
                 assert!(!admitted);
-                assert_eq!(kind(&error), OutboxProblem::Capacity);
+                assert_eq!(kind(&error), OutboxProblem::BytesFull);
                 assert_eq!(lifecycle.epoch(), None);
                 assert_no_allocation(&journal);
             }

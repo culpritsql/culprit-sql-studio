@@ -222,15 +222,9 @@ pub(super) fn reserve_allowance(
         pending = pending.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
     }
     let headroom = u64::from(pending).checked_mul(PENDING_ALLOWANCE).ok_or_else(|| locate_error!(integrity()))?;
-    if count.checked_add(1).and_then(|value| value.checked_add(pending)).is_none_or(|value| value > limits.max_captures)
-        || used
-            .checked_add(charge)
-            .and_then(|bytes| bytes.checked_add(headroom))
-            .is_none_or(|bytes| bytes > limits.max_bytes)
-    {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
-    }
-    Ok(())
+    let captures = count.checked_add(1).and_then(|value| value.checked_add(pending));
+    let bytes = used.checked_add(charge).and_then(|bytes| bytes.checked_add(headroom));
+    repository::require_room(limits, captures, bytes)
 }
 fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)

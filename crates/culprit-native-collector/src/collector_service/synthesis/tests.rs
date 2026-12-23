@@ -1,6 +1,6 @@
 use super::*;
 use culprit_model::{
-    error_detail::{CollectionStop, DeliveryProblem},
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     limits::OperationGuard,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,7 +83,7 @@ async fn bounded_local_failure_defers_analysis_without_cancelling_the_running_se
         let error =
             settle(&cancellation, guard, async { Err::<(), _>(CollectionStop::ByteLimit.error()) }).await.unwrap_err();
         assert!(matches!(
-            budget_deferral(error).unwrap(),
+            deferral(error).unwrap(),
             SynthesisTurn::Deferred { reason: crate::collector::synthesis::SynthesisDeferral::LocalBudget }
         ));
         deferred.notify_one();
@@ -96,11 +96,17 @@ async fn bounded_local_failure_defers_analysis_without_cancelling_the_running_se
 #[test]
 fn local_budget_deferral_does_not_hide_storage_fencing_or_cancellation() {
     for reason in [CollectionStop::TimedOut, CollectionStop::ByteLimit, CollectionStop::RowLimit] {
-        assert!(matches!(budget_deferral(reason.error()).unwrap(), SynthesisTurn::Deferred { .. }));
+        assert!(matches!(deferral(reason.error()).unwrap(), SynthesisTurn::Deferred { .. }));
+    }
+    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull, OutboxProblem::AnalysisFull] {
+        assert!(matches!(
+            deferral(full.error()).unwrap(),
+            SynthesisTurn::Deferred { reason: crate::collector::synthesis::SynthesisDeferral::QueueBackpressure }
+        ));
     }
     for error in [DeliveryProblem::Fenced.error(), DeliveryProblem::Storage.error(), CollectionStop::Cancelled.error()]
     {
-        let retained = budget_deferral(error.clone()).unwrap_err();
+        let retained = deferral(error.clone()).unwrap_err();
         assert_eq!(retained.code, error.code);
         assert_eq!(retained.detail, error.detail);
         assert_eq!(retained.message, error.message);

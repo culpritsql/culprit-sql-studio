@@ -127,19 +127,21 @@ pub fn reserve_allowance(
     }
     // Every admitted input leaves one real output reservation and its canonical artifact allowance free.
     let headroom = MAX_DERIVED_OUTPUT_BYTES as u64 + CAPTURE_ALLOWANCE + MAX_REQUEST_BYTES as u64;
-    if count.checked_add(2).is_none_or(|count| count > limits.max_captures)
-        || used
-            .checked_add(charge)
-            .and_then(|bytes| bytes.checked_add(headroom))
-            .is_none_or(|bytes| bytes > limits.max_bytes)
-        || eligible(collection) && pending_count(conn)? >= MAX_PENDING_SYNTHESIS_JOBS
+    let bytes = used.checked_add(charge).and_then(|bytes| bytes.checked_add(headroom));
+    capture_journal::require_room(limits, count.checked_add(2), bytes)?;
+    if eligible(collection) && pending_count(conn)? >= MAX_PENDING_SYNTHESIS_JOBS
         || charged_bytes(conn)?
             .checked_add(MAX_SYNTHESIS_PLAN_BYTES as u64)
             .is_none_or(|bytes| bytes > MAX_SYNTHESIS_METADATA_BYTES)
     {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
+        return Err(analysis_full());
     }
     Ok(())
+}
+
+/// The analysis worker makes this room, not delivery.
+fn analysis_full() -> culprit_model::Error {
+    locate_error!(problem(OutboxProblem::AnalysisFull), "outbox.room.analysis")
 }
 
 fn pin_owner(id: &str) -> String {
@@ -178,7 +180,7 @@ pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef)
         return Ok(());
     }
     if pending_count(tx)? >= MAX_PENDING_SYNTHESIS_JOBS {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
+        return Err(analysis_full());
     }
     tx.db()
         .execute(
@@ -339,7 +341,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
 }
 pub fn enforce_metadata_bound(conn: &JournalRead<'_>) -> Result<()> {
     if charged_bytes(conn)? > MAX_SYNTHESIS_METADATA_BYTES {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
+        return Err(analysis_full());
     }
     Ok(())
 }

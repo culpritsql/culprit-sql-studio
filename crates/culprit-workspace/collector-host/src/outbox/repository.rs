@@ -242,7 +242,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     pub fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&CaptureTx<'_>) -> Result<T>) -> Result<T> {
         let tx = self.conn.transaction().map_err(failed_here!())?;
         let value = write(&CaptureTx::new(&tx))?;
-        Self::check_commit_capacity(&tx, self.limits.max_bytes)?;
+        Self::check_commit_capacity(&tx, &self.limits)?;
         tx.commit().map_err(failed_here!())?;
         Ok(value)
     }
@@ -350,11 +350,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if pending > 0 {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
-        if count >= self.limits.max_captures
-            || used.checked_add(charge).is_none_or(|bytes| bytes > self.limits.max_bytes)
-        {
-            return Err(locate_error!(problem(OutboxProblem::Capacity)));
-        }
+        require_room(&self.limits, count.checked_add(1), used.checked_add(charge))?;
         Ok((tx, ReservationSpace { request_json, request_bytes, charge, count, used }))
     }
 
@@ -551,11 +547,8 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok((tx, current))
     }
 
-    fn check_commit_capacity(tx: &Transaction<'_>, max_bytes: u64) -> Result<()> {
-        if used_bytes(&JournalRead(tx))? > max_bytes {
-            return Err(locate_error!(problem(OutboxProblem::Capacity)));
-        }
-        Ok(())
+    fn check_commit_capacity(tx: &Transaction<'_>, limits: &OutboxLimits) -> Result<()> {
+        require_room(limits, Some(0), Some(used_bytes(&JournalRead(tx))?))
     }
     pub fn manifest_seal(&self, id: &str) -> Result<Option<String>> {
         self.conn
@@ -891,6 +884,17 @@ pub fn settle_file_capture(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
     Ok(updated == 1)
 }
 
+/// Name the limit that refuses this total. A total that overflowed is over every limit.
+pub fn require_room(limits: &OutboxLimits, captures: Option<u32>, bytes: Option<u64>) -> Result<()> {
+    if captures.is_none_or(|captures| captures > limits.max_captures) {
+        return Err(locate_error!(problem(OutboxProblem::CapturesFull), "outbox.room.captures"));
+    }
+    if bytes.is_none_or(|bytes| bytes > limits.max_bytes) {
+        return Err(locate_error!(problem(OutboxProblem::BytesFull), "outbox.room.bytes"));
+    }
+    Ok(())
+}
+
 /// What the journal's limits count: every capture and every record store's rows.
 pub fn used_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     capture_bytes(conn.db())?
@@ -922,7 +926,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let (capture, epoch) =
             Self::allocate(&capture_tx, &outbox_id, connection, request, owner_epoch, space, binding)?;
         enroll(&capture_tx, &capture.identity)?;
-        Self::check_commit_capacity(&tx, limits.max_bytes)?;
+        Self::check_commit_capacity(&tx, &limits)?;
         tx.commit().map_err(failed_here!())?;
         Ok((capture, epoch))
     }
@@ -943,7 +947,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if decode::<OutboxLimits>(&stored)? != limits {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        Self::check_commit_capacity(&tx, limits.max_bytes)?;
+        Self::check_commit_capacity(&tx, &limits)?;
         Ok(PreparedCommit(tx))
     }
 
@@ -1176,8 +1180,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         previous_charged: u64,
         charge: u64,
     ) -> Result<()> {
-        let max_captures = self.limits.max_captures;
-        let max_bytes = self.limits.max_bytes;
+        let limits = self.limits.clone();
         let tx = self.conn.transaction().map_err(failed_here!())?;
         let (count, used) = capture_usage(&tx)?;
         let metadata = metadata_bytes(&tx)?;
@@ -1186,9 +1189,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             .and_then(|bytes| bytes.checked_add(charge))
             .and_then(|bytes| bytes.checked_add(metadata))
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
-        if count > max_captures || used > max_bytes {
-            return Err(locate_error!(problem(OutboxProblem::Capacity)));
-        }
+        require_room(&limits, Some(count), Some(used))?;
         if tx
             .execute(
                 "UPDATE captures SET state=?1,charged_bytes=?2,problem=NULL,manifest_sha=NULL WHERE observation_id=?3 AND state=?4 AND source_work=?5",

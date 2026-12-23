@@ -109,9 +109,36 @@ pub async fn recover(
     }
     outbox.begin_diagnostic_epoch(&fence, high_sequence).await?;
     let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
-    drain_pending(&mut outbox, &policies, cancellation, Some(store)).await?;
+    match drain_pending(&mut outbox, &policies, cancellation, Some(store)).await {
+        // The archive that can make room starts only after this. The diagnosis stays pending until then.
+        Err(error) if outbox.refused_for_room(&error) => {}
+        result => result?,
+    }
     let writer = RecoveredOutbox { outbox, fence, high_sequence, source_debts: recovered.source_debts };
     Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
+}
+
+/// Without a fleet, nothing else returns to a diagnosis that a full queue left pending at startup.
+pub(super) async fn finish_pending(
+    outbox: &mut Outbox,
+    config: &CollectorConfig,
+    store: &ObjectRecoveryStore,
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
+    let mut freed = outbox.room_freed();
+    while !cancellation.is_cancelled() {
+        match drain_pending(outbox, &policies, cancellation, Some(store)).await {
+            Err(error) if outbox.refused_for_room(&error) => {
+                tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
+            }
+            result => {
+                result?;
+                cancellation.cancelled().await;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Never initialize a missing component until every survivor agrees on the namespace.

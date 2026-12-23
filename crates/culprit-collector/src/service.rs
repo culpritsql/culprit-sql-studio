@@ -30,6 +30,10 @@ pub trait ServiceReporter: Sync {
     fn synthesis(&self, _turn: &crate::synthesis_health::SynthesisTurn) -> Result<()> {
         Ok(())
     }
+    /// New work waits until delivery frees room. The error names the limit that was reached.
+    fn outbox_full(&self, _error: &Error) -> Result<()> {
+        Ok(())
+    }
     fn saved_outbox_quarantines(
         &self,
         _entries: &[RecoveredQuarantine],

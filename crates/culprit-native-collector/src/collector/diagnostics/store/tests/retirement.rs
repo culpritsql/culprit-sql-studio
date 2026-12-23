@@ -465,7 +465,7 @@ async fn restored_input_and_pin_roll_back_together_when_the_transaction_exceeds_
         )
         .unwrap();
     let error = cold.restore_diagnostic_input(input.clone()).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::BytesFull)));
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
     assert!(!cold.journal.with_conn(|conn| capture_journal::is_pinned(conn, id)).unwrap());
     assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());

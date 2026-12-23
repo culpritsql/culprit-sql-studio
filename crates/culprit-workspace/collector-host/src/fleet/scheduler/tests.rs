@@ -177,6 +177,20 @@ fn pending_native_work_retries_at_its_cadence_without_growing_failure_backoff() 
     }
 }
 #[test]
+fn a_full_queue_costs_a_job_neither_its_turn_nor_its_source_a_rest() {
+    let mut inventory = inventory();
+    inventory.targets.truncate(2);
+    let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
+    for at in 0..8 {
+        assert!(scheduler.take(seconds(at)).unwrap().is_some());
+        scheduler.finish(seconds(at), Outcome::NoRoom).unwrap();
+        assert_eq!(scheduler.wait(seconds(at)), Duration::ZERO);
+    }
+    assert!(scheduler.take(seconds(8)).unwrap().is_some());
+    scheduler.finish(seconds(8), Outcome::Complete).unwrap();
+    assert!(scheduler.take(seconds(9)).unwrap().is_none(), "a read that ran still rests its shared source");
+}
+#[test]
 fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     let mut value = inventory();
     value.targets.truncate(2);

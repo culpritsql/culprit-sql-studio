@@ -326,10 +326,12 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut family =
             self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
-        pending.due = now
-            .checked_add(failure_delay(family.cooldown_seconds, pending.failures))
-            .ok_or_else(|| locate_error!(state_failed()))?;
-        family.due = pending.due;
+        if !matches!(kind, OutcomeKind::NoRoom) {
+            pending.due = now
+                .checked_add(failure_delay(family.cooldown_seconds, pending.failures))
+                .ok_or_else(|| locate_error!(state_failed()))?;
+            family.due = pending.due;
+        }
         let resource = self.resource_completion(
             &pending.job.resource,
             now,

@@ -193,7 +193,7 @@ async fn cold_restoration_charges_all_retained_copies_before_insertion_at_the_ex
             }
             Err(error) => {
                 assert!(!admitted);
-                assert_eq!(kind(&error), OutboxProblem::Capacity);
+                assert_eq!(kind(&error), OutboxProblem::BytesFull);
                 assert_eq!(cold.status(10, None).unwrap().charged_bytes, before);
                 let rows: u32 = cold
                     .journal

@@ -30,6 +30,9 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.health.source_refused(error)?;
         self.delegate.source_paused(error)
     }
+    fn outbox_full(&self, error: &culprit_model::error::Error) -> Result<()> {
+        self.delegate.outbox_full(error)
+    }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         self.health.collection(event)?;
         self.delegate.collection(event)
@@ -51,8 +54,17 @@ impl HealthSources {
         Self { outbox, archive: journals.archive.health_reader(), analytical: journals.analytical.health_reader() }
     }
 
-    pub async fn refresh(&self, health: &CollectorHealth, cancellation: &CancellationToken) -> Result<()> {
+    pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
+        let health = observed.health;
+        let mut reported = None;
         while !cancellation.is_cancelled() {
+            // Once per limit: a queue that stays full for an hour is one message, not one for each refused write.
+            let refusal = self.outbox.refusal();
+            let limit = refusal.as_ref().and_then(|error| error.detail.clone());
+            if let Some(error) = refusal.filter(|_| limit != reported) {
+                observed.outbox_full(&error)?;
+            }
+            reported = limit;
             health.outbox(&self.outbox.status(1, None).await?)?;
             health.archive_backlog(self.archive.backlog().await?)?;
             health.backlog(self.analytical.backlog().await?)?;
