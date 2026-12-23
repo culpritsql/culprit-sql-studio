@@ -4,7 +4,6 @@ use crate::query_store::reads::reader::Reader;
 use crate::query_store::reads::replicas::fixture::row as replica;
 use crate::query_store::reads::window_sql::fixture::{azure_row, layout_row, row as window_row};
 use crate::row::{NativeRow, Val, replace};
-use crate::scan::fixtures::failed_part;
 use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadResult, SqlServerSession};
 use crate::{ID as MSSQL, sources};
