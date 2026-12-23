@@ -245,21 +245,16 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     let export_args = json!({"connection": FIX_CONNECTION, "finding_id": id, "redact": false});
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
-    let mut original_list = success(&server, "findings", list_args.clone()).await;
-    let entries = original_list["findings"].as_array_mut().unwrap();
+    let original_list = success(&server, "findings", list_args.clone()).await;
+    let entries = original_list["findings"].as_array().unwrap();
     assert!(entries.iter().any(|entry| entry["id"] == id));
     for entry in entries {
         assert!(entry.get("fix").is_none() && entry.get("fix_sql").is_none());
-        for field in ["title", "impact"] {
-            if entry[field] != "" {
-                entry[field] = json!("…");
-            }
-        }
     }
-    let mut original_detail = success(&server, "finding", detail_args.clone()).await;
-    assert_eq!(original_detail["id"], id);
-    assert_eq!(original_detail["severity"], json!(finding.severity));
-    assert_eq!(original_detail["fix_sql"], UNBOUND_FIX_SQL);
+    let original_detail = success(&server, "finding", detail_args.clone()).await;
+    assert_eq!(original_detail["finding"]["id"], id);
+    assert_eq!(original_detail["finding"]["severity"], json!(finding.severity));
+    assert_eq!(original_detail["finding"]["fix"]["sql"], UNBOUND_FIX_SQL);
     assert!(original_detail["brief"].as_str().unwrap().contains(UNBOUND_FIX_SQL));
     let original = success(&server, "export_finding", export_args.clone()).await;
     assert_eq!(original["redacted"], false);
@@ -267,9 +262,6 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     assert!(original_markdown.contains(UNBOUND_FIX_SQL));
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
-    if original_list["scan"]["headline"] != "" {
-        original_list["scan"]["headline"] = json!("…");
-    }
     let stats_list = success(&server, "findings", list_args).await;
     assert!(!stats_list.to_string().contains("orders"), "redacted findings list leaked table name: {stats_list}");
     let tokenized_id =
@@ -282,17 +274,16 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
         .expect("redacted findings list must carry the route-specific plug-in token");
     assert_ne!(tokenized_id, id);
     let orig_entry = original_list["findings"].as_array().unwrap().iter().find(|entry| entry["id"] == id).unwrap();
-    for field in ["severity", "confidence", "category", "title", "impact", "db_time_pct", "inactive"] {
+    for field in ["severity", "confidence", "category", "inactive"] {
         assert_eq!(stats_entry[field], orig_entry[field], "field {field} must match across levels");
     }
+    assert_eq!(stats_entry["impact"]["db_time_share"], orig_entry["impact"]["db_time_share"]);
 
     let stats_detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &tokenized_id})).await;
     assert!(!stats_detail.to_string().contains("orders"), "redacted finding detail leaked table name: {stats_detail}");
-    original_detail["id"] = json!(&tokenized_id);
-    original_detail["title"] = json!("…");
-    original_detail["brief"] = json!("…");
-    original_detail["fix_sql"] = Value::Null;
-    assert_eq!(stats_detail, original_detail);
+    assert_eq!(stats_detail["finding"]["id"], tokenized_id);
+    assert!(!stats_detail.to_string().contains("fixture_literal"), "{stats_detail}");
+    assert!(stats_detail["brief"].as_str().unwrap().contains("## What to do in the codebase"), "{stats_detail}");
 
     let (failed, denied) = call(&server, "export_finding", export_args).await;
     assert!(failed, "{denied}");
@@ -320,7 +311,7 @@ async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() 
     let public_id = expected_plugin_finding_id(&owner.identity_masker().unwrap(), finding.id.as_str());
     let args = json!({"connection": FIX_CONNECTION, "id": &public_id});
     let owned = success(&server, "finding", args.clone()).await;
-    assert_eq!(owned["id"], public_id);
+    assert_eq!(owned["finding"]["id"], public_id);
 
     // Keep the content and file location identical. The copy has no saved-route provenance.
     let directory = f.ws.reports().directory(FIX_CONNECTION).unwrap();
@@ -333,7 +324,7 @@ async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() 
     let (failed, error) = call(&server, "finding", args).await;
     assert!(failed, "{error}");
     let detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &detached_id})).await;
-    assert_eq!(detail["id"], detached_id);
+    assert_eq!(detail["finding"]["id"], detached_id);
     let export =
         success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &detached_id})).await;
     assert!(export["markdown"].as_str().unwrap().contains(&detached_id));
@@ -380,11 +371,11 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     assert!(!stats.to_string().contains("fixture_literal"));
     assert!(!stats.to_string().contains("orders"), "redacted dashboard tile leaked table name: {stats}");
     let resolved = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": tokenized_id})).await;
-    assert_eq!(resolved["id"], tokenized_id);
+    assert_eq!(resolved["finding"]["id"], tokenized_id);
 }
 
 #[tokio::test]
-async fn lint_withholds_both_fix_sql_fields_on_stats() {
+async fn lint_withholds_the_fix_sql_on_stats() {
     let f = fixture("lint-fix-disclosure");
     let name = "lint-orders";
     f.ws.connections()
@@ -409,17 +400,16 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
     assert_eq!(full["total"], 1);
     let finding = &mut full["findings"][0];
     assert_eq!(finding["id"], "sql-lint:blocking-index:public.orders");
-    assert_eq!(finding["fix_sql"], expected);
     assert_eq!(finding["fix"]["sql"], expected);
-    for field in ["title", "summary", "impact"] {
+    for field in ["title", "summary"] {
         if finding[field] != "" {
             finding[field] = json!("…");
         }
     }
+    finding["impact"]["label"] = json!("…");
     finding["fix"]["summary"] = json!("…");
     finding["fix"]["cost"] = json!("…");
     finding["fix"]["sql"] = Value::Null;
-    finding["fix_sql"] = Value::Null;
     for step in finding["verify"].as_array_mut().unwrap() {
         if *step != "" {
             *step = json!("…");
@@ -506,7 +496,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let mut original = success(&s, "query", args.clone()).await;
-    assert_base_response(&original, "5345982815f85c09aeea7afdd40a64f93d7f5ab34c0a871959c642fe0978c04d");
+    assert_base_response(&original, "d83cdf7416b0917d521348c28485776456953e0a96b504f79b657cb354e70265");
     let mut exact = args.clone();
     exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
@@ -524,21 +514,21 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     for finding in original["findings"].as_array_mut().unwrap() {
         finding["title"] = json!("…");
     }
-    assert_eq!(original["scan"]["database"], "culprit_demo");
+    assert_eq!(original["scan"]["server"]["database"], "culprit_demo");
     let masked_db =
         f.ws.agent_read(CONNECTION)
             .unwrap()
             .identity_masker()
             .unwrap()
             .mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
-    original["scan"]["database"] = json!(masked_db);
+    original["scan"]["server"]["database"] = json!(masked_db);
     if original["scan"]["headline"] != "" {
         original["scan"]["headline"] = json!("…");
     }
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&s, "query", args).await;
     assert_no_literals(&stats);
-    assert_ne!(stats["scan"]["database"], "culprit_demo");
+    assert_ne!(stats["scan"]["server"]["database"], "culprit_demo");
     assert_eq!(stats, original, "measurements, findings and plan identity must match after disclosure");
 }
 
@@ -1214,13 +1204,13 @@ async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_ex
 
     // Positive controls: tokenized table ID and identity-free query ID still work on Stats; raw ID works on Query.
     let detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &tokenized_table_id })).await;
-    assert_eq!(detail["id"], tokenized_table_id);
+    assert_eq!(detail["finding"]["id"], tokenized_table_id);
     let query_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &query_id })).await;
-    assert_eq!(query_detail["id"], query_id);
+    assert_eq!(query_detail["finding"]["id"], query_id);
 
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let granted_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &raw_table_id })).await;
-    assert_eq!(granted_detail["id"], raw_table_id);
+    assert_eq!(granted_detail["finding"]["id"], raw_table_id);
 }
 
 const SWEEP_SAMPLE_XEL: &[u8] =
@@ -2914,7 +2904,10 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
                 assert_eq!(body["coverage"], "…", "dashboard must withhold coverage canary on Stats: {body}");
             }
             "findings" | "top_queries" | "query" | "schema" => {
-                assert_eq!(body["scan"]["database"], expected_db_token, "{tool} scan_header must mask database");
+                assert_eq!(
+                    body["scan"]["server"]["database"], expected_db_token,
+                    "{tool} scan_header must mask database"
+                );
                 if *tool == "schema" && args.get("table").is_some() {
                     assert!(body["full_text"]["source_reason"].is_null(), "schema leaked full_text.source_reason");
                 }
@@ -3468,7 +3461,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
         ("schema", json!({ "connection": "pg-banner", "table": "public.orders" })),
     ] {
         let reply = success(&s, tool, args).await;
-        assert_eq!(reply["scan"]["server"], "PostgreSQL 16.4", "{tool} leaked server banner: {reply}");
+        assert_eq!(reply["scan"]["server"]["version"], "16.4", "{tool} leaked server banner: {reply}");
         assert!(!reply.to_string().contains("prod-billing-01"), "{tool} leaked hostname: {reply}");
     }
 
@@ -3721,7 +3714,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     );
     assert!(!stats_json.contains("replication-slot:"), "{stats_json}");
     let selected = success(&s_stats, "finding", json!({ "connection": CONNECTION, "id": expected_db })).await;
-    assert_eq!(selected["id"], expected_db);
+    assert_eq!(selected["finding"]["id"], expected_db);
     assert!(!selected.to_string().contains("billing_slot"));
     let expected_new_index =
         format!("duplicate-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_new"));

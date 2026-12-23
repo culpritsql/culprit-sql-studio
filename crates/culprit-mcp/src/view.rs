@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, ResolvedReport, Workload};
-use culprit_model::events::qualified_subject;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::events::qualified_subject;
 use culprit_model::{
     Severity,
     error::{Error, Result},
@@ -20,8 +20,8 @@ use culprit_portable_roster::PlanView;
 use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
     catalog::NativeCatalog,
-    mask::{IdentityMasker, mask_finding_id},
-    records::{self, Published, QueryDetail},
+    mask::IdentityMasker,
+    records::{self, FindingDetail, QueryDetail},
     statement::bounded_template,
     text::compact_label as clip,
 };
@@ -50,23 +50,8 @@ fn pct(ratio: f64) -> f64 {
     round(ratio * 100.0, 1)
 }
 
-/// Which scan an answer is about. `connection` is the name the agent asked with, so that the next call can use it.
-fn scan_header(report: &Published<'_>, connection: &str) -> Value {
-    let s = &report.snapshot;
-    json!({
-        "connection": connection,
-        "engine": s.server.engine,
-        "environment": s.environment,
-        "server": format!("{} {}", s.server.product, s.server.version),
-        "database": s.server.database,
-        "scanned_at": s.taken_at,
-        "headline": report.summary.headline,
-    })
-}
-
 pub fn findings(
     report: &ResolvedReport<'_>,
-    connection: &str,
     category: Option<Category>,
     min: Severity,
     limit: usize,
@@ -75,38 +60,21 @@ pub fn findings(
     let published = records::published(report, policy)?;
     let matching: Vec<&Finding> =
         culprit_workspace::presentation::findings::select(&published, category, min).collect();
-    let shown: Vec<Value> = matching
-        .iter()
-        .take(limit)
-        .map(|f| {
-            json!({
-                "id": f.id,
-                "severity": f.severity,
-                "confidence": f.confidence,
-                "category": f.category,
-                "title": f.title,
-                "impact": f.impact.label,
-                "db_time_pct": f.impact.db_time_share.map(pct),
-                "inactive": f.inactive.then_some(true),
-            })
+    let shown = matching.iter().take(limit).map(|finding| records::finding(&published, finding, FindingDetail::Listed));
+    let engine = report.snapshot().engine();
+    let locked = published.locked.iter().map(|locked| {
+        json!({
+            "check": { "id": locked.check.id, "title": locked.check.title },
+            "missing": locked.missing,
+            "needs": locked.missing.iter().map(|missing| missing.label_for_in(engine)).collect::<Vec<_>>(),
         })
-        .collect();
-    let locked: Vec<Value> = published
-        .locked
-        .iter()
-        .map(|l| {
-            json!({
-                "check": l.check.title,
-                "needs": l.missing.iter().map(|c| c.label_for_in(report.snapshot().engine())).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
+    });
     Ok(json!({
-        "scan": scan_header(&published, connection),
+        "scan": records::scan(&published)?,
         "workload": records::workload(&published),
         "total": matching.len(),
-        "findings": shown,
-        "locked_checks": (!locked.is_empty()).then_some(locked),
+        "findings": shown.collect::<Result<Vec<_>>>()?,
+        "locked": locked.collect::<Vec<_>>(),
     }))
 }
 
@@ -131,13 +99,12 @@ pub fn lint_sql(
                 "category": f.category,
                 "title": policy.opaque(&f.title),
                 "summary": policy.opaque(&f.summary),
-                "impact": policy.opaque(&f.impact.label),
+                "impact": { "label": policy.opaque(&f.impact.label) },
                 "fix": f.fix.as_ref().map(|x| json!({
                     "summary": policy.opaque(&x.summary),
                     "sql": fix_sql,
                     "cost": x.cost.as_deref().map(|cost| policy.opaque(cost)),
                 })),
-                "fix_sql": fix_sql,
                 "verify": f.verify.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
             }))
         })
@@ -151,40 +118,21 @@ pub fn lint_sql(
     }))
 }
 
-pub fn finding_in(
-    report: &culprit_core::ResolvedReport<'_>,
-    f: &Finding,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
-    let brief = if policy.allows_original() {
-        json!(culprit_core::analysis::agent_brief_in(report, f)?)
-    } else {
-        json!(policy.opaque(&f.summary))
-    };
+/// The finding at `index`, and its brief.
+pub fn finding(report: &ResolvedReport<'_>, index: usize, policy: SqlDisclosure) -> Result<Value> {
+    let published = records::published(report, policy)?;
+    let finding = &published.findings[index];
     Ok(json!({
-        "id": mask_finding_id(f, policy, masker),
-        "title": policy.opaque(&f.title),
-        "severity": f.severity,
-        "confidence": f.confidence,
-        "category": f.category,
-        "query_ids": f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
-        "fix_sql": unproven_fix_sql(f.fix.as_ref().and_then(|fix| fix.sql.as_ref()), policy)?,
-        "brief": brief,
+        "finding": records::finding(&published, finding, FindingDetail::Whole)?,
+        "brief": records::brief(&published, finding)?,
     }))
 }
 
-pub fn top_queries(
-    report: &ResolvedReport<'_>,
-    connection: &str,
-    by: QueryOrder,
-    limit: usize,
-    policy: SqlDisclosure,
-) -> Result<Value> {
+pub fn top_queries(report: &ResolvedReport<'_>, by: QueryOrder, limit: usize, policy: SqlDisclosure) -> Result<Value> {
     let published = records::published(report, policy)?;
     let mut answer = records::top_queries(&published, by, limit, QueryDetail::Listed)?;
     records::shorten(&mut answer, policy, TEXT_SHORT);
-    answer["scan"] = scan_header(&published, connection);
+    answer["scan"] = records::scan(&published)?;
     Ok(answer)
 }
 
@@ -208,7 +156,6 @@ pub fn query_at_publication(
     id: &str,
     policy: SqlDisclosure,
     roster: &culprit_model::Roster,
-    connection: &str,
 ) -> Result<Value> {
     select_query(report, id, policy.opaque(id))?;
     let source = culprit_workspace::resolve_report(report, roster)?;
@@ -224,7 +171,7 @@ pub fn query_at_publication(
             .collect::<Vec<_>>(),
     });
     records::shorten(&mut answer, policy, TEXT_FULL);
-    answer["scan"] = scan_header(&published, connection);
+    answer["scan"] = records::scan(&published)?;
     Ok(answer)
 }
 
@@ -436,7 +383,7 @@ fn selected_tables<'a>(
     culprit_model::catalog::select_tables_by(tables, wanted, owner.grammar(), |table| (&table.schema, &table.name))
 }
 
-pub fn tables(report: &ResolvedReport<'_>, connection: &str, policy: SqlDisclosure) -> Result<Value> {
+pub fn tables(report: &ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Value> {
     let published = records::published(report, policy)?;
     let s = &published.snapshot;
     let mut indexes: BTreeMap<(&str, &str), usize> = BTreeMap::new();
@@ -446,7 +393,7 @@ pub fn tables(report: &ResolvedReport<'_>, connection: &str, policy: SqlDisclosu
     let mut tables: Vec<_> = s.tables.iter().collect();
     tables.sort_by(|a, b| b.total_bytes.unwrap_or(0.0).total_cmp(&a.total_bytes.unwrap_or(0.0)));
     Ok(json!({
-        "scan": scan_header(&published, connection),
+        "scan": records::scan(&published)?,
         "tables": tables.into_iter().take(300).map(|t| json!({
             "table": qualified_subject(&t.schema, &t.name),
             "rows": t.rows,
@@ -459,7 +406,6 @@ pub fn tables(report: &ResolvedReport<'_>, connection: &str, policy: SqlDisclosu
 
 pub fn table_at_publication(
     source: &ResolvedReport<'_>,
-    connection: &str,
     wanted: &str,
     owner: culprit_model::Engine,
     policy: SqlDisclosure,
@@ -566,7 +512,7 @@ pub fn table_at_publication(
         t.storage.as_ref().map(|st| st.parsed_options().partition_bounds().collect()).unwrap_or_default();
     let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
     let mut out = json!({
-        "scan": scan_header(&records::published(source, policy)?, connection),
+        "scan": records::scan(&records::published(source, policy)?)?,
         "table": qualified_subject(&t.schema, &t.name),
         "rows": t.rows,
         "size": t.total_bytes.map(format::bytes),
@@ -814,7 +760,7 @@ pub fn cloud(s: &culprit_model::cloud::CloudSignals, policy: SqlDisclosure, mask
 fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_model::Roster) -> Result<Value> {
     select_query(report, id, access.selector_for_error(id))?;
     let engine = roster.require(&report.snapshot.server.engine)?;
-    query_at_publication(report, id, test_policy(engine, access), roster, &report.snapshot.connection)
+    query_at_publication(report, id, test_policy(engine, access), roster)
 }
 
 #[cfg(test)]
@@ -839,7 +785,7 @@ fn table_for(report: &Report, wanted: &str, access: AgentAccess) -> Result<Value
     let engine = roster.require(&report.snapshot.server.engine)?;
     let source = culprit_workspace::resolve_report(report, &roster)?;
     let masker = IdentityMasker::unstamped();
-    table_at_publication(&source, "shop", wanted, engine, test_policy(engine, access), &masker)
+    table_at_publication(&source, wanted, engine, test_policy(engine, access), &masker)
 }
 
 #[cfg(test)]

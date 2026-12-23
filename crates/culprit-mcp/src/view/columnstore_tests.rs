@@ -99,5 +99,5 @@ fn a_foreign_publication_owner_refuses_the_original_catalog() {
     let policy = test_policy(foreign, AgentAccess::Query);
     assert!(NativeCatalog::from_snapshot(&report.snapshot, foreign).is_none());
     let source = culprit_workspace::resolve_report(&report, &roster).unwrap();
-    assert!(table_at_publication(&source, "shop", &name, foreign, policy, &IdentityMasker::unstamped()).is_err());
+    assert!(table_at_publication(&source, &name, foreign, policy, &IdentityMasker::unstamped()).is_err());
 }

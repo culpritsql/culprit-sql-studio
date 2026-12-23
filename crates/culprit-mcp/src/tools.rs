@@ -976,7 +976,6 @@ impl CulpritMcp {
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 Ok(view::findings(
                     &admitted,
-                    source.name,
                     a.category,
                     a.min_severity.unwrap_or(Severity::Low),
                     a.limit.unwrap_or(30).clamp(1, 100),
@@ -990,14 +989,12 @@ impl CulpritMcp {
                     .with_hint(culprit_model::t!("mcp.error.no_finding_hint"));
                 let result = source.read.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
                 source.current()?;
-                let (mut report, index) = result
+                let (report, index) = result
                     .map_err(|error| saved_report_error(&a.connection, error))?
                     .ok_or_else(|| not_scanned(&a.connection))?;
-                report.snapshot.environment = source.read.environment();
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = source.policy_for(&admitted)?;
-                let masker = IdentityMasker::for_report(&report);
-                Ok(view::finding_in(&admitted, &report.findings[index], policy, &masker)?)
+                Ok(view::finding(&admitted, index, policy)?)
             }
             Some(ToolId::TopQueries) => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
@@ -1005,13 +1002,7 @@ impl CulpritMcp {
                 let report = source.report(window, a.report_id.as_deref())?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = source.policy_for(&admitted)?;
-                Ok(view::top_queries(
-                    &admitted,
-                    source.name,
-                    a.by.unwrap_or_default(),
-                    a.limit.unwrap_or(15).clamp(1, 50),
-                    policy,
-                )?)
+                Ok(view::top_queries(&admitted, a.by.unwrap_or_default(), a.limit.unwrap_or(15).clamp(1, 50), policy)?)
             }
             Some(ToolId::Query) => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
@@ -1024,13 +1015,12 @@ impl CulpritMcp {
                     view::no_query_history(),
                 );
                 let current = source.current()?;
-                let (mut report, ()) = result
+                let (report, ()) = result
                     .map_err(|error| saved_report_error(&a.connection, error))?
                     .ok_or_else(|| not_scanned(&a.connection))?;
-                report.snapshot.environment = source.read.environment();
                 let engine = self.roster().require(&source.read.engine())?;
                 let policy = crate::disclosure::for_current_grant(engine, &current);
-                Ok(view::query_at_publication(&report, &a.query_id, policy, self.roster(), source.name)?)
+                Ok(view::query_at_publication(&report, &a.query_id, policy, self.roster())?)
             }
             Some(ToolId::Mark) => {
                 let a = input.checked(|a: MarkArgs| {
@@ -1063,10 +1053,8 @@ impl CulpritMcp {
                 let masker = IdentityMasker::for_report(&report);
                 let owner = self.roster().require(&source.read.engine())?;
                 match a.table.as_deref() {
-                    Some(table) => {
-                        Ok(view::table_at_publication(&admitted, source.name, table, owner, policy, &masker)?)
-                    }
-                    None => Ok(view::tables(&admitted, source.name, policy)?),
+                    Some(table) => Ok(view::table_at_publication(&admitted, table, owner, policy, &masker)?),
+                    None => Ok(view::tables(&admitted, policy)?),
                 }
             }
             Some(ToolId::IndexAdvice) => {

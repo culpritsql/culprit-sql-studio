@@ -306,12 +306,17 @@ async fn read_tools_answer_from_the_saved_report() {
     let args = json!({ "connection": "replay-demo", "id": id });
     let (err, body) = call(&s, "finding", args.clone()).await;
     assert!(!err);
-    assert_eq!(body["brief"], "…");
+    let masked = body["brief"].as_str().unwrap().to_string();
+    assert!(masked.contains("## What's happening") && masked.contains("## Verify"), "{masked}");
 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (err, body) = call(&s, "finding", args).await;
     assert!(!err);
-    assert!(body["brief"].as_str().unwrap().contains("## What's happening"));
+    let whole = body["brief"].as_str().unwrap();
+    let headings = |brief: &str| -> Vec<String> {
+        brief.lines().filter(|line| line.starts_with("## ")).map(str::to_string).collect()
+    };
+    assert_eq!(headings(&masked), headings(whole), "the default access hides values, not parts of the brief");
 
     let (err, body) = call(&s, "top_queries", json!({ "connection": "replay-demo", "by": "cpu", "limit": 3 })).await;
     assert!(!err);

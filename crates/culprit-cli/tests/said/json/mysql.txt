@@ -583,7 +583,7 @@ summary.workload_assessment.statements[].signals[].detail.timeout = false  (all 
 summary.workload_assessment.statements[].signals[].status = "info"  (first of 21, #3780744e)
 
 $ culprit --format json show x failing-query:4515abd524a46f37 --report fixtures/mysql-demo.report.json
-brief = "failing-query:4515abd524a46f37 · Needs attention\nThe associated statements used 12.0 s of database…  (#0ebaad13)
+brief = "# … fails 28% of the time ([redacted])\n\nDatabase: **mysql-demo** (MySQL 8.4.11, database `[redact…  (#6ae56db8)
 finding.actionability = "needs-attention"
 finding.category = "queries"
 finding.caveats[] = "…"

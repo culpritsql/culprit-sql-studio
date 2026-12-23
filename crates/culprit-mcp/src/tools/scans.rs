@@ -37,7 +37,7 @@ impl ToolRead<'_> {
             culprit_workspace::resolve_report(&report, self.server.roster())
                 .and_then(|report| {
                     let policy = culprit_workspace::presentation::disclosure::policy_for(&report, policy);
-                    view::findings(&report, self.name, None, Severity::Low, 30, policy)
+                    view::findings(&report, None, Severity::Low, 30, policy)
                 })
                 .unwrap_or_else(|error| {
                     published = Err(error);

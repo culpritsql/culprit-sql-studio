@@ -129,7 +129,7 @@ fn listed_table_names_select_exact_indexes_even_when_flattened_spellings_collide
     });
     let roster = culprit_portable_roster::builtin_roster();
     let source = culprit_workspace::resolve_report(&report, &roster).unwrap();
-    let list = tables(&source, "shop", test_policy(owner(), AgentAccess::Query)).unwrap();
+    let list = tables(&source, test_policy(owner(), AgentAccess::Query)).unwrap();
     let names = list["tables"].as_array().unwrap();
     assert_eq!(names.len(), 3);
     for name in names {

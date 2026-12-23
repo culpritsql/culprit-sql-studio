@@ -653,7 +653,7 @@ summary.workload_assessment.statements[].share_band = "high"  (first of 5, #334f
 summary.workload_assessment.statements[].signals = []  (all 5)
 
 $ culprit --format json show x unindexed-fk:[redacted] --report fixtures/yugabyte-demo.report.json
-brief = "unindexed-fk:[redacted] · Optional improvement\n…"
+brief = "# …\n\nDatabase: **yugabyte-demo** (YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12), database `[re…  (#8158badb)
 finding.actionability = "optional-improvement"
 finding.category = "indexes"
 finding.caveats = []

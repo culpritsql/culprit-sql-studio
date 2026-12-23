@@ -610,7 +610,7 @@ summary.workload_assessment.statements[].signals[].detail.share = 0.9994043719  
 summary.workload_assessment.statements[].signals[].status = "watch"  (first of 6, #c7a8c9fc)
 
 $ culprit --format json show x filtered-scan:[redacted]-1 --report fixtures/pg-demo.report.json
-brief = "filtered-scan:[redacted]-1 · Needs attention\n…"
+brief = "# …\n\nDatabase: **pg-demo** (PostgreSQL 18.6, database `[redacted]`, local environment). Finding `…  (#754bde9b)
 finding.actionability = "needs-attention"
 finding.category = "indexes"
 finding.caveats = []

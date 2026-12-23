@@ -243,6 +243,7 @@ culprit plan diff shop-staging:10:7 shop-staging:10:9 --json  # two Query Store 
 
 `top` and `show` print each statement with the fields listed under [a statement in JSON](#a-statement-in-json).
 
+A finding has the same names everywhere: `id`, `severity`, `confidence`, `category`, `title`, `impact` (`label` and `db_time_share`, from 0 to 1) and `inactive`. MCP's `findings` lists those, with `scan` (the scan's `connection`, `environment`, `taken_at`, `server` and `headline`) and `locked` (the checks that didn't run, with what each one needs). MCP's `finding` adds `actionability`, `queries` and `fix`, and returns the same `brief` as `culprit show`. With the default access the brief keeps all its parts, and only private values are hidden.
 
 `plan diff` returns `headlines` (plain sentences, the slower or changed plan described against the baseline), `changes` (each with `kind`: access, operator, added, removed, cost, rows or warning, plus node ids in either plan), `cost_ratio`, and the node `matches` between the plans. Plan text from another tool works too: `culprit plan show -` reads a .sqlplan, Postgres EXPLAIN (text or JSON) or MySQL EXPLAIN JSON/tree from stdin.
 

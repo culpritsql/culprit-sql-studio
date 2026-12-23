@@ -53,11 +53,8 @@ impl ToolRead<'_> {
 
     pub(super) fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Report> {
         let report = self.read.report(window_minutes, report_id);
-        let mut report = self
-            .authorized(report)
+        self.authorized(report)
             .map_err(|error| saved_report_error(self.name, error))?
-            .ok_or_else(|| not_scanned(self.name))?;
-        report.snapshot.environment = self.read.environment();
-        Ok(report)
+            .ok_or_else(|| not_scanned(self.name))
     }
 }

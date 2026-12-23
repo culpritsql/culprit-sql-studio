@@ -28,8 +28,7 @@ const DEMOS: [(&str, &str); 6] = [
 const OWN_WORDS: &[(&str, &str)] = &[
     ("query.hottest_operator.cost_share", "the plan's owner works it out, the app gets it with the plan's view"),
     ("query.hottest_operator.time_share", "the plan's owner works it out, the app gets it with the plan's view"),
-    ("scan", "MCP's own header, not yet the report's fields"),
-    ("brief", "the CLI's own summary of a finding, not yet the shared brief"),
+    ("locked.needs", "words for the codes in `missing`, which the app shows as they are"),
 ];
 
 /// Tools this test doesn't ask, with the reason. This list only gets shorter.
@@ -38,8 +37,6 @@ const NOT_ASKED: &[(&str, &str)] = &[
     ("mark", "writes a mark, prints no scan"),
     ("export_finding", "Markdown for a person"),
     ("dashboard", "one shared record already, except the tool each tile leads to"),
-    ("findings", "not yet the report's fields"),
-    ("finding", "not yet the report's fields"),
     ("schema", "not yet the report's fields"),
     ("waits", "not yet the report's fields"),
     ("index_advice", "one shared record already"),
@@ -75,7 +72,11 @@ const NOT_ASKED: &[(&str, &str)] = &[
 const CUTS: [(&str, usize); 2] = [("top_queries", 300), ("query", 8_000)];
 
 /// The published report, and where each printed record is in it.
-struct Published(Value);
+struct Published {
+    report: Value,
+    /// The one brief of the finding that is asked for.
+    brief: String,
+}
 
 impl Published {
     /// The record that a door printed at `path`.
@@ -83,15 +84,26 @@ impl Published {
         let position = |list: &Value| list.as_array()?.iter().position(|entry| entry["id"] == printed["id"]);
         match path {
             "query" => {
-                let at = position(&self.0["snapshot"]["workload"]["queries"])?;
-                let mut query = self.0["snapshot"]["workload"]["queries"][at].clone();
-                query["cost"] = self.0["summary"]["workload_assessment"]["statements"][at]["cost"].clone();
+                let at = position(&self.report["snapshot"]["workload"]["queries"])?;
+                let mut query = self.report["snapshot"]["workload"]["queries"][at].clone();
+                query["cost"] = self.report["summary"]["workload_assessment"]["statements"][at]["cost"].clone();
                 query["hottest_operator"] = step(&query["plan"]["root"], &printed["hottest_operator"]["id"]);
                 Some(query)
             }
-            "workload" => Some(self.0["snapshot"]["workload"].clone()),
-            "no_workload" => Some(self.0["summary"]["no_workload"].clone()),
-            "finding" => Some(self.0["findings"][position(&self.0["findings"])?].clone()),
+            "workload" => Some(self.report["snapshot"]["workload"].clone()),
+            "no_workload" => Some(self.report["summary"]["no_workload"].clone()),
+            "scan" => {
+                let mut scan = self.report["snapshot"].clone();
+                scan["headline"] = self.report["summary"]["headline"].clone();
+                Some(scan)
+            }
+            "brief" => Some(json!(self.brief)),
+            "total" => Some(json!(self.report["findings"].as_array()?.len())),
+            "locked" => {
+                let locked = self.report["locked"].as_array()?;
+                locked.iter().find(|locked| locked["check"]["id"] == printed["check"]["id"]).cloned()
+            }
+            "finding" => Some(self.report["findings"][position(&self.report["findings"])?].clone()),
             _ => None,
         }
     }
@@ -206,13 +218,20 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_published_report() {
         let report = workspace.json(&["--format", "json", "findings", "demo"]).await;
         let finding = report["findings"].as_array().unwrap().iter().find(|finding| finding["queries"][0].is_object());
         let finding = finding.expect("a finding about a query")["id"].as_str().unwrap().to_string();
-        let report = Published(report);
+        let policy = SqlDisclosure::redacted(ws.roster().require(&engine).unwrap());
+        let brief = {
+            let loaded = ws.require_local_saved_report("demo").unwrap().report().unwrap().unwrap();
+            let admitted = culprit_workspace::resolve_report(&loaded, ws.roster()).unwrap();
+            let published = records::published(&admitted, policy).unwrap();
+            let asked = published.findings.iter().find(|entry| entry.id.as_str() == finding).unwrap();
+            records::brief(&published, asked).unwrap()
+        };
+        let report = Published { report, brief };
         for command in [&["top", "demo"][..], &["show", "demo", &finding]] {
             let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
             wrong.extend(check(&format!("{name}: culprit {}", command[0]), &answer, &report, None, &mut own));
         }
 
-        let policy = SqlDisclosure::redacted(ws.roster().require(&engine).unwrap());
         let query = saved.snapshot.queries()[0].id.clone();
         let server = CulpritMcp::new(ws, Options::default());
         let tools = CulpritMcp::registered_tool_names();
@@ -221,11 +240,13 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_published_report() {
             if NOT_ASKED.iter().any(|(name, _)| *name == tool) {
                 continue;
             }
-            let args = json!({ "connection": "demo", "query_id": query });
-            let mut args = args.as_object().unwrap().clone();
-            if tool != "query" {
-                args.remove("query_id");
-            }
+            let mut args = serde_json::Map::from_iter([("connection".to_string(), json!("demo"))]);
+            match tool {
+                "query" => args.insert("query_id".into(), json!(query)),
+                "finding" => args.insert("id".into(), json!(finding)),
+                "findings" => args.insert("limit".into(), json!(100)),
+                _ => None,
+            };
             let reply = server.handle("agreement", tool, args).await;
             let body = &reply.content[0].as_text().unwrap().text;
             assert_ne!(reply.is_error, Some(true), "{tool}: {body}");

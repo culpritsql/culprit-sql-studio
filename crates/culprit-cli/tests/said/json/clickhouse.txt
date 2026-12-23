@@ -322,7 +322,7 @@ summary.workload_assessment.statements[].signals[].detail.timeout = false  (all 
 summary.workload_assessment.statements[].signals[].status = "info"  (all 8)
 
 $ culprit --format json show x heavy-query:18147323739976296011 --report fixtures/clickhouse-demo.json
-brief = "heavy-query:18147323739976296011 · Optional improvement\n…"
+brief = "# …\n\nDatabase: **test** (ClickHouse, database `[redacted]`, development environment). Finding `he…  (#3009ac17)
 finding.actionability = "optional-improvement"
 finding.category = "queries"
 finding.caveats = []

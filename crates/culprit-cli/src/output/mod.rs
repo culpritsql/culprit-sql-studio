@@ -826,30 +826,17 @@ impl Out {
         }
     }
 
+    /// The finding at `index`, as the report publishes it.
     pub fn show_in(
         &self,
         admitted: &culprit_core::ResolvedReport<'_>,
-        finding: &Finding,
+        index: usize,
     ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-        let report = admitted.wire();
-        let mut finding = finding.clone();
-        let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(report);
-        culprit_workspace::presentation::findings::project_with(
-            &mut finding,
-            policy,
-            culprit_workspace::presentation::findings::FixSql::ReportGrammar,
-            &masker,
-        )?;
-        let brief = format!(
-            "{} · {}
-{}",
-            finding.id,
-            finding.actionability.label(),
-            finding.summary
-        );
+        let published = records::published(admitted, policy)?;
+        let finding = &published.findings[index];
+        let brief = records::brief(&published, finding)?;
         if self.format == Format::Json {
-            let published = records::published(admitted, policy)?;
             let workload = published.snapshot.workload.as_ref();
             let queries = finding
                 .queries
@@ -858,7 +845,7 @@ impl Out {
                 .map(|query| records::query(&published, query, QueryDetail::Whole))
                 .collect::<culprit_model::error::Result<Vec<_>>>()?;
             let workload = records::workload(&published);
-            let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
+            let finding = culprit_model::present_json_value(finding, policy.advice_presentation())?;
             self.json(&json!({ "finding": finding, "workload": workload, "queries": queries, "brief": brief }));
         } else {
             self.text(format_args!("{brief}"));

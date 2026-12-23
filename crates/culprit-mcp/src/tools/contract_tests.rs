@@ -927,11 +927,10 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 assert!(full["findings"].as_array().unwrap().iter().any(|finding| finding["title"] != "…"));
             }
             "finding" => {
-                assert_ne!(full["title"], "…");
-                assert_eq!(limited["title"], "…");
+                let (full, limited) = (&full["finding"], &limited["finding"]);
                 assert_eq!(full["id"], finding_id.as_str());
                 assert_eq!(limited["id"], public_id);
-                for key in ["severity", "confidence", "category", "query_ids"] {
+                for key in ["severity", "confidence", "actionability", "category"] {
                     assert_eq!(limited[key], full[key]);
                 }
             }
@@ -2584,9 +2583,8 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
         assert_eq!(original["fix"].is_object(), projected["fix"].is_object());
         assert_eq!(original["verify"].as_array().unwrap().len(), projected["verify"].as_array().unwrap().len());
         assert_eq!(projected["id"], format!("lint:sql-lint:{}", index + 1));
-        assert!(projected["fix_sql"].is_null());
         assert!(projected["fix"]["sql"].is_null());
-        for field in ["title", "summary", "impact"] {
+        for field in ["title", "summary"] {
             if original[field].as_str().is_some_and(|text| !text.is_empty()) {
                 assert_eq!(projected[field], "…");
             }

@@ -107,7 +107,7 @@ pub(super) fn show(
             .ok_or_else(|| crate::no_saved_report(&connection))?,
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.show_in(&admitted, &report.findings[index])?;
+    out.show_in(&admitted, index)?;
     Ok(0)
 }
 

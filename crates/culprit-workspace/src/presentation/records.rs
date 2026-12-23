@@ -5,7 +5,7 @@
 
 use culprit_checks::query_ranking::QueryOrder;
 use culprit_core::analysis::plan_presentation::PlanInput;
-use culprit_core::{BlockNode, LiveState, QueryProgress, QueryStat, Report, ResolvedReport};
+use culprit_core::{BlockNode, Finding, LiveState, QueryProgress, QueryStat, Report, ResolvedReport};
 use culprit_model::Roster;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
@@ -196,6 +196,7 @@ struct HottestOperator<'a> {
 pub struct Published<'a> {
     report: Cow<'a, Report>,
     roster: &'a Roster,
+    policy: SqlDisclosure,
 }
 
 impl Deref for Published<'_> {
@@ -210,12 +211,67 @@ impl Deref for Published<'_> {
 /// shared report holds.
 pub fn published<'a>(report: &'a ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Published<'a>> {
     let roster = report.snapshot().roster();
-    let report = if super::disclosure::policy_for(report, policy).allows_original() {
+    let policy = super::disclosure::policy_for(report, policy);
+    let report = if policy.allows_original() {
         Cow::Borrowed(report.wire())
     } else {
         Cow::Owned(super::disclosure::report(report)?)
     };
-    Ok(Published { report, roster })
+    Ok(Published { report, roster, policy })
+}
+
+/// Which scan an answer is about.
+pub fn scan(report: &Published<'_>) -> Result<Value> {
+    const FIELDS: &[&str] = &[
+        "connection",
+        "environment",
+        "taken_at",
+        "server.engine",
+        "server.product",
+        "server.version",
+        "server.database",
+    ];
+    let snapshot = &report.snapshot;
+    let mut record = json!({
+        "connection": snapshot.connection,
+        "environment": snapshot.environment,
+        "taken_at": snapshot.taken_at,
+        "server": snapshot.server,
+    });
+    record = Value::Object(keep(record, FIELDS));
+    record["headline"] = json!(report.summary.headline);
+    Ok(record)
+}
+
+/// How much of a finding a row holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindingDetail {
+    /// Enough to choose one from a list.
+    Listed,
+    /// What there is to do about it. Its [`brief`] says the rest in words.
+    Whole,
+}
+
+/// One finding of a published report.
+pub fn finding(report: &Published<'_>, finding: &Finding, detail: FindingDetail) -> Result<Value> {
+    const LISTED: &[&str] =
+        &["id", "severity", "confidence", "category", "title", "impact.label", "impact.db_time_share", "inactive"];
+    const WHOLE: &[&str] = &["actionability", "queries", "fix"];
+    let record = culprit_model::present_json_value(finding, report.policy.advice_presentation())?;
+    let fields = match detail {
+        FindingDetail::Listed => LISTED.to_vec(),
+        FindingDetail::Whole => [LISTED, WHOLE].concat(),
+    };
+    Ok(Value::Object(keep(record, &fields)))
+}
+
+/// A finding in one document, for a person or their coding agent: the evidence, the statements, the fix and how to verify
+/// it. `finding` is one of this report's own, so a masked report gives a masked brief.
+pub fn brief(report: &Published<'_>, finding: &Finding) -> Result<String> {
+    let admitted = crate::resolve_report(&report.report, report.roster)?;
+    culprit_model::with_presentation(report.policy.advice_presentation(), || {
+        culprit_core::analysis::agent_brief_in(&admitted, finding)
+    })
 }
 
 /// The heaviest statements of a published report, with the period they were counted over. A scan without statements says
