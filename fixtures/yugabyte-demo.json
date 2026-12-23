@@ -3740,7 +3740,12 @@
       "source": "query costs",
       "state": "collected",
       "reason": {
-        "text": "Native counters are recorded only while their YSQL collection flags are enabled; disabled families remain unknown, and their totals do not reconstruct work performed before collection began."
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.coverage.native_flags",
+          "arguments": {}
+        },
+        "text": "YSQL records retries and row counts where the statement source exposes them. Storage wait time and RocksDB measurements depend on their respective collection settings."
       }
     },
     {

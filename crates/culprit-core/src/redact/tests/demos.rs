@@ -11,16 +11,6 @@ use super::{redact_finding_in, stamp_snapshot_for_test};
 use crate::analysis::analyze_admitted;
 use crate::{Finding, Report, ResolvedSnapshot, SnapshotDraft};
 
-/// What sharing the demo scans still hides from the words of their findings: the check, the argument or the whole
-/// text, and why. The list only gets shorter.
-const STILL_HIDDEN: &[(&str, &str, &str)] = &[
-    ("deadlocks", "summary: \"…\"", "the engine's note about its counter is saved as text, without a recipe"),
-    ("filtered-scan", "predicate", "a plan's condition can hold a value from the query"),
-    ("plan-insights", "predicate", "a join's condition can hold a value from the query"),
-    ("plan-warnings", "expression", "a plan's expression can hold a value from the query"),
-    ("plan-warnings", "parameters", "a plan's parameters can hold values"),
-];
-
 /// The findings of each demo scan and of the scan in each demo report, worded now.
 fn demos() -> Vec<(String, Report)> {
     let fixtures = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures")).unwrap();
@@ -42,12 +32,6 @@ fn demos() -> Vec<(String, Report)> {
     demos
 }
 
-/// Whether [`STILL_HIDDEN`] holds the whole text that `lost` starts with.
-fn is_listed(check: &str, lost: &str) -> bool {
-    let field = |what: &'static str| what.strip_suffix("\"…\"");
-    STILL_HIDDEN.iter().any(|(of, what, _)| *of == check && field(what).is_some_and(|field| lost.starts_with(field)))
-}
-
 /// A shared copy withholds an argument without a type or a sorted name, and a text without a recipe.
 #[test]
 fn every_text_of_a_demo_finding_has_a_recipe_with_sorted_arguments() {
@@ -58,7 +42,6 @@ fn every_text_of_a_demo_finding_has_a_recipe_with_sorted_arguments() {
             let messages = &finding.facts.base.messages;
             let mut lost = unsorted_arguments(messages);
             lost.extend(without_a_recipe(&finding.base, messages));
-            lost.retain(|lost| !is_listed(finding.check.as_str(), lost));
             lost.into_iter().map(move |lost| format!("{demo} {}: {lost}", finding.id))
         })
         .collect();
@@ -86,7 +69,7 @@ fn hidden(finding: &Finding) -> BTreeSet<String> {
     let own = [&messages.title, &messages.summary, &messages.fix_summary].into_iter().flatten();
     for recipe in own.chain(&messages.verify).chain(&messages.other).chain(texts) {
         redact_message_with(&mut Message::clone(recipe), &mut |role, value| {
-            if value.contains('…') {
+            if value == "…" {
                 hidden.insert(role.to_owned());
             }
             value.to_owned()
@@ -96,14 +79,15 @@ fn hidden(finding: &Finding) -> BTreeSet<String> {
 }
 
 #[test]
-fn sharing_the_demos_hides_only_the_listed_words_of_a_finding() {
-    let hidden: BTreeSet<_> = demos()
+fn sharing_the_demos_hides_no_words_of_a_finding() {
+    let hidden: Vec<_> = demos()
         .iter()
-        .flat_map(|(_, report)| shared(report))
-        .flat_map(|finding| hidden(&finding).into_iter().map(move |what| (finding.check.to_string(), what)))
+        .flat_map(|(demo, report)| shared(report).into_iter().map(move |finding| (demo, finding)))
+        .flat_map(|(demo, finding)| {
+            hidden(&finding).into_iter().map(move |what| format!("{demo} {}: {what}", finding.id))
+        })
         .collect();
-    let listed = STILL_HIDDEN.iter().map(|(check, what, _)| ((*check).to_owned(), (*what).to_owned())).collect();
-    assert_eq!(hidden, listed);
+    assert!(hidden.is_empty(), "{}", hidden.join("\n"));
 }
 
 /// The recorder marks what it recorded with two characters that no text holds. They never reach a reader.

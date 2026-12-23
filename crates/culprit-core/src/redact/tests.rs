@@ -2341,7 +2341,7 @@ fn a_name_chain_keeps_every_part_and_is_refused_with_characters_no_name_has() {
 #[test]
 fn a_text_argument_of_any_message_is_withheld_unless_it_names_something() {
     use culprit_model::i18n::{LocalizedText, Message, MessageValue};
-    use culprit_model::redact::identity_kind_for_key;
+    use culprit_model::redact::shows_argument;
     use std::collections::BTreeMap;
 
     const CANARY: &str = "CANARY_SNAPSHOT_MSG_ARG_9876543";
@@ -2354,7 +2354,7 @@ fn a_text_argument_of_any_message_is_withheld_unless_it_names_something() {
     for key in english.keys() {
         let template = english.message(key).expect("english key has template");
         let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
-        let argument = |role: &str| if identity_kind_for_key(role).is_some() { "shop_archive" } else { CANARY };
+        let argument = |role: &str| if shows_argument(role) { "shop_archive" } else { CANARY };
         let arguments: BTreeMap<String, MessageValue> =
             arg_kinds.keys().map(|role| (role.clone(), argument(role).into())).collect();
         tampered_notes.push(LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments }));

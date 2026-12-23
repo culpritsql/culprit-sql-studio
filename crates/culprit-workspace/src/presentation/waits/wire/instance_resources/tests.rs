@@ -253,7 +253,7 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
 fn shared_instance_resources_withhold_free_text_and_keep_ids_and_counts() {
     let mut report = report();
     let schedulers = report.schedulers.as_mut().unwrap();
-    schedulers.source_reason = Some("CANARY_SCHED_REASON".into());
+    schedulers.source_reason = Some(culprit_model::i18n::ReportText::display_only("CANARY_SCHED_REASON"));
     schedulers.entries[0].observation_key = "canary-sched-obs-key".into();
     schedulers.entries[0].fields[0].explanation = Some("CANARY_FIELD_EXPLANATION".into());
     let value = value(&report, redacted_policy());

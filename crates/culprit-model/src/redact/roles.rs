@@ -99,7 +99,18 @@ const WHOLE: &[&str] =
     &["by", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
 
 /// Arguments that hold SQL. A shared copy shows it without its values.
-const SQL: &[&str] = &["sql", "statement"];
+const SQL: &[&str] = &[
+    "definition",
+    "definitions",
+    "expression",
+    "filter",
+    "hint",
+    "parameters",
+    "predicate",
+    "sample",
+    "sql",
+    "statement",
+];
 
 /// Whether a shared copy shows arguments with this role.
 pub fn shows_argument(role: &str) -> bool {
@@ -207,10 +218,18 @@ mod tests {
         assert_eq!(shown_argument("a_role_nobody_sorted", "alice", &TEST_GRAMMAR), None);
         assert_eq!(shown_argument("error", "duplicate key (alice)", &TEST_GRAMMAR), None);
         assert_eq!(shown_argument("table", "orders", &TEST_GRAMMAR).as_deref(), Some("orders"));
+        // An index can be on an expression.
+        assert_eq!(shown_argument("table", "f(a, 'x')", &TEST_GRAMMAR).as_deref(), Some("f(a, '?')"));
+        assert_eq!(shown_argument("by", "api (v2)", &TEST_GRAMMAR).as_deref(), Some("api (v2)"));
         for (sql, shown) in
-            [("DELETE FROM orders WHERE id = 7", "DELETE FROM orders WHERE id = ?"), ("NAME = 'ali…", "NAME = '?'")]
+            [("DELETE FROM orders WHERE id = 7", "DELETE FROM orders WHERE id = ?"), ("NAME = 'alice'", "NAME = '?'")]
         {
-            assert_eq!(shown_argument("sql", sql, &TEST_GRAMMAR).as_deref(), Some(shown));
+            for role in SQL {
+                assert_eq!(shown_argument(role, sql, &TEST_GRAMMAR).as_deref(), Some(shown));
+                // A long text is cut, sometimes inside a literal.
+                let cut = shown_argument(role, "NAME = 'ali…", &TEST_GRAMMAR).unwrap();
+                assert!(!cut.contains("ali"), "{cut}");
+            }
         }
     }
 
