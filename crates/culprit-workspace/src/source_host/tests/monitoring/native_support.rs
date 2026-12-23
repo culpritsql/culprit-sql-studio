@@ -5,9 +5,12 @@ pub(super) mod archive;
 pub(super) mod history;
 pub(super) mod synthesis;
 
-/// Activity finds incidents, so the default schedule polls it each minute. Settings and counters wait longer.
+/// The polls that find incidents run each minute by default. Settings and counters wait longer.
 pub(super) fn default_period(schedule: &str) -> u32 {
-    if schedule.ends_with(".activity") { MIN_ACTIVITY_POLL_SECONDS } else { STANDARD_PERIOD_SECONDS }
+    match schedule.split_once('.') {
+        Some((_, "activity" | "deadlock-history")) => MIN_ACTIVITY_POLL_SECONDS,
+        _ => STANDARD_PERIOD_SECONDS,
+    }
 }
 
 mod case {

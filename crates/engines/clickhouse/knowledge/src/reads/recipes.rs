@@ -89,6 +89,9 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 ("clickhouse.recorded-execution", 5)
             }
             RecipeKind::Activity => {
+                // Within the limits of a poll that looks for incidents each minute.
+                budget.statement_timeout_ms = 1_000;
+                budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 1;
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE;
                 ("clickhouse.activity", 1)

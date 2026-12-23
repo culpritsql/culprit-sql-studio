@@ -1384,9 +1384,11 @@ was full for a long time, its first poll can take two waits, about 30 minutes: o
 that read was refused because the login lacks a right. Such a refusal doesn't show that the pool has room again.
 
 Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
-Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
-periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
-for running requests. These thresholds do not filter the saved baseline. Short requests can finish between polls.
+Azure SQL database the example targets 60 seconds between activity and deadlock polls. The same 60 seconds apply to
+these polls on every engine that has them, except that ClickHouse is polled about every 100 seconds, because its longest
+read may take a minute. The planner extends the periods when a pool or a collector has too much to do.
+Activity analysis uses 30 seconds for blocking and 60 seconds for running requests. These thresholds do not filter the
+saved baseline. Short requests can finish between polls.
 
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
 look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then everything else.

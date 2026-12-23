@@ -9,7 +9,9 @@ const EXPECTED_STEP: Duration = Duration::from_secs(2);
 const MAX_BATCH_MS: u32 = 30_000;
 const MAX_POLL_STATEMENT_MS: u32 = 1_000;
 const MAX_POLL_TOTAL_MS: u32 = 15_000;
-const MAX_POLL_QUERIES: u32 = 16;
+/// A read that sends more statements is too much for each minute, so it waits with the background reads and loses its
+/// precedence over them. The largest poll is MySQL's deadlock read with 25.
+const MAX_POLL_QUERIES: u32 = 25;
 const STATEMENT_CHARGE: Duration = Duration::from_millis(100);
 const BYTES_PER_SECOND_OF_REST: u64 = 8 * 1024 * 1024;
 // Healthy background pacing, capped at the existing resource gap. Polls keep

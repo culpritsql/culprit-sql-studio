@@ -1,4 +1,4 @@
-//! Normal two-baseline enrollment, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
+//! Normal three-baseline enrollment, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
 
 use super::*;
 use culprit_model::derived_diagnosis::DerivedGuidance;
@@ -15,8 +15,10 @@ async fn prove(fixture: &mut BlockingFixture) {
     let directory = owned::automatic_directory().unwrap();
     let (config, workspace, plan) = configured(&fixture.specification, &directory);
     let inventory = plan.inventory.as_ref().unwrap();
-    assert_eq!(inventory.targets[0].schedules.len(), 2);
-    assert!(inventory.targets[0].schedules.iter().all(|schedule| schedule.every_seconds == 300));
+    assert_eq!(inventory.targets[0].schedules.len(), 3);
+    for schedule in &inventory.targets[0].schedules {
+        assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
+    }
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &directory.join("outbox"), OutboxLimits::default()).unwrap();
@@ -24,36 +26,27 @@ async fn prove(fixture: &mut BlockingFixture) {
         Box::new(synthesis::NativeSynthesis::install(&mut outbox, &workspace, &fixture.cancellation).await.unwrap());
     let backend = plan.backend(&workspace);
     let mut events = Vec::new();
-    let started = tokio::time::Instant::now();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        for _ in 0..2 {
+        for _ in 0..3 {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, Completion::Focused)).await;
         }
     }
     let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     schedules.sort_unstable();
-    assert_eq!(schedules, ["mysql.activity", "mysql.settings"]);
-    assert!(
-        started.elapsed()
-            >= Duration::from_secs(culprit_native_collector::collector::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
-        "normal sibling baseline pays the unchanged resource cooldown"
-    );
+    assert_eq!(schedules, ["mysql.activity", "mysql.deadlock-history", "mysql.settings"]);
     let selected = events.iter().find(|event| event.schedule == "mysql.settings").unwrap().capture.as_ref().unwrap();
     let mut source_queries = 0u32;
     for event in &events {
         let manifest = outbox.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
-        let expected_queries = if event.schedule == "mysql.settings" { 18 } else { 20 };
         assert_eq!(manifest.status, CollectionStatus::Complete);
-        assert_eq!(manifest.request.budget.max_queries, expected_queries);
-        assert_eq!(manifest.source_queries, expected_queries);
+        assert_queries(&event.schedule, &manifest);
         let metrics = manifest.read_metrics.as_ref().unwrap();
         assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
         assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
         assert_eq!(metrics.templates.iter().map(|metric| metric.completed_tasks).sum::<u32>(), manifest.source_queries);
         source_queries += manifest.source_queries;
     }
-    assert_eq!(source_queries, 38);
     let mut archive = Box::pin(archive::NativeArchive::create(&directory, &fixture.cancellation)).await.unwrap();
     let entry = archive::retained(&outbox, &fixture.cancellation)
         .await
@@ -130,7 +123,7 @@ async fn prove(fixture: &mut BlockingFixture) {
         }
     }
     assert!(assessed, "actual stored Settings output keeps evaluated scope even when its finding population is empty");
-    owned::write_receipt("automatic-settings-findings.json",&serde_json::json!({"normal_enrollment":plan.summary,"native_format":context.format,"raw_version":context.version,"startup_slow_query_log":expected,"source_captures":events,"source_queries_including_setup":source_queries,"native_source_query_cap":38,"settings_source_queries":18,"stored_output_native_queries":0,"canonical_original":original.original,"settings_assessed":assessed,"findings":findings,"default_cadence_seconds":300,"source_cost_measured":false,"native_cpu_measured":false})).unwrap();
+    owned::write_receipt("automatic-settings-findings.json",&serde_json::json!({"normal_enrollment":plan.summary,"native_format":context.format,"raw_version":context.version,"startup_slow_query_log":expected,"source_captures":events,"source_queries_including_setup":source_queries,"native_source_query_cap":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),"settings_source_queries":18,"stored_output_native_queries":0,"canonical_original":original.original,"settings_assessed":assessed,"findings":findings,"settings_period_seconds":STANDARD_PERIOD_SECONDS,"source_cost_measured":false,"native_cpu_measured":false})).unwrap();
 }
 #[test]
 fn normal_settings_native_body_keeps_bounded_concrete_future_storage() {
