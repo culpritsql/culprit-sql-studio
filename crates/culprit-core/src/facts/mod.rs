@@ -580,6 +580,11 @@ impl crate::telemetry::SourceReadQuestion {
             _ => return None,
         })
     }
+
+    /// Whether the server may end the request before a question in second place is asked.
+    pub fn is_urgent(self, engine: culprit_model::EngineId) -> bool {
+        self.snapshot_scope(engine).is_some_and(|scope| ask!(recovery, &scope, |fact| fact.is_urgent_question(), false))
+    }
 }
 
 mod report_projection;

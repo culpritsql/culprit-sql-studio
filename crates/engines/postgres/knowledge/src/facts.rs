@@ -225,6 +225,12 @@ where
         }
     }
 
+    /// A standby cancels a query that holds up recovery, by default after 30 seconds (`max_standby_streaming_delay`).
+    /// Nothing is left to read about it then.
+    pub fn is_urgent_question(&self) -> bool {
+        matches!(self, Self::ReadableSecondaryRecoveryScope)
+    }
+
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::TimescaleJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),

@@ -1404,6 +1404,11 @@ The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, w
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
 the same pool start at least 60 seconds apart, except for the first question about a wait that a poll has just seen.
 
+For a long-running query the collector first asks what the query is doing. On a PostgreSQL standby it first asks what
+holds up recovery, because the server cancels a query that does, by default after 30 seconds
+(`max_standby_streaming_delay`). The general question follows at least 60 seconds later. If the server has cancelled the
+query by then, that answer is missing.
+
 A wait can be over in seconds. So after each activity poll the collector plans the follow-ups of that database at once,
 the newest incident first. A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the
 last follow-up of the same kind in its database. With an activity and a deadlock poll every 60 seconds in each of three

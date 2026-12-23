@@ -371,12 +371,19 @@ impl<'a> Round<'a> {
     }
 }
 
+/// The general questions come first, except when a follow-up can't wait for them.
 fn possible_questions(episode: &DiagnosticEpisode) -> Vec<EpisodeQuestion<'_>> {
-    primary_questions(episode)
+    let engine = episode.scope.target.engine();
+    let (urgent, others): (Vec<_>, Vec<_>) = episode
+        .source_read_admission_order()
         .into_iter()
-        .flatten()
-        .map(EpisodeQuestion::Primary)
-        .chain(episode.source_read_admission_order().into_iter().map(EpisodeQuestion::Followup))
+        .partition(|stage| stage.focus.question.is_urgent(engine.clone()));
+    let primary = primary_questions(episode).into_iter().flatten().map(EpisodeQuestion::Primary);
+    urgent
+        .into_iter()
+        .map(EpisodeQuestion::Followup)
+        .chain(primary)
+        .chain(others.into_iter().map(EpisodeQuestion::Followup))
         .collect()
 }
 
