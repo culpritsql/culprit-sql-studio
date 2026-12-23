@@ -3,8 +3,8 @@ import { nativeTextPreview } from "../../components/NativeObservationFields";
 import { ResourceFailure } from "../../components/ResourceFailure";
 import type { WarehouseWindowComparison } from "../../gen/WarehouseWindowComparison";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
-import { type ArchiveSource, readWindowComparison } from "../../lib/archive-reads";
-import { compareArchivedFindings, windowComparisonRequest } from "../../lib/archive-window-compare";
+import { type ArchiveSource, readFindingsComparison, readWindowComparison } from "../../lib/archive-reads";
+import { type compareArchivedFindings, windowComparisonRequest } from "../../lib/archive-window-compare";
 import { t } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
 
@@ -23,7 +23,7 @@ export function ArchiveWindowCompare({
 }) {
   const request = useMemo(() => windowComparisonRequest(baseline, current), [baseline, current]);
   const comparison = useResource(request, (windows, signal) => readWindowComparison(source, windows, signal));
-  const { newFindings, resolvedFindings } = compareArchivedFindings(baseline, current);
+  const findings = useResource(request, (windows, signal) => readFindingsComparison(source, windows, signal));
 
   return (
     <section className="operational-card archive-window-compare" aria-label={t("ui.archives.window_compare.title")}>
@@ -39,8 +39,25 @@ export function ArchiveWindowCompare({
           {t("ui.archives.window_compare.clear_baseline")}
         </button>
       </div>
-      <p>{t("ui.archives.window_compare.summary", { added: newFindings.length, resolved: resolvedFindings.length })}</p>
-      {newFindings.length > 0 && (
+      {findings.status === "loading" && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
+      {findings.status === "error" && <ResourceFailure error={findings.error} retry={findings.reload} />}
+      {findings.status === "ready" && <ChangedFindings {...findings.value} />}
+      <h5>{t("ui.archives.window_compare.slower_queries")}</h5>
+      {comparison.status === "loading" && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
+      {comparison.status === "error" && <ResourceFailure error={comparison.error} retry={comparison.reload} />}
+      {comparison.status === "ready" && <SlowerQueries comparison={comparison.value} />}
+    </section>
+  );
+}
+
+/** A finding is new or gone only against a window that was read in full. */
+export function ChangedFindings({ newFindings, resolvedFindings }: ReturnType<typeof compareArchivedFindings>) {
+  return (
+    <>
+      {newFindings && resolvedFindings
+        ? <p>{t("ui.archives.window_compare.summary", { added: newFindings.length, resolved: resolvedFindings.length })}</p>
+        : <p className="muted">{t("ui.archives.window_compare.partial")}</p>}
+      {newFindings && newFindings.length > 0 && (
         <div>
           <h5>{t("ui.archives.window_compare.new_findings")}</h5>
           <ul>
@@ -52,7 +69,7 @@ export function ArchiveWindowCompare({
           </ul>
         </div>
       )}
-      {resolvedFindings.length > 0 && (
+      {resolvedFindings && resolvedFindings.length > 0 && (
         <div>
           <h5>{t("ui.archives.window_compare.resolved_findings")}</h5>
           <ul>
@@ -62,11 +79,7 @@ export function ArchiveWindowCompare({
           </ul>
         </div>
       )}
-      <h5>{t("ui.archives.window_compare.slower_queries")}</h5>
-      {comparison.status === "loading" && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
-      {comparison.status === "error" && <ResourceFailure error={comparison.error} retry={comparison.reload} />}
-      {comparison.status === "ready" && <SlowerQueries comparison={comparison.value} />}
-    </section>
+    </>
   );
 }
 

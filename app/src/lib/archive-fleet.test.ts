@@ -132,6 +132,14 @@ describe("archive fleet triage", () => {
   });
 });
 
+/** One page of a window's published analyses. The last page has no cursor. */
+function windowPage(findings: Array<{ id: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null) {
+  return {
+    published: [{ findings: findings.map(({ id, inactive = false }) => ({ finding: { finding: { id, inactive } } })) }],
+    next, gaps: next ? [{ kind: "more-published-analyses" }] : [],
+  } as unknown as WarehouseWindowReport;
+}
+
 describe("archived plan & window compare", () => {
   test("extractComparablePlans admits complete plans and refuses chunk/metadata slices", () => {
     const fakePlan = { plan_version: 1, engine: "mssql", kind: "estimated" } as unknown as Plan;
@@ -201,14 +209,27 @@ describe("archived plan & window compare", () => {
   });
 
   test("two windows of a database differ by the active findings only one of them shows", () => {
-    const report = (...findings: Array<{ id: string; inactive?: boolean }>) => ({
-      published: [{ findings: findings.map(({ id, inactive = false }) => ({ finding: { finding: { id, inactive } } })) }],
-    }) as unknown as WarehouseWindowReport;
     const { newFindings, resolvedFindings } = compareArchivedFindings(
-      report({ id: "kept" }, { id: "old" }, { id: "back", inactive: true }),
-      report({ id: "kept" }, { id: "new" }, { id: "back" }, { id: "quiet", inactive: true }),
+      [windowPage([{ id: "kept" }, { id: "old" }, { id: "back", inactive: true }])],
+      [windowPage([{ id: "kept" }, { id: "new" }, { id: "back" }, { id: "quiet", inactive: true }])],
     );
-    expect(newFindings.map(({ finding }) => finding.id)).toEqual(["new", "back"]);
-    expect(resolvedFindings.map(({ finding }) => finding.id)).toEqual(["old"]);
+    expect(newFindings?.map(({ finding }) => finding.id)).toEqual(["new", "back"]);
+    expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["old"]);
+  });
+
+  test("a finding on a page nobody read is neither new nor gone", () => {
+    const cursor = { selection_key: HEX64, position: { resource_id: HEX64, source_id: HEX64, range_id: HEX64 } };
+    const whole = [windowPage([{ id: "old" }], cursor), windowPage([{ id: "later" }])];
+    const ids = (findings: ReturnType<typeof compareArchivedFindings>["newFindings"]) => findings?.map(({ finding }) => finding.id) ?? null;
+    const compared = (a: WarehouseWindowReport[], b: WarehouseWindowReport[]) => {
+      const { newFindings, resolvedFindings } = compareArchivedFindings(a, b);
+      return [ids(newFindings), ids(resolvedFindings)];
+    };
+    expect(compared(whole, [windowPage([{ id: "later" }])])).toEqual([[], ["old"]]);
+    expect(compared(whole.slice(0, 1), [windowPage([{ id: "later" }])])).toEqual([null, ["old"]]);
+    expect(compared([windowPage([{ id: "later" }])], whole.slice(0, 1))).toEqual([["old"], null]);
+    const withGap = (kind: WarehouseWindowReport["gaps"][number]["kind"]) => ({ ...windowPage([]), gaps: [{ kind }] }) as unknown as WarehouseWindowReport;
+    for (const kind of ["no-published-analyses", "raw-without-published-analysis"] as const) expect(compared([withGap(kind)], whole)).toEqual([null, []]);
+    expect(compared([withGap("unplaced-native-clock")], whole)).toEqual([["old", "later"], []]);
   });
 });

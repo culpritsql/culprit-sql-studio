@@ -90,6 +90,11 @@ test("a pinned window lists the queries the server judged slower", async ({ page
   await expect(compared).toContainText("1 slower query");
   await expect(compared.locator("script")).toHaveCount(0);
   const { comparisons, windows } = await archiveState(page);
+  const pages = windows.slice(2).map(({ request }) => [request.window.from, request.after !== null]);
+  expect(pages).toEqual([
+    ["2026-11-22T09:00:00.000Z", false], ["2026-11-22T09:00:00.000Z", true],
+    ["2026-11-22T10:00:00.000Z", false], ["2026-11-22T10:00:00.000Z", true],
+  ]);
   expect(comparisons.map(({ request }) => request)).toEqual([{
     resource: windows[1]!.request.resource,
     baseline: { from: "2026-11-22T09:00:00.000Z", until: "2026-11-22T10:00:00.000Z" },

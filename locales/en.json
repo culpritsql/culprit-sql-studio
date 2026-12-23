@@ -7640,6 +7640,7 @@
   "ui.archives.welcome.saved": "Saved archives",
   "ui.archives.window_compare.clear_baseline": "Clear baseline",
   "ui.archives.window_compare.new_findings": "New findings in current window",
+  "ui.archives.window_compare.partial": "Some analyses of these windows were not read. A finding seen in only one window is left out if the other window may hold it too.",
   "ui.archives.window_compare.pin_baseline": "Pin as baseline window",
   "ui.archives.window_compare.pinned_baseline": "Baseline window ({from} → {until})",
   "ui.archives.window_compare.resolved_findings": "Findings only in baseline window",

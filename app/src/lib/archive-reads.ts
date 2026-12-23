@@ -2,18 +2,21 @@ import type { PublishedDatabaseResource } from "../gen/PublishedDatabaseResource
 import type { PublishedResourceRequest } from "../gen/PublishedResourceRequest";
 import type { PublishedResources } from "../gen/PublishedResources";
 import type { PublishedResourceSelector } from "../gen/PublishedResourceSelector";
+import type { PublishedResourceWindow } from "../gen/PublishedResourceWindow";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import type { WarehouseFleetReport } from "../gen/WarehouseFleetReport";
 import type { WarehouseFleetRequest } from "../gen/WarehouseFleetRequest";
 import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
 import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
+import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
 import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
 import type { WarehousesApi } from "./api/warehouses";
 import { type ArtifactSelection, artifactRequest, matchesArtifactRequest } from "./archive-artifacts";
 import { matchesFleetRequest } from "./archive-fleet";
 import { archiveSearchWindowInputs, archiveTimeInput, archiveUtcInput } from "./archive-time";
-import { matchesComparisonRequest, matchesWindowRequest } from "./archive-window";
+import { matchesComparisonRequest, matchesWindowRequest, nextWindowPage } from "./archive-window";
+import { compareArchivedFindings } from "./archive-window-compare";
 import { t } from "./i18n";
 
 export type ArchiveLoader = (signal?: AbortSignal) => Promise<ArchiveReader>;
@@ -24,6 +27,9 @@ export const EMPTY_RANGE: RangeInputs = { from: "", until: "" };
 const RESOURCE_PAGE_ROWS = 32;
 const FLEET_PAGE_ROWS = 24;
 const DEFAULT_FLEET_MAX_AGE_SECONDS = 1800;
+/** A comparison reads at most 32 published analyses of a window. Beyond that it says that it's partial. */
+const COMPARED_PAGE_ROWS = 8;
+const COMPARED_PAGES = 4;
 
 export type BrowseMode = "fleet" | "publications";
 export type BrowseRequest =
@@ -138,6 +144,21 @@ export async function readWindowComparison({ load, connection }: ArchiveSource, 
   signal.throwIfAborted();
   const comparison = await client.warehouseWindowComparison(connection, request, signal);
   return verified(comparison, matchesComparisonRequest(comparison, request));
+}
+
+/** What was found in only one of the two windows, from every published page of both. */
+export async function readFindingsComparison(source: ArchiveSource, { baseline, recent, ...shared }: WarehouseWindowComparisonQuery, signal: AbortSignal) {
+  const pagesOf = async (window: PublishedResourceWindow) => {
+    const pages: WarehouseWindowReport[] = [];
+    let request: WarehouseWindowQuery | null = { ...shared, window, view: "published-answers", page_rows: COMPARED_PAGE_ROWS, after: null };
+    while (request && pages.length < COMPARED_PAGES) {
+      const page: WarehouseWindowReport = await readWindow(source, request, signal);
+      pages.push(page);
+      request = nextWindowPage(page);
+    }
+    return pages;
+  };
+  return compareArchivedFindings(await pagesOf(baseline), await pagesOf(recent));
 }
 
 export type Investigation = { kind: "incident"; at: string } | { kind: "window"; query: WarehouseWindowQuery };

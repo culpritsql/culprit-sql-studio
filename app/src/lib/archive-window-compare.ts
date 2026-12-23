@@ -2,6 +2,22 @@ import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowCompa
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
 
 type DerivedFinding = WarehouseWindowReport["published"][number]["findings"][number]["finding"];
+type WindowGap = WarehouseWindowReport["gaps"][number]["kind"];
+
+/** With which gaps a window can lack a finding that nobody saw. A new kind doesn't compile until somebody decides. */
+const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
+  "no-published-originals": true, // nothing was collected, so nothing shows that a finding is gone
+  "no-published-analyses": true,
+  "more-published-analyses": false, // only says that a next page follows
+  "publication-discovery": true,
+  "original-limit": true,
+  "unsupported-original": true,
+  "original-unavailable": true,
+  "unplaced-native-clock": false, // the analysis was read; one with several inputs never has a single time
+  "raw-without-published-analysis": true, // collected data that nobody analyzed can hold the finding
+  "unavailable-analysis-inputs": true,
+  "incomplete-published-analysis": true,
+};
 
 /** Both windows are read again up to the newer report's cutoff, so neither one knows more than the other. */
 export function windowComparisonRequest(baseline: WarehouseWindowReport, current: WarehouseWindowReport): WarehouseWindowComparisonQuery {
@@ -9,15 +25,25 @@ export function windowComparisonRequest(baseline: WarehouseWindowReport, current
   return { resource, baseline: baseline.request.window, recent, as_of };
 }
 
-function activeFindings(report: WarehouseWindowReport): Map<string, DerivedFinding> {
-  const findings = report.published.flatMap((analysis) => analysis.findings.map((row) => row.finding));
+/** The pages read of one window, first to last. */
+type WindowPages = readonly WarehouseWindowReport[];
+
+function activeFindings(pages: WindowPages): Map<string, DerivedFinding> {
+  const findings = pages.flatMap((page) => page.published).flatMap((analysis) => analysis.findings.map((row) => row.finding));
   return new Map(findings.filter(({ finding }) => !finding.inactive).map((row) => [row.finding.id, row]));
 }
 
-/** The findings only one of two window reports of the same database shows. */
-export function compareArchivedFindings(baseline: WarehouseWindowReport, current: WarehouseWindowReport) {
+const readInFull = (pages: WindowPages) =>
+  pages.at(-1)?.next === null && !pages.some((page) => page.gaps.some((gap) => HIDES_FINDINGS[gap.kind]));
+
+/** The active findings that only one of two windows shows. `null` when the other window wasn't read in full: the
+ * finding may stand on a page that nobody read. */
+export function compareArchivedFindings(baseline: WindowPages, current: WindowPages) {
   const before = activeFindings(baseline), after = activeFindings(current);
   const onlyIn = (findings: Map<string, DerivedFinding>, other: Map<string, DerivedFinding>) =>
     [...findings].flatMap(([id, finding]) => other.has(id) ? [] : [finding]);
-  return { newFindings: onlyIn(after, before), resolvedFindings: onlyIn(before, after) };
+  return {
+    newFindings: readInFull(baseline) ? onlyIn(after, before) : null,
+    resolvedFindings: readInFull(current) ? onlyIn(before, after) : null,
+  };
 }
