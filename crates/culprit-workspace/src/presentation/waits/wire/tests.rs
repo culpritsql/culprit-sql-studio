@@ -80,6 +80,7 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
             healthy: Some(culprit_model::LocalizedText::engine("raw-healthy-canary")),
             status: culprit_model::resources::SignalStatus::Good,
             measurement_scope: None,
+            limit: None,
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
@@ -210,6 +211,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         healthy: Some(culprit_model::LocalizedText::engine("raw-saved-healthy-canary")),
         status: culprit_model::resources::SignalStatus::Good,
         measurement_scope: None,
+        limit: None,
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
     let roster = culprit_portable_roster::builtin_roster();

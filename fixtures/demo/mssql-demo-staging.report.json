@@ -3465,6 +3465,10 @@
             "kind": "text",
             "text": "CPU used against its limit"
           },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
+          },
           "scope": "last-hour",
           "status": "good",
           "unit": "percent",
@@ -3578,6 +3582,10 @@
             "kind": "text",
             "text": "Data I/O (accounting unknown)"
           },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
+          },
           "scope": "last-hour",
           "status": "info",
           "unit": "percent",
@@ -3685,6 +3693,10 @@
           "label_message": {
             "kind": "text",
             "text": "Log throughput used against its limit"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.375
           },
           "scope": "last-hour",
           "status": "bad",
@@ -3794,6 +3806,10 @@
             "kind": "text",
             "text": "Worker slots used against their limit"
           },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
+          },
           "scope": "last-hour",
           "status": "good",
           "unit": "percent",
@@ -3896,6 +3912,10 @@
           "label_message": {
             "kind": "text",
             "text": "Memory allocated against its limit"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
           },
           "scope": "last-hour",
           "status": "info",

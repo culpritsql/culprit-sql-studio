@@ -120,7 +120,7 @@ fn node(node: &BlockNode) -> Result<Value> {
 }
 
 /// A measured signal, without the messages that translate it.
-const SIGNAL: &[&str] = &["key", "label", "value", "unit", "scope", "healthy", "status", "measurement_scope"];
+const SIGNAL: &[&str] = &["key", "label", "value", "unit", "scope", "healthy", "status", "measurement_scope", "limit"];
 
 /// A live sample of the waits.
 pub fn wait_sample(sample: &super::waits::wire::PublishedSample) -> Result<Value> {

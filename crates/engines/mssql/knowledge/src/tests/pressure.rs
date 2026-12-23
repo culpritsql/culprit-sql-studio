@@ -3,7 +3,7 @@ use culprit_model::{
     MeasurementScope, Severity,
     catalog::Setting,
     finding::Finding,
-    resources::{DataIoAccounting, ResourceSample, Signal, SignalUnit, signal_id},
+    resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalUnit, signal_id},
     waits::{SignalScope, WaitClass, WaitStat},
     workload::QueryFamily,
 };
@@ -14,7 +14,7 @@ use crate::{
     memory_queue::MemoryQueueDiagnosis,
     pressure_checks::{
         compile_pressure::CompilePressureDiagnosis, sync_stats_refresh::SyncStatsRefreshDiagnosis,
-        tier_limit::TierLimitDiagnosis,
+        tier_limit::TierLimitDiagnosis, utilization::signals::refresh,
     },
 };
 
@@ -86,7 +86,7 @@ fn memory_waits(an_hour: f64, share: f64) -> Vec<Finding> {
 }
 
 /// Samples taken every 15 seconds, `at_limit` of them with the processor at its cap.
-fn cpu_at_its_cap(at_limit: usize, samples: usize) -> Vec<Finding> {
+fn cpu_samples(at_limit: usize, samples: usize) -> Vec<ResourceSample<()>> {
     let samples = (0..samples).map(|sample| ResourceSample {
         measurement: (),
         data_io_accounting: DataIoAccounting::Unknown,
@@ -97,7 +97,22 @@ fn cpu_at_its_cap(at_limit: usize, samples: usize) -> Vec<Finding> {
         memory_pct: None,
         workers_pct: None,
     });
-    findings(&healthy().with(|fields| fields.resources = samples.collect()).admit(), &TierLimitDiagnosis)
+    samples.collect()
+}
+
+fn cpu_at_its_cap(at_limit: usize, samples: usize) -> Vec<Finding> {
+    let samples = cpu_samples(at_limit, samples);
+    findings(&healthy().with(|fields| fields.resources = samples).admit(), &TierLimitDiagnosis)
+}
+
+/// The app draws its line there and says this share, instead of working out its own.
+#[test]
+fn a_capped_resource_says_how_often_it_was_at_its_limit() {
+    let samples = cpu_samples(30, 120);
+    let mut signals = Vec::new();
+    refresh(&samples, &samples[119].at, None, &mut signals);
+    let [cpu] = &signals[..] else { panic!("only the processor was measured") };
+    assert_eq!(cpu.limit, Some(LimitUse { from: 95.0, share: 0.25 }));
 }
 
 #[test]

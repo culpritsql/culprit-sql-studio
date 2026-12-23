@@ -42,6 +42,7 @@ IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
+LimitUse.ts
 LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlAnswer.ts

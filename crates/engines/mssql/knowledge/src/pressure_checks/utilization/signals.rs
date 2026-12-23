@@ -2,7 +2,7 @@
 
 use super::{Dimension, MIN_SECONDS, NEAR_LIMIT_PERCENT, ResourceUsage, WATCH_SHARE};
 use culprit_model::i18n::{Message, recipe};
-use culprit_model::resources::{DataIoAccounting, ResourceSample, Signal, SignalStatus, SignalUnit};
+use culprit_model::resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalStatus, SignalUnit};
 use culprit_model::{Severity, SignalScope, format, t};
 
 /// Retire previously derived gauges even when this selection has no usable samples.
@@ -59,6 +59,7 @@ impl Dimension {
             Self::Workers => t!("health.resource.label.workers_use"),
             Self::Memory => t!("health.resource.label.memory_use"),
         };
+        let limit = LimitUse { from: NEAR_LIMIT_PERCENT, share: usage.at_limit };
         let used = recipe(|| {
             let span = culprit_model::span::span_words(usage.hours);
             let coverage = selected
@@ -67,8 +68,8 @@ impl Dimension {
                 t!("health.resource.average", span = &span, peak = format::percent_value(usage.peak)),
                 t!(
                     "health.resource.at_limit",
-                    limit = format::percent(NEAR_LIMIT_PERCENT / 100.0),
-                    share = format::percent(usage.at_limit)
+                    limit = format::percent(limit.from / 100.0),
+                    share = format::percent(limit.share)
                 ),
                 if matches!(self, Self::Memory) {
                     t!("health.resource.memory")
@@ -87,6 +88,7 @@ impl Dimension {
         Signal {
             healthy: Some(healthy.into()),
             status: self.status(data_io, usage),
+            limit: Some(limit),
             ..Signal::new(
                 self.key(),
                 &label,

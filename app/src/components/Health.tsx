@@ -142,7 +142,6 @@ function HealthSignals({ signals, uptimeHours, engineLabel }: { signals: Signal[
 
 const VW = 600;
 const VH = 120;
-const LIMIT = 95;
 
 type Pick = (s: ResourceSample) => number | null;
 
@@ -169,6 +168,8 @@ const timeFmt = () => dateFormat({ timeZone: "UTC", hour: "2-digit", minute: "2-
 
 export function ResourceCharts({ samples, signals }: { samples: ResourceSample[]; signals: Signal[] }) {
   const times = samples.map((s) => Date.parse(s.at));
+  const limit = signals.find((s) => s.limit)?.limit;
+  const method = [t("ui.health.limits_method"), limit ? t("ui.health.limits_line", { limit: percentValue(limit.from) }) : null].filter(Boolean).join(" ");
   return (
     <section className="resource-charts">
       <div className="resource-head">
@@ -176,18 +177,18 @@ export function ResourceCharts({ samples, signals }: { samples: ResourceSample[]
         <span className="muted">
           {t("ui.health.limits_about", { from: timeFmt().format(times[0]!), to: timeFmt().format(times[times.length - 1]!) })}
         </span>
-        <InfoTip text={t("ui.health.limits_method")} label={t("ui.common.how_measured")} />
+        <InfoTip text={method} label={t("ui.common.how_measured")} />
       </div>
       <div className="resource-grid">
         {dimensions(samples).map((d) => (
-          <ResourceChart key={d.key} label={d.label} qualification={d.qualification} status={signals.find((s) => s.key === d.signalKey)?.status ?? "info"} times={times} values={samples.map(d.pick)} />
+          <ResourceChart key={d.key} label={d.label} qualification={d.qualification} signal={signals.find((s) => s.key === d.signalKey)} times={times} values={samples.map(d.pick)} />
         ))}
       </div>
     </section>
   );
 }
 
-function ResourceChart({ label, qualification, status, times, values }: { label: string; qualification?: string; status: SignalStatus; times: number[]; values: (number | null)[] }) {
+function ResourceChart({ label, qualification, signal, times, values }: { label: string; qualification?: string; signal?: Signal; times: number[]; values: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const known = values.filter((v): v is number => v != null);
   if (known.length < 4) return null;
@@ -198,7 +199,7 @@ function ResourceChart({ label, qualification, status, times, values }: { label:
   const points = values.map((v, i) => (v == null ? null : [x(times[i]!), y(v)] as const)).filter((p): p is readonly [number, number] => p != null);
   const line = points.map(([px, py], i) => `${i ? "L" : "M"}${svgPoint(px, py)}`).join("");
   const area = `${line}L${points[points.length - 1]![0]},${VH}L${points[0]![0]},${VH}Z`;
-  const atLimit = known.filter((v) => v >= LIMIT).length / known.length;
+  const limit = signal?.limit;
   const peakIndex = values.reduce<number>((best, v, i) => (v != null && v > (values[best] ?? -1) ? i : best), 0);
   const peak = values[peakIndex] ?? 0;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => from + f * (to - from));
@@ -216,12 +217,12 @@ function ResourceChart({ label, qualification, status, times, values }: { label:
     <div className="resource-chart">
       <div className="resource-chart-head">
         <div className="resource-label">
-          <i className={`sig-dot ${status}`} /> {label}
+          <i className={`sig-dot ${signal?.status ?? "info"}`} /> {label}
           {qualification && <InfoTip text={qualification} label={t("ui.common.how_measured")} />}
         </div>
         <span className="resource-sentence">
-          {atLimit >= 0.01
-            ? tx("ui.health.at_limit", {}, { share: <b>{percent(atLimit)}</b> })
+          {limit && limit.share >= 0.01
+            ? tx("ui.health.at_limit", { limit: percentValue(limit.from) }, { share: <b>{percent(limit.share)}</b> })
             : t("ui.health.recorded_peak", { peak: percentValue(peak) })}
         </span>
       </div>
@@ -232,16 +233,16 @@ function ResourceChart({ label, qualification, status, times, values }: { label:
           <span style={{ top: "100%" }}>0</span>
         </div>
         <div className="resource-canvas">
-          <svg viewBox={`0 0 ${VW} ${VH}`} preserveAspectRatio="none" role="img" aria-label={t("ui.health.chart_label", { dimension: label, share: percent(atLimit), peak: percentValue(peak) })}>
+          <svg viewBox={`0 0 ${VW} ${VH}`} preserveAspectRatio="none" role="img" aria-label={limit ? t("ui.health.chart_label", { dimension: label, limit: percentValue(limit.from), share: percent(limit.share), peak: percentValue(peak) }) : t("ui.health.chart_label_peak", { dimension: label, peak: percentValue(peak) })}>
             <line className="grid" x1="0" x2={VW} y1={y(50)} y2={y(50)} />
             <line className="grid" x1="0" x2={VW} y1={y(100)} y2={y(100)} />
-            <line className="limit" x1="0" x2={VW} y1={y(LIMIT)} y2={y(LIMIT)} />
+            {limit && <line className="limit" x1="0" x2={VW} y1={y(limit.from)} y2={y(limit.from)} />}
             <path className="area" d={area} />
             <path className="line" d={line} vectorEffect="non-scaling-stroke" />
             {hover != null && <line className="cursor" x1={x(times[hover]!)} x2={x(times[hover]!)} y1="0" y2={VH} vectorEffect="non-scaling-stroke" />}
           </svg>
           <span className="peak" style={{ left: `${(x(times[peakIndex]!) / VW) * 100}%`, top: `${(y(peak) / VH) * 100}%` }} title={t("ui.health.peak", { peak: percentValue(peak), time: timeFmt().format(times[peakIndex]!) })} />
-          <span className="limit-label">95%</span>
+          {limit && <span className="limit-label">{percentValue(limit.from)}</span>}
           {hover != null && hv != null && (
             <span className="readout" style={{ left: `${(x(times[hover]!) / VW) * 100}%` }}>
               <b>{percentValue(hv)}</b> {timeFmt().format(times[hover]!)}

@@ -427,7 +427,21 @@ pub struct Signal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub measurement_scope: Option<crate::MeasurementScope>,
+    /// For a resource with a cap: how often it reached it. `None` for every other number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<LimitUse>,
     pub label_message: crate::i18n::Message,
+}
+
+/// How often a capped resource ran at its limit.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct LimitUse {
+    /// The percentage of the limit from which the resource counts as at it.
+    pub from: f64,
+    /// The share of the samples that reached it, from 0 to 1.
+    pub share: f64,
 }
 
 impl Signal {
@@ -459,6 +473,7 @@ impl Signal {
             healthy: None,
             status: SignalStatus::Info,
             measurement_scope: None,
+            limit: None,
             label_message: message,
         }
     }

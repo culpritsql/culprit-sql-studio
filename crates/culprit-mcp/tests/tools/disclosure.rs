@@ -1820,6 +1820,7 @@ impl ProviderReads for CanarySweepProvider {
                 )),
                 status: culprit_model::resources::SignalStatus::Good,
                 measurement_scope: None,
+                limit: None,
                 label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
             }],
             active_sessions: Some(1.0),

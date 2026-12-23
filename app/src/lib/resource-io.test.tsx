@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ResourceCharts } from "../components/Health";
+import type { Signal } from "../gen/Signal";
 import type { Snapshot } from "../gen/Snapshot";
 import { t } from "./i18n";
 
@@ -41,4 +42,19 @@ test("pool/unknown accounting remains unknown even alongside known local SSD sam
   const html = renderToStaticMarkup(<ResourceCharts samples={[...samples("unknown"), ...samples("compute-local-ssd")]} signals={[]} />);
   expect(html.match(/class="resource-chart"/g)?.length).toBe(2);
   expect(html).toContain(t("core.resource_io.unknown.meaning"));
+});
+
+test("a chart draws the limit and says the share that came with its signal, and nothing without one", () => {
+  const signal: Signal = {
+    key: "data-io", label: "Data I/O", label_message: { kind: "text", text: "Data I/O" },
+    value: 60, unit: "percent", scope: "last-hour", healthy: null, status: "watch", limit: { from: 80, share: 0.25 },
+  };
+  const html = renderToStaticMarkup(<ResourceCharts samples={samples("data-files")} signals={[signal]} />);
+  expect(html).toContain('class="limit-label">80%<');
+  expect(html).toContain("At or above 80% in <b>25%</b> of recorded samples");
+  expect(html).toContain("at or above 80% in 25% of recorded samples, peak 99%");
+
+  const without = renderToStaticMarkup(<ResourceCharts samples={samples("data-files")} signals={[]} />);
+  expect(without).not.toContain('class="limit');
+  expect(without).toContain("recorded peak 99%");
 });
