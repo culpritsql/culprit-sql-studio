@@ -190,4 +190,32 @@ mod tests {
             assert!(!context.has_session_generation_authority(&corrupt), "{corrupt:?}");
         }
     }
+
+    fn mysql() -> MysqlSessionContext {
+        MysqlSessionContext {
+            default_database: Some("session-default".into()),
+            request_schema: Some("statement-default".into()),
+            thread_type: Some("FOREGROUND".into()),
+            thread_name: Some("thread/sql/one_connection".into()),
+        }
+    }
+
+    #[test]
+    fn native_thread_class_and_type_are_required_for_client_eligibility_independently_of_labels() {
+        for (kind, name, command, expected) in [
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Query"), true),
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Sleep"), true),
+            (Some("BACKGROUND"), Some("thread/sql/one_connection"), Some("Query"), false),
+            (Some("FOREGROUND"), Some("thread/sql/slave_sql"), Some("Query"), false),
+            (Some("FOREGROUND"), None, Some("Query"), false),
+            (None, Some("thread/sql/one_connection"), Some("Query"), false),
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Binlog Dump"), false),
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("future command"), false),
+        ] {
+            let mut native = mysql();
+            native.thread_type = kind.map(str::to_owned);
+            native.thread_name = name.map(str::to_owned);
+            assert_eq!(native.is_client_thread(command), expected, "{kind:?}/{name:?}/{command:?}");
+        }
+    }
 }

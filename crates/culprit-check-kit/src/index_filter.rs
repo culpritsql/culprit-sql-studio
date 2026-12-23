@@ -327,4 +327,18 @@ mod tests {
             assert!(filter_equalities(&format!("tenant = {value}")).is_none(), "{value}");
         }
     }
+
+    #[test]
+    fn filters_made_of_literal_equalities() {
+        let pairs =
+            |f: &str| filter_equalities(f).map(|v| v.into_iter().map(|(c, l)| format!("{c}={l}")).collect::<Vec<_>>());
+        assert_eq!(pairs("([is_deleted]=(0))"), Some(vec!["is_deleted=0".to_string()]));
+        assert_eq!(
+            pairs("([status]='open' AND [kind]=(2))"),
+            Some(vec!["status='open'".to_string(), "kind=2".to_string()])
+        );
+        assert_eq!(pairs("([customer_id] IS NOT NULL)"), None);
+        assert_eq!(pairs("([is_deleted]=(0) AND [due_at]>=getdate())"), None);
+        assert_eq!(pairs("([status]<>'closed')"), None);
+    }
 }

@@ -25,7 +25,7 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, DeadlockEvent, EventHistoryDescription, NativeReadContext, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, SampleHistoryDescription, SourcePartition, StatementCounter, StatementCounterSample,
+    QueryHistoryPopulationBinding, SampleHistoryDescription, SourcePartition,
 };
 
 fn reference(id: &str) -> NativeDefinitionReference {
@@ -189,29 +189,6 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
         .is_none()
     );
 }
-#[test]
-fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
-    let sample = StatementCounterSample {
-        member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
-        identity: NativeQueryIdentity { query_id: "digest".into(), qualifiers: Default::default() },
-        scope: culprit_model::MeasurementScope::Node,
-        observed_at: culprit_model::UtcInstant::parse("2026-11-11T00:00:00Z").unwrap(),
-        reset: culprit_model::time::ResetMarker::Unknown,
-        totals: vec![StatementCounter {
-            key: RuntimeMetricKey::Duration,
-            unit: RuntimeMetricUnit::Picoseconds,
-            total: MeasurementValue::count(u64::MAX),
-        }],
-        distributions: vec![],
-    };
-    assert!(sample.is_valid());
-    let encoded = serde_json::to_value(&sample).unwrap();
-    assert_eq!(encoded["scope"], "node");
-    assert_eq!(encoded["totals"][0]["unit"]["kind"], "picoseconds");
-    assert_eq!(encoded["totals"][0]["total"]["value"], u64::MAX.to_string());
-    assert_eq!(serde_json::from_value::<StatementCounterSample>(encoded).unwrap(), sample);
-}
-
 #[test]
 fn sql_markers_in_literals_never_change_statement_provenance() {
     let roster = culprit_portable_roster::builtin_roster();

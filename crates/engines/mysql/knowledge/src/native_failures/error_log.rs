@@ -176,3 +176,6 @@ fn bounded_label(value: &str, max_characters: usize) -> bool {
 }
 
 pub type MysqlErrorLogSnapshot = culprit_model::native_failures::NativeFailureBatch<MysqlErrorLogObservation>;
+
+#[cfg(test)]
+mod tests;

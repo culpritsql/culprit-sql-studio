@@ -405,4 +405,15 @@ mod tests {
         assert!(!rewritten(100_000.0 * INDEX_KEEPS_AT_MOST));
         assert!(rewritten(100_000.0 * INDEX_KEEPS_AT_MOST + 1.0));
     }
+
+    #[test]
+    fn an_or_across_tables_is_told_from_one_within_a_table() {
+        assert!(or_across_tables("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))"));
+        assert!(or_across_tables(
+            "[db].[app].[messages].[tenant_id]=[@par0] OR [db].[app].[conversations].[account_id]=[@par1]"
+        ));
+        assert!(!or_across_tables("((a.status = 1) OR (a.status = 2)) AND b.id = a.owner_id"));
+        assert!(!or_across_tables("(s.label = 'black or white') AND (a.id = s.app_id)"));
+        assert!(!or_across_tables("(a.deleted_at IS NULL)"));
+    }
 }

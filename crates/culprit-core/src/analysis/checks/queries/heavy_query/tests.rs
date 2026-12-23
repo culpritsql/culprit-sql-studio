@@ -9,7 +9,7 @@ use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, QueryProof, Remedy, RunsLever, TitleForm, Verify, WaitOn,
-    WaitWords, dominant_wait, or_across_tables, rows_labels, session_fix,
+    WaitWords, dominant_wait, rows_labels, session_fix,
 };
 use culprit_model::fix::Fix;
 use culprit_model::format;
@@ -673,17 +673,6 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     }
     crate::analysis::plan_fixture::edit(&mut plan, |fixture| seek(&mut fixture.root));
     assert!(runs_cheaply(&plan));
-}
-
-#[test]
-fn an_or_across_tables_is_told_from_one_within_a_table() {
-    assert!(or_across_tables("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))"));
-    assert!(or_across_tables(
-        "[db].[app].[messages].[tenant_id]=[@par0] OR [db].[app].[conversations].[account_id]=[@par1]"
-    ));
-    assert!(!or_across_tables("((a.status = 1) OR (a.status = 2)) AND b.id = a.owner_id"));
-    assert!(!or_across_tables("(s.label = 'black or white') AND (a.id = s.app_id)"));
-    assert!(!or_across_tables("(a.deleted_at IS NULL)"));
 }
 
 #[test]

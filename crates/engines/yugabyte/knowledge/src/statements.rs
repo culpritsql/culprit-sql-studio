@@ -470,4 +470,27 @@ mod tests {
         let spaced = QuotedRelation::qualified(profile, "stats views", "gv$pg_settings").unwrap();
         assert!(global_metric_settings_sql(&spaced).contains(r#"FROM "stats views"."gv$pg_settings""#));
     }
+
+    #[test]
+    fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
+        let sample = StatementCounterSample {
+            member: crate::statements::node_member("0123456789abcdef0123456789abcdef"),
+            identity: NativeQueryIdentity { query_id: "digest".into(), qualifiers: Default::default() },
+            scope: culprit_model::MeasurementScope::Node,
+            observed_at: culprit_model::UtcInstant::parse("2026-11-11T00:00:00Z").unwrap(),
+            reset: culprit_model::time::ResetMarker::Unknown,
+            totals: vec![StatementCounter {
+                key: RuntimeMetricKey::Duration,
+                unit: RuntimeMetricUnit::Picoseconds,
+                total: MeasurementValue::count(u64::MAX),
+            }],
+            distributions: vec![],
+        };
+        assert!(sample.is_valid());
+        let encoded = serde_json::to_value(&sample).unwrap();
+        assert_eq!(encoded["scope"], "node");
+        assert_eq!(encoded["totals"][0]["unit"]["kind"], "picoseconds");
+        assert_eq!(encoded["totals"][0]["total"]["value"], u64::MAX.to_string());
+        assert_eq!(serde_json::from_value::<StatementCounterSample>(encoded).unwrap(), sample);
+    }
 }

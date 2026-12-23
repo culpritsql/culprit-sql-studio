@@ -3,7 +3,6 @@ use super::{
     Snapshot, counters_may_be_reset, duplicate_index, filtered_scan, unindexed_fk, unused_index, watched_long_enough,
     widen_fix, widen_index, write_cost, write_cost_of,
 };
-use culprit_check_kit::index_filter::filter_equalities;
 use culprit_check_kit::index_remedy::ExistingIndexAdvice as Widening;
 use culprit_model::plan::NodeKind;
 mod filter_proof;
@@ -121,20 +120,6 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     );
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains("private-alpha") && !output.contains("private-beta"));
-}
-
-#[test]
-fn filters_made_of_literal_equalities() {
-    let pairs =
-        |f: &str| filter_equalities(f).map(|v| v.into_iter().map(|(c, l)| format!("{c}={l}")).collect::<Vec<_>>());
-    assert_eq!(pairs("([is_deleted]=(0))"), Some(vec!["is_deleted=0".to_string()]));
-    assert_eq!(
-        pairs("([status]='open' AND [kind]=(2))"),
-        Some(vec!["status='open'".to_string(), "kind=2".to_string()])
-    );
-    assert_eq!(pairs("([customer_id] IS NOT NULL)"), None);
-    assert_eq!(pairs("([is_deleted]=(0) AND [due_at]>=getdate())"), None);
-    assert_eq!(pairs("([status]<>'closed')"), None);
 }
 
 #[test]
