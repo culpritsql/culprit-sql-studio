@@ -121,24 +121,9 @@ impl Investigations {
             return Ok(());
         }
         let stopped = CancellationToken::new();
-        let finished = CancellationToken::new();
-        let work = async {
-            let result = self
-                .maintain(&mut QueueOwners { backend, journal, storage, scheduler }, started, &stopped, intents)
-                .await;
-            finished.cancel();
-            result
-        };
-        let relay = async {
-            tokio::select! { biased;
-                _ = cancellation.cancelled() => stopped.cancel(),
-                _ = tokio::time::sleep(planning::PLANNING_TIME) => stopped.cancel(),
-                _ = finished.cancelled() => {},
-            }
-        };
-        // Read cancellation is cooperative; an already-started cache/journal mutation retains its owner.
-        let (result, ()) = tokio::join!(work, relay);
-        result
+        let mut owners = QueueOwners { backend, journal, storage, scheduler };
+        let work = Box::pin(self.maintain(&mut owners, started, &stopped, intents));
+        planning::within(planning::PLANNING_TIME, cancellation, &stopped, work).await
     }
 
     async fn maintain(

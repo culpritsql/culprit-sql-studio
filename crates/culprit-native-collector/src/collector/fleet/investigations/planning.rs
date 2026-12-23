@@ -24,6 +24,7 @@ use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{ActivityCondition, collector_fleet::MAX_FLEET_TARGETS};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    pin::Pin,
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -55,6 +56,7 @@ struct EvidencePlanner<'a> {
     execution_owners: BTreeMap<String, SourceReadExecutionScope>,
 }
 
+#[derive(Clone)]
 struct SelectedRoute {
     recipe: RecipeDescriptor,
     component: ComponentVersion,
@@ -76,6 +78,7 @@ impl EpisodeQuestion<'_> {
     }
 }
 
+/// The idle round over every saved incident. It goes on where the last one stopped.
 pub(super) async fn prepare(
     backend: &dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &FleetJournal,
@@ -92,201 +95,257 @@ pub(super) async fn prepare(
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let stopped = CancellationToken::new();
+    let work = Box::pin(bounded(Round::new(backend, journal, recovery, targets, bindings, &stopped), outbox));
+    match within(PLANNING_TIME, cancellation, &stopped, work).await {
+        Ok(_) if cancellation.is_cancelled() => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+/// Stops the work through its own token when the time is up. A cache commit that has begun is awaited, never dropped
+/// to satisfy a timer; there is no detached cancellation task or native source future here.
+/// The work is boxed, because every future around it would otherwise hold a copy of the whole round on the stack.
+pub(super) async fn within<T>(
+    limit: Duration,
+    cancellation: &CancellationToken,
+    stopped: &CancellationToken,
+    work: Pin<Box<impl Future<Output = T>>>,
+) -> T {
     let finished = CancellationToken::new();
     let work = async {
-        let result = bounded(backend, journal, outbox, recovery, targets, bindings, &stopped).await;
+        let result = work.await;
         finished.cancel();
         result
     };
     let relay = async {
         tokio::select! { biased;
             _ = cancellation.cancelled() => stopped.cancel(),
-            _ = tokio::time::sleep(PLANNING_TIME) => stopped.cancel(),
+            _ = tokio::time::sleep(limit) => stopped.cancel(),
             _ = finished.cancelled() => {},
         }
     };
-    // Cancel read-only recovery work through its owner. A cache commit already begun is awaited, never dropped
-    // to satisfy a planner timer; there is no detached cancellation task or native source future here.
-    let (result, ()) = tokio::join!(work, relay);
-    match result {
-        Ok(_) if cancellation.is_cancelled() => Ok(Vec::new()),
-        result => result,
-    }
+    tokio::join!(work, relay).0
 }
 
-async fn bounded(
-    backend: &dyn FleetBackend<BuiltinCaptureFiles>,
-    journal: &FleetJournal,
-    outbox: &mut Outbox,
-    recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    targets: &[FleetTarget],
-    bindings: &RouteBindings,
-    cancellation: &CancellationToken,
-) -> Result<Vec<PreparedInvestigation>> {
-    let mut prepared = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut populations = BTreeSet::new();
-    let mut routes = BTreeMap::new();
-    let position = bindings.planning_position();
-    let mut cursor = position.checkpoint;
-    let mut offset = position.episode;
-    let mut resume_target = position.target;
-    let mut resume_question = position.question;
+async fn bounded(mut round: Round<'_>, outbox: &mut Outbox) -> Result<Vec<PreparedInvestigation>> {
+    let bindings = round.bindings;
+    let mut place = bindings.planning_position();
     let mut scanned = 0;
-    let mut questions = 0;
-    let mut evidence = EvidencePlanner {
-        backend,
-        journal,
-        recovery,
-        cancellation,
-        population_frames: BTreeMap::new(),
-        execution_owners: BTreeMap::new(),
-    };
     for _ in 0..MAX_CHECKPOINTS_PER_PASS {
-        if cancellation.is_cancelled() {
+        if round.is_stopped() {
             break;
         }
-        let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, cursor.as_deref(), 1).await?;
+        let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, place.checkpoint.as_deref(), 1).await?;
         let Some(checkpoint) = page.checkpoints.first() else {
             bindings.set_planning_position(PlanningPosition::default());
             break;
         };
-        while offset < checkpoint.episodes.len() {
-            if cancellation.is_cancelled() || scanned == MAX_EPISODES_PER_PASS || questions == MAX_QUESTIONS_PER_PASS {
-                return Ok(prepared);
+        while place.episode < checkpoint.episodes.len() {
+            if round.is_over() || scanned == MAX_EPISODES_PER_PASS {
+                return Ok(round.prepared);
             }
-            let episode = &checkpoint.episodes[offset];
             scanned += 1;
-            let available = possible_questions(episode);
-            if episode.has_owed_question() && !available.is_empty() {
-                let selectors = available.iter().map(|question| question.selector()).collect::<Vec<_>>();
-                let mut selected_resources = BTreeSet::new();
-                'targets: for (target_index, target) in targets.iter().enumerate().skip(resume_target) {
-                    if cancellation.is_cancelled() || questions == MAX_QUESTIONS_PER_PASS {
-                        return Ok(prepared);
-                    }
-                    let Some(binding) = bindings.get(&target.id).filter(|binding| {
-                        binding.matches_episode(&episode.scope) && binding.observed_after(episode.last_seen_at.as_str())
-                    }) else {
-                        continue;
-                    };
-                    if binding.budget(backend, target)?.is_none() {
-                        continue;
-                    }
-                    if !selected_resources.insert(binding.source.target.telemetry_id()?) {
-                        continue;
-                    }
-                    let question_offset = if target_index == resume_target {
-                        resume_question.as_ref().map_or(0, |cursor| cursor.offset(episode, &selectors))
-                    } else {
-                        0
-                    };
-                    for question in available.iter().skip(question_offset) {
-                        if cancellation.is_cancelled() || questions == MAX_QUESTIONS_PER_PASS {
-                            return Ok(prepared);
-                        }
-                        // Each inspected question pays before metadata or recovery work. The cursor only ensures
-                        // fairness; native identity and admission are always checked again through their owners.
-                        questions += 1;
-                        let requested = question.selector();
-                        bindings.set_planning_position(PlanningPosition {
-                            checkpoint: cursor.clone(),
-                            episode: offset,
-                            target: target_index,
-                            question: Some(PlanningQuestionCursor::after(episode, requested.clone())),
-                        });
-                        let requested_key = route_key(target, &requested)?;
-                        if !routes.contains_key(&requested_key) {
-                            routes.insert(
-                                requested_key.clone(),
-                                select_route(backend, target, &binding.revision, &requested)?,
-                            );
-                        }
-                        if routes.get(&requested_key).is_none_or(Option::is_none) {
-                            continue;
-                        }
-                        if let EpisodeQuestion::Followup(stage) = question
-                            && matches!(
-                                journal.focused_stage(&stage.key(&episode.id)?).await?,
-                                Some(FocusedStage::Outstanding | FocusedStage::Completed)
-                            )
-                        {
-                            continue;
-                        }
-                        let population_stage = if requested.requires_original_population() {
-                            let stage =
-                                requested.population_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
-                            if populations.contains(&stage)
-                                || matches!(
-                                    journal.focused_stage(&stage).await?,
-                                    Some(FocusedStage::Outstanding | FocusedStage::Completed)
-                                )
-                            {
-                                continue;
-                            }
-                            Some(stage)
-                        } else {
-                            None
-                        };
-                        let Some(focus) = evidence.focus(outbox, target, episode, binding, question.clone()).await?
-                        else {
-                            continue;
-                        };
-                        // A trigger without its own original token cannot consume a valid sibling's population.
-                        if let Some(stage) = population_stage {
-                            populations.insert(stage);
-                        }
-                        let focus_selector = focus.selector();
-                        let selected_key = route_key(target, &focus_selector)?;
-                        if !routes.contains_key(&selected_key) {
-                            routes.insert(
-                                selected_key.clone(),
-                                select_route(backend, target, &binding.revision, &focus_selector)?,
-                            );
-                        }
-                        let Some(route) = routes.get(&selected_key).and_then(Option::as_ref) else {
-                            continue;
-                        };
-                        if let Some(candidate) =
-                            evidence.question(outbox, target, route, episode, binding, *focus).await?
-                            && seen.insert(candidate.intent.episode_stage_key()?)
-                        {
-                            if bindings.refusals.covers(&candidate.job.family, &candidate.route_revision) {
-                                defer_question(outbox, &candidate.intent, LACKS_PERMISSION).await?;
-                                continue;
-                            }
-                            prepared.push(candidate);
-                            break 'targets;
-                        }
-                    }
-                    bindings.set_planning_position(PlanningPosition {
-                        checkpoint: cursor.clone(),
-                        episode: offset,
-                        target: target_index + 1,
-                        question: None,
-                    });
-                    // One saved route owns each physical resource question. Refusal never probes its aliases.
-                }
+            let episode = &checkpoint.episodes[place.episode];
+            if !round.ask(outbox, episode, Some(&mut place)).await? || round.is_stopped() {
+                return Ok(round.prepared);
             }
-            if cancellation.is_cancelled() {
-                return Ok(prepared);
-            }
-            offset += 1;
-            resume_target = 0;
-            resume_question = None;
-            bindings.set_planning_position(PlanningPosition::at_episode(cursor.clone(), offset));
+            place = PlanningPosition::at_episode(place.checkpoint, place.episode + 1);
+            bindings.set_planning_position(place.clone());
             tokio::task::yield_now().await;
         }
-        cursor = page.next_cursor;
-        offset = 0;
-        resume_target = 0;
-        resume_question = None;
-        bindings.set_planning_position(PlanningPosition::at_episode(cursor.clone(), 0));
-        if cursor.is_none() {
+        place = PlanningPosition::at_episode(page.next_cursor, 0);
+        bindings.set_planning_position(place.clone());
+        if place.checkpoint.is_none() {
             break;
         }
     }
-    Ok(prepared)
+    Ok(round.prepared)
+}
+
+/// The questions of one round, within its limit.
+struct Round<'a> {
+    evidence: EvidencePlanner<'a>,
+    targets: &'a [FleetTarget],
+    bindings: &'a RouteBindings,
+    routes: BTreeMap<(String, Vec<u8>), Option<SelectedRoute>>,
+    populations: BTreeSet<String>,
+    seen: BTreeSet<String>,
+    questions: usize,
+    prepared: Vec<PreparedInvestigation>,
+}
+
+impl<'a> Round<'a> {
+    fn new(
+        backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &'a FleetJournal,
+        recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
+        targets: &'a [FleetTarget],
+        bindings: &'a RouteBindings,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
+        Self {
+            evidence: EvidencePlanner {
+                backend,
+                journal,
+                recovery,
+                cancellation,
+                population_frames: BTreeMap::new(),
+                execution_owners: BTreeMap::new(),
+            },
+            targets,
+            bindings,
+            routes: BTreeMap::new(),
+            populations: BTreeSet::new(),
+            seen: BTreeSet::new(),
+            questions: 0,
+            prepared: Vec::new(),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.evidence.cancellation.is_cancelled()
+    }
+
+    fn is_over(&self) -> bool {
+        self.is_stopped() || self.questions == MAX_QUESTIONS_PER_PASS
+    }
+
+    /// Prepares the first question that can be asked about this incident. False when the round ended before that was
+    /// known. A round that goes on later keeps its place.
+    async fn ask(
+        &mut self,
+        outbox: &mut Outbox,
+        episode: &DiagnosticEpisode,
+        mut place: Option<&mut PlanningPosition>,
+    ) -> Result<bool> {
+        let available = possible_questions(episode);
+        if !episode.has_owed_question() || available.is_empty() {
+            return Ok(true);
+        }
+        let selectors = available.iter().map(|question| question.selector()).collect::<Vec<_>>();
+        let (resume_target, resume_question) =
+            place.as_deref().map_or((0, None), |place| (place.target, place.question.clone()));
+        let (targets, bindings) = (self.targets, self.bindings);
+        let mut selected_resources = BTreeSet::new();
+        for (target_index, target) in targets.iter().enumerate().skip(resume_target) {
+            if self.is_over() {
+                return Ok(false);
+            }
+            let Some(binding) = bindings.get(&target.id).filter(|binding| {
+                binding.matches_episode(&episode.scope) && binding.observed_after(episode.last_seen_at.as_str())
+            }) else {
+                continue;
+            };
+            if binding.budget(self.evidence.backend, target)?.is_none() {
+                continue;
+            }
+            if !selected_resources.insert(binding.source.target.telemetry_id()?) {
+                continue;
+            }
+            let question_offset = if target_index == resume_target {
+                resume_question.as_ref().map_or(0, |cursor| cursor.offset(episode, &selectors))
+            } else {
+                0
+            };
+            for question in available.iter().skip(question_offset) {
+                if self.is_over() {
+                    return Ok(false);
+                }
+                // Each inspected question pays before metadata or recovery work. The cursor only ensures
+                // fairness; native identity and admission are always checked again through their owners.
+                self.questions += 1;
+                if let Some(place) = place.as_deref_mut() {
+                    place.target = target_index;
+                    place.question = Some(PlanningQuestionCursor::after(episode, question.selector()));
+                    bindings.set_planning_position(place.clone());
+                }
+                if self.can_ask(outbox, target, episode, binding, question).await? {
+                    return Ok(true);
+                }
+            }
+            if let Some(place) = place.as_deref_mut() {
+                place.target = target_index + 1;
+                place.question = None;
+                bindings.set_planning_position(place.clone());
+            }
+            // One saved route owns each physical resource question. Refusal never probes its aliases.
+        }
+        Ok(true)
+    }
+
+    async fn can_ask(
+        &mut self,
+        outbox: &mut Outbox,
+        target: &FleetTarget,
+        episode: &DiagnosticEpisode,
+        binding: &RouteBinding,
+        question: &EpisodeQuestion<'_>,
+    ) -> Result<bool> {
+        let journal = self.evidence.journal;
+        let requested = question.selector();
+        if self.route(target, binding, &requested)?.is_none() {
+            return Ok(false);
+        }
+        if let EpisodeQuestion::Followup(stage) = question
+            && matches!(
+                journal.focused_stage(&stage.key(&episode.id)?).await?,
+                Some(FocusedStage::Outstanding | FocusedStage::Completed)
+            )
+        {
+            return Ok(false);
+        }
+        let population_stage = if requested.requires_original_population() {
+            let stage = requested.population_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
+            if self.populations.contains(&stage)
+                || matches!(
+                    journal.focused_stage(&stage).await?,
+                    Some(FocusedStage::Outstanding | FocusedStage::Completed)
+                )
+            {
+                return Ok(false);
+            }
+            Some(stage)
+        } else {
+            None
+        };
+        let Some(focus) = self.evidence.focus(outbox, target, episode, binding, question.clone()).await? else {
+            return Ok(false);
+        };
+        // A trigger without its own original token cannot consume a valid sibling's population.
+        if let Some(stage) = population_stage {
+            self.populations.insert(stage);
+        }
+        let Some(route) = self.route(target, binding, &focus.selector())? else {
+            return Ok(false);
+        };
+        let Some(candidate) = self.evidence.question(outbox, target, &route, episode, binding, *focus).await? else {
+            return Ok(false);
+        };
+        if !self.seen.insert(candidate.intent.episode_stage_key()?) {
+            return Ok(false);
+        }
+        if self.bindings.refusals.covers(&candidate.job.family, &candidate.route_revision) {
+            defer_question(outbox, &candidate.intent, LACKS_PERMISSION).await?;
+            return Ok(false);
+        }
+        self.prepared.push(candidate);
+        Ok(true)
+    }
+
+    fn route(
+        &mut self,
+        target: &FleetTarget,
+        binding: &RouteBinding,
+        selector: &RecipeSelector,
+    ) -> Result<Option<SelectedRoute>> {
+        let key = route_key(target, selector)?;
+        if let Some(known) = self.routes.get(&key) {
+            return Ok(known.clone());
+        }
+        let route = select_route(self.evidence.backend, target, &binding.revision, selector)?;
+        self.routes.insert(key, route.clone());
+        Ok(route)
+    }
 }
 
 fn possible_questions(episode: &DiagnosticEpisode) -> Vec<EpisodeQuestion<'_>> {
