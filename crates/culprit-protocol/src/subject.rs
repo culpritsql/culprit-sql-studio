@@ -219,6 +219,16 @@ impl SourcePartition {
         self.is_qualified_for(&CollectionTarget::Database(database.clone()))
     }
 
+    /// Whether two reads with this identity are certainly of one database. A name alone isn't enough, because a database
+    /// can be dropped and created again under the same name.
+    pub fn identifies_database(&self, target: &CollectionTarget) -> bool {
+        target.database().is_some_and(|database| {
+            self.qualifies_database(database)
+                && (database.incarnation.is_some()
+                    || matches!(self, Self::InstanceLocal { member: Some(_), epoch: Some(_) }))
+        })
+    }
+
     /// Native interval discovery uses the same database, source and partition namespace as the retained capture.
     pub fn captured_interval(
         &self,

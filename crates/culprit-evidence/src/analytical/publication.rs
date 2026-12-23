@@ -89,6 +89,7 @@ pub fn input_in<'a, D: EvidenceDomain>(
         resource_id: context.resource_id,
         resource_kind: context.resource_kind,
         database_selector: context.database_selector,
+        database_identified: context.optional.database_identified,
         source_id: context.source_id,
         logical_source_id: context.logical_source_id,
         source_name: context.source_name,

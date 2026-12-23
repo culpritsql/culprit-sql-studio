@@ -22,6 +22,7 @@ columns! {
         resource_id => "ResourceId": required String,
         resource_kind => "ResourceKind": required String,
         database_selector => "DatabaseSelector": optional String,
+        database_identified => "DatabaseIdentified": optional Bool,
         source_id => "SourceId": required String,
         logical_source_id => "LogicalSourceId": required String,
         source_name => "SourceName": required String,

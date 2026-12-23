@@ -7,8 +7,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, SourcePartition,
-    WarehouseIncidentReplies, WindowNativeClock, WindowRowPlacement,
+    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
+    WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
         CachedStatementEvidence, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedQueryIdentity,
         RecordedFinding,
@@ -20,7 +20,6 @@ use serde::Serialize;
 pub trait ArchiveSource: PublishedSource {
     type Collection: Serialize + Send + Sync;
     fn collection(&self) -> Self::Collection;
-    fn partition(&self) -> &SourcePartition;
     fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary>;
 }
 

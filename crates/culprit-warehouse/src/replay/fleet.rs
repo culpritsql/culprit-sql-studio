@@ -20,7 +20,7 @@ use culprit_evidence::{
     original_projection::OriginalOwners,
     reader_contract::{
         WarehouseFleetReader, WarehouseFleetTask,
-        archive::{ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
+        archive::{ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
     },
 };
 use culprit_model::{

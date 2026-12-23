@@ -351,6 +351,18 @@ async fn native_source_work_publication_and_capture_context_never_embed_private_
 }
 
 #[test]
+fn a_publication_says_whether_reads_under_its_name_are_certainly_of_one_database() {
+    use crate::capture_fixtures::{managed_instance_resources::managed_instance_resource_evidence, window::case};
+    let identified = |(source, rows)| {
+        let recovery = crate::capture_fixtures::Recovery::capture("fixture", &digest(b"schema"), source, rows, 2);
+        capture_context(&recovery.manifest, &digest(b"manifest")).unwrap().optional.database_identified
+    };
+    assert_eq!(identified(case(6, Some("epoch"))), true);
+    assert_eq!(identified(case(6, None)), false);
+    assert!(identified(managed_instance_resource_evidence()).is_null(), "an instance isn't a database");
+}
+
+#[test]
 fn managed_instance_history_publication_keeps_native_availability_without_current_reader_authority() {
     let (source, rows) = crate::capture_fixtures::managed_instance_resources::managed_instance_resource_evidence();
     let public = observation(&source).unwrap();
