@@ -14,6 +14,8 @@ fn empty_outbox() -> OutboxStatus {
         captures: 0,
         quarantine_rules: Default::default(),
         ready: 0,
+        unarchived: 0,
+        oldest_unarchived_ms: None,
         source_debts: 0,
         unconfirmed_sources: 0,
         unfinished: 0,

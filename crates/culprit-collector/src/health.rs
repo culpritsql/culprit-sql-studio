@@ -418,16 +418,15 @@ impl CollectorHealth {
             writeln!(body, "culprit_collector_{owner}_quarantined_ranges {}", backlog.quarantined)
                 .map_err(|_| locate_error!(metric_error()))?;
             write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
-            if let Some(oldest) = backlog.oldest_pending_collection_ms {
-                let elapsed = chrono::Utc::now().timestamp_millis().saturating_sub(oldest);
-                let age = elapsed.max(0) / 1000;
-                writeln!(body, "culprit_collector_{owner}_oldest_pending_clock_ahead {}", u8::from(elapsed < 0))
-                    .map_err(|_| locate_error!(metric_error()))?;
-                writeln!(body, "culprit_collector_{owner}_oldest_pending_age_seconds {age}")
-                    .map_err(|_| locate_error!(metric_error()))?;
-            }
+            write_oldest(&mut body, owner, backlog.oldest_pending_collection_ms)?;
         }
-        if let Some(OutboxHealth { sample: outbox, .. }) = &state.outbox {
+        if let Some(OutboxHealth { sample: outbox, updated_at }) = &state.outbox {
+            // A queue that can't be read has no line here. A count of zero always means an empty queue.
+            if now.duration_since(*updated_at) <= MAX_STATUS_AGE {
+                writeln!(body, "culprit_collector_outbox_pending_captures {}", outbox.unarchived)
+                    .map_err(|_| locate_error!(metric_error()))?;
+                write_oldest(&mut body, "outbox", outbox.oldest_unarchived_ms)?;
+            }
             write_quarantines(&mut body, "outbox", &outbox.quarantine_rules)?;
             for (name, count) in [
                 ("charged_bytes", outbox.charged_bytes),
@@ -530,6 +529,16 @@ impl State {
             && (!self.source_enabled
                 || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))
     }
+}
+/// Counted from the end of the capture for every owner, so the ages of one capture line up.
+fn write_oldest(body: &mut impl std::io::Write, owner: &str, oldest: Option<i64>) -> Result<()> {
+    let Some(oldest) = oldest else { return Ok(()) };
+    let elapsed = chrono::Utc::now().timestamp_millis().saturating_sub(oldest);
+    let age = elapsed.max(0) / 1000;
+    writeln!(body, "culprit_collector_{owner}_oldest_pending_clock_ahead {}", u8::from(elapsed < 0))
+        .map_err(|_| locate_error!(metric_error()))?;
+    writeln!(body, "culprit_collector_{owner}_oldest_pending_age_seconds {age}")
+        .map_err(|_| locate_error!(metric_error()))
 }
 fn write_quarantines(body: &mut impl std::io::Write, owner: &str, counts: &QuarantineCounts) -> Result<()> {
     for (rule, count) in counts

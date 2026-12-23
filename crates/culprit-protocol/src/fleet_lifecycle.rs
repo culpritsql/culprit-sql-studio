@@ -41,6 +41,9 @@ pub struct OutboxHealthSample {
     pub limits: crate::OutboxLimits,
     pub charged_bytes: u64,
     pub captures: u32,
+    /// Finished captures that no archive has yet, and when the oldest of them ended.
+    pub unarchived: u32,
+    pub oldest_unarchived_ms: Option<i64>,
     /// Each pending receipt reserves one additional capture slot.
     pub connection_controls_pending: u32,
     pub source_debts: u32,

@@ -45,6 +45,8 @@ pub trait VerifiedArtifact {
     fn files(&self) -> &[culprit_protocol::CollectedFile];
     fn manifest_sha(&self) -> &str;
     fn bytes(&self) -> u64;
+    /// The end of the capture, the clock that archive and delivery count from as well.
+    fn collected_until_ms(&self) -> Result<i64>;
     fn is_partition_qualified(&self) -> bool;
 }
 
@@ -62,6 +64,8 @@ pub struct Inventory<D: CaptureDomain> {
     pub limits: OutboxLimits,
     pub captures: u32,
     pub ready: u32,
+    pub unarchived: u32,
+    pub oldest_unarchived_ms: Option<i64>,
     pub quarantine_rules: culprit_protocol::QuarantineCounts,
     pub source_debts: u32,
     pub unconfirmed_sources: u32,
@@ -72,7 +76,7 @@ pub struct Inventory<D: CaptureDomain> {
     pub next_cursor: Option<String>,
 }
 
-const JOURNAL_VERSION: i64 = 42;
+const JOURNAL_VERSION: i64 = 43;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);
@@ -85,23 +89,28 @@ CREATE TABLE captures(observation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,seq
   saved_generation TEXT CHECK(length(saved_generation)=49),
   collection TEXT NOT NULL,request_json TEXT NOT NULL CHECK(length(CAST(request_json AS BLOB))<=131072),state TEXT NOT NULL,
   source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,quarantine_rule TEXT,quarantined_at TEXT,
-  manifest_sha TEXT,range_json TEXT,archive_range TEXT,archive_digest TEXT,
+  manifest_sha TEXT,range_json TEXT,archive_range TEXT,archive_digest TEXT,collected_until_ms INTEGER,
   connection_pending_json TEXT CHECK(length(CAST(connection_pending_json AS BLOB))<=69632),
   connection_output TEXT,
   CHECK(saved_id IS NOT NULL OR saved_generation IS NULL),
+  CHECK(state<>'\"ready\"' OR collected_until_ms IS NOT NULL),
   UNIQUE(epoch,sequence));
 CREATE TABLE batches(batch_id TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id),
   stream TEXT NOT NULL,file TEXT NOT NULL,sha TEXT NOT NULL,rows INTEGER NOT NULL,bytes INTEGER NOT NULL);
 CREATE TABLE range_heads(range_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id));
 CREATE TABLE diagnostic_pins(owner TEXT NOT NULL,observation_id TEXT NOT NULL,PRIMARY KEY(owner,observation_id));
 CREATE INDEX diagnostic_pin_capture ON diagnostic_pins(observation_id);
-CREATE INDEX capture_state ON captures(state);
+CREATE INDEX capture_state ON captures(state,archive_range,collected_until_ms);
 CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DESC,sequence DESC);
 CREATE TABLE capture_discard(
   slot INTEGER PRIMARY KEY CHECK(slot=1),
   observation_id TEXT NOT NULL REFERENCES captures(observation_id)
 );
 CREATE TABLE discarded_quarantines(observation_id TEXT PRIMARY KEY,rule TEXT,quarantined_at TEXT);";
+
+/// Every health sample runs this, so the index alone has to answer it.
+const UNARCHIVED_QUERY: &str =
+    "SELECT count(*),min(collected_until_ms) FROM captures WHERE state=?1 AND archive_range IS NULL";
 
 pub struct PreparedCommit<'a>(Transaction<'a>);
 
@@ -550,12 +559,13 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             .map_err(failed_here!())?;
         }
         tx.execute(
-            "UPDATE captures SET state=?1,charged_bytes=?2,manifest_sha=?3,range_json=?4 WHERE observation_id=?5",
+            "UPDATE captures SET state=?1,charged_bytes=?2,manifest_sha=?3,range_json=?4,collected_until_ms=?5 WHERE observation_id=?6",
             params![
                 encode(&OutboxCaptureState::Ready)?,
                 bytes_to_sql(current.charge_artifacts(validated.bytes())?)?,
                 validated.manifest_sha(),
                 encode(&range)?,
+                validated.collected_until_ms()?,
                 capture.identity.observation_id
             ],
         )
@@ -746,6 +756,9 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 row.get(0)
             })
             .map_err(failed_here!())?;
+        let (unarchived, oldest_unarchived_ms) = tx
+            .query_row(UNARCHIVED_QUERY, [encode(&OutboxCaptureState::Ready)?], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(failed_here!())?;
         let unfinished: u32 = tx
             .query_row(
                 "SELECT count(*) FROM captures WHERE state=?1",
@@ -778,6 +791,8 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             limits: self.limits.clone(),
             captures,
             ready,
+            unarchived,
+            oldest_unarchived_ms,
             quarantine_rules: read_quarantines(&tx, 0)?.quarantine_rules,
             source_debts: self.debts()?,
             unconfirmed_sources: tx

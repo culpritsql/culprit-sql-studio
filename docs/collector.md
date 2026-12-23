@@ -2422,6 +2422,21 @@ have stopped. The event `outbox-unconfirmed` gives the same count as soon as the
 not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
 in the [guide](guide.md#collect-native-telemetry-to-files).
 
+Three ages show where evidence is stuck. All three count from the end of the capture, so a capture keeps its age when it
+moves on:
+
+- `culprit_collector_outbox_oldest_pending_age_seconds`: a finished capture, until the archive has it.
+  `culprit_collector_outbox_pending_captures` counts these captures.
+- `culprit_collector_archive_oldest_pending_age_seconds`: the one of them that is being archived now.
+- `culprit_collector_delivery_oldest_pending_age_seconds`: an archived range that delivery knows, until it is
+  published.
+
+A range that is archived but not yet known to delivery is in none of them. Delivery finds it with its next scan of the
+archive.
+
+An empty outbox has a count of 0 and no age. An outbox that couldn't be read for 30 seconds has neither line, and the
+collector isn't ready.
+
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
@@ -2448,8 +2463,8 @@ format and records the business status and per-stream results.
 The delivery and archive SQLite journals store `quarantine_rule` in the range state together with its phase and problem.
 The Outbox stores the rule in `captures.quarantine_rule` in the same transaction as the quarantine. Both save the stable
 rule name or null. A module-and-line locator cannot be saved, and a value that fails the rule-name grammar reads as
-absent. The delivery and archive journals require SQLite format marker 1. The Outbox requires marker 36 and its
-application ID. Owners check the format with a read-only connection before opening the journal for writing.
+absent. The delivery and archive journals require SQLite format marker 1. The Outbox requires the marker of its
+current schema and its application ID. Owners check the format with a read-only connection before opening the journal for writing.
 A format refusal preserves the main database and any existing WAL byte-for-byte, including committed frames left
 by a crash. Reading those frames can create or update SQLite's `-shm` file, which indexes the WAL and holds reader
 coordination state. A clean Outbox inspection uses a sidecar-free read while it can hold a shared owner lock.

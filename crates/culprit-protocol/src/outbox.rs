@@ -111,6 +111,11 @@ pub struct OutboxStatus<Req> {
     pub limits: OutboxLimits,
     pub captures: u32,
     pub ready: u32,
+    /// Finished captures that no archive has yet.
+    pub unarchived: u32,
+    /// When the oldest of them ended, on the collector's clock.
+    #[ts(type = "number | null")]
+    pub oldest_unarchived_ms: Option<i64>,
     pub quarantine_rules: crate::QuarantineCounts,
     pub source_debts: u32,
     /// Unconfirmed native shutdowns, distinct from work currently owned by a running capture.
@@ -155,6 +160,8 @@ impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
             limits: self.limits.clone(),
             charged_bytes: self.charged_bytes,
             captures: self.captures,
+            unarchived: self.unarchived,
+            oldest_unarchived_ms: self.oldest_unarchived_ms,
             connection_controls_pending: self.connection_controls_pending,
             source_debts: self.source_debts,
             unconfirmed_sources: self.unconfirmed_sources,

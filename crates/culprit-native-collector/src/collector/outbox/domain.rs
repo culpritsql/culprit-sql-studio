@@ -6,7 +6,7 @@ use super::{
 };
 use culprit_collector_host::outbox::records::file_feeds;
 use culprit_core::telemetry::*;
-use culprit_model::Result;
+use culprit_model::{Result, error_detail::OutboxProblem, locate_error};
 use culprit_protocol::CapturedRange;
 
 #[derive(Clone, Copy)]
@@ -38,6 +38,12 @@ impl VerifiedArtifact for ValidatedCapture {
     fn bytes(&self) -> u64 {
         self.bytes
     }
+    fn collected_until_ms(&self) -> Result<i64> {
+        let end = self.manifest.finished_at.as_deref().and_then(|end| culprit_model::parse_utc_instant(end).ok());
+        end.map(|end| end.timestamp_millis()).ok_or_else(|| {
+            locate_error!(super::problem(OutboxProblem::Integrity), "outbox.manifest.finished_at_readable")
+        })
+    }
     fn is_partition_qualified(&self) -> bool {
         self.manifest.description.as_ref().is_some_and(CollectionDescription::is_partition_qualified)
     }
@@ -54,6 +60,8 @@ pub(super) fn status(inventory: repository::Inventory<NativeCaptures>) -> Outbox
         limits: inventory.limits,
         captures: inventory.captures,
         ready: inventory.ready,
+        unarchived: inventory.unarchived,
+        oldest_unarchived_ms: inventory.oldest_unarchived_ms,
         quarantine_rules: inventory.quarantine_rules,
         source_debts: inventory.source_debts,
         unconfirmed_sources: inventory.unconfirmed_sources,

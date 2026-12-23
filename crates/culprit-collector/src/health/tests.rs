@@ -46,6 +46,8 @@ pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
         captures: 0,
         quarantine_rules: QuarantineCounts::default(),
         ready: 0,
+        unarchived: 0,
+        oldest_unarchived_ms: None,
         source_debts: debts,
         unconfirmed_sources: debts,
         unfinished: 0,
@@ -54,6 +56,34 @@ pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
         entries: vec![],
         next_cursor: None,
     }
+}
+
+#[test]
+fn an_empty_queue_and_a_queue_that_could_not_be_read_look_different() {
+    let health = health();
+    let waiting = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let value = |name: &str| {
+            let name = format!("culprit_collector_outbox_{name} ");
+            metrics.lines().find_map(|line| line.strip_prefix(&name)).map(|value| value.parse::<i64>().unwrap())
+        };
+        (value("pending_captures"), value("oldest_pending_age_seconds"), value("oldest_pending_clock_ahead"))
+    };
+    assert_eq!(waiting(), (None, None, None), "nothing was read yet");
+    health.outbox(&status(0)).unwrap();
+    assert_eq!(waiting(), (Some(0), None, None), "an empty queue has a count and no age");
+    let mut sample = status(0);
+    sample.unarchived = 3;
+    sample.oldest_unarchived_ms = Some(chrono::Utc::now().timestamp_millis() - 90_000);
+    health.outbox(&sample).unwrap();
+    let (count, age, ahead) = waiting();
+    assert_eq!((count, ahead), (Some(3), Some(0)));
+    assert!((90..150).contains(&age.unwrap()), "{age:?}");
+    sample.oldest_unarchived_ms = Some(chrono::Utc::now().timestamp_millis() + 90_000);
+    health.outbox(&sample).unwrap();
+    assert_eq!(waiting(), (Some(3), Some(0), Some(1)));
+    health.with(|state| state.outbox.as_mut().unwrap().updated_at -= MAX_STATUS_AGE + Duration::from_secs(1)).unwrap();
+    assert_eq!(waiting(), (None, None, None), "an old sample says nothing about the queue now");
 }
 
 #[test]

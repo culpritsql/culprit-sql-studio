@@ -3,7 +3,15 @@ import type { OutboxLimits } from "../OutboxLimits";
 import type { QuarantineCounts } from "../QuarantineCounts";
 import type { OutboxEntryFields } from "./OutboxEntryFields";
 
-export type OutboxStatusFields<Req> = { outbox_id: string, limits: OutboxLimits, captures: number, ready: number, quarantine_rules: QuarantineCounts, source_debts: number,
+export type OutboxStatusFields<Req> = { outbox_id: string, limits: OutboxLimits, captures: number, ready: number,
+/**
+ * Finished captures that no archive has yet.
+ */
+unarchived: number,
+/**
+ * When the oldest of them ended, on the collector's clock.
+ */
+oldest_unarchived_ms: number | null, quarantine_rules: QuarantineCounts, source_debts: number,
 /**
  * Unconfirmed native shutdowns, distinct from work currently owned by a running capture.
  */

@@ -2,7 +2,7 @@ use super::super::fixture::{REQUEST, journal, reserve};
 use super::super::records::{connection_control, file_feeds};
 use super::*;
 use culprit_model::ErrorDetail;
-use culprit_protocol::{FileFeedPosition, FileFeedRange};
+use culprit_protocol::{FileFeedPosition, FileFeedRange, TelemetryRange};
 
 const PENDING: &str = r#"{"attempt":"owed"}"#;
 #[test]
@@ -117,4 +117,61 @@ fn a_journal_error_names_the_statement_that_failed() {
     assert_ne!(count, next);
     let seal = step(journal.manifest_seal(&"b".repeat(32)).unwrap_err());
     assert_eq!(seal, "outbox.receipt.manifest_digest_read");
+}
+
+/// The fields a commit stores. Only the end of the capture matters to these tests.
+struct Finished(i64);
+impl VerifiedArtifact for Finished {
+    fn range(&self) -> Result<CapturedRange> {
+        let range = TelemetryRange::Current;
+        Ok(CapturedRange { scope_id: digest(b"scope"), range })
+    }
+    fn files(&self) -> &[culprit_protocol::CollectedFile] {
+        &[]
+    }
+    fn manifest_sha(&self) -> &str {
+        "fixture"
+    }
+    fn bytes(&self) -> u64 {
+        0
+    }
+    fn collected_until_ms(&self) -> Result<i64> {
+        Ok(self.0)
+    }
+    fn is_partition_qualified(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_the_index_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let waiting = |journal: &CaptureJournal<_>| {
+        let status = journal.status(1, None).unwrap();
+        (status.unarchived, status.oldest_unarchived_ms)
+    };
+    assert_eq!(waiting(&journal), (0, None));
+    // The one that ended first was reserved last, so the order of the queue can't stand in for the clock.
+    let mut ids = vec![];
+    for end in [2_000, 1_000] {
+        let capture = reserve(&mut journal, |_, _| Ok(())).unwrap();
+        let id = capture.identity.observation_id.clone();
+        assert_eq!(waiting(&journal).0 as usize, ids.len(), "a capture that still runs isn't waiting for the archive");
+        for work in [SourceWorkState::Active, SourceWorkState::Quiescent] {
+            journal.source_work(&capture, work).unwrap();
+        }
+        let capture = journal.capture(&id).unwrap();
+        journal.prepare_capture_commit(&capture, &Finished(end), |_, _| Ok(())).unwrap().commit().unwrap();
+        ids.push(id);
+    }
+    assert_eq!(waiting(&journal), (2, Some(1_000)));
+    for (id, left) in [(&ids[1], (1, Some(2_000))), (&ids[0], (0, None))] {
+        journal.commit_archive(id, "range", "digest", |_| Ok(())).unwrap();
+        assert_eq!(waiting(&journal), left);
+    }
+    assert_eq!(journal.status(1, None).unwrap().ready, 2, "an archived capture stays in the queue for a while");
+    let mut plan = journal.test_conn().prepare(&format!("EXPLAIN QUERY PLAN {UNARCHIVED_QUERY}")).unwrap();
+    let plan: String = plan.query_row([""], |row| row.get(3)).unwrap();
+    assert!(plan.contains("COVERING INDEX capture_state (state=? AND archive_range=?)"), "{plan}");
 }
