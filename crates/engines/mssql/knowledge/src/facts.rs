@@ -1106,3 +1106,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
