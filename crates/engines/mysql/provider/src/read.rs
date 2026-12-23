@@ -190,16 +190,23 @@ impl ReadSession {
     async fn finish_active(&mut self) -> Result<Vec<Rec>> {
         let reply = self.active.as_mut().ok_or_else(|| CollectionStop::InvalidPage.error())?.await;
         self.active.take();
-        match reply {
+        let result = match reply {
             Ok(reply) if reply.shutdown == SourceShutdown::Quiescent => {
                 self.peer = reply.peer;
                 reply.result
             }
-            _ => {
+            reply => {
                 self.connector.fence.mark_uncertain();
-                Err(CollectionStop::CancellationUnconfirmed.error())
+                let result = reply.map_or_else(|_| Err(CollectionStop::InvalidPage.error()), |reply| reply.result);
+                confirm_shutdown(SourceShutdown::Unconfirmed, result)
             }
+        };
+        if self.peer.is_none()
+            && let (Some(profile), Err(cause)) = (self.connector.profile(), &result)
+        {
+            profile.guard.session_ended(cause);
         }
+        result
     }
     pub(crate) fn query_count(&self) -> u32 {
         self.accounting.query_count()

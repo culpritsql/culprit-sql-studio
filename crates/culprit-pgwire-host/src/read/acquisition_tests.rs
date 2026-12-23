@@ -129,6 +129,52 @@ async fn a_server_cancelled_statement_is_drained_but_never_replaced() {
     driver.await.unwrap();
 }
 
+struct Approved;
+impl culprit_read::NativeProfileApproval for Approved {
+    fn approval_is_active(&self) -> bool {
+        true
+    }
+    fn matches_native_context(&self, _: &culprit_protocol::NativeReadContext) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_ended_keeps_saying_why() {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
+    let class = |error: &culprit_model::Error| error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    for answered in [true, false] {
+        let (client, driver, mut socket) = culprit_pgwire::wire_fixture::connected_peer().await;
+        let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
+        let mut reader = ReadSession::new(connector(), CollectionBudget::default()).with_profile(profile.clone());
+        reader.client = Some(client);
+        reader.connection_generation = 1;
+        reader.initialized = true;
+        let server = async move {
+            if answered {
+                reply(&mut socket, Some(b"SERROR\0C57014\0Mcancelled\0\0")).await;
+                Some(socket)
+            } else {
+                tokio::io::AsyncReadExt::read_u8(&mut socket).await.unwrap();
+                None
+            }
+        };
+        let (ended, socket) = tokio::join!(reader.query("SELECT 1", 1), server);
+        let ended = ended.err().unwrap();
+        let expected = if answered {
+            FailureClass::Database { kind: DatabaseFailure::Other, code: DatabaseCode::sql_state("57014") }
+        } else {
+            assert_eq!(CollectionStop::from_error(&ended), CollectionStop::CancellationUnconfirmed);
+            FailureClass::Database { kind: DatabaseFailure::Unavailable, code: None }
+        };
+        assert_eq!(class(&ended), Some(expected));
+        assert_eq!(class(&profile.check_connection(None).unwrap_err()), Some(expected));
+        reader.close().await;
+        drop(socket);
+        let _ = driver.await;
+    }
+}
+
 async fn assert_no_replacement(reader: &mut ReadSession) {
     assert_eq!(reader.connection_generation(), None);
     assert_eq!(CollectionStop::from_error(&reader.admit().unwrap_err()), CollectionStop::SourceChanged);

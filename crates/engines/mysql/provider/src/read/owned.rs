@@ -256,11 +256,7 @@ impl Phase<'_> {
                 if !cancellation::response_completed(&result) {
                     *self.shutdown = SourceShutdown::Unconfirmed;
                 }
-                let result = if *self.shutdown == SourceShutdown::Unconfirmed {
-                    Err(CollectionStop::CancellationUnconfirmed.error())
-                } else {
-                    result.map_err(map_error).and_then(|result| result)
-                };
+                let result = confirm_shutdown(*self.shutdown, result.map_err(map_error).and_then(|result| result));
                 // A limit can be signalled during this same final poll, before a later protocol error returns.
                 let mut outcome = limits.try_recv().ok().map(ReadTaskOutcome::stopped).unwrap_or_default();
                 outcome.failed = result.is_err();

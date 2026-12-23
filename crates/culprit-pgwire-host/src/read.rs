@@ -458,7 +458,7 @@ impl ReadSession {
     async fn finish_active(&mut self) -> NativeResult<ReadRows> {
         let completed = self.active.as_mut().expect("a native read is owned").await;
         self.active.take();
-        match completed {
+        let result = match completed {
             Ok(completed) if completed.confirmed => {
                 if completed.client.is_none() {
                     self.initialized = false;
@@ -466,11 +466,21 @@ impl ReadSession {
                 self.client = completed.client;
                 completed.result
             }
-            _ => {
+            completed => {
                 self.fence.mark_uncertain();
-                Err(CollectionStop::CancellationUnconfirmed.error().into())
+                let result = completed.map_or_else(
+                    |_| Err(CollectionStop::InvalidPage.error()),
+                    |completed| completed.result.map_err(|cause| cause.error),
+                );
+                culprit_protocol::confirm_shutdown(SourceShutdown::Unconfirmed, result).map_err(Into::into)
             }
+        };
+        if self.client.is_none()
+            && let (Some(profile), Err(cause)) = (&self.profile, &result)
+        {
+            profile.session_ended(&cause.error);
         }
+        result
     }
 }
 #[async_trait::async_trait]

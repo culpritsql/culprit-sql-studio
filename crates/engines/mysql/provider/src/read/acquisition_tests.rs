@@ -74,3 +74,49 @@ fn source_readers_with_no_normal_context_keep_their_original_telemetry_accountin
     assert!(reader.peer.is_none());
     assert!(reader.accounting.observation.is_none());
 }
+
+struct Approved;
+impl culprit_read::NativeProfileApproval for Approved {
+    fn approval_is_active(&self) -> bool {
+        true
+    }
+    fn matches_native_context(&self, _: &culprit_protocol::NativeReadContext) -> bool {
+        true
+    }
+}
+
+/// One connection was stopped at its limit, and the other was lost before the server answered.
+#[tokio::test]
+async fn a_session_that_ended_keeps_saying_why() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    for (behavior, stop) in [
+        (Behavior::RunUntilStopped, CollectionStop::TimedOut),
+        (Behavior::LoseConnection, CollectionStop::CancellationUnconfirmed),
+    ] {
+        let server = Server::start(behavior).await;
+        let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
+        let connector = Connector::new(&ConnectionSpec {
+            engine: Some(culprit_mysql_knowledge::ID),
+            host: "127.0.0.1".into(),
+            port: Some(server.port),
+            user: Some("reader".into()),
+            options: [("ssl-mode".to_owned(), "DISABLED".to_owned())].into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_profile(crate::MysqlNativeProfile::new(profile.clone(), None));
+        let budget = CollectionBudget { statement_timeout_ms: 500, ..Default::default() };
+        let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
+        profile.check_connection(Some(1)).unwrap();
+        let ended = reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&ended), stop, "{ended:?}");
+        assert_eq!(ended.diagnostic().is_some(), behavior == Behavior::LoseConnection, "{ended:?}");
+        let later = profile.check_connection(None).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&later), stop);
+        assert_eq!(later.diagnostic(), ended.diagnostic());
+        reader.close().await;
+    }
+}
