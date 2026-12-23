@@ -263,3 +263,86 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     assert!(crate::facts::mysql::error_log(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
 }
+
+#[test]
+fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_them() {
+    use crate::{
+        facts::{EngineFact, MssqlFact, NativeFailureRead, PostgresFact},
+        telemetry::DiagnosticOriginalCondition,
+    };
+    use culprit_model::{AdviceDisclosure, plan::DefinitionPayload};
+    use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+    use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let statement = |engine| {
+        DefinitionPayload::sql_with_grammar(
+            "SELECT private_column FROM orders",
+            crate::test_support::engine(&roster, &engine).grammar(),
+        )
+    };
+    let postgres = PostgresLogFailureObservation {
+        position: 0,
+        timestamp: "2026-11-13 12:00:00 UTC".into(),
+        timestamp_utc: PostgresLogFailureObservation::qualified_timestamp("2026-11-13 12:00:00 UTC"),
+        sql_state: "53200".into(),
+        severity: Some("ERROR".into()),
+        database: Some("private-database".into()),
+        process_id: None,
+        session_id: None,
+        session_start: None,
+        session_line_number: None,
+        virtual_transaction_id: None,
+        transaction_id: None,
+        query_id: None,
+        leader_process_id: None,
+        backend_type: None,
+        statement: statement(engine_ids::POSTGRES),
+        deadlock: None,
+    };
+    let mssql = MssqlExtendedEventObservation {
+        position: 0,
+        kind: MssqlExtendedEventKind::Attention { native_duration: Some("30000000".into()) },
+        timestamp: Some("2026-11-13T12:00:00Z".into()),
+        timestamp_utc: MssqlExtendedEventObservation::qualified_timestamp("2026-11-13T12:00:00Z"),
+        event_sequence: None,
+        session_id: None,
+        request_id: None,
+        transaction_id: None,
+        database_id: None,
+        database: Some("private-database".into()),
+        client: None,
+        statement: statement(engine_ids::MSSQL),
+    };
+    let events = [
+        (engine_ids::POSTGRES, postgres.key().unwrap(), PostgresFact::PostgresLog(Box::new(postgres)).into()),
+        (engine_ids::MSSQL, mssql.key().unwrap(), MssqlFact::MssqlExtendedEvent(Box::new(mssql)).into()),
+    ];
+    for (engine, key, fact) in events {
+        let fact: EngineFact = fact;
+        let mut source = collection();
+        let member = SharedResourceIdentity { engine: engine.clone(), ..resource() };
+        source.target = CollectionTarget::Shared(member.clone());
+        source.partition =
+            culprit_protocol::SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) };
+        let row = crate::Observation::engine_sample(crate::source_id::NATIVE_FAILURES, key, fact);
+        let read = NativeFailureRead::bind(&source).unwrap();
+        assert!(read.accepts(&row), "{engine:?}");
+        let condition = DiagnosticOriginalCondition::from_record(&source, &TelemetryRecord::Operational(row.clone()));
+        assert!(condition.is_some(), "{engine:?} starts an incident");
+        let mut restored = read.restore([&row]).unwrap();
+        assert_eq!(restored.native_failures_count(), Some(1), "{engine:?}");
+        let mut names = Vec::new();
+        restored.visit_sensitive(&mut |_, value| names.push(value.to_owned()));
+        assert!(names.iter().any(|name| name == "fixture-native-server"), "{engine:?} names what sharing must mask");
+        assert!(!restored.project_unowned_native_failures(&engine, AdviceDisclosure::Granted), "a server owns it");
+
+        let mut wire = serde_json::to_value(&restored).unwrap();
+        wire["fact"]["data"]["resource"] = serde_json::Value::Null;
+        let mut unowned: EngineFact = serde_json::from_value(wire).unwrap();
+        assert!(!unowned.project_unowned_native_failures(&engine_ids::MYSQL, AdviceDisclosure::Granted));
+        assert!(unowned.project_unowned_native_failures(&engine, AdviceDisclosure::Redacted), "{engine:?}");
+        assert!(!serde_json::to_string(&unowned).unwrap().contains("private-database"), "{engine:?}");
+    }
+}

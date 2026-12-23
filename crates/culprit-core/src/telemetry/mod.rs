@@ -37,6 +37,8 @@ pub mod family_activity;
 pub use activity_census::ActivityCensusRead;
 pub(crate) mod activity_frame;
 mod blocking;
+#[cfg(test)]
+pub(crate) use blocking::tests::fixture as blocking_fixture;
 mod capture_files;
 pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
@@ -108,6 +110,8 @@ mod native_failures;
 mod native_range;
 pub use native_range::NativeRange;
 mod native_read_context;
+#[cfg(test)]
+pub(crate) use native_read_context::tests::read_context;
 mod observation;
 mod parallel_workers;
 mod payloads;

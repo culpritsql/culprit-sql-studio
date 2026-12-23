@@ -23,7 +23,10 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
-use culprit_yugabyte_knowledge::maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation};
+use culprit_yugabyte_knowledge::{
+    evidence::YugabyteFact,
+    maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation},
+};
 
 mod waits;
 
@@ -353,8 +356,7 @@ fn disappearance_and_unavailable_progress_never_become_a_completion_verdict() {
     assert!(!serde_json::to_string(&snapshot).unwrap().contains("completed"));
 }
 
-#[test]
-fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
+fn ysql_snapshot() -> MaintenanceProgressSnapshot {
     let mut snapshot = snapshot();
     let base = base_pg_point();
     let ysql = YsqlMaintenanceProgressObservation {
@@ -372,7 +374,7 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
         }),
     };
     snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
-    assert!(!snapshot.is_valid());
+    assert!(!snapshot.is_valid(), "a YSQL point can't belong to a PostgreSQL server");
     snapshot.context.target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::YUGABYTE,
         "sample",
@@ -388,6 +390,12 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
     member.kind = SharedResourceKind::Node;
     snapshot.context.database_writable = None;
     snapshot.result.database_writable = None;
+    snapshot
+}
+
+#[test]
+fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
+    let mut snapshot = ysql_snapshot();
     assert!(snapshot.is_valid(), "estimates may be lower than completed work; no fraction is inferred");
     snapshot.observations.clear();
     assert!(snapshot.is_valid_read(false));
@@ -641,6 +649,30 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
         .unwrap(),
         serde_json::to_string(&shared).unwrap()
     );
+}
+
+#[test]
+fn sharing_masks_the_statement_of_a_maintenance_command_and_keeps_it_comparable() {
+    let mut yugabyte: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let progress = ysql_snapshot();
+    let source = progress.source.clone();
+    let fact = YugabyteFact::MaintenanceProgressRead(Box::new(progress));
+    yugabyte.observations.push(crate::Observation::database(source, crate::ObservationBody::Engine(fact.into())));
+    let roster = culprit_portable_roster::builtin_roster();
+    for mut original in [with_progress(snapshot()), yugabyte] {
+        crate::redact::stamp_snapshot_for_test(&mut original);
+        let engine = original.server.engine.clone();
+        assert!(serde_json::to_string(&original).unwrap().contains("native-statement"), "{engine}");
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        assert!(!serde_json::to_string(&shared).unwrap().contains("native-statement"), "{engine}");
+        let row = &shared.maintenance_progress().unwrap().observations[0];
+        let statement = row.body.engine_fact().unwrap().maintenance_statement().unwrap();
+        assert!(
+            culprit_model::RedactionToken::parse(&statement.id).is_ok(),
+            "two reads of it no longer match on {engine}: {statement:?}"
+        );
+    }
 }
 
 #[test]

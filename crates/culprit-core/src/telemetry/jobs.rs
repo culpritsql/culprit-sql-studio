@@ -7,6 +7,8 @@ use culprit_model::error_detail::CollectionStop;
 mod mssql;
 mod mysql;
 mod postgres;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use mssql::agent_metadata_matches_source;
 pub use mssql::{MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MssqlAgentJobsSnapshot};

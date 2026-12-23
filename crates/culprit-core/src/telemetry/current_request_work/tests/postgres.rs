@@ -33,7 +33,7 @@ fn edit_pg_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut Postg
     }
 }
 
-pub(super) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
+pub(in crate::telemetry) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();
     input.profile = CurrentRequestWorkProfile::PostgresCopy;
     input.source = "pg_stat_progress_copy".into();

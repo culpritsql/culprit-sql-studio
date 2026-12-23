@@ -13,7 +13,7 @@ use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::{LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding};
 
-pub(in crate::telemetry) fn read_context() -> NativeReadContext {
+pub(crate) fn read_context() -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::MSSQL,

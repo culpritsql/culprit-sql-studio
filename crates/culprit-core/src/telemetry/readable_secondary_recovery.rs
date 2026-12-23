@@ -80,3 +80,6 @@ pub fn recovery_source_read(
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: culprit_model::EngineId) -> bool {
     SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine).is_some()
 }
+
+#[cfg(test)]
+mod tests;

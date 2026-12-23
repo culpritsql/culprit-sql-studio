@@ -700,3 +700,60 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
     assert!(page.is_valid(), "a structurally valid task still belongs to a different evidence population");
     assert!(!result.accepts_observation(&page));
 }
+
+#[test]
+fn sql_server_follow_ups_keep_the_request_they_started_from() {
+    use super::ActivityRequestMemoryFocusResult;
+    use crate::facts::{EngineFact, MssqlFact};
+    use crate::telemetry::{PageWaitWriterFocus, TelemetryCollection};
+    use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
+    use culprit_protocol::{
+        PagePrerequisite, collection_selection::SelectionTarget, source_observation::SnapshotProof,
+    };
+
+    let mut wait = focus();
+    wait.participant.database_writable = Some(false);
+    let request = wait.participant.clone();
+    let memory = EngineFact::Mssql(MssqlFact::FocusedRequestMemoryScope {
+        result: Box::new(ActivityRequestMemoryFocusResult {
+            focus: request.clone(),
+            observed_from: request.original_observed_at.clone(),
+            observed_until: request.original_observed_at.clone(),
+            source: FocusSourceState::Matched,
+            membership: RequestMemoryMembership::NotObserved,
+            subject: None,
+            resource: None,
+            peers: vec![],
+        }),
+    });
+    assert_eq!(memory.scope_activity_focus(), Some(&request));
+    assert_eq!(memory.investigation_database_writable(false), Some(Some(false)));
+    let mislabelled = StateSnapshotDescription {
+        dataset: SnapshotDataset::Settings,
+        observed_from: request.original_observed_at.clone(),
+        observed_until: request.original_observed_at.clone(),
+        records: 0,
+        sources: vec![],
+    };
+    assert_eq!(
+        memory.snapshot_collection(&mislabelled),
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory
+        ))),
+        "the scope names the read, not the label"
+    );
+
+    let page = crate::analysis::views::mssql::page_waits::tests::observation("42", WaitResourceKind::MemoryPage);
+    let writers = EngineFact::Mssql(MssqlFact::PageWaitWritersSelection(Box::new(PageWaitWriterFocus {
+        waiter: wait.clone(),
+        page: request.parent.clone(),
+        address: page.observed_address.unwrap(),
+        target: page.target.unwrap(),
+        candidates: vec![],
+    })));
+    assert_eq!(writers.selection_activity_focus(), Some(&request));
+    let Some(PagePrerequisite::Writers(waiting)) = writers.page_prerequisite() else {
+        panic!("the page the request waited for")
+    };
+    assert_eq!(waiting.waiter, wait);
+}

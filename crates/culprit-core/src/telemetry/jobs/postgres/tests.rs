@@ -533,3 +533,10 @@ fn failed_job_incident_is_stable_across_retained_row_positions_and_requires_a_co
     run.finished_at = Some("2020-01-03T11:01:00Z".into());
     assert!(signal(run).is_none());
 }
+
+#[test]
+fn the_recorded_scope_makes_the_capture_a_jobs_read() {
+    let row = row(run());
+    let source = source(std::slice::from_ref(&row));
+    crate::telemetry::jobs::tests::assert_jobs_capture(&source);
+}

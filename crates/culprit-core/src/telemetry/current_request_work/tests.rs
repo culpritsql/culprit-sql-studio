@@ -452,7 +452,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     assert_eq!(point.statement_identity, observed.statement_identity);
 }
 
-mod postgres;
+pub(in crate::telemetry) mod postgres;
 
 pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDescription, CollectionRequest) {
     let mut input = snapshot();
@@ -585,5 +585,74 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
         let rule = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
+    }
+}
+
+fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
+    use culprit_clickhouse_knowledge::evidence::{
+        ClickHouseProcessInterval, ClickhouseFact, CurrentRequestWork, RequestCounters, RequestWorkScope,
+    };
+    use culprit_model::Counter;
+
+    let source = crate::test_support::captures::clickhouse_source();
+    let (profile, header, result) = source.observation.current_request_work_result().unwrap();
+    let focus = result.focus.as_deref().unwrap();
+    let point = CurrentRequestWork {
+        observed_at: "2020-01-01T12:00:01.5Z".into(),
+        actor: focus.original.key.clone(),
+        database: focus.original.database.clone().unwrap(),
+        scope: RequestWorkScope::SessionDatabase,
+        statement_identity: focus.statement_identity.clone(),
+        statement: focus.original.statement.clone(),
+        work: RequestCounters {
+            elapsed_us: Counter::new(30_000_000),
+            read_rows: Counter::new(32),
+            read_bytes: Counter::new(4096),
+            written_rows: Counter::new(0),
+            written_bytes: Counter::new(0),
+            memory_bytes: None,
+            cpu_us: None,
+        },
+        interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
+    };
+    let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
+    CurrentRequestWorkSnapshot {
+        profile,
+        source: source.source.clone(),
+        context: result.read_context(&source, header),
+        coverage: header.sources[0].clone(),
+        result: result.clone(),
+        observations: vec![crate::facts::clickhouse::capture_observation(&source.source, fact).unwrap()],
+    }
+}
+
+#[test]
+fn every_engine_binds_its_running_request_and_masks_the_statement_it_shows() {
+    use crate::facts::EngineFact;
+
+    let raw = "SELECT 'private-value'";
+    let unmasked = DefinitionPayload::Available {
+        text: raw.into(),
+        sha256: culprit_model::Digest::sha256(raw.as_bytes()),
+        redaction_version: REDACTION_VERSION,
+        recompile_on_execution: None,
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    for input in [snapshot(), postgres::copy_snapshot(), mssql::input(), clickhouse_snapshot()] {
+        let engine = input.context.target.engine();
+        assert!(input.is_valid(), "{engine:?}");
+        let mut wire = serde_json::to_value(input.observations[0].body.engine_fact().unwrap()).unwrap();
+        wire["fact"]["data"]["statement"] = serde_json::to_value(&unmasked).unwrap();
+        let mut fact: EngineFact = serde_json::from_value(wire).unwrap();
+        assert_eq!(fact.current_request_statement(), Some(&unmasked), "{engine:?}");
+        assert!(
+            fact.definition_fields("/fact").iter().any(|field| field.payload == &unmasked),
+            "{engine:?} publishes the statement as a definition"
+        );
+        fact.redact_sample(crate::test_support::engine(&roster, &engine).spec());
+        let Some(DefinitionPayload::Available { text, .. }) = fact.current_request_statement() else {
+            panic!("{engine:?} keeps the shape of the statement")
+        };
+        assert!(text.starts_with("SELECT") && !text.contains("private-value"), "{engine:?}: {text}");
     }
 }

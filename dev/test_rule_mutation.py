@@ -1,4 +1,4 @@
-"""Which lines count as rules, and which changes a report covers."""
+"""Which lines count as rules, which changes a report covers and which engine answers can be silenced."""
 import unittest
 
 import rule_mutation as mutation
@@ -69,6 +69,61 @@ class Rules(unittest.TestCase):
         self.assertIn("noticed 1 of 2 rule changes", text)
         self.assertIn("Tried 3 of 9", text)
         self.assertIn("- rule.rs:2 `1_000.5` to `3002.5`", text)
+
+
+FACTS = '''impl EngineFact {
+    pub(crate) fn statement(&self) -> Option<&str> {
+        match self {
+            Self::Mysql(fact) => fact.statement(),
+            Self::Mssql(fact) => fact.statement(),
+            Self::Sqlite(_) => None,
+        }
+    }
+
+    fn redact(
+        &mut self,
+        mask: &mut dyn FnMut(&str),
+    ) {
+        if let Self::Postgres(fact) = self {
+            fact.redact(mask);
+        }
+    }
+
+    pub fn key(&self) -> Result<String> {
+        match self {
+            Self::Mssql(fact) => fact.key(),
+        }
+    }
+
+    fn is_known(&self) -> bool {
+        self.statement().is_some()
+    }
+}
+'''
+
+
+class Answers(unittest.TestCase):
+    def test_every_engine_a_question_names_can_be_silenced_except_where_nothing_is_an_error(self):
+        edited, pairs = mutation.silence(FACTS)
+        self.assertEqual(pairs, [("mssql", "statement"), ("mysql", "statement"), ("postgres", "redact")])
+        self.assertIn('if crate::silenced(self.engine(), "statement") {\n            return None;', edited)
+        self.assertIn('if crate::silenced(self.engine(), "redact") {\n            return ();', edited)
+        self.assertEqual(edited.count("crate::silenced"), 2)
+
+    def test_nothing_fits_the_type_of_the_answer(self):
+        for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),
+                              ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None)):
+            self.assertEqual(mutation.nothing(answer), empty, answer)
+        with self.assertRaises(KeyError):
+            mutation.nothing("Verdict")
+
+    def test_every_engine_in_core_has_answers_to_silence(self):
+        pairs = [pair for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
+                 if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())
+                 for pair in mutation.silence(path.read_text(encoding="utf-8"))[1]]
+        self.assertEqual({engine for engine, _ in pairs},
+                         {"clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"})
+        self.assertGreater(len(pairs), 100)
 
 
 if __name__ == "__main__":

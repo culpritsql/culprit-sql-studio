@@ -18,6 +18,8 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
+mod answers;
+
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     let roster = culprit_portable_roster::builtin_roster();

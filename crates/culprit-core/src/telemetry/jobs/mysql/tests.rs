@@ -309,3 +309,17 @@ fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_ze
     event.last_started_without_offset = Some("0000-00-00T00:00:00".into());
     assert!(!event.is_valid());
 }
+
+#[test]
+fn the_recorded_scope_makes_the_capture_a_jobs_read() {
+    use crate::telemetry::{CollectionRequest, CollectionSelection};
+    let source = source(&read());
+    crate::telemetry::jobs::tests::assert_jobs_capture(&source);
+    let request = |dataset| CollectionRequest {
+        subject: culprit_protocol::CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(dataset),
+        budget: Default::default(),
+    };
+    source.matches_request(&request(SnapshotDataset::Jobs)).unwrap();
+    assert!(source.matches_request(&request(SnapshotDataset::Settings)).is_err());
+}

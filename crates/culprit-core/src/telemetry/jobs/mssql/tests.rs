@@ -388,3 +388,12 @@ fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_s
         assert!(pairs(&altered, &middle, &summary).is_empty(), "{change}");
     }
 }
+
+#[test]
+fn the_recorded_scope_makes_the_capture_a_jobs_read() {
+    let read = read();
+    crate::telemetry::jobs::tests::assert_jobs_capture(&description(&read));
+    let context = read.context.clone();
+    let fact = EngineFact::Mssql(MssqlFact::AgentJobs { snapshot: Box::new(read), read_complete: true });
+    assert_eq!(fact.jobs_context(), Some(&context));
+}

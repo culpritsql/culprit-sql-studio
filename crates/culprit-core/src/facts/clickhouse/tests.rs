@@ -10,7 +10,7 @@ use culprit_clickhouse_knowledge::{
         ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseNodeMinute,
         ClickHouseNodePressure, ClickHouseObservation, ClickHousePartEvent, ClickHousePartRetention,
         ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseReplica, ClickHouseWorkerPoolMinute,
-        ClickHouseWorkerPoolWindow,
+        ClickHouseWorkerPoolWindow, ClickhouseFact,
     },
     health::original::ClickHouseOriginalCondition,
 };
@@ -105,9 +105,8 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
     assert_eq!(classify(&replica), Some(ClickHouseIncident::ReplicaSessionExpired));
 }
 
-#[test]
-fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
-    let failure = failed_insert();
+/// The request that failed and the capture that looked for the parts of the table it named.
+fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, CollectionDescription) {
     let mut target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::CLICKHOUSE,
         &failure.database,
@@ -122,11 +121,6 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         table: Some("events".into()),
         earlier_request: None,
     };
-    let focus_key = scope.key().unwrap();
-    let selected = super::investigation_selection(scope.clone());
-    assert_eq!(super::investigation_focus(&selected), Some(&scope));
-    let unrestricted = super::CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert_eq!(super::investigation_focus(&unrestricted), None);
     let ended = chrono::DateTime::from_timestamp_micros(failure.ended_us).unwrap();
     let window = StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
@@ -138,13 +132,26 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
             StateSourceCoverage::collected(CLICKHOUSE_PART_RETENTION_SOURCE.into(), 1),
         ],
     };
-    let mut source = CollectionDescription {
+    let source = CollectionDescription {
         target: CollectionTarget::Database(target),
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: super::operational_observation(window.clone(), Some(&scope)),
+        observation: super::operational_observation(window, Some(&scope)),
     };
+    (scope, source)
+}
+
+#[test]
+fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
+    let failure = failed_insert();
+    let (scope, mut source) = investigation(&failure);
+    let window = source.observation.snapshot().unwrap().clone();
+    let focus_key = scope.key().unwrap();
+    let selected = super::investigation_selection(scope.clone());
+    assert_eq!(super::investigation_focus(&selected), Some(&scope));
+    let unrestricted = super::CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
+    assert_eq!(super::investigation_focus(&unrestricted), None);
     assert_eq!(
         crate::telemetry::publication::observation(&source).unwrap(),
         serde_json::json!({
@@ -174,7 +181,10 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         size_in_bytes: 100,
         error: 0,
     };
-    let fits = |row, source: &CollectionDescription| point_fits(&ClickHouseObservation::PartEvent(row), source);
+    let fits = |row, source: &CollectionDescription| {
+        let point = ClickhouseFact::Observation(Box::new(ClickHouseObservation::PartEvent(row)));
+        crate::facts::EngineFact::from(point).fits_unscoped_operational_source(source)
+    };
     assert!(fits(event.clone(), &source));
     assert!(!fits(ClickHousePartEvent { table: "other".into(), ..event.clone() }, &source));
     assert!(!fits(ClickHousePartEvent { occurred_us: event.occurred_us + 1, ..event.clone() }, &source));
@@ -400,4 +410,51 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         assert_eq!(next.incident_subject(), point.incident_subject());
         assert_ne!(next.identity(), point.identity());
     }
+}
+
+#[test]
+fn an_investigation_keeps_its_own_request_from_the_selection_to_the_retained_range() {
+    use super::{CollectionRequest, FocusedRecipeKind, RecipeSelector, TelemetryCollection};
+    use crate::facts::EngineFact;
+    use crate::telemetry::{DiagnosticPopulation, DiagnosticScope, DiagnosticSourceKind};
+    use culprit_protocol::TelemetryRange;
+
+    let failure = failed_insert();
+    let (scope, source) = investigation(&failure);
+    let request = |scope: &ClickHouseInvestigation| CollectionRequest {
+        subject: culprit_protocol::CollectionSubject::Database,
+        selection: super::investigation_selection(scope.clone()),
+        budget: Default::default(),
+    };
+    request(&scope).validate().unwrap();
+    source.matches_request(&request(&scope)).unwrap();
+    let other = ClickHouseInvestigation { table: Some("orders".into()), ..scope.clone() };
+    assert!(source.matches_request(&request(&other)).is_err(), "another table is another request");
+    assert_eq!(source.observation.range().unwrap(), TelemetryRange::Focused { key: scope.key().unwrap() });
+    assert!(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution).matches(&request(&scope)));
+
+    let selected = EngineFact::from(super::investigation_scope(scope.clone()));
+    assert!(selected.is_recorded_execution_selection(SnapshotDataset::Operational));
+    assert!(!selected.is_recorded_execution_selection(SnapshotDataset::Settings));
+    let mut diagnostic = DiagnosticScope {
+        target: source.target.clone(),
+        partition: SourcePartition::Target,
+        source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
+        population: DiagnosticPopulation::Source {
+            source: DiagnosticSourceKind::ClickHouseOperational,
+            range: TelemetryRange::Current,
+        },
+        measurement_scope: culprit_model::MeasurementScope::Database,
+        native_epoch: None,
+    };
+    assert!(selected.matches_recorded_execution_scope(SnapshotDataset::Operational, &diagnostic));
+    let CollectionTarget::Database(database) = &mut diagnostic.target else { unreachable!() };
+    database.incarnation = Some("different-generation".into());
+    assert!(!selected.matches_recorded_execution_scope(SnapshotDataset::Operational, &diagnostic));
+
+    let mut mislabelled = source.observation.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut mislabelled else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Settings;
+    assert_eq!(mislabelled.collection(), TelemetryCollection::Snapshot(SnapshotDataset::Operational));
+    assert!(!mislabelled.covers_request());
 }

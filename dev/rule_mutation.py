@@ -6,6 +6,10 @@ printed. This is a report: it fails only when it can't measure. Your files are c
 
     python3 -B dev/rule_mutation.py --since origin/main               # rules on lines changed since a commit
     python3 -B dev/rule_mutation.py --package culprit-checks          # a random sample of one package's rules
+    python3 -B dev/rule_mutation.py --answers                         # every engine's answers in Core
+
+`--answers` fails when a test is missing. An engine that stops answering one of Core's questions looks the same as an
+engine that never could, so nothing breaks. This silences each answer in turn, and one of Core's tests has to notice.
 """
 import argparse
 import os
@@ -30,6 +34,29 @@ NOT_A_RULE = ("//", "#", "use ", "where", "impl", "assert", "debug_assert")
 TESTS_BEGIN = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
 TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
 ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
+
+CORE = "culprit-core"
+ENGINE_FACT = re.compile(r"^impl(?:<.*?>)? (?:[^{\n]* for )?(?:crate::facts::)?EngineFact \{\n(.*?)^\}\n", re.M | re.S)
+METHOD = re.compile(r"^    (?:pub(?:\([a-z]+\))? )?fn (\w+)([^{]*?\bself\b[^{]*?) \{\n(.*?)^    \}\n", re.M | re.S)
+ENGINE = re.compile(r"\b(?:Self|EngineFact)::([A-Z]\w+)\((?!_\))")
+# Every answer whose nothing isn't clear from its type alone.
+NOTHING = {
+    "FactShareDisposition": "FactShareDisposition::Keep",
+    "crate::telemetry::TelemetryCollection": "crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset)",
+}
+# Added to the copy of Core. The first run notes which test asks which engine what. Later runs silence one answer.
+SWITCH = """
+pub(crate) fn silenced(engine: culprit_model::EngineId, question: &str) -> bool {
+    use std::io::Write;
+    let answer = format!("{engine}.{question}");
+    if let Some(notes) = std::env::var_os("CULPRIT_ANSWER_NOTES") {
+        let test = std::thread::current().name().unwrap_or("?").to_owned();
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(notes).unwrap();
+        file.write_all(format!("{answer} {test}\\n").as_bytes()).unwrap();
+    }
+    std::env::var("CULPRIT_SILENCED").is_ok_and(|silenced| silenced == answer)
+}
+"""
 
 
 class Change(NamedTuple):
@@ -124,11 +151,12 @@ def copy_checkout(destination):
             shutil.copy2(ROOT / name, destination / name)
 
 
-def run_tests(tree, package, seconds):
+def run_tests(tree, package, seconds, only=(), variables=None):
     """What the owner's tests say: passed, noticed or didn't compile."""
     # A rule behind a feature that is off isn't compiled, so no test could notice it.
-    command = ["cargo", "test", "--locked", "-p", package, "--lib", "--all-features"]
-    environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.parent / "target"), "CARGO_TERM_COLOR": "never"}
+    command = ["cargo", "test", "--locked", "-p", package, "--lib", "--all-features", "--", *only]
+    environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.parent / "target"), "CARGO_TERM_COLOR": "never",
+                   **(variables or {})}
     try:
         done = subprocess.run(command, cwd=tree, env=environment, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=seconds)
@@ -154,6 +182,62 @@ def try_change(tree, package, change, seconds):
         path.write_text(original, encoding="utf-8")
 
 
+def nothing(answer):
+    """What an answer of this type looks like when the engine has none, or None if its absence is an error."""
+    fallible = re.fullmatch(r"(?:culprit_model::(?:error::)?)?Result<(.*)>", answer, re.S)
+    if fallible:
+        plain = fallible.group(1) == "()" or fallible.group(1).startswith("Option<")
+        return f"Ok({nothing(fallible.group(1))})" if plain else None
+    if answer.startswith(("Option<", "Vec<")):
+        return "None" if answer.startswith("O") else "Vec::new()"
+    return {"()": "()", "bool": "false", "culprit_model::EngineId": None, **NOTHING}[answer]
+
+
+def silence(source):
+    """The source with a switch at the start of every answer, and the (engine, question) pairs it can silence."""
+    pairs, edited = [], source
+    for block in ENGINE_FACT.findall(source):
+        for question, signature, body in METHOD.findall(block):
+            engines = sorted(set(ENGINE.findall(body)))
+            answer = "()" if signature.endswith(")") else signature.rsplit(") -> ", 1)[1]
+            if engines and (empty := nothing(answer)):
+                pairs += [(engine.lower(), question) for engine in engines]
+                switch = f'        if crate::silenced(self.engine(), "{question}") {{\n            return {empty};\n        }}\n'
+                start = f"fn {question}{signature} {{\n"
+                assert edited.count(start) == 1, f"two methods named {question}"
+                edited = edited.replace(start, start + switch)
+    return edited, pairs
+
+
+def silent_answers(tree):
+    """Every (engine, question) that Core's tests don't miss, and how many there are."""
+    pairs = []
+    for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs")):
+        if not is_test(path.relative_to(tree).as_posix()):
+            edited, found = silence(path.read_text(encoding="utf-8"))
+            path.write_text(edited, encoding="utf-8")
+            pairs += found
+    with (tree / f"crates/{CORE}/src/lib.rs").open("a", encoding="utf-8") as core:
+        core.write(SWITCH)
+    notes = tree.parent / "notes"
+    outcome, output = run_tests(tree, CORE, None, variables={"CULPRIT_ANSWER_NOTES": str(notes)})
+    if outcome != "passed":
+        sys.exit(f"{output[-4000:]}\n{CORE}: its own tests must pass before an answer can be silenced.")
+    asked = {}
+    for note in set(notes.read_text(encoding="utf-8").splitlines()):
+        answer, test = note.split(" ", 1)
+        asked.setdefault(answer, set()).add(test)
+    missed = []
+    for engine, question in sorted(pairs):
+        answer = f"{engine}.{question}"
+        tests = sorted(asked.get(answer, ()))
+        noticed = tests and run_tests(tree, CORE, 600, ["--exact", *tests], {"CULPRIT_SILENCED": answer})[0] == "noticed"
+        print(f"{'noticed' if noticed else 'silent':8} {answer} (asked by {len(tests)} tests)", file=sys.stderr, flush=True)
+        if not noticed:
+            missed.append(answer)
+    return missed, len(pairs)
+
+
 def report(package, tried, total):
     outcomes = [outcome for _, outcome in tried]
     unnoticed = [change for change, outcome in tried if outcome == "passed"]
@@ -171,12 +255,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--since", metavar="COMMIT", help="only rules on lines changed since this commit")
     parser.add_argument("--package", action="append", help="only this package (repeatable)")
+    parser.add_argument("--answers", action="store_true", help="silence each engine's answers in Core, one at a time")
     parser.add_argument("--most", type=int, default=40, help="changes to try in each package (default 40)")
     parser.add_argument("--minutes", type=float, default=60, help="stop trying after this long (default 60)")
     parser.add_argument("--seed", default="culprit", help="picks the random sample")
     options = parser.parse_args()
+    if options.answers:
+        with tempfile.TemporaryDirectory(prefix="culprit-answers-") as folder:
+            tree = Path(folder) / "tree"
+            copy_checkout(tree)
+            missed, total = silent_answers(tree)
+        print("\n".join(f"{answer}: no test in {CORE} notices when this engine stops answering." for answer in missed)
+              or f"Core's tests notice when any of {total} engine answers goes silent.")
+        return bool(missed)
     if not options.since and not options.package:
-        parser.error("give --since or --package")
+        parser.error("give --since, --package or --answers")
     found = candidates(options.since, options.package)
     if not found:
         print("No rule changed." if options.since else "No rules found. Check the package name.")
