@@ -190,6 +190,7 @@ impl Out {
 
     #[cfg(test)]
     pub(super) fn plain(format: Format, capture: Option<std::fs::File>) -> Self {
+        let capture = capture.map(std::io::LineWriter::new);
         let delivery = capture.map_or_else(delivery::Delivery::stdout, delivery::Delivery::capture);
         Self { format, color: false, delivery }
     }
