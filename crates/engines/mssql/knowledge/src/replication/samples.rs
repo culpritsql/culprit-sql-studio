@@ -1,8 +1,8 @@
 //! Source-owned replication samples and the population each sample can establish.
 use super::hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope};
 use super::reads::Selection;
+use crate::row::valid_counter;
 use culprit_model::{
-    Counter,
     identity::native_guid,
     time::{ObservationBounds, canonical_time},
 };
@@ -395,10 +395,6 @@ pub fn local_time(value: &str) -> bool {
     value.len() <= 27
         && culprit_model::time::parse_local_time(value)
             .is_some_and(|at| (1753..=9999).contains(&at.year()) && at.nanosecond().is_multiple_of(100))
-}
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
 }
 
 impl AvailabilityReplicaSample {

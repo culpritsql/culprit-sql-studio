@@ -1,5 +1,6 @@
 //! Native measurements that retain exact SQL Server population, clock, and availability semantics.
 pub mod reads;
+use crate::row::valid_counter;
 use culprit_model::{SharedResourceKind, time::canonical_time};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
@@ -26,8 +27,4 @@ fn qualified_local_database(context: &NativeReadContext) -> bool {
 
 fn same_time(first: &str, second: &str) -> bool {
     canonical_time(first).ok().zip(canonical_time(second).ok()).is_some_and(|(first, second)| first == second)
-}
-
-fn valid_counter(value: &str) -> bool {
-    culprit_model::Counter::from_native_decimal(value).is_some()
 }

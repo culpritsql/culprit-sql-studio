@@ -7,8 +7,9 @@ pub use report::{
 };
 
 use super::runtime::CachedStatementContext;
+use crate::row::valid_counter;
 use culprit_model::{
-    Counter, Result,
+    Result,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{ObservationBounds, canonical_time},
@@ -16,10 +17,6 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 use std::collections::{BTreeMap, BTreeSet};
 

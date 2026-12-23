@@ -1,8 +1,9 @@
 //! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
 use super::participant::{RequestCapture, RequestObservation};
+use crate::row::valid_counter;
 use culprit_model::{
-    ActivityScopeBasis, Counter, NativeIdentity, Result,
+    ActivityScopeBasis, NativeIdentity, Result,
     dialect::GrammarProfile,
     ids::valid_evidence_key as valid_key,
     plan::digest,
@@ -14,10 +15,6 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod report;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 pub const MAX_TASK_SPACE_OBSERVATIONS: usize = 4096;
 

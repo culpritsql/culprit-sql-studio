@@ -2,8 +2,9 @@
 //! A generation-checked request is an observed participant. Its current statement is context, not proof of which
 //! statement acquired the reservation, and a waiting participant is affected rather than a memory owner.
 use super::participant::{RequestCapture, RequestObservation};
+use crate::row::valid_counter;
 use culprit_model::{
-    ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, Result,
+    ActivityScopeBasis, MeasurementScope, NativeIdentity, Result,
     dialect::GrammarProfile,
     identity::native_properties_valid,
     ids::valid_evidence_key as valid_key,
@@ -25,10 +26,6 @@ pub mod receipts;
 pub mod report;
 mod workload_group_tempdb;
 pub use workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 pub const MAX_REQUEST_MEMORY_OBSERVATIONS: usize = 4096;
 

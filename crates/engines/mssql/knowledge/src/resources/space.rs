@@ -1,5 +1,6 @@
 //! SQL Server allocation measurements from database logs, writable filegroups and shared tempdb.
-use super::files::{owns_shared_tempdb_log, storage_name, storage_time, valid_counter};
+use super::files::{owns_shared_tempdb_log, storage_name, storage_time};
+use crate::row::valid_counter;
 use culprit_model::{
     FileKind,
     resources::{FileScope, SpacePart, SpaceUsage, StoragePointRef},

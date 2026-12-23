@@ -123,6 +123,10 @@ pub(crate) fn optional_count(row: &NativeRow, name: &str) -> Result<Option<culpr
     Ok(optional_integer(row, name)?.map(|value| culprit_model::Counter::new(value as u64)))
 }
 
+/// Whether a native reading is a count. A provider may pad it with zeros, which [`culprit_model::Counter`]'s wire doesn't.
+pub(crate) fn valid_counter(value: &str) -> bool {
+    culprit_model::Counter::from_native_decimal(value).is_some()
+}
 pub fn optional_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
     Ok(optional_count(row, name)?.map(String::from))
 }

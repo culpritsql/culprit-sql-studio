@@ -1,6 +1,6 @@
 //! One original cache handle and the exact native counters it qualifies.
+use crate::row::valid_counter;
 use culprit_model::{
-    Counter,
     time::{valid_local_time, valid_reset},
     valid_digest,
     workload::StatementOrigin,
@@ -10,10 +10,6 @@ use ts_rs::TS;
 
 pub mod read;
 pub mod spills_report;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 pub use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 

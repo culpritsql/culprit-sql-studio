@@ -1,18 +1,14 @@
 //! SQL Server Query Store tuning recommendations, forced plans, and hints.
 use super::{AutomaticTuningOption, QueryStoreScope, RecommendedIndex};
+use crate::row::valid_counter;
 use crate::workload_advice::QueryStorePolicy;
 use culprit_model::{
-    Counter,
     ids::valid_evidence_key as valid_key,
     plan::DefinitionPayload,
     time::{canonical_time, valid_local_time, valid_reset},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

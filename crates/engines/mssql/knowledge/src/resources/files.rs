@@ -1,4 +1,5 @@
 //! Native file catalog values and the exact population behind their sizes.
+use crate::row::valid_counter;
 use culprit_model::{Counter, Error, FileKind, Result, SharedResourceKind, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -147,10 +148,6 @@ pub(super) fn storage_name(name: &str) -> bool {
 }
 fn storage_invalid() -> Error {
     CollectionStop::InvalidPage.error()
-}
-
-pub(super) fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
 }
 
 impl MssqlDatabaseFile {

@@ -2,9 +2,9 @@
 use crate::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-use crate::row::{NativeRow, optional_counter, optional_nonnegative_number};
+use crate::row::{NativeRow, optional_counter, optional_nonnegative_number, valid_counter};
 use culprit_model::{
-    Counter, Result,
+    Result,
     identity::NativeQueryIdentity,
     plan::DefinitionPayload,
     time::{canonical_time, valid_reset},
@@ -21,10 +21,6 @@ mod timings;
 pub use timings::{MssqlCompilationStage, MssqlCompilationTimings};
 pub mod report;
 pub mod view;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 /// This source's durable namespace is Query Store's logical database. Neither a compute epoch, endpoint alias
 /// nor a selected runtime replica group can substitute for a missing native database incarnation.

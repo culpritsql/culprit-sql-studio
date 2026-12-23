@@ -5,8 +5,9 @@ use super::runtime::{
     read::{valid_cache_capture, valid_cache_target},
 };
 use crate::read_sources::activity::STATEMENT_GRANTS;
+use crate::row::valid_counter;
 use culprit_model::{
-    CaptureIdentity, Counter, Result, StateSourceCoverage,
+    CaptureIdentity, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
@@ -120,10 +121,6 @@ fn checked_entries(
     let entries = rows.iter().map(GrantEntry::checked).collect::<Option<Vec<_>>>()?;
     let mut identities = std::collections::BTreeSet::new();
     entries.iter().all(|entry| identities.insert(&entry.observation_key)).then_some(entries)
-}
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

@@ -1,8 +1,9 @@
 //! SQL Server cached and retained definitions and their original content bindings.
 
+use crate::row::valid_counter;
 use crate::{plan_cache::runtime::CachedStatementContext, request_work::original::redact_showplan_payload};
 use culprit_model::{
-    Counter, Result,
+    Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     valid_digest,
 };
@@ -26,9 +27,6 @@ pub use type_schema::*;
 
 const MAX_CACHED_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
