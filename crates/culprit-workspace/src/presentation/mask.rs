@@ -781,7 +781,11 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
             let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
-            let argument = |role: &str| if shows_argument(role) { "shop_archive" } else { CANARY };
+            // PostgreSQL keeps no declared parameters.
+            let declared = ["declaration", "declarations", "parameters"];
+            let shows_argument = |role: &str| !declared.contains(&role) && shows_argument(role);
+            // Some of these roles hold SQL, of which only a statement can be read.
+            let argument = |role: &str| if shows_argument(role) { "SELECT * FROM shop_archive" } else { CANARY };
             let arguments: BTreeMap<String, MessageValue> =
                 arg_kinds.keys().map(|role| (role.clone(), MessageValue::Text(argument(role).into()))).collect();
             let named = arg_kinds.keys().any(|role| shows_argument(role));

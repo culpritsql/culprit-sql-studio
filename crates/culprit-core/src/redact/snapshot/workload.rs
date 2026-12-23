@@ -169,8 +169,8 @@ impl SnapshotShare<'_, '_> {
         let redact_object = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, grammar);
         *object_name = object_name.as_deref().and_then(redact_object);
         *resolved_write_target = resolved_write_target.as_deref().and_then(redact_object);
-        // Declarations such as `@P1 nvarchar(4000)`. A default in one is a value of the application.
-        *parameters = parameters.as_deref().map(|declared| self.statement(declared));
+        *parameters =
+            parameters.as_deref().map(|declared| grammar.shown_parameters(declared).unwrap_or("?").to_owned());
         *plan = plan.as_ref().map(|plan| self.plan(plan, redact_nested_plan)).transpose()?;
         if let Some(PlanHistory { source, kind, note, captured_plan_id, captured_plan }) = plan_history {
             public((kind, captured_plan_id));

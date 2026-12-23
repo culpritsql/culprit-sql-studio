@@ -74,8 +74,10 @@ pub struct GrammarProfile {
     pub redact_template_leads: &'static [&'static str],
     /// Closed per-grammar modifier keywords allowed between `CREATE`/`ALTER`/`DROP` and a template DDL kind (S5).
     pub redact_ddl_modifiers: &'static [&'static str],
-    /// Whether a leading `(@name type, ...)` parameter header is admitted before a template statement (S5).
-    pub redact_parameter_header: bool,
+    /// Whether a whole text is the parameters of a statement as this engine declares them, with names and types only.
+    /// Where one is declared, `(@name type, ...)` can also stand before a template statement (S5). `None` for an engine
+    /// that keeps no such text.
+    pub declares_parameters: Option<fn(&str) -> bool>,
     /// Closed per-grammar `EXPLAIN` option sequences admitted before a template statement (S5).
     pub redact_explain_forms: &'static [&'static [&'static str]],
     /// Closed option keywords permitted inside parenthesized `EXPLAIN (...)` (uppercase ASCII) (S5).
@@ -252,6 +254,12 @@ pub struct UnicodeQuotes {
 }
 
 impl GrammarProfile {
+    /// Declared parameters as a shared copy shows them. It's all or nothing: they are no expression, so the masking of SQL
+    /// would take a value for a name.
+    pub fn shown_parameters<'a>(&self, declared: &'a str) -> Option<&'a str> {
+        self.declares_parameters?(declared).then_some(declared)
+    }
+
     pub fn starts_unicode_quote(&self, tail: &str) -> bool {
         self.unicode_quotes.as_ref().is_some_and(|q| tail.starts_with([q.string.0, q.identifier.0]))
     }

@@ -3,7 +3,7 @@
 use crate::dialect::GrammarProfile;
 use crate::i18n::{LocalizedText, Message};
 use crate::redact::{identity_kind_for_key, redact_message_with};
-use crate::sql::{redact_key_for_grammar, redact_sql_for_grammar};
+use crate::sql::{redact_expression_for_grammar, redact_key_for_grammar, redact_sql_for_grammar};
 use crate::{REDACTED_PLACEHOLDER, without_secrets};
 
 /// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
@@ -27,8 +27,6 @@ pub const NAMES: &[&str] = &[
     "columns",
     "command",
     "data_type",
-    "declaration",
-    "declarations",
     "destination",
     "engine",
     "event",
@@ -100,34 +98,37 @@ pub const NAMES: &[&str] = &[
     "zone",
 ];
 
-/// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The
-/// lengths in a declaration of parameters are what its sentence is about, and the values that a type lists are schema.
-const WHOLE: &[&str] =
-    &["by", "child_type", "column_type", "data_type", "declaration", "declarations", "native", "parent_type", "source"];
+/// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The values
+/// that a type lists are schema.
+const WHOLE: &[&str] = &["by", "child_type", "column_type", "data_type", "native", "parent_type", "source"];
 
-/// Arguments that hold SQL. A shared copy shows it without its values.
-const SQL: &[&str] = &[
-    "definition",
-    "definitions",
-    "expression",
-    "filter",
-    "hint",
-    "parameters",
-    "predicate",
-    "sample",
-    "sql",
-    "statement",
-];
+/// Arguments that hold SQL statements. A shared copy shows them without their values, and hides one that starts with a
+/// word the engine's grammar doesn't know.
+const STATEMENTS: &[&str] = &["definition", "definitions", "sample", "sql", "statement"];
+
+/// Arguments that hold a part of a statement, such as a condition.
+const FRAGMENTS: &[&str] = &["expression", "filter", "hint", "predicate"];
+
+/// The parameters that a statement declares. They're shown whole when they are nothing but names and types.
+const PARAMETERS: &[&str] = &["declaration", "declarations", "parameters"];
 
 /// Whether a shared copy shows arguments with this role.
 pub fn shows_argument(role: &str) -> bool {
-    NAMES.contains(&role) || SQL.contains(&role) || identity_kind_for_key(role).is_some()
+    [NAMES, STATEMENTS, FRAGMENTS, PARAMETERS].iter().any(|roles| roles.contains(&role))
+        || identity_kind_for_key(role).is_some()
 }
 
 /// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
 pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Option<String> {
-    if SQL.contains(&role) {
+    if STATEMENTS.contains(&role) {
         return Some(redact_sql_for_grammar(&without_secrets(value), grammar));
+    }
+    if FRAGMENTS.contains(&role) {
+        return Some(redact_expression_for_grammar(&without_secrets(value), grammar));
+    }
+    if PARAMETERS.contains(&role) {
+        // A sentence that lists several puts each between backticks.
+        return grammar.shown_parameters(value.trim_matches('`')).map(|_| value.to_owned());
     }
     if NAMES.contains(&role) && !WHOLE.contains(&role) {
         return Some(shown_name(value, grammar));
@@ -173,7 +174,7 @@ impl LocalizedText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::advice_sql::tests::TEST_GRAMMAR;
+    use crate::advice_sql::tests::{TEST_GRAMMAR, test_grammar};
     use crate::i18n::MessageValue;
     use crate::message;
     use serde_json::json;
@@ -253,14 +254,35 @@ mod tests {
         // An index can be on an expression.
         assert_eq!(shown_argument("table", "f(a, 'x')", &TEST_GRAMMAR).as_deref(), Some("f(a, '?')"));
         assert_eq!(shown_argument("by", "api (v2)", &TEST_GRAMMAR).as_deref(), Some("api (v2)"));
-        for (sql, shown) in
-            [("DELETE FROM orders WHERE id = 7", "DELETE FROM orders WHERE id = ?"), ("NAME = 'alice'", "NAME = '?'")]
-        {
-            for role in SQL {
-                assert_eq!(shown_argument(role, sql, &TEST_GRAMMAR).as_deref(), Some(shown));
-                // A long text is cut, sometimes inside a literal.
-                let cut = shown_argument(role, "NAME = 'ali…", &TEST_GRAMMAR).unwrap();
-                assert!(!cut.contains("ali"), "{cut}");
+        let mut grammar = test_grammar(&[]);
+        grammar.redact_template_leads = &["SELECT"];
+        let statement = ("SELECT total FROM orders WHERE id = 7", "SELECT total FROM orders WHERE id = ?");
+        let cut = "SELECT 1 FROM t WHERE name = 'ali…";
+        for role in STATEMENTS {
+            assert_eq!(shown_argument(role, statement.0, &grammar).as_deref(), Some(statement.1));
+            assert_eq!(shown_argument(role, "name = alice", &grammar).as_deref(), Some("…"));
+            assert!(!shown_argument(role, cut, &grammar).unwrap().contains("ali"));
+        }
+        for role in FRAGMENTS {
+            for (sql, shown) in [statement, ("name = 'alice'", "name = '?'")] {
+                assert_eq!(shown_argument(role, sql, &grammar).as_deref(), Some(shown));
+            }
+            // A long text is cut, sometimes inside a literal.
+            assert!(!shown_argument(role, "name = 'ali…", &grammar).unwrap().contains("ali"));
+        }
+    }
+
+    #[test]
+    fn declared_parameters_are_shown_whole_or_not_at_all() {
+        let mut grammar = test_grammar(&[]);
+        grammar.declares_parameters = Some(|text| text == "@id int");
+        for role in PARAMETERS {
+            for declared in ["@id int", "`@id int`"] {
+                assert_eq!(shown_argument(role, declared, &TEST_GRAMMAR), None, "this engine declares none");
+                assert_eq!(shown_argument(role, declared, &grammar).as_deref(), Some(declared));
+            }
+            for other in ["@id int = 7", "alice", "`alice`"] {
+                assert_eq!(shown_argument(role, other, &grammar), None, "{role}: {other}");
             }
         }
     }
@@ -287,9 +309,11 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).unwrap();
             let branches = crate::i18n::select_only_branches(template).unwrap();
-            let arguments = crate::i18n::argument_kinds(template).unwrap().iter().map(|(role, kind)| {
+            let kinds = crate::i18n::argument_kinds(template).unwrap();
+            let arguments = kinds.iter().map(|(role, kind)| {
                 let value = match *kind {
-                    "select" => keyword(branches[role].first().unwrap()),
+                    // A role that a sentence also prints takes any text.
+                    "select" if branches.contains_key(role) => keyword(branches[role].first().unwrap()),
                     "plural" => MessageValue::Number(2.0),
                     _ if shows_argument(role) => MessageValue::Text("orders".into()),
                     _ => MessageValue::Text(VALUE.into()),

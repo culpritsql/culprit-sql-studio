@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use culprit_check_kit::test_support::{unsorted_arguments, without_a_recipe};
 use culprit_model::i18n::{Message, MessageValue, languages, scope};
 use culprit_model::redact::redact_message_with;
+use culprit_model::workload::QueryFamily;
 use culprit_portable_roster::builtin_roster;
 
 use super::{redact_finding_in, stamp_snapshot_for_test};
@@ -88,6 +89,37 @@ fn sharing_the_demos_hides_no_words_of_a_finding() {
         })
         .collect();
     assert!(hidden.is_empty(), "{}", hidden.join("\n"));
+}
+
+/// A finding quotes how two copies of a statement declare their parameters. The saved text can be anything.
+#[test]
+fn a_shared_family_shows_what_its_copies_declare_and_no_other_text() {
+    let roster = builtin_roster();
+    let saved = include_str!("../../../../../fixtures/mssql-demo.report.json");
+    let Report { mut snapshot, .. } = serde_json::from_str(saved).unwrap();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries[..2];
+    queries[1].text = queries[0].text.clone();
+    queries[0].parameters = Some("@id varchar(3)".into());
+    queries[1].parameters = Some("alice owes 4217".into());
+    snapshot.query_families = vec![QueryFamily {
+        key: "copies".into(),
+        sample: queries[0].text.clone(),
+        variants: 5_000.0,
+        executions: 50_000.0,
+        total_time_ms: 40_000.0,
+        cached_bytes: None,
+        query_ids: queries.iter().map(|query| query.id.clone()).collect(),
+    }];
+    stamp_snapshot_for_test(&mut snapshot);
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    let summary = |findings: &[Finding]| {
+        let mut summaries = findings.iter().map(|finding| finding.summary.clone());
+        summaries.find(|summary| summary.contains("declared differently")).unwrap()
+    };
+    assert!(summary(&report.findings).contains("alice owes 4217"));
+    let shared = summary(&shared(&report));
+    assert!(shared.contains("@id varchar(3)") && !shared.contains("alice"), "{shared}");
 }
 
 /// The recorder marks what it recorded with two characters that no text holds. They never reach a reader.

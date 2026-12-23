@@ -310,7 +310,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES"],
     redact_ddl_modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY"],
-    redact_parameter_header: true,
+    declares_parameters: Some(crate::parameter_list::declares_parameters),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[

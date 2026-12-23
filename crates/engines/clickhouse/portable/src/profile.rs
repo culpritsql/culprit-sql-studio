@@ -100,7 +100,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "DELETE", "UPDATE", "VALUES"],
     redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "LIVE", "WINDOW"],
-    redact_parameter_header: false,
+    declares_parameters: None,
     redact_explain_forms: &[
         &["AST"],
         &["SYNTAX"],

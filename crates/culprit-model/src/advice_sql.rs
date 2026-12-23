@@ -1889,7 +1889,7 @@ pub(crate) mod tests {
         }
     }
 
-    const fn test_grammar(redact_two_part_builtin_qualifiers: &'static [&'static str]) -> GrammarProfile {
+    pub(crate) const fn test_grammar(redact_two_part_builtin_qualifiers: &'static [&'static str]) -> GrammarProfile {
         GrammarProfile {
             editor_batch_word: None,
             editor_configuration_section: None,
@@ -1940,7 +1940,7 @@ pub(crate) mod tests {
             maintenance: None,
             redact_template_leads: &[],
             redact_ddl_modifiers: &[],
-            redact_parameter_header: false,
+            declares_parameters: None,
             redact_explain_forms: &[],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[],

@@ -386,7 +386,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: family::REDACT_TEMPLATE_LEADS,
     redact_ddl_modifiers: family::REDACT_DDL_MODIFIERS,
-    redact_parameter_header: false,
+    declares_parameters: None,
     redact_explain_forms: family::REDACT_EXPLAIN_FORMS,
     redact_explain_paren_options: family::REDACT_EXPLAIN_PAREN_OPTIONS,
     redact_known_non_template_leads: family::REDACT_KNOWN_NON_TEMPLATE_LEADS,

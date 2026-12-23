@@ -612,7 +612,7 @@ async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() 
     let args = json!({"connection":"replay-demo","query_id":"263"});
     let (failed, masked) = call(&s, "query", args.clone()).await;
     assert!(!failed, "{masked}");
-    assert_eq!(masked["query"]["parameters"], "@p = ?");
+    assert_eq!(masked["query"]["parameters"], "?");
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (failed, capped) = call(&s, "query", args).await;
     assert!(failed);
