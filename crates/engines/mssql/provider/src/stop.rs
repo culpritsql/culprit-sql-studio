@@ -1,5 +1,6 @@
 //! Let a request reach its own end, or stop it and prove that nothing runs any more.
 use crate::conn::MsClient;
+use culprit_model::limits::STOP_CONFIRMATION_TIMEOUT;
 use culprit_protocol::CollectionStop;
 use std::{
     future::Future,
@@ -11,7 +12,7 @@ use tokio::sync::oneshot;
 pub(crate) const DRAIN_GRACE: Duration = Duration::from_millis(250);
 // A response already delivering rows can span several network packets. Preserve
 // the decoder long enough to finish the current stream before sending Attention.
-// Drain plus acknowledgement must fit the collector's two-second shutdown bound.
+// Drain plus acknowledgement must fit the time that the collector gives a source to close.
 pub(crate) const STREAMING_DRAIN_GRACE: Duration = Duration::from_millis(750);
 
 /// How a request ended that had a limit and a caller who could leave.
@@ -55,8 +56,8 @@ pub(crate) async fn until_ended<T>(
 
 /// Ask SQL Server to stop whatever this session runs. DONE_ATTN may be in a separate message. Only a positive
 /// acknowledgement proves native shutdown. A timeout, protocol error or closed socket does not.
-pub(crate) async fn confirmed(client: &mut MsClient, within: Duration) -> bool {
-    let acknowledgement = tokio::time::timeout(within, client.cancel_query()).await;
+pub(crate) async fn confirmed(client: &mut MsClient) -> bool {
+    let acknowledgement = tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, client.cancel_query()).await;
     #[cfg(test)]
     match &acknowledgement {
         Ok(Err(error)) => eprintln!("Native cancellation acknowledgement failed: {error}"),

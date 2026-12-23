@@ -422,3 +422,28 @@ async fn unconfirmed_close_fences_following_native_work_after_the_bounded_shutdo
     assert!(gate.is_closed());
     assert!(gate.acquire().await.is_err());
 }
+
+/// A server that takes three seconds to confirm a stop is in time during normal work, but not in a shutdown, even one
+/// that begins while the source is closing.
+#[tokio::test(start_paused = true)]
+async fn a_shutdown_cuts_the_time_that_a_source_has_to_confirm_a_stop() {
+    for (shutdown, stopped) in [(false, CollectionStop::TimedOut), (true, CollectionStop::CancellationUnconfirmed)] {
+        let directory = tempfile::tempdir().unwrap();
+        let request = request();
+        let files = prepared(&directory.path().join("capture"), &request).await;
+        let factory = factory(&request, Duration::ZERO, Close::QuietAfter(Duration::from_secs(3)));
+        let probe = factory.probe.clone();
+        let gate = Arc::new(SourceGate::default());
+        let cancellation = CancellationToken::new();
+        let capture = start_prepared(gate.clone(), factory, request, files, cancellation.clone());
+        probe.closing.notified().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if shutdown {
+            cancellation.cancel();
+        }
+        let manifest = capture.await.unwrap().unwrap().manifest;
+        assert_eq!(manifest.status, CollectionStatus::Incomplete(stopped));
+        assert_eq!(probe.close_finished.load(Ordering::SeqCst), !shutdown);
+        assert_eq!(gate.is_closed(), shutdown);
+    }
+}

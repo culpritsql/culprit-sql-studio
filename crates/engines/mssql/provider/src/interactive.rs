@@ -4,7 +4,7 @@ use crate::{
     failure::{Answer, Failure},
     stop::{self, Ended},
 };
-use culprit_model::{Result, i18n::LanguageContext, limits::STOP_CONFIRMATION_TIMEOUT};
+use culprit_model::{Result, i18n::LanguageContext};
 use culprit_protocol::{CollectionStop, SourceShutdown, confirm_shutdown};
 use culprit_read::ReadWork;
 use futures_util::future::BoxFuture;
@@ -97,9 +97,7 @@ async fn settle<T: Send>(
     // Without a complete answer, only the acknowledgement proves that nothing runs. It comes after every row
     // SQL Server had already sent, which can be several megabytes.
     let shutdown = match &result {
-        Err(Failure::Unsettled(_)) if !stop::confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await => {
-            SourceShutdown::Unconfirmed
-        }
+        Err(Failure::Unsettled(_)) if !stop::confirmed(&mut client).await => SourceShutdown::Unconfirmed,
         _ => SourceShutdown::Quiescent,
     };
     (confirm_shutdown(shutdown, result.map_err(Failure::into_error)), shutdown)

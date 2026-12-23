@@ -231,6 +231,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         Ok(())
     }
 }
+/// How long the plan expects a read to need its database. A server that is slow to confirm a stop takes a few seconds
+/// more, which only delays the next read.
 pub(in crate::fleet) fn native_reservation(budget: &CollectionBudget) -> Duration {
     ADMISSION_START_WINDOW
         + Duration::from_millis(u64::from(budget.total_timeout_ms))

@@ -608,8 +608,6 @@ impl NativeStreamRead for ReadSession {
     }
 }
 
-const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
-
 pub(crate) enum ReadOutcome {
     Completed(Vec<Rec>),
     QuiescentStop(CollectionStop),
@@ -682,11 +680,11 @@ async fn read_owned(
         ReadOutcome::Refused(error) => {
             // The answer proves that the statement ended. The connection serves the next one only once it also
             // confirms the stop.
-            let keep = !stops_remaining_reads(&error) && stop::confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await;
+            let keep = !stops_remaining_reads(&error) && stop::confirmed(&mut client).await;
             (keep.then_some(client), Err(ReadError::Source(error)))
         }
         ReadOutcome::NeedsAttention(error) => {
-            if stop::confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await {
+            if stop::confirmed(&mut client).await {
                 (None, Err(error))
             } else {
                 (None, Err(unconfirmed(error)))

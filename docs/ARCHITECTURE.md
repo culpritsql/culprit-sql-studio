@@ -280,6 +280,10 @@ connection. ClickHouse stops a read-only request at the time limit sent with it.
 [interruption suite](../tests/support/interruptions.rs) holds each provider to these promises with a scripted server,
 and the roster's tests fail for an engine that doesn't run it.
 
+The collector's reads wait as long. A capture gives its source `SOURCE_SETTLEMENT_TIMEOUT` to close, which holds that
+wait, and only `SOURCE_SHUTDOWN_TIMEOUT` once the collector shuts down. The scheduler plans each read with the shorter
+time, so a server that is slow to confirm a stop delays the next read instead of making every plan longer.
+
 Background reads require the native timeout policy; explicitly requested previews also have client cancellation
 when the server cannot apply an optional timeout. Worker slots include cancellation and bounded disconnects. The client query clock starts after setup. Cancellation requires the original statement's
 protocol completion and settlement of every dispatched control command. KILL acceptance only proves that the

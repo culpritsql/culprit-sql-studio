@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::{net::TcpStream, sync::Notify};
 
 const DENIED: u32 = 300;
+/// How long the server takes to confirm a stop.
+const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
+const NEVER: Option<Duration> = None;
 
 struct Approved;
 impl NativeProfileApproval for Approved {
@@ -44,8 +47,8 @@ enum Reply {
     },
 }
 
-/// Answers each statement with the next reply. A stop is confirmed unless told to stay silent.
-async fn session(replies: Vec<Reply>, confirms: bool) -> (ReadSession, NativeProfileGuard, Arc<AtomicU32>) {
+/// Answers each statement with the next reply, and confirms a stop after this time.
+async fn session(replies: Vec<Reply>, confirms: Option<Duration>) -> (ReadSession, NativeProfileGuard, Arc<AtomicU32>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let stops = Arc::new(AtomicU32::new(0));
@@ -69,12 +72,18 @@ async fn session(replies: Vec<Reply>, confirms: bool) -> (ReadSession, NativePro
     (reader, profile, stops)
 }
 
-async fn serve(mut client: TcpStream, replies: &mut std::vec::IntoIter<Reply>, confirms: bool, stops: &AtomicU32) {
+async fn serve(
+    mut client: TcpStream,
+    replies: &mut std::vec::IntoIter<Reply>,
+    confirms: Option<Duration>,
+    stops: &AtomicU32,
+) {
     const ATTENTION: u8 = 0x06;
     while let Some((kind, _)) = message(&mut client).await {
         if kind == ATTENTION {
             stops.fetch_add(1, Ordering::SeqCst);
-            if confirms {
+            if let Some(delay) = confirms {
+                tokio::time::sleep(delay).await;
                 reply(&mut client, &STOPPED).await;
             }
             continue;
@@ -125,7 +134,7 @@ async fn read(reader: &mut ReadSession, limit: usize) -> ReadResult<usize> {
 #[tokio::test]
 async fn a_refused_statement_leaves_the_connection_for_the_next_one() {
     let replies = vec![Reply::Whole(answer(1)), Reply::Whole(refused(DENIED)), Reply::Whole(answer(1))];
-    let (mut reader, profile, stops) = session(replies, true).await;
+    let (mut reader, profile, stops) = session(replies, AT_ONCE).await;
     assert_eq!(read(&mut reader, 1).await.unwrap(), 1);
     let denied = read(&mut reader, 1).await.unwrap_err();
     assert_eq!(number(&denied), Some(DatabaseCode::Number(DENIED)), "{denied:?}");
@@ -145,7 +154,7 @@ async fn a_refused_statement_leaves_the_connection_for_the_next_one() {
 async fn a_refusal_without_a_confirmed_stop_costs_only_its_connection() {
     for (code, closed) in [(DENIED, false), (40197, true), (40613, true)] {
         let first = if closed { Reply::WholeThenClosed(refused(code)) } else { Reply::Whole(refused(code)) };
-        let (mut reader, profile, _) = session(vec![first, Reply::Whole(answer(1))], false).await;
+        let (mut reader, profile, _) = session(vec![first, Reply::Whole(answer(1))], NEVER).await;
         let error = read(&mut reader, 1).await.unwrap_err();
         assert_eq!(number(&error), Some(DatabaseCode::Number(code)), "{error:?}");
         assert_eq!(SqlServerSession::connection_generation(&reader), None);
@@ -164,7 +173,7 @@ async fn a_refusal_without_a_confirmed_stop_costs_only_its_connection() {
 async fn an_answer_that_never_ended_blocks_the_source() {
     for rows in [0, 1] {
         let lost = [column("id"), row("7").repeat(rows), unfinished(40613)].concat();
-        let (mut reader, _, _) = session(vec![Reply::CutOff(lost)], true).await;
+        let (mut reader, _, _) = session(vec![Reply::CutOff(lost)], AT_ONCE).await;
         for _ in 0..2 {
             let error = read(&mut reader, 5).await.unwrap_err().into_error();
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
@@ -180,7 +189,7 @@ async fn an_unconfirmed_stop_says_what_went_wrong_first() {
     let cases =
         [(Reply::CutOff(unfinished(40613)), DatabaseFailure::Unavailable), (Reply::Never, DatabaseFailure::Timeout)];
     for (reply, kind) in cases {
-        let (mut reader, _, _) = session(vec![reply], false).await;
+        let (mut reader, _, _) = session(vec![reply], NEVER).await;
         reader.budget.statement_timeout_ms = 200;
         let first = read(&mut reader, 1).await.map_err(ReadError::into_error);
         let error = reader.finish(first).await.unwrap_err();
@@ -195,7 +204,7 @@ async fn an_error_ends_the_read_only_with_the_last_packet() {
     for second in [unfinished(208), [column("id"), row("7")].concat()] {
         let (sent, end) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let held = Reply::Held { first: unfinished(DENIED), second, sent: sent.clone(), end: end.clone() };
-        let (mut reader, _, _) = session(vec![held], true).await;
+        let (mut reader, _, _) = session(vec![held], AT_ONCE).await;
         {
             let read = read(&mut reader, 5);
             tokio::pin!(read);
@@ -214,7 +223,7 @@ async fn an_error_ends_the_read_only_with_the_last_packet() {
 /// Culprit's own limit isn't an answer from the server, so the connection goes. What follows names that limit.
 #[tokio::test]
 async fn a_session_that_ended_keeps_saying_why() {
-    let (mut reader, profile, _) = session(vec![Reply::Whole(answer(2))], true).await;
+    let (mut reader, profile, _) = session(vec![Reply::Whole(answer(2))], AT_ONCE).await;
     for _ in 0..2 {
         let stopped = read(&mut reader, 1).await.unwrap_err().into_error();
         assert_eq!(CollectionStop::from_error(&stopped), CollectionStop::RowLimit);
@@ -223,4 +232,18 @@ async fn a_session_that_ended_keeps_saying_why() {
     let ended = profile.check_connection(None).unwrap_err();
     assert_eq!(CollectionStop::from_error(&ended), CollectionStop::RowLimit);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// A busy server can take seconds to confirm a stop. That costs the connection, and the source stays open.
+#[tokio::test]
+async fn a_slow_confirmation_keeps_the_source_open() {
+    let (mut reader, _, _) = session(vec![Reply::Never, Reply::Whole(answer(1))], Some(Duration::from_secs(3))).await;
+    reader.budget.statement_timeout_ms = 200;
+    let error = read(&mut reader, 1).await.unwrap_err().into_error();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    let pool = reader.pool.clone();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let (mut next, _) = self::reader(pool);
+    assert_eq!(read(&mut next, 1).await.unwrap(), 1);
+    assert_eq!(next.close().await, SourceShutdown::Quiescent);
 }
