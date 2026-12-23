@@ -78,9 +78,17 @@ pub fn redact_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> St
     redact_expression_checked(text, grammar).unwrap_or_else(|_| "…".to_owned())
 }
 
-/// Redact one key of an index, which is a name or an expression. A name can hold a number, and keeps it.
+/// Redact one key of an index, which is a name or an expression. A name can hold a number, and keeps it. So does the
+/// name of a column of which MySQL indexes only the first characters, as in `note(8)`. Every engine's read puts an
+/// expression into brackets, unless it's the call of a function.
 pub fn redact_key_for_grammar(key: &str, grammar: &GrammarProfile) -> String {
-    if key.contains(['(', '\'']) { redact_expression_for_grammar(key, grammar) } else { key.to_owned() }
+    let prefix = |(name, rest): (&str, &str)| {
+        let length = rest.strip_suffix(" DESC").unwrap_or(rest).strip_suffix(')');
+        !name.is_empty()
+            && length.is_some_and(|length| !length.is_empty() && length.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let name = !key.contains(['(', '\'']) || !key.contains('\'') && key.split_once('(').is_some_and(prefix);
+    if name { key.to_owned() } else { redact_expression_for_grammar(key, grammar) }
 }
 
 /// Redact a SQL expression under the grammar, returning a typed limit error when a resource cap is exceeded (S9).
@@ -3285,6 +3293,25 @@ mod tests {
             redact_pattern_operators: &["LIKE", "ILIKE", "~~", "~~*", "!~~", "!~~*"],
             redact_two_part_builtin_qualifiers: &[],
             compilation_recheck_directive: None,
+        }
+    }
+
+    /// The forms in which the engines' reads name the key of an index.
+    #[test]
+    fn the_key_of_an_index_keeps_its_name_and_loses_the_literals_of_an_expression() {
+        let grammar = dual_mode_grammar();
+        for name in ["Order Details", "2024 total", "note(8)", "note(8) DESC", "created_at DESC"] {
+            assert_eq!(redact_key_for_grammar(name, &grammar), name);
+        }
+        for (key, shown) in [
+            ("(price * 100)", "(price * ?)"),
+            ("(price * 100) DESC", "(price * ?) DESC"),
+            ("substr(code, 2)", "substr(code, ?)"),
+            ("coalesce(status, 'open')", "coalesce(status, '?')"),
+            ("(f(5))", "(f(?))"),
+            ("(8)", "(?)"),
+        ] {
+            assert_eq!(redact_key_for_grammar(key, &grammar), shown);
         }
     }
 
