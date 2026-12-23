@@ -8,6 +8,9 @@ use std::collections::BTreeSet;
 /// archive is slower than the reads.
 const ARCHIVE_BEHIND: Duration = Duration::from_secs(10 * 60);
 
+/// The longest rest after a failure. By then every database was tried again.
+const NOTHING_READ: Duration = Duration::from_secs(15 * 60);
+
 /// Each reason once, with the word that `/ready`, `/metrics` and the docs use for it. The ones that answer 503 come
 /// first.
 macro_rules! reason_codes {
@@ -42,9 +45,11 @@ reason_codes! {
     DatabaseChanged, "database-changed", true;
     EveryGroupHeld, "every-group-held", true;
     ReadsStopped, "reads-stopped", true;
+    EveryReadFailing, "every-read-failing", true;
     AnalysisSilent, "analysis-silent", true;
     AnalysisSettings, "analysis-settings", true;
     GroupHeld, "group-held", false;
+    ReadsFailing, "reads-failing", false;
     ReadsLate, "reads-late", false;
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
@@ -111,6 +116,7 @@ impl State {
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::set_aside));
         reasons.extend(self.held_groups(now));
         reasons.extend(self.changed.values().map(|change| Reason::new(ReasonCode::DatabaseChanged, change.text())));
+        reasons.extend(self.failing_reads(now));
         reasons.extend(self.late_reads(now));
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
@@ -172,6 +178,39 @@ impl State {
             Reason::new(code, wait.operator_step().map_or_else(|| text.clone(), |step| format!("{text} {step}")))
         };
         waits.iter().map(reason).collect()
+    }
+
+    /// The databases whose reads have only failed for longer than the most frequent schedule of each allows. As long as
+    /// one of its reads is complete, a database can be read, and another one may be refused or idle.
+    fn failing_reads(&self, now: Instant) -> Option<Reason> {
+        if !self.source_enabled {
+            return None;
+        }
+        let mut databases = BTreeMap::<&str, (Option<Instant>, Option<Instant>, Duration)>::new();
+        for (target, schedule) in self.readable() {
+            let (complete, failed, silence) = databases.entry(target).or_insert((None, None, Duration::MAX));
+            *complete = schedule.last_complete.max(*complete);
+            *failed = schedule.failed_at.max(*failed);
+            *silence = schedule.maximum_silence.min(*silence);
+        }
+        let waited = databases.values().filter(|(complete, failed, _)| failed > complete).filter_map(
+            |(complete, _, silence)| {
+                // Reads that wait for room in the outbox don't fail.
+                let since = (*complete).max(self.room_refused).unwrap_or(self.started);
+                Some(now.saturating_duration_since(since)).filter(|waited| waited > silence)
+            },
+        );
+        let waited = waited.collect::<Vec<_>>();
+        let (shortest, longest) = (*waited.iter().min()?, *waited.iter().max()?);
+        let text = |waited: Duration| format::duration(waited.as_millis() as f64);
+        Some(if waited.len() == databases.len() && shortest >= NOTHING_READ {
+            let text = t!("collector.ready.every_read_failing", waited = text(shortest));
+            Reason::new(ReasonCode::EveryReadFailing, text)
+        } else {
+            let (count, total) = (format::count(waited.len() as f64), format::count(databases.len() as f64));
+            let text = t!("collector.ready.reads_failing", count = count, total = total, waited = text(longest));
+            Reason::new(ReasonCode::ReadsFailing, text)
+        })
     }
 
     /// The fleet reads one database after the other, so any attempt shows that it goes on. So does its decision to

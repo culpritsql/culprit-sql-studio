@@ -288,8 +288,10 @@ fn restored_retry_defers_only_startup_liveness_and_cannot_extend_or_invent_cover
         .unwrap();
     health.restored_retry(retry).unwrap();
     assert!(!health.ready().unwrap(), "replaying a delay cannot indefinitely excuse a stalled worker");
-    health.collection(&event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable))).unwrap();
+    health.collection(&event(CollectionStatus::Incomplete(CollectionStop::Pressure))).unwrap();
     assert!(health.ready().unwrap());
+    health.collection(&event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable))).unwrap();
+    assert!(!health.ready().unwrap(), "it has run for an hour, and no read was complete");
 }
 
 #[test]

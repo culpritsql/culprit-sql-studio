@@ -90,6 +90,8 @@ struct Schedule {
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
     last_failed: bool,
+    /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
+    failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
     untracked_sessions: Option<MissingIdentity>,
     last_native_observation: Option<Instant>,
@@ -100,6 +102,11 @@ struct Schedule {
     lost_until: Option<DateTime<Utc>>,
 }
 impl Schedule {
+    /// Nothing was tried while it was held, and now its schedules get one attempt after the other.
+    fn resume(&mut self, now: Instant) {
+        self.rests_until = self.rests_until.max(Some(now));
+        self.failed_at = None;
+    }
     fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
         self.last_attempt = Some(now);
         self.attempts = self.attempts.saturating_add(1);
@@ -126,6 +133,9 @@ impl Schedule {
                 let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
                 if *stopped != CollectionStop::SourceNotReady && !expired {
                     self.last_failed = true;
+                    if !matches!(stopped, CollectionStop::Pressure | CollectionStop::Cancelled) {
+                        self.failed_at = Some(now);
+                    }
                 }
             }
         }
@@ -210,6 +220,7 @@ impl CollectorHealth {
                     last_attempt: None,
                     last_complete: None,
                     last_failed: false,
+                    failed_at: None,
                     native_coverage: None,
                     untracked_sessions: None,
                     last_native_observation: None,
@@ -284,8 +295,10 @@ impl CollectorHealth {
             }
             None => {
                 state.waits.remove(observation_id);
-                // Its databases had no attempt all the time, and now they get one after the other.
-                state.rest(&wait.group, Some(Instant::now()));
+                let now = Instant::now();
+                for schedule in state.schedules.values_mut().filter(|schedule| schedule.group == wait.group) {
+                    schedule.resume(now);
+                }
             }
         })
     }
@@ -298,10 +311,9 @@ impl CollectorHealth {
             SourceNotice::Accepted(change) => self.with(|state| {
                 let target = &change.database.target;
                 state.changed.remove(target);
-                // Its schedules had no attempt all the time, and now they get one after the other.
                 let now = Instant::now();
                 for (_, schedule) in state.schedules.iter_mut().filter(|((id, _), _)| id == target) {
-                    schedule.rests_until = Some(now);
+                    schedule.resume(now);
                 }
             }),
             // Only the log names a record.

@@ -2515,9 +2515,11 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `database-changed` | 503 | A saved connection leads to another database than before. The collector no longer reads this one until somebody decides. The other databases go on. |
 | `every-group-held` | 503 | Every group is held, so nothing can be read. |
 | `reads-stopped` | 503 | A schedule is overdue, and in the time that it allows the collector neither tried a read nor decided to wait. |
+| `every-read-failing` | 503 | The reads of every database fail, and none has been complete for 15 minutes. |
 | `analysis-silent` | 503 | The analysis worker hasn't reported for 30 seconds. |
 | `analysis-settings` | 503 | The saved analyses belong to other settings, so no analysis runs. |
 | `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
+| `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
@@ -2531,6 +2533,11 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 A schedule is overdue when it had no attempt for twice its interval plus its jitter and its time limit. A failed
 attempt counts. A rest after a failure or on a busy server, a wait for room in the outbox and a hold don't count against
 it.
+
+The reads of a database fail when at least one failed and none has been complete for longer than its most frequent
+schedule allows, counted in the same way. One refused read, for example of an optional catalog, doesn't count as long as
+another read of the same database is complete. A busy server, history that isn't ready yet and a full outbox don't count
+either. The log names each failed read and its cause.
 
 On restart, a failed schedule can still be waiting for its saved retry. It can become overdue only after that retry was
 allowed. The saved delay does not count as an attempt or a successful observation, so
