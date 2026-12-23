@@ -1169,6 +1169,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
             native_coverage: Some(culprit_model::coverage::SourceState::Collected),
+            untracked_sessions: None,
             capture: None,
             error_code: None,
             diagnostic: None,

@@ -131,6 +131,9 @@ fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
         (complete.clone(), None),
     ] {
         assert_eq!(partition.missing_part(), part, "{partition:?}");
+        // A declared target namespace carries continuity without naming a process.
+        let gap = part.filter(|_| partition != SourcePartition::Target);
+        assert_eq!(partition.continuity_gap(), gap, "{partition:?}");
     }
 
     let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);

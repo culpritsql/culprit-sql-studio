@@ -2,7 +2,7 @@ use super::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, CollectionTarget, DefinitionCoverage, FleetWork, ReferenceCoverage,
-    SampleHistoryHeader,
+    SampleHistoryHeader, collector_fleet::ActivityPolicy,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -184,4 +184,45 @@ async fn physically_complete_native_rows_can_advance_without_claiming_semantic_r
         assert_ne!(requests[0], requests[1]);
     }
     assert!(journal.load(&job.key).await.unwrap().history.is_none());
+}
+
+#[tokio::test]
+async fn an_activity_poll_names_what_keeps_its_sessions_from_being_followed() {
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::{SourcePartition, collector_fleet::MissingIdentity};
+
+    let (mut source, _) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let inventory = inventory(ScheduledCollection::Activity { policy: ActivityPolicy::default() });
+    let member = SharedResourceIdentity {
+        engine: source.target.engine(),
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new("database"),
+        native: NativeIdentity::new("replica"),
+    };
+    for (epoch, gap) in [(Some("start"), None), (None, Some(MissingIdentity::Epoch))] {
+        source.partition =
+            SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: epoch.map(str::to_owned) };
+        let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.epoch = epoch.map(str::to_owned);
+        snapshot.coverage =
+            StateSourceCoverage::observed(source.source.clone(), snapshot.observations, epoch.is_some());
+        let root = tempfile::tempdir().unwrap();
+        let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+        let mut outbox = outbox(&root.path().join("outbox")).await;
+        let backend = Backend::new();
+        *backend.target_override.lock().unwrap() = Some(source.target.clone());
+        *backend.description_override.lock().unwrap() = Some(source.clone());
+        let polled = work::execute(
+            &admitted(&backend),
+            &journal,
+            &mut CaptureStorage::local(&mut outbox),
+            &job(&inventory),
+            &CancellationToken::new(),
+            now(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(polled.event.status, CollectionStatus::Complete);
+        assert_eq!(polled.event.untracked_sessions, gap);
+    }
 }

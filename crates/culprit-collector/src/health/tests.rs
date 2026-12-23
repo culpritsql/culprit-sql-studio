@@ -80,6 +80,7 @@ fn event(status: CollectionStatus) -> FleetCollectionEvent {
         work: FleetWork::Capture,
         status,
         native_coverage: None,
+        untracked_sessions: None,
         capture: None,
         error_code: None,
         diagnostic: None,
@@ -509,6 +510,34 @@ fn metadata_operations_cannot_refresh_or_replace_native_population_qualification
         metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_last_native_observation_age_seconds{")
             && line.ends_with(" 3600"))
     );
+}
+
+#[test]
+fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_not_read() {
+    let health = health();
+    let untracked = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let line = metrics.lines().find(|line| line.starts_with("culprit_collector_schedule_untracked_sessions{"));
+        line.map(str::to_owned)
+    };
+    let mut poll = event(CollectionStatus::Complete);
+    health.collection(&poll).unwrap();
+    assert_eq!(untracked(), None);
+    poll.untracked_sessions = Some(MissingIdentity::Epoch);
+    health.collection(&poll).unwrap();
+    let line = untracked().unwrap();
+    assert!(line.ends_with(",missing=\"epoch\"} 1"), "{line}");
+    assert!(!line.contains("canary"), "{line}");
+    // Neither a failed poll nor work that reads no activity shows that sessions can be followed again.
+    let mut metadata = event(CollectionStatus::Complete);
+    metadata.work = FleetWork::SkipCommitted;
+    for silent in [event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable)), metadata] {
+        health.collection(&silent).unwrap();
+        assert_eq!(untracked().as_ref(), Some(&line));
+    }
+    poll.untracked_sessions = None;
+    health.collection(&poll).unwrap();
+    assert_eq!(untracked(), None);
 }
 
 #[test]

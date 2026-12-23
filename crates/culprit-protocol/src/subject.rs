@@ -283,6 +283,11 @@ impl SourcePartition {
         }
     }
 
+    /// The part without which a session can't be followed from one poll to the next.
+    pub fn continuity_gap(&self) -> Option<MissingIdentity> {
+        if self.is_qualified() { None } else { self.missing_part() }
+    }
+
     /// Only a declared target namespace or a known member and native generation can establish continuity.
     pub fn is_qualified(&self) -> bool {
         match self {

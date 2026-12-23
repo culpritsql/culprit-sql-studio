@@ -18,6 +18,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetScheduleRetry,
     FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, TelemetryRange,
+    collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
 use std::{
@@ -26,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// The maximum inventory has 32,768 schedules. Each can expose ten bounded, hashed-label metric lines.
+// The maximum inventory has 32,768 schedules. Each can expose eleven bounded, hashed-label metric lines.
 const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
@@ -78,6 +79,7 @@ struct Schedule {
     last_complete: Option<Instant>,
     last_failed: bool,
     native_coverage: Option<SourceState>,
+    untracked_sessions: Option<MissingIdentity>,
     last_native_observation: Option<Instant>,
     attempts: u64,
     complete: u64,
@@ -91,6 +93,10 @@ impl Schedule {
         self.attempts = self.attempts.saturating_add(1);
         if event.work == FleetWork::Capture {
             self.native_coverage = event.native_coverage;
+            // A poll that didn't finish doesn't show that sessions can be followed again.
+            if event.status == CollectionStatus::Complete {
+                self.untracked_sessions = event.untracked_sessions;
+            }
             if event.native_coverage.is_some() {
                 self.last_native_observation = Some(now);
             }
@@ -180,6 +186,7 @@ impl CollectorHealth {
                     last_complete: None,
                     last_failed: false,
                     native_coverage: None,
+                    untracked_sessions: None,
                     last_native_observation: None,
                     attempts: 0,
                     complete: 0,
@@ -353,6 +360,16 @@ impl CollectorHealth {
                 writeln!(
                     body,
                     "culprit_collector_schedule_native_coverage{{schedule=\"{}\",state=\"{state}\"}} 1",
+                    schedule.id
+                )
+                .map_err(|_| locate_error!(metric_error()))?;
+            }
+            if let Some(part) = schedule.untracked_sessions {
+                let part = serde_json::to_value(part).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+                let part = part.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+                writeln!(
+                    body,
+                    "culprit_collector_schedule_untracked_sessions{{schedule=\"{}\",missing=\"{part}\"}} 1",
                     schedule.id
                 )
                 .map_err(|_| locate_error!(metric_error()))?;

@@ -197,7 +197,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         nominal_period_ms: Some(15_000),
                     })
                 }
-                _ => return Err(state_failed()),
+                _ => match &*self.description_override.lock().unwrap() {
+                    Some(source) => source.observation.clone(),
+                    None => return Err(state_failed()),
+                },
             };
             let target = self.target_override.lock().unwrap().clone().unwrap_or_else(|| match &request.subject {
                 CollectionSubject::Database => self.database.lock().unwrap().clone().into(),

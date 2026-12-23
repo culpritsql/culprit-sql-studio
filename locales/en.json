@@ -5082,6 +5082,7 @@
   "fleet.cli.shard": "Static shard to collect; every shared resource must belong to one shard.",
   "fleet.cli.skipped": "Previously captured interval skipped for {connection} ({schedule}).",
   "fleet.cli.state": "Directory for exclusive background scheduling state.",
+  "fleet.cli.untracked_sessions": "{part, select, epoch {Session incidents can't be tracked for {connection}, because the server's start time couldn't be read.} other {Session incidents can't be tracked for {connection}, because the server that answered couldn't be identified.}}",
   "fleet.invalid_inventory": "The fleet inventory has invalid, duplicate or conflicting assignments or collection schedules.",
   "fleet.reader.no_derived": "This database has committed native captures in the archive, but no synthesized diagnosis capture in the selected window.",
   "fleet.reader.partial": "Some archive candidates or derived rows were unavailable or exceeded this page's bounds; missing history is never counted as healthy.",

@@ -159,6 +159,11 @@ pub(super) fn completed_for(
                 coverage
             }
         });
+    let untracked_sessions = manifest
+        .description
+        .as_ref()
+        .filter(|description| description.observation.activity().is_some())
+        .and_then(|description| description.partition.continuity_gap());
     let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
     Ok(WorkResult {
         source: manifest.description,
@@ -169,6 +174,7 @@ pub(super) fn completed_for(
             work: FleetWork::Capture,
             status: manifest.status,
             native_coverage,
+            untracked_sessions,
             capture: Some(manifest.capture),
             error_code,
             diagnostic,
@@ -235,6 +241,7 @@ pub(super) fn failure_for(
             work,
             status: CollectionStatus::Incomplete(stopped),
             native_coverage: None,
+            untracked_sessions: None,
             capture: None,
             error_code: Some(error.code),
             diagnostic: error.diagnostic().cloned(),

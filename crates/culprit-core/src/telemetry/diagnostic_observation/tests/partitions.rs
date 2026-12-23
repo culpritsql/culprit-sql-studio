@@ -6,6 +6,7 @@ use super::{
 use crate::telemetry::{MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn partition(member: Option<&str>, epoch: Option<&str>) -> SourcePartition {
     SourcePartition::InstanceLocal {
@@ -201,6 +202,21 @@ fn restarted_member_makes_only_its_own_old_generation_uncertain() {
     assert!(affected.recovery.is_none());
     let member_b = other.checkpoint.episodes.iter().find(|episode| episode.id != affected.id).unwrap();
     assert!(restarted.checkpoint.episodes.contains(member_b));
+}
+
+#[test]
+fn a_poll_opens_a_session_incident_exactly_when_its_partition_names_no_gap() {
+    for (member, epoch, gap) in [
+        (Some("member-a"), Some("start"), None),
+        (Some("member-a"), None, Some(MissingIdentity::Epoch)),
+        (None, Some("start"), Some(MissingIdentity::Member)),
+        (None, None, Some(MissingIdentity::Epoch)),
+    ] {
+        let partition = partition(member, epoch);
+        assert_eq!(partition.continuity_gap(), gap);
+        let update = observe(&local_frame(1, partition, vec![actor()]), None);
+        assert_eq!(update.checkpoint.episodes.is_empty(), gap.is_some(), "{gap:?}");
+    }
 }
 
 #[test]

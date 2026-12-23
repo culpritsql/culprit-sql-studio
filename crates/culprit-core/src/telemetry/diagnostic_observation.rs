@@ -71,7 +71,9 @@ pub fn observe_diagnostic_activity(
     for row in rows {
         // Without an actual native member/generation, these are private capture-local points only. Keeping one
         // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
-        if !scope.partition.is_qualified() || !frame.has_session_generation_authority(&row.observation.key.session) {
+        if scope.partition.continuity_gap().is_some()
+            || !frame.has_session_generation_authority(&row.observation.key.session)
+        {
             continue;
         }
         for signal in signals(

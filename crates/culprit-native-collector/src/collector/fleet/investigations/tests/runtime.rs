@@ -667,6 +667,7 @@ async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_
             work: FleetWork::SkipCommitted,
             status: CollectionStatus::Complete,
             native_coverage: None,
+            untracked_sessions: None,
             capture: None,
             error_code: None,
             diagnostic: None,

@@ -8,6 +8,7 @@ use culprit_model::error::{Error, Result};
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
 use culprit_workspace::Workspace;
 use std::path::{Path, PathBuf};
@@ -80,6 +81,11 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
             line.push('\n');
             line.push_str(right);
         }
+    }
+    if let Some(part) = event.untracked_sessions {
+        let part = if part == MissingIdentity::Epoch { "epoch" } else { "member" };
+        line.push('\n');
+        line.push_str(&culprit_model::t!("fleet.cli.untracked_sessions", connection = &event.connection, part = part));
     }
     for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
         line.push('\n');
@@ -174,6 +180,7 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Incomplete(CollectionStop::InvalidPage),
             native_coverage: None,
+            untracked_sessions: None,
             capture: None,
             error_code: Some(failure.code),
             diagnostic: None,
@@ -209,6 +216,7 @@ mod tests {
             diagnostic: None,
             next_allowed_seconds: None,
             gap: None,
+            untracked_sessions: None,
             refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: Some("It needs a role.".into()) }),
         };
         assert_eq!(
@@ -237,6 +245,7 @@ mod tests {
                 work: FleetWork::Capture,
                 status: CollectionStatus::Incomplete(CollectionStop::from_error(&error)),
                 native_coverage: None,
+                untracked_sessions: None,
                 capture: None,
                 error_code: Some(error.code),
                 diagnostic: error.diagnostic().cloned(),
@@ -266,6 +275,7 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
             native_coverage: None,
+            untracked_sessions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
@@ -289,5 +299,15 @@ mod tests {
         }
         event.native_coverage = Some(culprit_model::coverage::SourceState::Empty);
         assert_eq!(description(&event), complete);
+        for (part, reason) in [
+            (MissingIdentity::Epoch, "the server's start time couldn't be read"),
+            (MissingIdentity::Member, "the server that answered couldn't be identified"),
+        ] {
+            event.untracked_sessions = Some(part);
+            assert_eq!(
+                event_line(&event, Format::Text).unwrap(),
+                format!("{complete}\nSession incidents can't be tracked for shop, because {reason}.")
+            );
+        }
     }
 }

@@ -1,4 +1,5 @@
 //! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
+use crate::collector_fleet::MissingIdentity;
 use culprit_model::{CaptureIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -64,6 +65,11 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
+    /// What this activity poll couldn't read about the server. Without it no session can be followed to the next
+    /// poll, so the poll keeps its rows but opens no session incident.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub untracked_sessions: Option<MissingIdentity>,
     pub capture: Option<CaptureIdentity>,
     pub error_code: Option<ErrorCode>,
     /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.

@@ -2428,6 +2428,12 @@ gaps and per-schedule operations (`failed`, `overdue`, attempts and completions)
 Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
 `[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
 not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
+`culprit_collector_schedule_untracked_sessions{schedule,missing}` is 1 for a database whose activity polls open no
+session incidents. `missing="epoch"` means that the server's start time couldn't be read, and `missing="member"` means
+that the server that answered couldn't be identified. Without them the collector can't tell whether a session in the
+next poll is still the same one. The polls keep their rows, and the CLI says the same after each poll. Each database is
+checked by itself, so the others keep their session incidents.
+
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original
 message and any known path. Running service events carry the safe diagnostic.
