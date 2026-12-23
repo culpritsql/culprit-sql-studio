@@ -4,6 +4,7 @@ use culprit_check_kit::request_work::counter_metrics;
 use culprit_model::{Counter, Metric, key, t};
 use culprit_model::{i18n::ReportText, message};
 use family_knowledge::maintenance_command::MaintenanceCommand;
+use family_knowledge::maintenance_progress::{canonical_counter, oid};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -189,14 +190,6 @@ pub struct PostgresIndexBuildWait {
     pub phase: PostgresIndexWaitPhase,
     /// A point-reported PID has no independently captured backend or transaction generation.
     pub unresolved_locker_pid: Option<String>,
-}
-
-fn canonical_counter(value: &str) -> bool {
-    Counter::parse(value).is_ok()
-}
-
-fn oid(value: &str) -> bool {
-    canonical_counter(value) && value.parse::<u32>().is_ok()
 }
 
 fn native_milliseconds(value: &str) -> bool {
