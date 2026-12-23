@@ -253,10 +253,11 @@ impl ServiceReporter for DeliveryObserver {
 }
 
 #[tokio::test]
-async fn incompatible_limits_reject_startup_before_replaying_an_interrupted_capture() {
+async fn a_start_takes_the_configured_limits_unless_the_queue_holds_more() {
     let root = tempfile::tempdir().unwrap();
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
+    config.limits.max_captures = 2;
     let (runtime, local) = provision(&config).await;
     let (owner, _) = local.recovery.root().await.unwrap();
     {
@@ -264,19 +265,31 @@ async fn incompatible_limits_reject_startup_before_replaying_an_interrupted_capt
         outbox.recover().await.unwrap();
         let fence = local.recovery.acquire().await.unwrap();
         outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
-        outbox.reserve("fixture", &activity()).await.unwrap();
+        for _ in 0..2 {
+            outbox.reserve("fixture", &activity()).await.unwrap();
+            assert_eq!(outbox.recover().await.unwrap().interrupted, 1);
+        }
     }
     let (_, etag) = local.recovery.root().await.unwrap();
-    config.limits.max_captures += 1;
+    let path = config.state.join("outbox");
+    let saved = async || {
+        let outbox = Outbox::open(local.host.capture_admission(), &path).unwrap();
+        outbox.status(10, None).await.unwrap().limits.max_captures
+    };
+
+    config.limits.max_captures = 1;
     let reporter = EnrollmentReporter::default();
     let error =
-        runtime.run(&config, SourceMode::Collect, &reporter.cancellation, Some(1), &reporter).await.unwrap_err();
-    assert_eq!(error.detail, DeliveryProblem::InvalidContract.error().detail);
-    assert_eq!(local.recovery.root().await.unwrap().1, etag);
-    assert!(!config.state.join("delivery").exists());
-    assert!(!config.state.join("archive").exists());
-    let mut outbox = Outbox::open(local.host.capture_admission(), &config.state.join("outbox")).unwrap();
-    assert_eq!(outbox.recover().await.unwrap().interrupted, 1);
+        runtime.run(&config, SourceMode::DeliveryOnly, &reporter.cancellation, None, &reporter).await.unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.limits.hold_the_queue"));
+    assert!(error.message.contains("Captures: 2,"), "{}", error.message);
+    assert_eq!(local.recovery.root().await.unwrap().1, etag, "the archive has no new owner");
+    assert_eq!(saved().await, 2);
+
+    config.limits = OutboxLimits::default();
+    let observer = DeliveryObserver::new(SourceMode::DeliveryOnly, None);
+    observer.run_until_settled(&runtime, &config, SourceMode::DeliveryOnly, None).await.unwrap();
+    assert_eq!(saved().await, OutboxLimits::default().max_captures);
 }
 
 #[tokio::test]

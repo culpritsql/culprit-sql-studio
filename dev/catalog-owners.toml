@@ -1813,6 +1813,7 @@ keys = [
   "outbox.integrity",
   "outbox.invalid_limits",
   "outbox.journal.unsupported_format",
+  "outbox.limits.queue_holds_more",
   "outbox.locked",
   "outbox.missing_capture",
   "outbox.only_archive_intact",

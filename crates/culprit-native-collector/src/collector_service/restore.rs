@@ -80,6 +80,7 @@ pub async fn recover(
     let cancellation = run.cancellation;
     let (mut outbox, journals) = open_state(config, admission, contract, store.id()).await?;
     recover_outbox(&mut outbox, observed.delegate).await?;
+    outbox.set_limits(&config.limits).await?;
     if cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -150,7 +151,7 @@ async fn open_state(
     let path = config.state.join("outbox");
     let outbox = existing(&path, || Outbox::open(admission.clone(), &path))?;
     if let Some(saved) = &outbox {
-        saved.validate_recovery_contract(store_id, &config.limits).await?;
+        saved.require_store(store_id)?;
     }
     let journals = Journals::open(&config.state, contract, store_id)?;
     let outbox = match outbox {

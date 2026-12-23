@@ -180,7 +180,7 @@ fn undiagnosed(state: &Path) -> i64 {
 }
 
 /// Leave only archive work, and take the last free slot or byte. No read would start with so little room, so the
-/// limits are lowered to what the queue holds.
+/// configuration lowers the limits to what the queue holds before the next start.
 async fn fill(
     config: &mut CollectorConfig,
     local: &OpenAdapters<Workspace>,
@@ -207,12 +207,12 @@ async fn fill(
     }
     let held = outbox.status(10, None).await.unwrap();
     drop(outbox);
-    let journal = rusqlite::Connection::open(config.state.join("outbox/journal.sqlite3")).unwrap();
     match limit {
         Limit::Captures if fills == Fills::Undiagnosed => config.limits.max_captures = held.captures + 2,
         Limit::Captures => config.limits.max_captures = held.captures,
         Limit::Bytes => {
             config.limits.max_bytes = 128 * 1024 * 1024;
+            let journal = rusqlite::Connection::open(config.state.join("outbox/journal.sqlite3")).unwrap();
             // Stands in for a large sample; the archive frees whatever this capture was charged.
             let changed = journal.execute(
                 "UPDATE captures SET charged_bytes=charged_bytes+?1 WHERE sequence=
@@ -222,8 +222,6 @@ async fn fill(
             assert_eq!(changed.unwrap(), 1);
         }
     }
-    let limits = serde_json::to_string(&config.limits).unwrap();
-    assert_eq!(journal.execute("UPDATE metadata SET limits_json=?1", [limits]).unwrap(), 1);
 }
 
 /// The archive is held back until the operator was told which limit is reached. From then on nothing may need help.

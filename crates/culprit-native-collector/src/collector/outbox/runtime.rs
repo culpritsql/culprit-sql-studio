@@ -225,18 +225,19 @@ impl Outbox {
     pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.delivery().status(limit, cursor).await
     }
-    /// Check the saved contract before recovery is allowed to change unfinished captures.
+    /// Check the saved archive before recovery is allowed to change unfinished captures.
     #[cfg(feature = "analytical-delivery")]
-    pub(crate) async fn validate_recovery_contract(&self, store_id: &str, limits: &OutboxLimits) -> Result<()> {
-        use culprit_model::error_detail::DeliveryProblem;
+    pub(crate) fn require_store(&self, store_id: &str) -> Result<()> {
         if self.recovery_store_id() != Some(store_id) {
-            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
-        }
-        let saved = self.files.run(|| |files| Ok(files.journal.limits().clone())).await?;
-        if &saved != limits {
-            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
+            return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::DestinationChanged.error()));
         }
         Ok(())
+    }
+    /// Ask after recovery. Until then an interrupted read still counts with everything that it could have written.
+    #[cfg(feature = "analytical-delivery")]
+    pub(crate) async fn set_limits(&mut self, limits: &OutboxLimits) -> Result<()> {
+        let limits = limits.clone();
+        self.files.run(|| move |files| files.journal.set_limits(&limits)).await
     }
 
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {

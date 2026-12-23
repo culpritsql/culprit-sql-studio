@@ -199,6 +199,33 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     pub fn limits(&self) -> &OutboxLimits {
         &self.limits
     }
+    /// The configuration can change its limits between two runs. The queue takes them unless it holds more.
+    pub fn set_limits(&mut self, limits: &OutboxLimits) -> Result<()> {
+        if self.limits == *limits {
+            return Ok(());
+        }
+        validate_limits(limits)?;
+        let held = used(&JournalRead(&self.conn))?;
+        if require_room(limits, Some(held.captures), Some(held.bytes)).is_err() {
+            let error = problem(OutboxProblem::InvalidLimits).with_message(culprit_model::t!(
+                "outbox.limits.queue_holds_more",
+                captures = culprit_model::format::count(f64::from(held.captures)),
+                bytes = culprit_model::format::bytes(held.bytes as f64)
+            ));
+            return Err(locate_error!(error, "outbox.limits.hold_the_queue"));
+        }
+        let pages: i64 = self.conn.pragma_query_value(None, "page_count", |row| row.get(0)).map_err(failed_here!())?;
+        if pages > journal_config(limits)?.max_pages {
+            // The file keeps the size it once needed. The shipped container has no directory for a temporary file.
+            self.conn
+                .execute_batch("PRAGMA temp_store=MEMORY; VACUUM; PRAGMA temp_store=DEFAULT;")
+                .map_err(failed_here!())?;
+        }
+        self.conn.execute("UPDATE metadata SET limits_json=?1", [encode(limits)?]).map_err(failed_here!())?;
+        configure_owner(&self.conn, limits)?;
+        self.limits = limits.clone();
+        Ok(())
+    }
     pub fn begin_remote_epoch(&mut self, epoch: u64, high_sequence: u64) -> Result<()> {
         let epoch = i64::try_from(epoch).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
         let high_sequence =

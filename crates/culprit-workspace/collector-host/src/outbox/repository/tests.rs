@@ -1,4 +1,4 @@
-use super::super::fixture::{REQUEST, journal, reserve};
+use super::super::fixture::{FixtureCaptures, REQUEST, journal, reserve};
 use super::super::records::{connection_control, file_feeds};
 use super::*;
 use culprit_model::ErrorDetail;
@@ -174,4 +174,36 @@ fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_th
     let mut plan = journal.test_conn().prepare(&format!("EXPLAIN QUERY PLAN {UNARCHIVED_QUERY}")).unwrap();
     let plan: String = plan.query_row([""], |row| row.get(3)).unwrap();
     assert!(plan.contains("COVERING INDEX capture_state (state=? AND archive_range=?)"), "{plan}");
+}
+
+#[test]
+fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal.sqlite3");
+    let mut journal = journal(root.path(), 1 << 30);
+    reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let held = journal.status(1, None).unwrap().charged_bytes;
+    // The file grew beyond everything that the lowest limits allow, and most of it is free again.
+    journal
+        .conn
+        .execute_batch("CREATE TABLE grown(bytes BLOB); INSERT INTO grown VALUES(zeroblob(32<<20)); DROP TABLE grown;")
+        .unwrap();
+    let reopened = |max_bytes, max_captures| {
+        let limits = OutboxLimits { max_bytes, max_captures };
+        let journal = CaptureJournal::<FixtureCaptures>::open(&path, &"a".repeat(32), true).unwrap();
+        assert_eq!(*journal.limits(), limits);
+        assert_eq!(journal.status(1, None).unwrap().captures, 1);
+        journal
+    };
+    for (max_bytes, max_captures) in [(1 << 31, 8192), (held, 1)] {
+        journal.set_limits(&OutboxLimits { max_bytes, max_captures }).unwrap();
+        drop(journal);
+        journal = reopened(max_bytes, max_captures);
+    }
+
+    let error = journal.set_limits(&OutboxLimits { max_bytes: held - 1, max_captures: 1 }).unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::InvalidLimits)));
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.limits.hold_the_queue"));
+    drop(journal);
+    reopened(held, 1);
 }
