@@ -1,8 +1,12 @@
 //! A recovery store, a warehouse and a local queue whose timing the test decides.
 use super::{
+    archive_driver::ArchiveProgress,
+    driver::DeliveryPolicy,
     evidence::PreparedRange,
+    journal::{DeliveryJournal, HydrationPriority},
     recovery::*,
     sink::{DeliveryAttempt, Publication, PublishedRange, Submission, TelemetrySink, VerifiedRange},
+    worker::{DeliveryJournals, DeliveryWorker},
 };
 use async_trait::async_trait;
 use culprit_evidence::{
@@ -30,6 +34,7 @@ use std::{
         atomic::{AtomicI64, AtomicUsize, Ordering},
     },
 };
+use tokio_util::sync::CancellationToken;
 
 pub type Manifest = RangeManifest<FixtureDomain>;
 
@@ -253,4 +258,67 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
         let marked = self.marked.lock().unwrap().get(&publication.range_id).copied();
         Ok(self.arrived(marked))
     }
+}
+
+/// The pause between two delivery turns when nothing fails.
+pub const TURN_MS: i64 = 250;
+pub const NEVER: i64 = i64::MAX / 2;
+
+pub struct Machine {
+    archive: DeliveryJournal,
+    pub analytical: DeliveryJournal,
+}
+impl Machine {
+    pub fn new(root: &Path) -> Self {
+        let create = |name| DeliveryJournal::create(&root.join(name), contract()).unwrap();
+        Self { archive: create("archive"), analytical: create("analytical") }
+    }
+    pub fn restarted(self, root: &Path) -> Self {
+        drop(self);
+        let open = |name| DeliveryJournal::open(&root.join(name), contract()).unwrap();
+        Self { archive: open("archive"), analytical: open("analytical") }
+    }
+    /// Commits these ranges and puts them in delivery's queue, as an earlier hour would have done.
+    pub async fn holds(&self, store: &ScriptedStore, ranges: &[Manifest]) {
+        for range in ranges {
+            store.commit_elsewhere(range);
+            let range = reopen(store, &range.range_id).await.unwrap();
+            self.analytical.restore(&range, HydrationPriority::Current, 0).await.unwrap();
+        }
+    }
+    pub async fn wait_until(&self, range: &Manifest, retry_at_ms: i64) {
+        let mut entry = self.analytical.load::<FixtureDomain>(&range.range_id).await.unwrap();
+        entry.state.retry_at_ms = retry_at_ms;
+        self.analytical.save(&mut entry).await.unwrap();
+    }
+    pub fn worker<'a>(
+        &'a mut self,
+        outbox: &ScriptedOutbox,
+        store: &'a ScriptedStore,
+        warehouse: &'a ScriptedWarehouse,
+    ) -> DeliveryWorker<'a, FixtureDomain> {
+        DeliveryWorker::new(
+            outbox.clone(),
+            DeliveryJournals { archive: &mut self.archive, analytical: &mut self.analytical },
+            store,
+            warehouse,
+            store.fence(),
+            contract(),
+            DeliveryPolicy { visibility_timeout_ms: Some(360_000), ..Default::default() },
+        )
+        .unwrap()
+    }
+}
+
+/// Commits every finished capture, as the archive loop does between two delivery turns.
+pub async fn archive_all(worker: &mut DeliveryWorker<'_, FixtureDomain>, outbox: &ScriptedOutbox, now: i64) {
+    while !outbox.is_empty() {
+        let progress = worker.archive_turn(now, &CancellationToken::new()).await.unwrap();
+        assert!(matches!(progress, ArchiveProgress::Advanced));
+    }
+}
+
+pub async fn deliver(worker: &mut DeliveryWorker<'_, FixtureDomain>, warehouse: &ScriptedWarehouse, now: i64) {
+    warehouse.now.store(now, Ordering::SeqCst);
+    worker.delivery_turn(now, &CancellationToken::new()).await.unwrap();
 }
