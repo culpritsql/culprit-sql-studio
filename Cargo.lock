@@ -942,6 +942,7 @@ dependencies = [
 name = "culprit-admission"
 version = "0.7.1"
 dependencies = [
+ "async-trait",
  "culprit-model",
  "culprit-protocol",
  "libc",

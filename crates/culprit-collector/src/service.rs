@@ -1,6 +1,8 @@
 //! Reporting durable and live collection outcomes without opening a native source.
 use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
+use culprit_model::t;
 use culprit_model::{Error, Result};
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
     MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
@@ -96,10 +98,30 @@ impl SourceHold {
     pub fn group_id(&self) -> String {
         culprit_model::plan::digest(self.group.as_bytes())
     }
+
+    /// Why the group waits. It names no login, host or session.
+    pub fn reason(&self) -> String {
+        let HoldState::Held { answer, .. } = self.state else { return t!("collector.source.reason.ended") };
+        match answer {
+            None => t!("collector.source.reason.waiting"),
+            Some(ReadEnd::Ended) => t!("collector.source.reason.ended"),
+            Some(ReadEnd::Running) => t!("collector.source.reason.running"),
+            Some(ReadEnd::Unknown(EndUnknown::Unsupported)) => t!("collector.source.reason.unsupported"),
+            Some(ReadEnd::Unknown(EndUnknown::Unnamed)) => t!("collector.source.reason.unnamed"),
+            Some(ReadEnd::Unknown(EndUnknown::Hidden)) => t!("collector.source.reason.hidden"),
+            Some(ReadEnd::Unknown(EndUnknown::OtherProcess)) => t!("collector.source.reason.other_process"),
+            Some(ReadEnd::Unknown(EndUnknown::NoAnswer)) => t!("collector.source.reason.no_answer"),
+            Some(ReadEnd::Unknown(EndUnknown::Unrecorded)) => t!("collector.source.reason.unrecorded"),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldState {
-    Held { next_check: Duration },
+    /// `answer` is what the server said about the read, once somebody asked.
+    Held {
+        next_check: Duration,
+        answer: Option<ReadEnd>,
+    },
     Released,
 }
 

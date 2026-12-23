@@ -124,6 +124,8 @@ impl NativeRead for culprit_mssql_knowledge::session::scripted::FakeRead {}
 impl NativeRead for culprit_mssql_knowledge::session::scripted::traced::TracedRead {}
 
 pub(crate) struct ReadSession {
+    /// Kept after the connection is lost.
+    identity: Option<culprit_mssql_knowledge::lost_read::SessionIdentity>,
     #[cfg(all(feature = "native-test-support", debug_assertions))]
     script: Option<scripted::Session>,
     pool: Arc<Pool>,
@@ -216,6 +218,7 @@ impl ReadSession {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: pool.script.as_ref().map(scripted::Slot::claim),
             pool,
+            identity: None,
             client: None,
             budget,
             deadline,
@@ -466,6 +469,7 @@ impl ReadSession {
         self.acquiring = false;
         let result = match result {
             Ok(Ok(client)) => {
+                self.identity = client.identity().cloned();
                 self.connection_generation = generation;
                 self.native_work.generation(generation);
                 if let Some(attempt) = &attempt {
@@ -498,6 +502,10 @@ impl ReadSession {
             .saturating_duration_since(Instant::now())
             .min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
         if timeout.is_zero() { Err(ReadError::Stopped(CollectionStop::TimedOut)) } else { Ok(timeout) }
+    }
+
+    pub(crate) fn session_identity(&self) -> Option<&culprit_mssql_knowledge::lost_read::SessionIdentity> {
+        self.identity.as_ref()
     }
 
     pub(crate) async fn close(&mut self) -> culprit_protocol::SourceShutdown {

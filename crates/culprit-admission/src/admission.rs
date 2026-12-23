@@ -1,9 +1,11 @@
 //! Durable source admission scoped to a saved connection or to draft probes. Authentication may be cancelled; native work stays blocked until explicitly settled.
 mod gate;
+mod sessions;
 use crate::durable_fs;
 use culprit_model::{Error, ErrorCode, Result, error_detail::CollectionStop, identity::CaptureIdentity};
 use culprit_protocol::{
     CollectionAdmissionRecord, CollectionAdmissionStatus, SavedAdmissionTarget, SourceAdmissionStart,
+    lost_read::RecordedSessions,
 };
 pub use gate::{SourceGate, SourcePermit};
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,10 @@ use std::{
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::Mutex;
 
@@ -20,8 +25,8 @@ pub fn observation_identity() -> Result<CaptureIdentity> {
     Ok(CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
 }
 
-const FORMAT: u32 = 5;
-const MAX_STATE_BYTES: usize = 16 * 1024;
+const FORMAT: u32 = 6;
+const MAX_STATE_BYTES: usize = 32 * 1024;
 const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = "owner.lock";
 
@@ -69,7 +74,22 @@ impl SourceAdmissionScope {
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 enum Work {
     Quiet {},
-    Started { observation_id: String, start: Box<SourceAdmissionStart> },
+    Started {
+        observation_id: String,
+        start: Box<SourceAdmissionStart>,
+        sessions: RecordedSessions,
+        /// Unix seconds. The time of the file changes with each session that is written down.
+        since: u64,
+    },
+}
+
+impl Work {
+    fn since(&self) -> Option<u64> {
+        match self {
+            Self::Quiet {} => None,
+            Self::Started { since, .. } => Some(*since),
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,7 +100,6 @@ struct Stored {
 }
 struct Record {
     work: Work,
-    written_at: Option<std::time::SystemTime>,
 }
 struct Journal {
     root: PathBuf,
@@ -122,16 +141,26 @@ impl SourceAdmission {
             tokio::task::spawn_blocking(move || Journal::open(&root, scope)).await.map_err(|_| storage())??;
         Ok(Self { journal: Arc::new(Mutex::new(journal)) })
     }
+    /// For an operation that doesn't write its sessions down, so nobody can ask the server about them later.
     pub async fn started(&self, observation_id: String, start: SourceAdmissionStart) -> Result<()> {
+        self.begin(observation_id, start, RecordedSessions::unnamed()).await
+    }
+    async fn begin(
+        &self,
+        observation_id: String,
+        start: SourceAdmissionStart,
+        sessions: RecordedSessions,
+    ) -> Result<()> {
         let mut journal = self.journal.clone().lock_owned().await;
         if !journal.scope.matches(&start, &observation_id) {
             return Err(storage());
         }
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         tokio::task::spawn_blocking(move || {
             if matches!(journal.work, Work::Started { .. }) {
                 return Err(unconfirmed());
             }
-            journal.write(Work::Started { observation_id, start: Box::new(start) })
+            journal.write(Work::Started { observation_id, start: Box::new(start), sessions, since })
         })
         .await
         .map_err(|_| storage())?
@@ -155,7 +184,7 @@ impl SourceAdmission {
     pub async fn pending_records(root: PathBuf) -> Result<Vec<CollectionAdmissionRecord>> {
         tokio::task::spawn_blocking(move || {
             let mut records = pending(&root)?;
-            records.sort_by_key(|(_, record)| record.written_at);
+            records.sort_by_key(|(_, record)| record.work.since());
             Ok(records.into_iter().map(|(_, record)| record.public()).collect())
         })
         .await
@@ -226,7 +255,7 @@ impl SourceAdmission {
         let (scope, start) = tokio::task::spawn_blocking(move || {
             let (started, unreadable) = scan(&root_for_search)?;
             let mut matching = started.into_iter().filter_map(|(scope, record)| match record.work {
-                Work::Started { observation_id, start } if observation_id == id => Some((scope, start)),
+                Work::Started { observation_id, start, .. } if observation_id == id => Some((scope, start)),
                 _ => None,
             });
             // The bad file of another connection is no reason to refuse this one.
@@ -271,7 +300,7 @@ impl SourceAdmission {
         }
         let owner = Self::open(root, scope).await?;
         let mut journal = owner.journal.lock_owned().await;
-        let Work::Started { observation_id: pending, start } = &journal.work else {
+        let Work::Started { observation_id: pending, start, .. } = &journal.work else {
             return Err(wrong_observation());
         };
         if pending != observation_id || !matches_start(start) {
@@ -293,16 +322,12 @@ impl SourceAdmission {
 
 impl Record {
     fn quiet() -> Self {
-        Self { work: Work::Quiet {}, written_at: None }
+        Self { work: Work::Quiet {} }
     }
 
     fn public(self) -> CollectionAdmissionRecord {
         let status = status(&self.work);
-        let recorded_at_unix_seconds = self
-            .written_at
-            .filter(|_| status.source_quiescence_required)
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_secs());
+        let recorded_at_unix_seconds = self.work.since();
         let original_target = match self.work {
             Work::Quiet {} => None,
             Work::Started { start, .. } => match *start {
@@ -426,7 +451,6 @@ fn read(root: &Path, scope: &SourceAdmissionScope) -> Result<Record> {
     }
     let mut bytes = Vec::new();
     let file = durable_fs::regular_file(&path).map_err(|_| storage())?;
-    let written_at = file.metadata().and_then(|metadata| metadata.modified()).ok();
     file.take((MAX_STATE_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(|_| storage())?;
     if bytes.len() > MAX_STATE_BYTES {
         return Err(storage());
@@ -435,12 +459,12 @@ fn read(root: &Path, scope: &SourceAdmissionScope) -> Result<Record> {
     if format != FORMAT || bound != scope.0 {
         return Err(storage());
     }
-    if let Work::Started { observation_id, start } = &work
-        && !scope.matches(start, observation_id)
+    if let Work::Started { observation_id, start, sessions, .. } = &work
+        && !(scope.matches(start, observation_id) && sessions.is_valid())
     {
         return Err(storage());
     }
-    Ok(Record { work, written_at })
+    Ok(Record { work })
 }
 fn create_directory(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
@@ -468,7 +492,7 @@ fn status(work: &Work) -> CollectionAdmissionStatus {
         Work::Quiet {} => {
             CollectionAdmissionStatus { observation_id: None, route: None, source_quiescence_required: false }
         }
-        Work::Started { observation_id, start } => CollectionAdmissionStatus {
+        Work::Started { observation_id, start, .. } => CollectionAdmissionStatus {
             observation_id: Some(observation_id.clone()),
             route: Some(start.association()),
             source_quiescence_required: true,

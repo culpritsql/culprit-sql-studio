@@ -538,6 +538,12 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
 struct TestProvider(Arc<State>, culprit_model::EngineId);
 #[async_trait]
 impl TelemetryProvider for TestProvider {
+    async fn check_lost_read(
+        &self,
+        _: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
     async fn telemetry_resources(
         &self,
         _: &culprit_protocol::ResourceDiscoveryRequest,

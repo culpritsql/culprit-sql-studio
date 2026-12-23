@@ -38,6 +38,7 @@ pub mod instance;
 pub mod last_actual_plans;
 pub mod local_point;
 pub mod local_source;
+pub mod lost_read;
 pub mod native_failures;
 mod native_time;
 pub mod operational_sections;

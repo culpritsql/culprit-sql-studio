@@ -202,6 +202,18 @@ impl Provider for MssqlBinding {
 
 #[async_trait::async_trait]
 impl TelemetryProvider for MssqlBinding {
+    fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
+        self.0.idle_sessions()
+    }
+    fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.0.journal_sessions(journal);
+    }
+    async fn check_lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.0.lost_read(sessions).await
+    }
     async fn telemetry_resources(
         &self,
         request: &culprit_protocol::ResourceDiscoveryRequest,

@@ -70,6 +70,12 @@ impl FixtureProvider {
 }
 #[async_trait]
 impl TelemetryProvider for FixtureProvider {
+    async fn check_lost_read(
+        &self,
+        _: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
     async fn telemetry_intervals(
         &self,
         _: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,

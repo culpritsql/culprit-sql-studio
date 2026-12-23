@@ -54,7 +54,7 @@ impl ProcessEpoch {
     }
 }
 
-pub(super) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_started_ticks AS local_started_ticks,@local_now_ticks AS local_now_ticks,@local_started_without_offset AS local_started_without_offset,@local_epoch_visible AS local_epoch_visible";
+pub(crate) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_started_ticks AS local_started_ticks,@local_now_ticks AS local_now_ticks,@local_started_without_offset AS local_started_without_offset,@local_epoch_visible AS local_epoch_visible";
 
 /// Azure SQL Database returns NULL for SERVERPROPERTY('ProcessID'); startup ticks and start time from
 /// sys.dm_os_sys_info form the local process epoch when readable. Standalone tiers grant sys.dm_os_sys_info
@@ -63,14 +63,14 @@ pub(super) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_s
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-sys-info-transact-sql
 /// https://learn.microsoft.com/azure/azure-sql/database/security-server-roles
 macro_rules! azure_epoch_read {
-    ($permission:literal) => {
+    ($($permission:literal)+) => {
         concat!(
             r#"
 DECLARE /* culprit */ @local_process_id bigint=TRY_CONVERT(bigint,SERVERPROPERTY('ProcessID')),
  @local_started_ticks bigint=NULL,@local_now_ticks bigint=NULL,@local_started_without_offset varchar(40)=NULL,
  @local_epoch_visible bit=0;
 "#,
-            $permission,
+            $($permission,)+
             r#"
 BEGIN
  BEGIN TRY
@@ -90,13 +90,22 @@ END;
         )
     };
 }
-pub(super) const AZURE_READ: &str = azure_epoch_read!(
-    "IF DB_NAME()<>'master' AND (HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1
+macro_rules! visible_epoch_read {
+    ($database:literal) => {
+        azure_epoch_read!(
+            $database
+            " AND (HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1
  OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1
  OR IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1
  OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
  OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1)"
-);
+        )
+    };
+}
+pub(super) const AZURE_READ: &str = visible_epoch_read!("IF DB_NAME()<>'master'");
+/// For any edition. Only in Azure SQL Database is `master` another server than the databases are on.
+pub(crate) const SESSION_READ: &str =
+    visible_epoch_read!("IF (DB_NAME()<>'master' OR CONVERT(int,SERVERPROPERTY('EngineEdition')) BETWEEN 1 AND 4)");
 const POOL_READ: &str = azure_epoch_read!(
     "IF DB_NAME()<>'master' AND EXISTS(SELECT 1 FROM sys.fn_my_permissions(NULL,N'SERVER') WHERE permission_name=N'VIEW SERVER PERFORMANCE STATE')"
 );

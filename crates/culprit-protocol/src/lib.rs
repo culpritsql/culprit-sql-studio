@@ -94,6 +94,7 @@ pub mod redact;
 pub use recorded_statement::RecordedStatement;
 mod retained_plan;
 pub use retained_plan::RetainedActualPlanRequest;
+pub mod lost_read;
 pub mod query_definitions;
 mod query_history;
 pub mod query_progress;

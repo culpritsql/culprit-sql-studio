@@ -377,3 +377,65 @@ async fn workspace_wide_lock_or_state_refuses_before_creating_a_route_journal() 
         assert_eq!(fs::read(artifact).unwrap(), bytes);
     }
 }
+
+fn session(name: &str) -> culprit_protocol::lost_read::RecordedSession {
+    culprit_protocol::lost_read::RecordedSession::new(name.into()).unwrap()
+}
+
+#[tokio::test]
+async fn a_killed_collector_leaves_the_sessions_that_it_may_have_read_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let saved = || async {
+        let (_, sessions) = SourceAdmission::lost_sessions(root.clone(), FIRST).await.unwrap().unwrap();
+        let known = sessions.known.iter().map(|session| session.as_str().to_owned()).collect::<Vec<_>>();
+        (sessions.opening, known, sessions.unnamed)
+    };
+    let owner = SourceAdmission::acquire(root.clone(), self::saved()).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    // Every state is what a kill at that moment leaves behind.
+    assert_eq!(saved().await, (1, vec![], false));
+    journal.opening().await.unwrap();
+    assert_eq!(saved().await, (1, vec![], false), "the record said so before");
+    assert!(!journal.names(&session("51")));
+    journal.opened(Some(session("51"))).await.unwrap();
+    assert_eq!(saved().await, (0, vec!["51".into()], false));
+    assert!(journal.names(&session("51")));
+    journal.opening().await.unwrap();
+    assert_eq!(saved().await, (1, vec!["51".into()], false));
+    journal.opened(None).await.unwrap();
+    assert_eq!(saved().await, (0, vec!["51".into()], true), "this engine gives its sessions no name");
+
+    drop(owner);
+    assert!(journal.opening().await.is_err() && journal.opened(Some(session("52"))).await.is_err());
+    let target = target("production", "orders-id");
+    let asked = RecordedSessions { opening: 1, known: vec![session("60")], unnamed: false };
+    SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &asked).await.unwrap();
+    assert_eq!(saved().await, (1, vec!["60".into()], false));
+    assert!(SourceAdmission::set_lost_sessions(root.clone(), &target, SECOND, &asked).await.is_err());
+
+    // Each question writes to the record. The read is as old as before.
+    let file = self::saved().record_file(&root);
+    let mut record = serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap();
+    record["work"]["since"] = 5.into();
+    fs::write(&file, record.to_string()).unwrap();
+    SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &asked).await.unwrap();
+    assert_eq!(SourceAdmission::pending_records(root).await.unwrap()[0].recorded_at_unix_seconds, Some(5));
+}
+
+#[tokio::test]
+async fn a_read_on_an_open_session_is_written_down_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let owner = SourceAdmission::acquire(root.clone(), self::saved()).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![session("51")]).await.unwrap();
+    assert!(journal.names(&session("51")));
+    let (_, sessions) = SourceAdmission::lost_sessions(root.clone(), FIRST).await.unwrap().unwrap();
+    assert_eq!(sessions, RecordedSessions { opening: 0, known: vec![session("51")], unnamed: false });
+
+    // What an operation that writes nothing down leaves behind can't be asked about.
+    owner.confirmed_quiet().await.unwrap();
+    owner.started(SECOND.into(), saved_start("production")).await.unwrap();
+    let (_, sessions) = SourceAdmission::lost_sessions(root, SECOND).await.unwrap().unwrap();
+    assert_eq!(sessions, RecordedSessions::unnamed());
+}

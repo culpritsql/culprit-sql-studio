@@ -56,6 +56,7 @@ pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 #[cfg(any(test, feature = "native-test-support"))]
 mod local_source;
+mod lost_read;
 #[cfg(test)]
 mod memory_clerks {
     mod native_tests;
@@ -229,6 +230,20 @@ impl MssqlProvider {
 }
 
 impl MssqlProvider {
+    /// Ask the server whether these sessions still do anything. Meant for a provider that has no other work.
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        lost_read::check(self.pool.clone(), sessions).await
+    }
+    pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.pool.journal_sessions(journal);
+    }
+    pub fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
+        self.pool.idle_sessions()
+    }
+
     pub async fn discover_resource(
         &self,
         kind: culprit_model::SharedResourceKind,

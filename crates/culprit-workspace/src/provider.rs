@@ -16,6 +16,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::ResourceDiscoveryRequest;
+use culprit_protocol::lost_read::{ReadCheck, RecordedSession, RecordedSessions, SessionJournal};
 use culprit_protocol::{
     RecordedStatement, RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget, SourceShutdown,
 };
@@ -93,6 +94,19 @@ pub trait TelemetryProvider: Send + Sync {
     ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
+
+    /// The sessions that a next read may use again, in the engine's own words. The operation's record names them first.
+    fn idle_sessions(&self) -> Vec<RecordedSession> {
+        Vec::new()
+    }
+
+    /// Write every new session to this journal before its first read, until another operation brings its own.
+    /// An engine that can't be asked about a session has nothing to write.
+    fn journal_sessions(&self, _journal: std::sync::Arc<dyn SessionJournal>) {}
+
+    /// A read on these sessions was lost, and nobody knows whether it still runs. Ask the server, over connections of
+    /// your own. An engine that can't be asked answers `ReadCheck::unknown(EndUnknown::Unsupported)`.
+    async fn check_lost_read(&self, sessions: &RecordedSessions) -> ReadCheck;
 
     /// Resolve native shared-resource identities and supported collection routes using bounded metadata reads.
     /// Permission failures and unsupported kinds are explicit; connection aliases never establish native identity.

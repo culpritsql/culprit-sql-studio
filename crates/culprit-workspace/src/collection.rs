@@ -73,8 +73,13 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         let route = self.route;
         let connections = self.workspace.connections();
         connections.require_current_route(route)?;
-        self.admission
-            .started(self.observation_id.to_owned(), crate::source_operation::OperationRoute::saved(route).start())
+        let sessions = self
+            .admission
+            .started_on(
+                self.observation_id.to_owned(),
+                crate::source_operation::OperationRoute::saved(route).start(),
+                connections.idle_sessions(route),
+            )
             .await?;
         connections.require_current_route(route)?;
         let profile_registration = admitted
@@ -115,6 +120,9 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
                 std::sync::Arc::from(connections.provider_at_route_in(route, self.workspace.roster()).await?)
             }
         };
+        if let Ok(telemetry) = provider.telemetry() {
+            telemetry.journal_sessions(sessions);
+        }
         if let Some(admitted) = admitted {
             admitted.window.check_start()?;
         }

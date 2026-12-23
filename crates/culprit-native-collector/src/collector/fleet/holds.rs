@@ -4,6 +4,7 @@ use crate::collector::outbox::Outbox;
 use culprit_collector::service::{HoldState, SourceHold, SourceNotice, UnreadableRecord};
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::Result;
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -65,12 +66,19 @@ pub(super) struct Holds {
     /// Each unreadable record is reported once in a run.
     reported: BTreeSet<PathBuf>,
 }
+#[derive(Clone)]
 struct Hold {
     group: String,
     connection: String,
     since: std::time::SystemTime,
     unreadable: Option<PathBuf>,
+    /// The server is asked for the first time a minute after the read was lost: a login that was on its way is visible
+    /// by then. Each further question waits twice as long.
+    ask_at: Duration,
+    gap: Duration,
+    answer: Option<ReadEnd>,
 }
+const LONGEST_GAP: Duration = Duration::from_secs(15 * 60);
 
 impl Holds {
     pub fn is_empty(&self) -> bool {
@@ -84,7 +92,18 @@ impl Holds {
         self.next_check.is_some_and(|at| at <= now)
     }
 
-    /// Ask which reads may still run, hold their servers and let the others go on. `lost` is the connection whose read
+    /// Ask the servers whose turn it is, one after the other. The record of a read that has ended is gone afterwards.
+    /// Without a record nobody knows what to ask for.
+    pub async fn ask(&mut self, backend: &dyn FleetBackend<BuiltinCaptureFiles>, now: Duration) {
+        let due = |hold: &Hold| hold.ask_at <= now && hold.unreadable.is_none();
+        for (id, hold) in self.reads.iter_mut().filter(|(_, hold)| due(hold)) {
+            hold.answer = Some(backend.check_lost_read(id).await);
+            hold.gap = (hold.gap * 2).min(LONGEST_GAP);
+            hold.ask_at = now.saturating_add(hold.gap);
+        }
+    }
+
+    /// Find out which reads may still run, hold their servers and let the others go on. `lost` is the connection whose read
     /// has just been lost.
     pub async fn check(
         &mut self,
@@ -104,12 +123,25 @@ impl Holds {
             let Some(group) = scheduler.resource_of(&read.connection) else { continue };
             let UnsettledRead { observation_id, connection, unreadable, started_unix_seconds, .. } = read;
             // Without a record, the wait counts from the first time that this run saw it.
-            let since = match (started_unix_seconds, self.reads.get(&observation_id)) {
+            let known = self.reads.get(&observation_id);
+            let since = match (started_unix_seconds, known) {
                 (Some(seconds), _) => std::time::UNIX_EPOCH + Duration::from_secs(seconds),
                 (None, Some(known)) => known.since,
                 (None, None) => wall,
             };
-            reads.insert(observation_id, Hold { group: group.into(), connection, since, unreadable });
+            let mut hold = Hold {
+                group: group.into(),
+                connection,
+                since,
+                unreadable,
+                ask_at: known.map_or_else(|| now.saturating_add(scheduler::RESOURCE_GAP), |known| known.ask_at),
+                gap: known.map_or(scheduler::RESOURCE_GAP, |known| known.gap),
+                answer: known.and_then(|known| known.answer),
+            };
+            if hold.unreadable.is_some() {
+                hold.answer = Some(ReadEnd::Unknown(EndUnknown::Unrecorded));
+            }
+            reads.insert(observation_id, hold);
         }
         let ended = std::mem::replace(&mut self.reads, reads);
         self.next_check = (!self.reads.is_empty()).then(|| now.saturating_add(scheduler::RESOURCE_GAP));
@@ -124,7 +156,10 @@ impl Holds {
                 unreadable: hold.unreadable.clone(),
             })
         };
-        let held = self.reads.iter().map(|read| report(read, HoldState::Held { next_check: scheduler::RESOURCE_GAP }));
+        let held = self.reads.iter().map(|read| {
+            let (next_check, answer) = (read.1.ask_at.saturating_sub(now).max(scheduler::RESOURCE_GAP), read.1.answer);
+            report(read, HoldState::Held { next_check, answer })
+        });
         let released = ended.iter().filter(|(id, _)| !self.reads.contains_key(*id));
         let new = unreadable.into_iter().filter(|record| self.reported.insert(record.file.clone()));
         let holds = held.chain(released.map(|read| report(read, HoldState::Released)));

@@ -101,6 +101,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
         self.unsettled_reads_of(captures).await
     }
+    async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
+        self.ask_about_lost_read(observation_id).await
+    }
     async fn capture(
         &self,
         connection: &str,

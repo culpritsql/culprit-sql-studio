@@ -23,6 +23,9 @@ pub(crate) struct SourceOperation<'a> {
     admission: RouteAdmission<'a>,
     observation: ProviderOperationObservation,
     native_started: bool,
+    /// Where the provider writes down its sessions, for an operation of the collector.
+    #[cfg(feature = "collector")]
+    sessions: Option<Arc<dyn culprit_protocol::lost_read::SessionJournal>>,
 }
 pub(crate) fn admission_path(paths: &Paths) -> std::path::PathBuf {
     paths.data.join("source-admission")
@@ -273,6 +276,9 @@ impl<'a> Connections<'a> {
         };
         match result {
             Ok(provider) => {
+                if let (Some(sessions), Ok(telemetry)) = (&operation.sessions, provider.telemetry()) {
+                    telemetry.journal_sessions(sessions.clone());
+                }
                 let provider = ProviderRef::Shared(provider);
                 let observed = ObservedProvider { provider, operation, connections: *self, route: route.clone() };
                 if let Err(error) = self.require_current_route(&route) {
@@ -356,6 +362,14 @@ impl<'a> Connections<'a> {
             Some(id) => id,
             None => culprit_admission::observation_identity()?.observation_id,
         };
+        #[cfg(feature = "collector")]
+        let sessions = match (admitted_start_before, route) {
+            (Some(_), OperationRoute::Saved { route, .. }) => {
+                Some(admission.journal.started_on(id, start, self.idle_sessions(route)).await?)
+            }
+            _ => admission.journal.started(id, start).await.map(|()| None)?,
+        };
+        #[cfg(not(feature = "collector"))]
         admission.journal.started(id, start).await?;
         // A start record is bookkeeping until the exact saved revision is checked again after the write.
         let authorized = route.require_current(self).and_then(|_| observation.require_open()).and_then(|()| {
@@ -370,7 +384,14 @@ impl<'a> Connections<'a> {
         }
         permit.begin()?;
         observation.admitted();
-        Ok(SourceOperation { permit, admission, observation, native_started: false })
+        Ok(SourceOperation {
+            permit,
+            admission,
+            observation,
+            native_started: false,
+            #[cfg(feature = "collector")]
+            sessions,
+        })
     }
 }
 

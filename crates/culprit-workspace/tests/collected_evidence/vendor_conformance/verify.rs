@@ -1248,7 +1248,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             connection: "fixture".into(),
             observation_id: "a".repeat(32),
             held_for: std::time::Duration::ZERO,
-            state: HoldState::Held { next_check: std::time::Duration::from_secs(60) },
+            state: HoldState::Held { next_check: std::time::Duration::from_secs(60), answer: None },
             unreadable: None,
         })
         .unwrap();

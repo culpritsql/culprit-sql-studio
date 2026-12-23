@@ -67,7 +67,7 @@ pub struct CollectionAdmissionRecord {
     pub status: CollectionAdmissionStatus,
     #[serde(deserialize_with = "required_admission_field")]
     pub original_target: Option<SavedAdmissionTarget>,
-    /// Last write to the pending record, when the filesystem supplies a timestamp.
+    /// When the read was recorded, right before it started.
     #[ts(type = "number | null")]
     pub recorded_at_unix_seconds: Option<u64>,
 }

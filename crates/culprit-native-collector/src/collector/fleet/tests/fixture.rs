@@ -14,6 +14,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{SourceContinuity, TelemetryInterval},
 };
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, EXPORT_FORMAT_VERSION,
     FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
@@ -40,6 +41,9 @@ pub(super) struct Backend {
     pub(super) unsettled: Mutex<Vec<UnsettledRead>>,
     /// The queue refuses this connection, because it remembers a lost read.
     pub(super) refused: Mutex<Option<String>>,
+    /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
+    pub(super) answers: Mutex<std::collections::VecDeque<ReadEnd>>,
+    pub(super) questions: Mutex<Vec<tokio::time::Instant>>,
 }
 impl Backend {
     fn start(&self, connection: &str) -> Result<()> {
@@ -81,6 +85,8 @@ impl Backend {
             loses: Mutex::default(),
             unsettled: Mutex::default(),
             refused: Mutex::default(),
+            answers: Mutex::default(),
+            questions: Mutex::default(),
         }
     }
 }
@@ -91,6 +97,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads { reads: self.unsettled.lock().unwrap().clone(), unreadable: vec![] })
+    }
+    async fn check_lost_read(&self, observation_id: &str) -> ReadEnd {
+        self.questions.lock().unwrap().push(tokio::time::Instant::now());
+        let next = self.answers.lock().unwrap().pop_front();
+        if next == Some(ReadEnd::Ended) {
+            self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);
+        }
+        next.unwrap_or(ReadEnd::Unknown(EndUnknown::NoAnswer))
     }
     async fn discover(
         &self,

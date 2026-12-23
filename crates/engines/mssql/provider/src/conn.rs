@@ -1,15 +1,19 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use crate::read::connection_work::{native_phase, route_phase};
 use culprit_model::{
     AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
+use culprit_mssql_knowledge::lost_read::SessionIdentity;
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
 };
-use culprit_protocol::{ReadConnectionStage, ReadConnectionUse};
+use culprit_protocol::{
+    ReadConnectionStage, ReadConnectionUse,
+    lost_read::{RecordedSession, SessionJournal},
+};
 use culprit_read::ReadConnectionAttemptRecorder;
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
@@ -22,10 +26,18 @@ use crate::value::Rec;
 pub(crate) struct MsClient {
     inner: Client<Compat<TcpStream>>,
     monitor: Option<Arc<std::net::TcpStream>>,
+    identity: Option<SessionIdentity>,
 }
 impl MsClient {
     fn new(inner: Client<Compat<TcpStream>>, monitor: Option<Arc<std::net::TcpStream>>) -> Self {
-        Self { inner, monitor }
+        Self { inner, monitor, identity: None }
+    }
+    /// Who this session is on the server. The driver never resets a session, so this holds until it ends.
+    pub(crate) fn identity(&self) -> Option<&SessionIdentity> {
+        self.identity.as_ref()
+    }
+    fn recorded(&self) -> Option<RecordedSession> {
+        self.identity.as_ref().and_then(SessionIdentity::record)
     }
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) async fn close(self) -> tiberius::Result<()> {
@@ -62,8 +74,13 @@ const MAX_IDLE: usize = 4;
 
 /// Bound lock waits and prefer this session as a deadlock victim. Read-uncommitted avoids shared data locks;
 /// schema and catalog locks are still possible, and these settings do not limit CPU or logical reads.
-pub(crate) const STATS_SESSION_SETUP: &str =
-    "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;";
+/// The session then tells who it is, so that its end can be proven if the connection is lost.
+pub(crate) static STATS_SESSION_SETUP: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n{}",
+        culprit_mssql_knowledge::lost_read::IDENTIFY.as_str()
+    )
+});
 /// Applied to sessions that run user statements: same protections, default isolation.
 const USER_SESSION_SETUP: &str = "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW;";
 
@@ -520,20 +537,27 @@ async fn connect(
     .await?;
     let (work, observed, accounting) = state;
     let setup = match kind {
-        SessionKind::Stats => STATS_SESSION_SETUP,
+        SessionKind::Stats => STATS_SESSION_SETUP.as_str(),
         SessionKind::User => USER_SESSION_SETUP,
     };
     let recorded = accounting.map(|accounting| accounting.begin(setup)).transpose()?;
-    let result = native_phase(observed, ReadConnectionStage::SessionSetup, execute(&mut client, setup))
+    let result = native_phase(observed, ReadConnectionStage::SessionSetup, set_up(&mut client, setup))
         .await
         .inspect_err(|error| work.answered(error))
         .map_err(map_error);
     if let Some(recorded) = recorded {
         recorded.finish(result.is_ok());
     }
-    result?;
+    client.identity = result?;
     work.confirmed();
     Ok(client)
+}
+
+/// A session that can't say who it is can still read. Nobody can ask for it later, though.
+async fn set_up(client: &mut MsClient, sql: &str) -> tiberius::Result<Option<SessionIdentity>> {
+    let results = client.simple_query(crate::statement_origin::requested_batch(sql)).await?.into_results().await?;
+    let row = results.iter().flatten().next().map(crate::value::from_tds);
+    Ok(row.and_then(|row| SessionIdentity::decode(&row).ok()))
 }
 
 pub(crate) async fn execute(client: &mut MsClient, sql: &str) -> tiberius::Result<()> {
@@ -557,6 +581,11 @@ struct IdleClient {
     client: MsClient,
     returned_at: std::time::Instant,
 }
+impl IdleClient {
+    fn is_usable(&self) -> bool {
+        self.returned_at.elapsed() < IDLE_TTL && self.client.is_healthy_idle()
+    }
+}
 
 /// Reuses statistics sessions so repeated calls (Live refreshes and scheduled collector ticks) skip the TLS and login round-trips.
 pub(crate) struct Pool {
@@ -571,6 +600,7 @@ pub(crate) struct Pool {
     uncertain: culprit_read::ReadFence,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: Engine,
+    journal: Mutex<Option<Arc<dyn SessionJournal>>>,
 }
 
 impl Pool {
@@ -612,7 +642,21 @@ impl Pool {
             uncertain: culprit_read::ReadFence::default(),
             observation,
             engine,
+            journal: Mutex::new(None),
         }
+    }
+
+    /// From here on, no read starts on a session that this journal doesn't name.
+    pub(crate) fn journal_sessions(&self, journal: Arc<dyn SessionJournal>) {
+        *self.journal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(journal);
+    }
+    fn journal(&self) -> Option<Arc<dyn SessionJournal>> {
+        self.journal.lock().unwrap_or_else(|poison| poison.into_inner()).clone()
+    }
+    /// The sessions that the next read may use again.
+    pub(crate) fn idle_sessions(&self) -> Vec<RecordedSession> {
+        let idle = self.idle.lock().unwrap_or_else(|poison| poison.into_inner());
+        idle.iter().filter(|entry| entry.is_usable()).filter_map(|entry| entry.client.recorded()).collect()
     }
 
     pub(crate) fn engine(&self) -> Engine {
@@ -628,6 +672,9 @@ impl Pool {
     pub(crate) async fn connect(&self, kind: SessionKind) -> Result<MsClient> {
         self.connect_observed(kind, None, None).await
     }
+    pub(crate) async fn connect_for_statistics(&self) -> Result<MsClient> {
+        self.connect_observed(SessionKind::Stats, None, None).await
+    }
     async fn connect_observed(
         &self,
         kind: SessionKind,
@@ -639,8 +686,18 @@ impl Pool {
             return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
         }
         self.ensure_available()?;
+        let journal = self.journal();
+        if let Some(journal) = &journal {
+            journal.opening().await?;
+        }
         let mut work = ConnectionWork { pool: self, started: false };
-        connect(&self.config, self.transport.as_deref(), self.redirect, kind, &mut work, accounting, observed).await
+        let client =
+            connect(&self.config, self.transport.as_deref(), self.redirect, kind, &mut work, accounting, observed)
+                .await?;
+        if let Some(journal) = &journal {
+            journal.opened(client.recorded()).await?;
+        }
+        Ok(client)
     }
 
     pub(crate) fn mark_uncertain(&self) {
@@ -660,9 +717,13 @@ impl Pool {
     }
 
     fn take_idle(&self) -> Option<MsClient> {
+        let journal = self.journal();
+        let named = |client: &MsClient| {
+            journal.as_ref().is_none_or(|journal| client.recorded().is_some_and(|session| journal.names(&session)))
+        };
         let mut idle = self.idle.lock().ok()?;
         while let Some(entry) = idle.pop() {
-            if entry.returned_at.elapsed() < IDLE_TTL && entry.client.is_healthy_idle() {
+            if entry.is_usable() && named(&entry.client) {
                 return Some(entry.client);
             }
         }
@@ -697,7 +758,7 @@ impl Pool {
         let Ok(mut idle) = self.idle.lock() else {
             return;
         };
-        idle.retain(|entry| entry.returned_at.elapsed() < IDLE_TTL && entry.client.is_healthy_idle());
+        idle.retain(IdleClient::is_usable);
         if idle.len() < MAX_IDLE {
             idle.push(IdleClient { client, returned_at: std::time::Instant::now() });
         }

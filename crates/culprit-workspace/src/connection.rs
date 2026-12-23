@@ -1259,6 +1259,14 @@ impl Connections<'_> {
         self.provider_admitted_on(&route, admission, &culprit_portable_roster::builtin_roster()).await
     }
 
+    /// The open sessions that the next read of this connection may use again.
+    #[cfg(feature = "collector")]
+    pub(crate) fn idle_sessions(&self, route: &SavedRoute) -> Vec<culprit_protocol::lost_read::RecordedSession> {
+        let Ok(pool) = self.provider_pool.lock() else { return Vec::new() };
+        let cached = pool.get(&route.name).filter(|cached| cached.route_revision == route.revision);
+        cached.and_then(|cached| Some(cached.provider.telemetry().ok()?.idle_sessions())).unwrap_or_default()
+    }
+
     #[cfg(feature = "collector")]
     pub(crate) async fn provider_admitted_on(
         &self,

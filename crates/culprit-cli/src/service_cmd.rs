@@ -198,16 +198,16 @@ fn print_unreadable(UnreadableRecord { connection, file }: &UnreadableRecord, ou
 
 /// Which server waits, since when, and how to end the wait by hand.
 fn print_hold(hold: &SourceHold, out: &Out) -> Result<()> {
-    let next_check = match hold.state {
-        HoldState::Held { next_check } => Some(next_check.as_secs()),
-        HoldState::Released => None,
+    let (next_check, answer) = match hold.state {
+        HoldState::Held { next_check, answer } => (Some(next_check.as_secs()), answer),
+        HoldState::Released => (None, None),
     };
     if out.format() == Format::Json {
         return out.event(serde_json::json!({
             "kind": if next_check.is_some() { "source-held" } else { "source-released" },
             "group": hold.group, "group_id": hold.group_id(), "connection": hold.connection,
             "observation_id": hold.observation_id, "held_seconds": hold.held_for.as_secs(),
-            "next_check_seconds": next_check, "unreadable_record": hold.unreadable,
+            "next_check_seconds": next_check, "answer": answer, "unreadable_record": hold.unreadable,
         }));
     }
     let (group, connection) = (&hold.group, &hold.connection);
@@ -228,6 +228,7 @@ fn print_hold(hold: &SourceHold, out: &Out) -> Result<()> {
             connection = connection,
             held = held,
             next_check = next_check,
+            reason = hold.reason(),
             observation = &hold.observation_id
         )),
         (None, _) => out.done(&culprit_model::t!("collector.source.released", group = group, connection = connection)),

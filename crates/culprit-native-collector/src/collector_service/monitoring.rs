@@ -476,6 +476,9 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
         self.host.unsettled_reads(captures).await
     }
+    async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
+        self.host.check_lost_read(observation_id).await
+    }
     async fn capture(
         &self,
         connection: &str,

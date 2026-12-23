@@ -3,6 +3,14 @@
 pub use crate::activity::mars_census_fixture::{CensusArchive, MarsActorChild, run_mars_case};
 pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix, with_task_space_fixture};
 
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<()> {
+    let mut reader =
+        crate::read::ReadSession::new(provider.pool.clone(), culprit_protocol::CollectionBudget::default());
+    let result = reader.query(sql, vec![], 1).await.map(drop).map_err(crate::read::ReadError::into_error);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
+
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
     #[cfg(debug_assertions)]

@@ -2103,8 +2103,18 @@ Other groups, archive delivery and analysis go on. Finite `--max-work` runs end 
 `source-held` with the group, the connection, the observation, how long it has been held and the next check, and
 `source-released` at the end. `/ready` answers 503 with one line for each hold, and `/metrics` has
 `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds`. Both are open to the network,
-so they show the group as the `group_id` from the log. After verifying that the read has stopped, acknowledge its
-observation with the command in the [guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
+so they show the group as the `group_id` from the log.
+
+SQL Server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
+workspace's record names every session before its first read, so this also works after the collector was killed. The
+question takes two short connections to the same database and one read of `sys.dm_exec_sessions`. The hold ends by itself
+when the lost session sleeps or is gone, when its server process was restarted, or when the read-write replica moved to
+another one. A missing session counts only if the answer shows the second connection: a login without
+`VIEW DATABASE STATE` (Azure SQL Database) or `VIEW SERVER STATE` (elsewhere) doesn't see it.
+
+The log names the reason when the server can't tell, and the other engines can't be asked at all. Then somebody has to
+verify that the read has stopped, and acknowledge its observation with the command in the
+[guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
 
 If the workspace's record of a connection can't be read, only that connection is refused. The log names the connection
 and the file. If the queue remembers a lost read of it as well, its group is held. Verify that no earlier read still

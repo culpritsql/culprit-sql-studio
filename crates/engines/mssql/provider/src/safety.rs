@@ -8,7 +8,7 @@ pub fn fingerprint(sql: &DeclaredSql, budget: &CollectionBudget) -> Result<Strin
     let templates = sql.templates(budget)?;
     Ok(culprit_protocol::declared_read_fingerprint(
         drivers::DRIVERS,
-        &[("session", crate::conn::STATS_SESSION_SETUP)],
+        &[("session", crate::conn::STATS_SESSION_SETUP.as_str())],
         templates.iter().map(String::as_str),
     ))
 }

@@ -16,6 +16,9 @@ struct Backend {
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
+        culprit_protocol::lost_read::ReadEnd::Ended
+    }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads::default())
     }

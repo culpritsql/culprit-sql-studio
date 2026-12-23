@@ -1,5 +1,5 @@
 //! Which reads may still run on their server. The record that is written before every read decides, for all of them.
-use crate::{Workspace, source_operation::OperationRoute};
+use crate::{Workspace, connection::SavedRoute, source_operation::OperationRoute};
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, Unfinished, UnfinishedRecord, UnreadableFile};
 use culprit_model::{ErrorDetail, Result, error_detail::CollectionStop};
 use culprit_native_collector::collector::{
@@ -7,7 +7,36 @@ use culprit_native_collector::collector::{
     outbox::UnsettledCapture,
     service::UnreadableRecord,
 };
-use std::path::PathBuf;
+use culprit_protocol::{
+    SavedAdmissionTarget,
+    lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSessions},
+};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// For the credentials. The questions have limits of their own.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+/// One asks, and the other one shows that the answer contains other sessions.
+const QUESTION_CONNECTIONS: u32 = 2;
+
+/// Another process may look at the record at the same moment.
+async fn when_free<F: Future<Output = Result<()>>>(change: impl Fn() -> F) -> Result<()> {
+    for _ in 0..10 {
+        match change().await {
+            Err(error) if error.detail == Some(ErrorDetail::SourceAdmissionBusy) => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            settled => return settled,
+        }
+    }
+    change().await
+}
+
+async fn record(root: &Path, target: &SavedAdmissionTarget, read: &str, sessions: &RecordedSessions) -> Result<()> {
+    when_free(|| SourceAdmission::set_lost_sessions(root.into(), target, read, sessions)).await
+}
 
 impl Workspace {
     pub(crate) async fn unsettled_reads_of(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
@@ -74,6 +103,50 @@ impl Workspace {
         Ok(files.into_iter().map(record).collect())
     }
 
+    /// Ask the server that ran it. The answer that a read has ended does what a person does with
+    /// `collect admission acknowledge`.
+    pub(crate) async fn ask_about_lost_read(&self, observation_id: &str) -> ReadEnd {
+        // Only the workspace's own files end up here. The other servers don't depend on them.
+        self.try_ask(observation_id).await.unwrap_or(ReadEnd::Unknown(EndUnknown::Unrecorded))
+    }
+
+    async fn try_ask(&self, observation_id: &str) -> Result<ReadEnd> {
+        let root = self.collection_admission_path();
+        let Some((target, sessions)) = SourceAdmission::lost_sessions(root.clone(), observation_id).await? else {
+            return Ok(ReadEnd::Unknown(EndUnknown::Unrecorded));
+        };
+        let connections = self.connections();
+        let unchanged = |route: &SavedRoute| route.revision == target.route.revision;
+        let Some(route) = connections.route_by_id(&target.route.connection_id)?.filter(unchanged) else {
+            // The connection was removed, or it may lead to another server now.
+            return Ok(ReadEnd::Unknown(EndUnknown::OtherProcess));
+        };
+        // If the collector dies while it asks, the connections of the question have to end as well.
+        let mut asking = sessions.clone();
+        asking.opening = asking.opening.saturating_add(QUESTION_CONNECTIONS);
+        record(&root, &target, observation_id, &asking).await?;
+        let check = self.check_sessions(&route.for_collection(), &sessions).await;
+        let mut left = sessions;
+        left.extend(check.lost);
+        record(&root, &target, observation_id, &left).await?;
+        if check.end == ReadEnd::Ended {
+            when_free(|| self.acknowledge_collection_quiescence(observation_id)).await?;
+        }
+        Ok(check.end)
+    }
+
+    async fn check_sessions(&self, route: &SavedRoute, sessions: &RecordedSessions) -> ReadCheck {
+        let connections = self.connections();
+        let provider = connections.provider_at_route_in(route, self.roster());
+        let Ok(Ok(provider)) = tokio::time::timeout(OPEN_TIMEOUT, provider).await else {
+            return ReadCheck::unknown(EndUnknown::NoAnswer);
+        };
+        match provider.telemetry() {
+            Ok(telemetry) => telemetry.check_lost_read(sessions).await,
+            Err(_) => ReadCheck::unknown(EndUnknown::Unsupported),
+        }
+    }
+
     /// The queue remembers a read and the workspace lost its record. Write it again, so the one command that
     /// acknowledges a read works for this one too. The answer is the file, if nobody can write it.
     async fn restore_record(&self, capture: &UnsettledCapture) -> Result<Option<PathBuf>> {
@@ -93,3 +166,8 @@ impl Workspace {
         Ok((!later).then_some(file))
     }
 }
+
+#[cfg(test)]
+mod real_server;
+#[cfg(test)]
+mod tests;

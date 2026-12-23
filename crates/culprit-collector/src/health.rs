@@ -59,6 +59,7 @@ struct Hold {
     group: String,
     since: Instant,
     next_check: Instant,
+    reason: String,
 }
 #[derive(Clone)]
 struct Schedule {
@@ -209,9 +210,10 @@ impl CollectorHealth {
     pub fn source_hold(&self, hold: &SourceHold) -> Result<()> {
         let now = Instant::now();
         self.with(|state| match hold.state {
-            HoldState::Held { next_check } => {
+            HoldState::Held { next_check, .. } => {
                 let since = now.checked_sub(hold.held_for).unwrap_or(state.started);
-                let held = Hold { group: hold.group_id(), since, next_check: now + next_check };
+                let (group, next_check, reason) = (hold.group_id(), now + next_check, hold.reason());
+                let held = Hold { group, since, next_check, reason };
                 state.holds.insert(hold.observation_id.clone(), held);
             }
             HoldState::Released => _ = state.holds.remove(&hold.observation_id),
@@ -408,8 +410,11 @@ impl CollectorHealth {
     /// Why a collector that isn't ready waits, with one line for each held server.
     pub fn holds(&self) -> Result<Vec<String>> {
         let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+        let reason = |group: &str| {
+            state.holds.values().find(|hold| hold.group == group).map_or_else(String::new, |hold| hold.reason.clone())
+        };
         let line = |(group, (held, next_check))| {
-            format!("group {group}: an earlier read may still run, held {held}s, next check in {next_check}s\n")
+            format!("group {group}: held {held}s, next check in {next_check}s. {}\n", reason(group))
         };
         Ok(state.held_groups(Instant::now()).into_iter().map(line).collect())
     }

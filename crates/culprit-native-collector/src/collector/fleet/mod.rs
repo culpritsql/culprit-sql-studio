@@ -1,5 +1,6 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
 
+use culprit_protocol::lost_read::ReadEnd;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, SourceWorkState,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -145,6 +146,9 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     /// Every read that may still run on its server, from the records written before each one started. The queue
     /// keeps `captures` for the same answer. What this leaves out has ended, and its server may be read again.
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads>;
+    /// Ask the server whether one of these reads has ended, over connections of its own. `Ended` also clears its record.
+    /// There is no error: whatever goes wrong is a reason not to know, and no reason to stop the other servers.
+    async fn check_lost_read(&self, observation_id: &str) -> ReadEnd;
     /// Reuse the same source admission, authentication, cancellation and outbox path as interactive collection.
     async fn capture(
         &self,
@@ -378,6 +382,7 @@ impl<'a> FleetRunner<'a> {
         notice: &mut impl FnMut(&SourceNotice) -> Result<()>,
     ) -> Result<()> {
         let now = self.started.elapsed();
+        self.holds.ask(self.backend, now).await;
         for change in self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await? {
             notice(&change)?;
         }
