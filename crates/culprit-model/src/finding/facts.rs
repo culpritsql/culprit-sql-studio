@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::LocalizedText;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[ts(rename = "PortableFindingFacts")]
 #[engine_owners(api = crate)]
@@ -345,6 +347,28 @@ pub trait RecordedFindingMessages {
     fn finding_rule_id(&self) -> Option<&str> {
         None
     }
+}
+
+impl<Facts: RecordedFindingMessages> super::Finding<Facts> {
+    /// The title with its recipe, for a view that repeats it.
+    pub fn recorded_title(&self) -> LocalizedText {
+        let title = self.facts.finding_messages().and_then(|messages| messages.title.as_ref());
+        recorded_text(&self.title, title)
+    }
+
+    /// The label of the impact with its recipe, for a view that repeats it.
+    pub fn recorded_impact(&self) -> LocalizedText {
+        recorded_text(
+            &self.impact.label,
+            self.facts.finding_messages().into_iter().flat_map(|messages| &messages.other),
+        )
+    }
+}
+
+/// The text with the one of `recipes` that says exactly the same.
+fn recorded_text<'a>(text: &str, recipes: impl IntoIterator<Item = &'a crate::i18n::Message>) -> LocalizedText {
+    let recipe = recipes.into_iter().find(|recipe| recipe.matches_rendering(text));
+    recipe.map_or_else(|| LocalizedText::engine(text), |recipe| LocalizedText::new(recipe.clone()))
 }
 
 impl RecordedFindingMessages for FindingFacts {

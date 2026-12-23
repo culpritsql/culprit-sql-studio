@@ -2,12 +2,16 @@
 
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match};
 use culprit_core::Report;
+use culprit_model::Engine;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::i18n::ReportText;
 use culprit_model::redact::public;
 use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 use std::collections::BTreeMap;
 
 pub struct VerificationIdentities {
+    /// The engine of both scans, whose grammar tells the values in their sentences from the names.
+    pub(super) owner: Engine,
     pub(super) finding_ids: BTreeMap<String, String>,
     pub(super) before_owned: bool,
     /// One of the two scans also holds a plan of another engine, which no grant for this one covers.
@@ -16,6 +20,7 @@ pub struct VerificationIdentities {
 
 impl VerificationIdentities {
     pub(crate) fn resolve(
+        owner: Engine,
         before: &Report,
         after: &Report,
         requested: &[String],
@@ -44,6 +49,7 @@ impl VerificationIdentities {
             finding_ids.entry(finding.id.to_string()).or_insert_with(|| mask_finding_id_for_redaction(finding, masker));
         }
         let identities = Self {
+            owner,
             finding_ids,
             before_owned: before.snapshot.redaction_stamps.is_some(),
             holds_another_engine: [before, after].into_iter().any(super::holds_another_engine),
@@ -65,7 +71,8 @@ pub fn verification(
     redact_verification(verification, identities, masker);
 }
 
-/// Redact a [`Verification`] unconditionally (used by [`verification`] and redacted Markdown export).
+/// Redact a [`Verification`] unconditionally (used by [`verification`] and redacted Markdown export). Without the scans
+/// nothing says whose grammar the sentences follow, so they stay hidden.
 pub fn redact_verification(
     verification: &mut Verification,
     identities: Option<&VerificationIdentities>,
@@ -78,12 +85,13 @@ pub fn redact_verification(
             *value = "…".to_owned();
         }
     };
-    let opaque_opt = |value: &mut Option<String>| {
-        if let Some(text) = value
-            && !text.is_empty()
-        {
-            *text = "…".to_owned();
-        }
+    let policy = identities.map(|scans| SqlDisclosure::redacted(scans.owner));
+    let share = |text: &mut ReportText| {
+        *text = match policy {
+            Some(policy) => policy.report_text(text),
+            None if text.is_empty() => return,
+            None => ReportText::display_only("…"),
+        };
     };
     let Verification {
         connection,
@@ -117,25 +125,20 @@ pub fn redact_verification(
     for finding in findings.iter_mut() {
         let VerifiedFinding { id, title, status, before, after, note } = finding;
         if *status == VerifyStatus::Unknown && before.is_none() && after.is_none() {
+            // The title repeats what was asked for.
             *id = "[unknown]".into();
-            *title = REDACTED_PLACEHOLDER.into();
-            opaque_opt(note);
+            *title = ReportText::display_only(REDACTED_PLACEHOLDER);
+            note.iter_mut().for_each(share);
             continue;
         }
         *id = public_id(id);
-        opaque(title);
-        opaque_opt(before);
-        opaque_opt(after);
-        opaque_opt(note);
+        [Some(title), before.as_mut(), after.as_mut(), note.as_mut()].into_iter().flatten().for_each(share);
     }
     for finding in new_findings.iter_mut() {
         let VerifiedFinding { id, title, status, before, after, note } = finding;
         public(status);
         *id = public_id(id);
-        opaque(title);
-        opaque_opt(before);
-        opaque_opt(after);
-        opaque_opt(note);
+        [Some(title), before.as_mut(), after.as_mut(), note.as_mut()].into_iter().flatten().for_each(share);
     }
     *summary = culprit_model::reports::verification::summary(findings, new_findings.len());
 }

@@ -3,8 +3,9 @@ mod coverage;
 pub use coverage::{Coverage, PlanRecovery};
 
 use culprit_model::{
-    finding::{Actionability, Finding, SubjectKind, VerificationBasis},
+    finding::{Actionability, Finding, RecordedFindingMessages, SubjectKind, VerificationBasis},
     format,
+    i18n::{self, ReportText},
     reports::verification::{Verification, VerifiedFinding, VerifyStatus, summary},
     t,
     time::Comparison,
@@ -65,7 +66,7 @@ pub struct Scan<'a, Facts> {
     pub no_workload: Option<&'a str>,
 }
 
-impl<Facts> Scan<'_, Facts> {
+impl<Facts: RecordedFindingMessages> Scan<'_, Facts> {
     fn report_id(&self) -> Option<String> {
         (!self.id.is_empty()).then(|| self.id.to_owned())
     }
@@ -94,7 +95,7 @@ impl<Facts> Scan<'_, Facts> {
         }
         let (before, after) = (was.impact.score, now.impact.score);
         (before > 0.0 && after < before * SMALLER_IMPACT_RATIO)
-            .then(|| t!("model.verify.smaller", before = &was.impact.label, now = &now.impact.label))
+            .then(|| t!("model.verify.smaller", before = was.recorded_impact(), now = now.recorded_impact()))
     }
 
     fn missing_history(&self) -> String {
@@ -117,9 +118,17 @@ fn concerns_queries<Facts>(finding: &Finding<Facts>) -> bool {
     !finding.queries.is_empty() || finding.subject.kind == SubjectKind::Query
 }
 
-impl<Facts> ReportPair<'_, Facts> {
+impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
     /// An empty selection means all actionable findings in the earlier scan, in report order.
     pub fn verify(&self, ids: &[String], absence_problem: impl Fn(&Finding<Facts>) -> Option<String>) -> Verification {
+        let word = || self.word(ids, &absence_problem);
+        let mut outcome = word();
+        let (recorded, recording) = i18n::record(word);
+        outcome.keep_recipes(recorded, &recording);
+        outcome
+    }
+
+    fn word(&self, ids: &[String], absence_problem: &impl Fn(&Finding<Facts>) -> Option<String>) -> Verification {
         let before = self.before.by_id();
         let after = self.after.by_id();
         let targets: Vec<_> = if ids.is_empty() {
@@ -141,7 +150,7 @@ impl<Facts> ReportPair<'_, Facts> {
                     );
                 }
                 let (was, now) = (prior.copied().flatten(), current.copied().flatten());
-                let (status, note) = self.status(was, now, &absence_problem);
+                let (status, note) = self.status(was, now, absence_problem);
                 outcome(id, was, now, status, note)
             })
             .collect();
@@ -217,7 +226,7 @@ impl<Facts> ReportPair<'_, Facts> {
     }
 }
 
-fn outcome<Facts>(
+fn outcome<Facts: RecordedFindingMessages>(
     id: &str,
     was: Option<&Finding<Facts>>,
     now: Option<&Finding<Facts>>,
@@ -226,12 +235,17 @@ fn outcome<Facts>(
 ) -> VerifiedFinding {
     VerifiedFinding {
         id: id.to_owned(),
-        title: now.or(was).map_or_else(|| id.to_owned(), |f| f.title.clone()),
+        title: words(now.or(was).map_or_else(|| id.to_owned(), |f| f.recorded_title().to_string())),
         status,
-        before: was.map(|f| f.impact.label.clone()),
-        after: now.map(|f| f.impact.label.clone()),
-        note,
+        before: was.map(|f| words(f.recorded_impact().to_string())),
+        after: now.map(|f| words(f.recorded_impact().to_string())),
+        note: note.map(words),
     }
+}
+
+/// The words of one outcome. [`ReportPair::verify`] adds their recipes.
+fn words(text: String) -> ReportText {
+    ReportText::display_only(text)
 }
 
 #[cfg(test)]

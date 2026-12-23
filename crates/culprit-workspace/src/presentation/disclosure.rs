@@ -1197,12 +1197,12 @@ mod tests {
             after_report_id: Some("canary-after-report-id".into()),
             before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
             after_taken_at: "2026-10-11T14:00:00Z".into(),
-            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            summary: ReportText::display_only("POISONED_VERIFY_SUMMARY_CANARY"),
             findings: vec![VerifiedFinding {
                 id: "missing-index:canary_db.shop.orders(secret_col)".into(),
-                title: "CANARY_FIXED_TITLE".into(),
+                title: ReportText::display_only("CANARY_FIXED_TITLE"),
                 status: VerifyStatus::Fixed,
-                before: Some("CANARY_BEFORE_IMPACT".into()),
+                before: Some(ReportText::display_only("CANARY_BEFORE_IMPACT")),
                 after: None,
                 note: None,
             }],
@@ -1232,8 +1232,36 @@ mod tests {
     }
 
     #[test]
+    /// What a new scan says about a fix is our own wording, so an agent reads what the person who asked reads.
+    #[test]
+    fn a_shared_verification_says_what_changed() {
+        let engine = culprit_portable_roster::engine_ids::MSSQL;
+        let owner = culprit_portable_roster::builtin_roster().require(&engine).unwrap();
+        let before: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut after = before.clone();
+        after.findings.pop().unwrap();
+        after.findings[0].impact.label = "alice@example.com owes 4217".into();
+        let mut verification = culprit_core::compare_reports(&before, &after, &[]);
+        let written = verification.clone();
+        let identities = VerificationIdentities::resolve(owner, &before, &after, &[], true).0;
+        redact_verification(&mut verification, Some(&identities), &IdentityMasker::unstamped());
+
+        assert_eq!(verification.summary, written.summary);
+        assert_eq!(verification.findings[0].after.as_deref(), Some("…"));
+        let told = |finding: &VerifiedFinding| {
+            [Some(&finding.title), finding.before.as_ref(), finding.note.as_ref()]
+                .map(|text| text.map(|t| t.to_string()))
+        };
+        assert!(verification.findings.len() > 10);
+        for (shared, written) in verification.findings.iter().zip(&written.findings) {
+            assert_eq!(told(shared), told(written), "{}", written.id);
+        }
+    }
+
     fn redact_verification_publishes_report_ids_and_finding_ids() {
         let masker = IdentityMasker::unstamped();
+        let owner =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let kept_scan = "20261011T120001.123456789Z";
         let mapped = "slow-query:query-7";
         let mut known = BTreeMap::new();
@@ -1244,31 +1272,31 @@ mod tests {
             after_report_id: Some("canary-after-report-id".into()),
             before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
             after_taken_at: "2026-10-11T14:00:00Z".into(),
-            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            summary: ReportText::display_only("POISONED_VERIFY_SUMMARY_CANARY"),
             findings: vec![
                 VerifiedFinding {
                     id: mapped.into(),
-                    title: "CANARY_STILL_TITLE".into(),
+                    title: ReportText::display_only("CANARY_STILL_TITLE"),
                     status: VerifyStatus::StillPresent,
-                    before: Some("CANARY_STILL_BEFORE".into()),
-                    after: Some("CANARY_STILL_AFTER".into()),
+                    before: Some(ReportText::display_only("CANARY_STILL_BEFORE")),
+                    after: Some(ReportText::display_only("CANARY_STILL_AFTER")),
                     note: None,
                 },
                 VerifiedFinding {
                     id: "missing-index:canary_db.shop.orders(secret_col)".into(),
-                    title: "CANARY_FIXED_TITLE".into(),
+                    title: ReportText::display_only("CANARY_FIXED_TITLE"),
                     status: VerifyStatus::Fixed,
-                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    before: Some(ReportText::display_only("CANARY_BEFORE_IMPACT")),
                     after: None,
                     note: None,
                 },
             ],
             new_findings: vec![VerifiedFinding {
                 id: "unused-index:canary_db.shop.ix_new".into(),
-                title: "CANARY_NEW_TITLE".into(),
+                title: ReportText::display_only("CANARY_NEW_TITLE"),
                 status: VerifyStatus::New,
                 before: None,
-                after: Some("CANARY_NEW_AFTER".into()),
+                after: Some(ReportText::display_only("CANARY_NEW_AFTER")),
                 note: None,
             }],
         };

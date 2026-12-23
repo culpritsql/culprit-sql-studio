@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Report, compare_reports};
+use culprit_model::i18n::ReportText;
 use culprit_model::reports::verification::{VerifiedFinding, VerifyStatus};
 use culprit_workspace::export::{self, ExportNote, ExportOptions};
 
@@ -502,11 +503,11 @@ fn verification_markdown_says_what_it_said() {
         let mut v = compare_reports(&before, &after, &[]);
         v.findings.push(VerifiedFinding {
             id: "no-such:id".into(),
-            title: "Something unknown".into(),
+            title: ReportText::display_only("Something unknown"),
             status: VerifyStatus::Unknown,
-            before: Some("12 ms".into()),
+            before: Some(ReportText::display_only("12 ms")),
             after: None,
-            note: Some("A note about it.".into()),
+            note: Some(ReportText::display_only("A note about it.")),
         });
         let raw = ExportOptions::for_local_reader();
         out.push(format!("=== {file}\n{}", export::verification_markdown(&v, &raw)));

@@ -407,6 +407,7 @@ impl Workspace {
             })
             .await?
             .ok_or_else(|| verify_unscanned(name))?;
+        let owner = self.roster().require(&before.snapshot.server.engine)?;
         // A detached baseline needs no key, but taking the fresh scan does.
         self.identity_masker_for_route(route)?;
         let mut options = before.snapshot.options.clone().unwrap_or_else(SnapshotOptions::default);
@@ -433,6 +434,7 @@ impl Workspace {
                     .run(move || {
                         let (identities, resolved_ids) =
                             crate::presentation::disclosure::VerificationIdentities::resolve(
+                                owner,
                                 &before,
                                 &after.requested,
                                 &targets,

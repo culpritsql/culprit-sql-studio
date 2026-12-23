@@ -67,7 +67,7 @@ impl Pair {
     /// The status of the first finding, and its note.
     fn first(&self) -> (VerifyStatus, String) {
         let found = self.verify(&[], None).findings.remove(0);
-        (found.status, found.note.unwrap_or_default())
+        (found.status, found.note.as_deref().unwrap_or_default().to_owned())
     }
 
     fn new_ones(&self) -> Vec<String> {

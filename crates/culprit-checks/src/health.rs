@@ -55,7 +55,7 @@ pub fn grade_signals<'a, Facts: RecordedFindingMessages + 'a>(
         let evidence = findings
             .clone()
             .filter(|finding| check == &finding.check && finding.is_actionable())
-            .map(|finding| (finding.severity, finding_title(finding)));
+            .map(|finding| (finding.severity, finding.recorded_title()));
         apply_grade(signal, kind, evidence);
     }
 }
@@ -68,11 +68,6 @@ fn graded_check<'a>(
         .into_iter()
         .find(|check| check.graded_signal.as_ref().is_some_and(|grade| grade.key.as_str() == key))
         .map(|check| (&check.id, check.signal_grade_kind))
-}
-
-fn finding_title<Facts: RecordedFindingMessages>(finding: &Finding<Facts>) -> LocalizedText {
-    let recipe = finding.facts.finding_messages().and_then(|messages| messages.title.clone());
-    recipe.map_or_else(|| LocalizedText::engine(&finding.title), LocalizedText::from)
 }
 
 fn apply_grade(signal: &mut Signal, kind: SignalGradeKind, findings: impl Iterator<Item = (Severity, LocalizedText)>) {

@@ -747,6 +747,7 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
 
 #[test]
 fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
+    use culprit_model::i18n::ReportText;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 
     culprit_model::i18n::scope("en", || {
@@ -756,32 +757,32 @@ fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_sum
             after_report_id: Some("canary-after-report-id".into()),
             before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
             after_taken_at: "2026-10-11T14:00:00Z".into(),
-            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            summary: ReportText::display_only("POISONED_VERIFY_SUMMARY_CANARY"),
             findings: vec![
                 VerifiedFinding {
                     id: "missing-index:canary_db.shop.orders(secret_col)".into(),
-                    title: "CANARY_FIXED_TITLE secret_customer_table".into(),
+                    title: ReportText::display_only("CANARY_FIXED_TITLE secret_customer_table"),
                     status: VerifyStatus::Fixed,
-                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    before: Some(ReportText::display_only("CANARY_BEFORE_IMPACT")),
                     after: None,
-                    note: Some("CANARY_FIXED_NOTE".into()),
+                    note: Some(ReportText::display_only("CANARY_FIXED_NOTE")),
                 },
                 VerifiedFinding {
                     id: "slow-query:query-7".into(),
-                    title: "CANARY_STILL_TITLE".into(),
+                    title: ReportText::display_only("CANARY_STILL_TITLE"),
                     status: VerifyStatus::StillPresent,
-                    before: Some("CANARY_STILL_BEFORE".into()),
-                    after: Some("CANARY_STILL_AFTER".into()),
-                    note: Some("CANARY_STILL_NOTE".into()),
+                    before: Some(ReportText::display_only("CANARY_STILL_BEFORE")),
+                    after: Some(ReportText::display_only("CANARY_STILL_AFTER")),
+                    note: Some(ReportText::display_only("CANARY_STILL_NOTE")),
                 },
             ],
             new_findings: vec![VerifiedFinding {
                 id: "unused-index:canary_db.shop.ix_new".into(),
-                title: "CANARY_NEW_TITLE".into(),
+                title: ReportText::display_only("CANARY_NEW_TITLE"),
                 status: VerifyStatus::New,
                 before: None,
-                after: Some("CANARY_NEW_AFTER".into()),
-                note: Some("CANARY_NEW_NOTE".into()),
+                after: Some(ReportText::display_only("CANARY_NEW_AFTER")),
+                note: Some(ReportText::display_only("CANARY_NEW_NOTE")),
             }],
         };
 

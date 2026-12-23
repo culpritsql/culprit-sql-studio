@@ -159,18 +159,19 @@ fn targeted_verify_uses_the_same_findings_exit_as_scan_and_lint() {
 
 #[cfg(test)]
 fn verification_fixture() -> Verification {
+    use culprit_model::i18n::ReportText;
     Verification {
         connection: "shop".into(),
         before_report_id: Some("canary-before-report-id".into()),
         after_report_id: Some("canary-after-report-id".into()),
         before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
         after_taken_at: "2026-10-11T14:00:00Z".into(),
-        summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+        summary: ReportText::display_only("POISONED_VERIFY_SUMMARY_CANARY"),
         findings: vec![culprit_model::reports::verification::VerifiedFinding {
             id: "missing-index:canary_db.shop.orders(secret_col)".into(),
-            title: "CANARY_FIXED_TITLE".into(),
+            title: ReportText::display_only("CANARY_FIXED_TITLE"),
             status: VerifyStatus::Fixed,
-            before: Some("CANARY_BEFORE_IMPACT".into()),
+            before: Some(ReportText::display_only("CANARY_BEFORE_IMPACT")),
             after: None,
             note: None,
         }],
