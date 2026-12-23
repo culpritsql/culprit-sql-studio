@@ -7,7 +7,7 @@ use culprit_model::Result;
 
 #[cfg(test)]
 pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<NativeIndex> {
-    decode_in(row, layout, crate::conn::standalone_owner().grammar())
+    Ok(decode_in(row, layout, crate::conn::standalone_owner().grammar())?)
 }
 
 #[cfg(test)]

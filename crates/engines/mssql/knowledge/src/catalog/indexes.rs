@@ -23,7 +23,8 @@ fn valid_usage(usage: &MssqlIndexUsageCounters) -> bool {
         &usage.last_user_lookup_without_offset,
         &usage.last_user_update_without_offset,
     ];
-    counters.into_iter().all(|value| value.is_some() == usage.row_present)
+    // A present row can lack a counter whose value couldn't be read. An absent row has none.
+    counters.into_iter().all(|value| usage.row_present || value.is_none())
         && times.into_iter().flatten().all(|at| culprit_model::time::valid_local_time(at))
         && (usage.row_present || times.into_iter().all(Option::is_none))
         && valid_reset(&usage.reset)

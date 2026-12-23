@@ -6,14 +6,14 @@ use crate::catalog::indexes::{
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::CatalogWindow;
 use crate::row::{
-    NativeRow, boolean, integer, invalid_data, optional_boolean, optional_count, optional_text, optional_text_count,
-    text,
+    NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_boolean, optional_count, optional_text,
+    optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::{ErrorCode, ResetMarker, Result};
+use culprit_model::{ErrorCode, ResetMarker, Result, coverage::UnreadCount};
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::CollectionStop;
 
@@ -43,13 +43,13 @@ pub struct NativeIndex {
     raw_filter: Option<String>,
     display_last_read: Option<String>,
 }
-pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex> {
+pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex, RowError> {
     let narrow = |field| crate::row::narrow(integer(row, field)?);
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
         "U" => MssqlIndexParentKind::Table,
         "V" => MssqlIndexParentKind::IndexedView,
-        _ => return Err(invalid_data()),
+        _ => return Err(invalid_data().into()),
     };
     let parent_memory_optimized = optional_boolean(row, "parent_memory_optimized")?;
     // The DMV excludes spatial and memory-optimized indexes. Their missing rows cannot establish zero use.
@@ -103,7 +103,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
     snapshot.columnstore = columnstore::configuration(row, &snapshot, columns.columnstore)?;
     snapshot.configuration = Some(configuration::index(row, &snapshot)?);
     if !snapshot.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(NativeIndex {
         snapshot,
@@ -115,6 +115,7 @@ pub struct IndexRead {
     pub table_indexes: Vec<ProjectedIndex>,
     pub indexed_views: Vec<MssqlIndexSnapshot>,
     pub retained_index_rows: usize,
+    pub unread_counts: Vec<UnreadCount>,
     pub parent_prefix_complete: bool,
     pub with_usage: bool,
 }
@@ -136,8 +137,9 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
     }
     let parent_prefix_complete = rows.len() <= APPLICATION_INDEXES;
     // Even the unretained lookahead must satisfy the original kind, identity, value and scope contract.
-    let mut native =
-        rows.iter().map(|row| decode_in(row, &layout, reader.engine().grammar())).collect::<Result<Vec<_>>>()?;
+    let mut unread_counts = Vec::new();
+    let grammar = reader.engine().grammar();
+    let mut native = decode_rows(&rows, &mut unread_counts, |row| decode_in(row, &layout, grammar))?;
     if !mssql_index_rows_are_consistent(native.iter().map(|index| &index.snapshot)) {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -155,6 +157,7 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
         table_indexes,
         indexed_views,
         retained_index_rows,
+        unread_counts,
         parent_prefix_complete,
         with_usage: layout.with_dmvs,
     })

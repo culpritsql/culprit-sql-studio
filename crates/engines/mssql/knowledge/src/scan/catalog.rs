@@ -44,6 +44,7 @@ async fn collect_indexes(
     let result = reads::indexes::application(client, probe.can_read_dmvs()).await;
     let mut read = sources::read(outcome, &sources::INDEXES, result, || probe.grant_hint())?;
     outcome.completed(&sources::INDEXES, read.retained_index_rows);
+    outcome.unread_counts(&sources::INDEXES, &read.unread_counts);
     if !read.parent_prefix_complete {
         outcome.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
     }

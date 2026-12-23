@@ -73,15 +73,27 @@ fn malformed_flags_counters_columns_and_unreadable_filters_never_become_defaults
         ("type", Val::Int(0)),
         ("is_unique", Val::Null),
         ("user_updates", Val::Int(-1)),
-        ("user_seeks", Val::Null),
         ("index_columns", Val::Text("null".into())),
         ("last_user_seek", Val::Text("2026-11-10T07:00:00Z".into())),
     ] {
         assert!(decode(&replace(&row(), &[change]), &layout(true)).is_err());
     }
+    let unknown = decode(&replace(&row(), &[("user_seeks", Val::Null)]), &layout(true)).unwrap();
+    assert_eq!(unknown.project().unwrap().row.reads, None, "a missing count isn't 0 reads");
     let restricted =
         decode(&replace(&row(), &[("filter_bytes", Val::Null), ("filter_value", Val::Null)]), &layout(true)).unwrap();
     assert_eq!(restricted.project().unwrap_err().code, culprit_model::ErrorCode::PermissionDenied);
+}
+#[tokio::test]
+async fn an_index_without_one_usage_counter_keeps_the_others_and_is_never_called_unused() {
+    let index = |id, seeks| replace(&row(), &[("index_id", Val::Int(id)), ("user_seeks", Val::Int(seeks))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![index(2, 0), index(3, -1), index(4, 7)])]);
+    let read = application(&mut reader, true).await.unwrap();
+    let reads = read.table_indexes.iter().map(|index| index.row.reads.is_some()).collect::<Vec<_>>();
+    assert_eq!(reads, [true, false, true], "an unknown count of seeks isn't 0 reads");
+    assert!(read.table_indexes.iter().all(|index| index.row.writes == Some(3.0)));
+    let [gap] = read.unread_counts.as_slice() else { panic!("{:?}", read.unread_counts) };
+    assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("user_seeks", 1, false));
 }
 #[tokio::test]
 async fn only_a_completed_permission_refusal_allows_catalog_fallback() {
