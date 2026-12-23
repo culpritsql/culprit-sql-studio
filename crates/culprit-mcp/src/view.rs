@@ -39,11 +39,6 @@ const TEXT_FULL: usize = 8_000;
 const STATEMENT: usize = 2_000;
 const CELL: usize = 1_000;
 
-fn round(value: f64, places: i32) -> f64 {
-    let factor = 10f64.powi(places);
-    (value * factor).round() / factor
-}
-
 pub fn findings(
     report: &ResolvedReport<'_>,
     category: Option<Category>,
@@ -246,7 +241,7 @@ fn plan_insights_with(
                 "rule": item.rule,
                 "severity": item.severity,
                 // The record's `impact` can be a ranking weight. An agent gets only a measured share, under its own name.
-                "stated_share": stated_share(item).map(|s| round(s, 3)),
+                "stated_share": stated_share(item),
                 "nodes": item.nodes,
                 "title": policy.opaque(&item.title),
                 "detail": policy.opaque(&item.detail),
@@ -256,13 +251,15 @@ fn plan_insights_with(
             }))
         })
         .collect::<culprit_model::error::Result<Vec<_>>>()?;
-    Ok(json!({
+    let mut answer = json!({
         "engine": plan.engine,
         "kind": plan.kind,
         "insights": insights,
         "note": found.note.as_deref().map(|text| policy.opaque(text)),
         "tree": plan_tree_in(view, policy),
-    }))
+    });
+    records::shorten(&mut answer, policy, STATEMENT);
+    Ok(answer)
 }
 
 pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
@@ -324,7 +321,7 @@ pub fn progress_at_publication(
 fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
     let policy = plan_disclosure(view, policy);
     let plan = view.wire();
-    json!({
+    let mut value = json!({
         "insights": found.items.iter().map(|i| json!({
             "rule": i.rule,
             "severity": i.severity,
@@ -333,7 +330,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
         })).collect::<Vec<_>>(),
         "engine": plan.engine,
         "kind": plan.kind,
-        "total_cost": round(plan.total_cost, 4),
+        "total_cost": plan.total_cost,
         "operators": plan.nodes().len(),
         "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| {
             plan.facts().virtual_indexes.iter().filter_map(|name| policy.plan_schema_object(name)).collect::<Vec<_>>().join(", ")
@@ -345,10 +342,14 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
             "equality": h.equality,
             "inequality": h.inequality,
             "include": h.include,
-            "impact_pct": round(h.impact_pct, 1),
+            "impact_pct": h.impact_pct,
         })).collect::<Vec<_>>(),
         "tree": plan_tree_in(view, policy),
-    })
+    });
+    for numbers in ["total_cost", "index_hints"] {
+        records::shorten(&mut value[numbers], policy, STATEMENT);
+    }
+    value
 }
 
 pub fn live(live: &LiveState, policy: SqlDisclosure) -> Result<Value> {
@@ -534,11 +535,13 @@ fn index_usage<'a>(
             continue;
         }
         let Some(query) = lookup(&item.query_id) else { continue };
-        out.entry(&item.index).or_default().push(json!({
+        let mut usage = json!({
             "query_id": item.query_id,
-            "db_time_share": round(workload.statement_share(query), 3),
+            "db_time_share": workload.statement_share(query),
             "ops": item.ops.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
-        }));
+        });
+        records::shorten(&mut usage, policy, STATEMENT);
+        out.entry(&item.index).or_default().push(usage);
     }
     out
 }
@@ -562,7 +565,7 @@ pub fn result_set(rs: &ResultSet) -> Value {
         "columns": rs.columns,
         "rows": rows,
         "truncated": rs.truncated,
-        "elapsed_ms": round(rs.elapsed_ms, 1),
+        "elapsed_ms": rs.elapsed_ms,
         "messages": rs.messages,
     })
 }
@@ -679,7 +682,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plans_warnings_are_the_codes_of_its_record() {
+    fn a_plans_cost_and_warnings_are_those_of_its_record() {
         fn collect<'a>(record: &'a Value, codes: &mut std::collections::BTreeSet<&'a str>) {
             match record {
                 Value::Object(fields) => {
@@ -699,6 +702,9 @@ mod tests {
             let (record, mut codes) = (json!(plan), Default::default());
             collect(&record, &mut codes);
             let answer = plan_in(PlanView::resolve(plan, &roster).unwrap(), policy).unwrap();
+            let mut cost = record["total_cost"].clone();
+            records::shorten(&mut cost, policy, STATEMENT);
+            assert_eq!(answer["total_cost"], cost);
             let printed = answer["warnings"].as_array().unwrap();
             assert_eq!(printed.len(), codes.len());
             assert_eq!(
