@@ -39,6 +39,7 @@ reason_codes! {
     OutboxUnread, "outbox-unread", true;
     ReadUnconfirmed, "read-unconfirmed", true;
     GroupNeedsOperator, "group-needs-operator", true;
+    DatabaseChanged, "database-changed", true;
     EveryGroupHeld, "every-group-held", true;
     ReadsStopped, "reads-stopped", true;
     AnalysisSilent, "analysis-silent", true;
@@ -109,6 +110,7 @@ impl State {
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::reason));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::set_aside));
         reasons.extend(self.held_groups(now));
+        reasons.extend(self.changed.values().map(|change| Reason::new(ReasonCode::DatabaseChanged, change.text())));
         reasons.extend(self.late_reads(now));
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
@@ -145,6 +147,15 @@ impl State {
         reasons
     }
 
+    /// The schedules that nothing holds, each with its target.
+    fn readable(&self) -> impl Iterator<Item = (&str, &Schedule)> {
+        let held = self.waits.values().map(|reported| reported.wait.group.as_str()).collect::<BTreeSet<_>>();
+        let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
+        schedules.filter(move |(target, schedule)| {
+            !held.contains(schedule.group.as_str()) && !self.changed.contains_key(*target)
+        })
+    }
+
     fn held_groups(&self, now: Instant) -> Vec<Reason> {
         let waits = self.waits(now);
         let is_held = |schedule: &Schedule| waits.iter().any(|wait| wait.group == schedule.group);
@@ -170,11 +181,8 @@ impl State {
         if !self.source_enabled {
             return None;
         }
-        let held = self.waits.values().map(|reported| reported.wait.group.as_str()).collect::<BTreeSet<_>>();
-        let waits = |schedule: &&Schedule| {
-            !held.contains(schedule.group.as_str()) && schedule.late(now, self.started, self.room_refused)
-        };
-        let late = self.schedules.values().filter(waits).collect::<Vec<_>>();
+        let is_late = |schedule: &&Schedule| schedule.late(now, self.started, self.room_refused);
+        let late = self.readable().map(|(_, schedule)| schedule).filter(is_late).collect::<Vec<_>>();
         let shortest = late.iter().map(|schedule| schedule.maximum_silence).min()?;
         let last = self.last_attempt.max(self.room_refused).max(self.rests_until).unwrap_or(self.started);
         let count = format::count(late.len() as f64);

@@ -80,9 +80,7 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.delegate.synthesis(turn)
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
-        if let SourceNotice::Wait(wait) = notice {
-            self.health.group_wait(wait)?;
-        }
+        self.health.source_notice(notice)?;
         self.delegate.source_notice(notice)
     }
     fn outbox_full(&self, error: &culprit_model::error::Error, held: HeldCaptures) -> Result<()> {

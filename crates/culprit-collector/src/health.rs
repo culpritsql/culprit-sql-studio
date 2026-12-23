@@ -6,7 +6,7 @@ mod synthesis;
 #[doc(hidden)]
 pub mod tests;
 mod undelivered;
-use crate::service::{GroupWait, WaitReason};
+use crate::service::{DatabaseChange, GroupWait, SourceNotice, WaitReason};
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
@@ -63,6 +63,8 @@ struct State {
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
+    /// By target.
+    changed: BTreeMap<String, DatabaseChange>,
     /// Of any work of the fleet, also a follow-up.
     last_attempt: Option<Instant>,
     /// The end of the wait that the fleet last decided on.
@@ -239,6 +241,7 @@ impl CollectorHealth {
                 undelivered: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
+                changed: BTreeMap::new(),
                 last_attempt: None,
                 rests_until: None,
                 source_enabled: true,
@@ -285,6 +288,25 @@ impl CollectorHealth {
                 state.rest(&wait.group, Some(Instant::now()));
             }
         })
+    }
+    pub fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        match notice {
+            SourceNotice::Wait(wait) => self.group_wait(wait),
+            SourceNotice::Changed(change) => self.with(|state| {
+                state.changed.insert(change.database.target.clone(), change.clone());
+            }),
+            SourceNotice::Accepted(change) => self.with(|state| {
+                let target = &change.database.target;
+                state.changed.remove(target);
+                // Its schedules had no attempt all the time, and now they get one after the other.
+                let now = Instant::now();
+                for (_, schedule) in state.schedules.iter_mut().filter(|((id, _), _)| id == target) {
+                    schedule.rests_until = Some(now);
+                }
+            }),
+            // Only the log names a record.
+            SourceNotice::Unreadable(_) => Ok(()),
+        }
     }
     pub fn source_disabled(&self) -> Result<()> {
         self.with(|state| state.source_enabled = false)

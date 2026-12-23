@@ -1,6 +1,9 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.accept_database": "7d61311fb740591df0ad102c123a6f251696cffee1df0b035b1b5458f3ec2fbc",
+      "collection.admission.accept_database_state": "ca4aa636f5b82ee043d740bfe7bf0bd55f5d8cada30db9f9064fcea3c7530ba8",
+      "collection.admission.database_accepted": "afb34a1c0842c84fbe59c417421aa9d35e13ab4c178559c236cf6a556622008a",
       "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
@@ -33,6 +36,9 @@
       "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
+  "collection.admission.accept_database": "Принять, что сохранённое подключение теперь ведёт к другой базе данных. Тогда сборщик прочитает её с начала.",
+  "collection.admission.accept_database_state": "Каталог состояния ожидающего сборщика, как его показывают журнал и /ready.",
+  "collection.admission.database_accepted": "{database} принята для {connection}. Работающий сборщик прочитает её с начала в течение минуты, а остановленный — при запуске.",
   "collection.admission.pending": "Наблюдение {observation} блокирует сбор для сохранённого подключения, записанного как {connection}.",
   "collection.file_error": "Не удалось сохранить экспорт телеметрии.",
   "delivery.journal.unsupported_format": "Этот журнал доставки использует неподдерживаемый формат.",

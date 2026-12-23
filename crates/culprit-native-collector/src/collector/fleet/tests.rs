@@ -383,19 +383,46 @@ async fn a_database_recreated_during_a_history_scan_cannot_inherit_the_old_curso
         .unwrap();
     let before = serde_json::to_value(journal.load(&job.key).await.unwrap()).unwrap();
     backend.database.lock().unwrap().incarnation = Some("new-generation".into());
-    assert!(
-        work::execute(
+    let result = work::execute(
+        &admitted(&backend),
+        &journal,
+        &mut CaptureStorage::local(&mut outbox),
+        &job,
+        &cancellation,
+        now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::SourceChanged));
+    let changed = result.changed.expect("the run learns which database it found");
+    assert_eq!((changed.expected.incarnation, changed.found.incarnation), (None, Some("new-generation".into())));
+    assert_eq!(serde_json::to_value(journal.load(&job.key).await.unwrap()).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_database_renamed_during_a_history_scan_is_still_the_same_one() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    backend.database.lock().unwrap().incarnation = Some("one-generation".into());
+    let job = job(&inventory);
+    for name in ["fixture", "renamed", "renamed"] {
+        backend.database.lock().unwrap().database = name.into();
+        let result = work::execute(
             &admitted(&backend),
             &journal,
             &mut CaptureStorage::local(&mut outbox),
             &job,
-            &cancellation,
-            now()
+            &CancellationToken::new(),
+            now(),
         )
         .await
-        .is_err()
-    );
-    assert_eq!(serde_json::to_value(journal.load(&job.key).await.unwrap()).unwrap(), before);
+        .unwrap();
+        assert_eq!(result.event.status, CollectionStatus::Complete, "{name}");
+        assert!(result.changed.is_none(), "{name}");
+    }
 }
 
 fn backfill_gap() -> FleetGap {

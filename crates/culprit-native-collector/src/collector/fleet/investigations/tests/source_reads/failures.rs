@@ -73,6 +73,28 @@ async fn route_or_updateability_change_after_enrollment_dispatches_zero_history_
     }
 }
 
+/// The connection leads to another database since the question was enrolled. The capture writer refuses the answer, and
+/// the next poll finds the change.
+#[tokio::test]
+async fn an_answer_from_another_database_ends_the_question_and_not_the_run() {
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let original = gateway_answer(&mut runtime).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let intents = runtime.fixture.journal.focused_intents().await.unwrap();
+    let intent = intents.iter().find(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. })).unwrap();
+    let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
+    let mut answer = frame(focus, intent.native_execution().unwrap().logical().unwrap());
+    let culprit_protocol::CollectionTarget::Database(database) = &mut answer.source.target else { panic!() };
+    database.incarnation = Some("created-again".into());
+    runtime.fixture.backend.source_read_result = Some(answer);
+    let result = runtime.execute(&job).await;
+    assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
+    let current = episode(&mut runtime).await;
+    assert_eq!(current.report, original.report);
+    assert!(current.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).is_none());
+}
+
 #[tokio::test]
 async fn cancelled_or_unconfirmed_history_preserves_owner_debt_and_never_enrolls_a_result_control() {
     use crate::collector::fleet::{admission::AdmittedBackend, storage::CaptureStorage};

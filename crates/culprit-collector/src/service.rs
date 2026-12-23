@@ -1,11 +1,11 @@
 //! Reporting durable and live collection outcomes without opening a native source.
 use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
-use culprit_model::t;
-use culprit_model::{Error, Result, error::NamedRule};
+use culprit_model::{DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
+use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
-    HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
+    ChangedDatabase, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
+    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -94,6 +94,54 @@ pub trait ServiceReporter: Sync {
 pub enum SourceNotice {
     Wait(GroupWait),
     Unreadable(UnreadableRecord),
+    /// Only this database waits, and only a person can end the wait.
+    Changed(DatabaseChange),
+    /// Somebody accepted the new database, so it is read from the beginning.
+    Accepted(DatabaseChange),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseChange {
+    pub database: ChangedDatabase,
+    /// Where the collector keeps its progress, for the command that accepts the new database.
+    pub state: PathBuf,
+}
+impl DatabaseChange {
+    /// Which database was expected, which one was found and what to do about it.
+    pub fn text(&self) -> String {
+        let ChangedDatabase { connection, expected, found, .. } = &self.database;
+        t!(
+            "collector.source.database_changed",
+            connection = connection,
+            expected = database_text(expected),
+            found = database_text(found),
+            state = self.state.display().to_string()
+        )
+    }
+}
+
+const NAME_CHARS: usize = 1_024;
+
+/// A name that a server chose, inside a line of text. Line breaks, escape sequences and invisible marks are written
+/// out, so that one event can't look like two or change a terminal. JSON keeps the exact name.
+pub fn name_text(name: &str) -> String {
+    format::escaped_preview(name, NAME_CHARS).text
+}
+
+/// The name, where the database is and the ID that it keeps when it is renamed. Two databases can have the same name.
+pub fn database_text(DatabaseIdentity { database, location, incarnation, .. }: &DatabaseIdentity) -> String {
+    let place = match location {
+        DatabaseLocation::Server { host, port, instance: Some(instance) } => {
+            Some(format!("{}\\{}:{port}", name_text(host), name_text(instance)))
+        }
+        DatabaseLocation::Server { host, port, instance: None } => Some(format!("{}:{port}", name_text(host))),
+        DatabaseLocation::Socket { directory, port } => Some(format!("{}:{port}", name_text(directory))),
+        DatabaseLocation::File { path } => Some(name_text(path)),
+        DatabaseLocation::Unknown => None,
+    };
+    let database = name_text(database);
+    let details = place.into_iter().chain(incarnation.as_deref().map(name_text)).collect::<Vec<_>>();
+    if details.is_empty() { database } else { format!("{database} ({})", details.join(", ")) }
 }
 
 /// The workspace's record of a connection can't be read, so only this connection is refused. Nothing says that a read

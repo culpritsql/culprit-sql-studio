@@ -143,7 +143,7 @@ impl Pending {
             || self.slow.len() > MAX_SET_ASIDE.min(self.next)
             || !self.slow.iter().all(BodyVersion::is_valid)
             || !self.owner.has_qualified_local_owner()
-            || &self.owner.target != target
+            || !self.owner.target.same_resource(target)
             || !culprit_model::valid_digest(&self.route)
         {
             return Err(locate_error!(state_failed()));

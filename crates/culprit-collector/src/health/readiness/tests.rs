@@ -188,6 +188,32 @@ fn a_held_group_and_a_diagnosis_that_goes_stale_are_both_named_and_only_the_othe
     is(&health, true, &["diagnosis-stale"], "the poll gets its usual time after the hold");
 }
 
+fn changed(connection: &str) -> DatabaseChange {
+    let engine = culprit_model::EngineId::from_static("mssql");
+    let database = culprit_model::DatabaseIdentity::server(engine, "shop", "db.invalid", 1433, None);
+    let found = culprit_model::DatabaseIdentity { incarnation: Some("new".into()), ..database.clone() };
+    let (target, connection) = (connection.to_owned(), connection.to_owned());
+    let database = culprit_protocol::ChangedDatabase { target, connection, expected: database, found };
+    DatabaseChange { database, state: "/state".into() }
+}
+
+#[test]
+fn a_connection_that_leads_to_another_database_waits_for_a_person_and_is_never_late() {
+    let health = two_pools();
+    let change = changed("poll");
+    health.source_notice(&SourceNotice::Changed(change.clone())).unwrap();
+    is(&health, false, &["database-changed"], "only a person can decide");
+    let (_, lines) = health.readiness().unwrap();
+    for part in ["poll", "shop (db.invalid:1433)", "shop (db.invalid:1433, new)", "accept-database", "/state"] {
+        assert!(lines[0].contains(part), "{part}: {lines:?}");
+    }
+    pass(&health, 5);
+    attempt(&health, "catalog", CollectionStatus::Complete, None);
+    is(&health, false, &["database-changed"], "nothing reads the poll, so it isn't late");
+    health.source_notice(&SourceNotice::Accepted(change)).unwrap();
+    is(&health, true, &[], "the poll gets its usual time after the answer");
+}
+
 #[test]
 fn a_collector_that_only_delivers_has_no_late_reads_and_names_a_read_that_may_still_run() {
     let health = two_pools();

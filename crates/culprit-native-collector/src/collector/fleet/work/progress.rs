@@ -1,7 +1,7 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{Checkpoint, Job, Outcome, Retained, parse_time, state_failed};
+use super::{Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
@@ -27,6 +27,8 @@ impl Progress {
 pub(super) enum Refusal {
     /// A rejected response leaves the pending write intact and can be reported as a failed capture.
     Capture(Error),
+    /// Only this database waits, because its progress belongs to another one.
+    OtherDatabase(Box<OtherDatabase>),
     /// A changed assignment or invalid journal state must stop this owner.
     Checkpoint(Error),
 }
@@ -45,11 +47,13 @@ impl Checkpoint {
         manifest: &CollectionManifest,
         now: DateTime<Utc>,
     ) -> std::result::Result<Progress, Refusal> {
-        if let Some(source) = &manifest.description {
-            self.pin_target(&source.target).map_err(Refusal::Checkpoint)?;
+        let request = self.pending.clone().ok_or_else(|| Refusal::Checkpoint(locate_error!(state_failed())))?;
+        let action = admit(&request, manifest).map_err(Refusal::Capture)?;
+        if let Some(source) = &manifest.description
+            && let Some(other) = self.pin_target(&source.target).map_err(Refusal::Capture)?
+        {
+            return Err(Refusal::OtherDatabase(Box::new(other)));
         }
-        let request = self.pending.as_ref().ok_or_else(|| Refusal::Checkpoint(locate_error!(state_failed())))?;
-        let action = admit(request, manifest).map_err(Refusal::Capture)?;
         let gap = |range: &TelemetryRange, reason| {
             record_gap(job, range, reason, &manifest.capture, now).map_err(Refusal::Checkpoint)
         };
@@ -62,7 +66,7 @@ impl Checkpoint {
         }
         let mut expired = None;
         if action != Action::Retry {
-            if let Some((from, until)) = history_window(request) {
+            if let Some((from, until)) = history_window(&request) {
                 let expired_at = (action == Action::NativeRetention).then_some(now);
                 let history = manifest.description.as_ref().and_then(|source| source.observation.sample_history());
                 let retained = history

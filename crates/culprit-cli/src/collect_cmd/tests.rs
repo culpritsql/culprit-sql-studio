@@ -230,6 +230,13 @@ fn safety_acknowledgement_requires_an_explicit_quiescence_assertion() {
 }
 
 #[test]
+fn a_new_database_is_accepted_for_one_connection_of_one_collector() {
+    let arguments = ["culprit", "collect", "admission", "accept-database", "shop"];
+    assert!(crate::Cli::try_parse_from(arguments).is_err(), "it needs the collector's state directory");
+    assert!(crate::Cli::try_parse_from(arguments.into_iter().chain(["--state", "state dir"])).is_ok());
+}
+
+#[test]
 fn a_capture_chooses_exactly_one_directory_or_outbox() {
     let base =
         ["culprit", "collect", "once", "pilot", "--from", "2020-01-01T06:00:00Z", "--until", "2020-01-01T07:00:00Z"];

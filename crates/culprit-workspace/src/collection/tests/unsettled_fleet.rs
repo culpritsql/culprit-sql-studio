@@ -36,7 +36,7 @@ impl Run {
     fn hold(&self) -> &GroupWait {
         let last = self.notices.iter().rev().find_map(|notice| match notice {
             SourceNotice::Wait(wait) => Some(wait),
-            SourceNotice::Unreadable(_) => None,
+            SourceNotice::Unreadable(_) | SourceNotice::Changed(_) | SourceNotice::Accepted(_) => None,
         });
         last.expect("a group is held")
     }

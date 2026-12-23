@@ -98,6 +98,34 @@ fn a_held_resource_starts_nothing_and_makes_no_other_wait() {
     assert!(next.is_none_or(|job| job.resource != "shared"), "the pool keeps its rest between two reads");
 }
 
+/// "a" is no longer the database that its progress belongs to. "b" is in the same pool and goes on.
+#[test]
+fn a_held_target_waits_alone_and_its_overdue_poll_hurries_nobody() {
+    let mut scheduler = Scheduler::new(&inventory(), "one").unwrap();
+    assert_eq!(scheduler.keys_of("a").len(), 1);
+    scheduler.hold_targets(["a".to_owned()].into());
+    let (mut now, mut turns) = (Duration::ZERO, vec![]);
+    while turns.len() < 8 {
+        match scheduler.take(now).unwrap().map(scheduled) {
+            Some(job) => {
+                turns.push(job.target);
+                now += seconds(1);
+                scheduler.finish(now, Outcome::Complete).unwrap();
+            }
+            None => now += scheduler.wait(now),
+        }
+    }
+    assert!(!turns.iter().any(|target| target == "a"), "{turns:?}");
+    assert_eq!(turns.iter().filter(|target| *target == "b").count(), 4, "{turns:?}");
+    assert!(!scheduler.is_all_held());
+    assert!(scheduler.until_next_poll(now) > Duration::ZERO, "the poll of a held target is not the next one");
+    scheduler.hold_targets(["a", "b", "c"].map(str::to_owned).into());
+    assert!(scheduler.is_all_held());
+    assert!(scheduler.take(now + seconds(3600)).unwrap().is_none());
+    scheduler.hold_targets(BTreeSet::new());
+    assert_eq!(scheduled(scheduler.take(now + seconds(3600)).unwrap().unwrap()).target, "a", "it waited longest");
+}
+
 #[test]
 fn incident_polls_keep_their_turns_while_short_background_steps_share_the_pool() {
     let mut fleet = inventory();

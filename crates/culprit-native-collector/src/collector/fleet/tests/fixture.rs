@@ -28,6 +28,8 @@ pub(super) struct Backend {
     pub(super) discoveries: Mutex<u32>,
     pub(super) failure: Mutex<Option<CollectionStop>>,
     pub(super) database: Mutex<DatabaseIdentity>,
+    /// This connection leads to a database of its own.
+    pub(super) elsewhere: Mutex<Option<(String, DatabaseIdentity)>>,
     pub(super) target_override: Mutex<Option<CollectionTarget>>,
     pub(super) resource_bounds: Mutex<Option<(String, String)>>,
     pub(super) observed_at: Mutex<String>,
@@ -47,6 +49,10 @@ pub(super) struct Backend {
     pub(super) questions: Mutex<Vec<tokio::time::Instant>>,
 }
 impl Backend {
+    fn database_of(&self, connection: &str) -> DatabaseIdentity {
+        let elsewhere = self.elsewhere.lock().unwrap().clone().filter(|(other, _)| other == connection);
+        elsewhere.map_or_else(|| self.database.lock().unwrap().clone(), |(_, database)| database)
+    }
     fn start(&self, connection: &str) -> Result<()> {
         self.reads.lock().unwrap().push(connection.into());
         if self.loses.lock().unwrap().take_if(|lost| lost == connection).is_none() {
@@ -74,6 +80,7 @@ impl Backend {
                 1433,
                 None,
             )),
+            elsewhere: Mutex::default(),
             target_override: Mutex::new(None),
             resource_bounds: Mutex::new(None),
             observed_at: Mutex::new("2026-11-10T12:00:00Z".into()),
@@ -121,7 +128,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         let same_day = request.bounds()?.1 < now() + chrono::TimeDelta::days(1);
         let page = IntervalDiscoveryPage {
             partition: culprit_protocol::SourcePartition::Target,
-            database: self.database.lock().unwrap().clone(),
+            database: self.database_of(connection),
             source: "query_store".into(),
             observed_at: "2026-11-10T12:00:00Z".into(),
             metadata_from: Some(request.from.clone()),
@@ -203,7 +210,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 },
             };
             let target = self.target_override.lock().unwrap().clone().unwrap_or_else(|| match &request.subject {
-                CollectionSubject::Database => self.database.lock().unwrap().clone().into(),
+                CollectionSubject::Database => self.database_of(connection).into(),
                 CollectionSubject::ConfiguredConnection { .. } => {
                     panic!("native fleet cannot schedule collector control")
                 }

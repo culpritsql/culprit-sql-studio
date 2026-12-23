@@ -1,8 +1,9 @@
 use super::*;
-use culprit_model::plan::DefinitionPayload;
+use culprit_model::{DatabaseIdentity, plan::DefinitionPayload};
 use culprit_protocol::query_definitions::hydration::{
     BodyKind, BodyRead, BodyVersion, DefinitionBody, MissingBody, ObservedBody,
 };
+use culprit_protocol::{ChangedDatabase, CollectionBudget};
 
 fn pending(id: u32) -> MissingBody {
     MissingBody {
@@ -65,4 +66,55 @@ async fn definition_queue_is_atomic_across_restarts_rejected_settlement_and_rout
     journal.settle_definitions(key, &route, 1, &checkpoint, vec![drifted]).await.unwrap();
     assert_eq!(original.lookup(&batch).await.unwrap(), [result(1).observed.map(|o| o.body), None]);
     assert!(journal.pending_definitions(key, 2, &job.schedule.budget).await.is_err());
+}
+
+/// The new database gets nothing from the old one. What was lost of the old one stays on record.
+#[tokio::test]
+async fn an_accepted_database_starts_without_the_progress_and_the_texts_of_the_old_one() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });
+    let (key, other) = (job(&inventory).key, digest(b"another target"));
+    let budget = CollectionBudget::default();
+    let journal = FleetJournal::open(root.path(), &inventory, "one").await.unwrap();
+    let progress = Checkpoint { last_until: Some("2026-11-02T00:00:00Z".into()), ..Default::default() };
+    let routes = [digest(b"route"), digest(b"another route")];
+    for job in [&key, &other] {
+        for route in &routes {
+            journal.queue_definitions(job, &progress, vec![pending(1), pending(2)]).await.unwrap();
+            journal.settle_definitions(job, route, 0, &progress, vec![result(1)]).await.unwrap();
+        }
+    }
+    journal.save_progress(&key, &progress, Some(backfill_gap())).await.unwrap();
+    let database = |incarnation: &str| DatabaseIdentity {
+        incarnation: Some(incarnation.into()),
+        ..Backend::new().database.into_inner().unwrap()
+    };
+    let change = ChangedDatabase {
+        target: "fixture".into(),
+        connection: "saved".into(),
+        expected: database("old"),
+        found: database("new"),
+    };
+    assert!(accept_database(root.path(), "saved").is_err(), "nothing waits yet");
+    journal.record_change(&change).await.unwrap();
+    assert!(journal.accepted_changes().await.unwrap().is_empty());
+    let refused = accept_database(root.path(), "fixture").unwrap_err();
+    assert!(refused.message.contains("fixture") && refused.message.contains(&root.path().display().to_string()));
+    // Another process does this while the collector has the journal open.
+    assert_eq!(accept_database(root.path(), "saved").unwrap(), change);
+    assert_eq!(journal.accepted_changes().await.unwrap(), ["fixture"]);
+
+    journal.start_over("fixture", vec![key.clone()]).await.unwrap();
+    assert!(journal.accepted_changes().await.unwrap().is_empty());
+    assert!(accept_database(root.path(), "saved").is_err());
+    assert_eq!(journal.load(&key).await.unwrap().last_until, None);
+    assert_eq!(journal.load(&other).await.unwrap().last_until, progress.last_until);
+    assert!(journal.pending_definitions(&key, 0, &budget).await.is_err(), "nothing is left to read");
+    for route in &routes {
+        let known = [pending(1).version];
+        assert_eq!(journal.definition_index(&key, route).unwrap().lookup(&known).await.unwrap(), [None]);
+        let kept = journal.definition_index(&other, route).unwrap().lookup(&known).await.unwrap();
+        assert_eq!(kept, [result(1).observed.map(|observed| observed.body)]);
+    }
+    assert_eq!(journal.gaps(None, 10).await.unwrap().gaps, [backfill_gap()]);
 }

@@ -6,7 +6,7 @@ use culprit_protocol::{CollectionStatus, FleetCollectionEvent};
 use tokio_util::sync::CancellationToken;
 
 /// "first" and "second" share a pool, and "other" is a server of its own.
-fn servers(collection: ScheduledCollection) -> FleetInventory {
+pub(super) fn servers(collection: ScheduledCollection) -> FleetInventory {
     let mut inventory = inventory(collection);
     let target = inventory.targets.remove(0);
     for (name, group) in [("first", "pool"), ("second", "pool"), ("other", "server")] {

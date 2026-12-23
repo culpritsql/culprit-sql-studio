@@ -1,6 +1,9 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.accept_database": "7d61311fb740591df0ad102c123a6f251696cffee1df0b035b1b5458f3ec2fbc",
+      "collection.admission.accept_database_state": "ca4aa636f5b82ee043d740bfe7bf0bd55f5d8cada30db9f9064fcea3c7530ba8",
+      "collection.admission.database_accepted": "afb34a1c0842c84fbe59c417421aa9d35e13ab4c178559c236cf6a556622008a",
       "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
@@ -33,6 +36,9 @@
       "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
+  "collection.admission.accept_database": "저장된 연결이 이제 다른 데이터베이스로 연결됨을 승인합니다. 그러면 수집기가 처음부터 읽습니다.",
+  "collection.admission.accept_database_state": "대기 중인 수집기의 상태 디렉터리입니다. 로그와 /ready에 표시됩니다.",
+  "collection.admission.database_accepted": "{connection}에 대해 {database}을(를) 승인했습니다. 실행 중인 수집기는 1분 이내에, 중지된 수집기는 시작할 때 처음부터 읽습니다.",
   "collection.admission.pending": "관측 {observation} 때문에 {connection}(으)로 기록된 저장된 연결의 수집이 차단되었습니다.",
   "collection.file_error": "텔레메트리 내보내기 파일을 저장하지 못했습니다.",
   "delivery.journal.unsupported_format": "이 전송 저널은 지원되지 않는 형식을 사용합니다.",

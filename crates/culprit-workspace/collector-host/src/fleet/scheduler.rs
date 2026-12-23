@@ -219,6 +219,8 @@ pub struct Scheduler<N> {
     resources: BTreeMap<String, ResourceAdmission>,
     /// Resources where an earlier read may still run. They start nothing, and no other resource waits for them.
     held: BTreeSet<String>,
+    /// Targets that aren't what their progress belongs to. Each waits alone.
+    held_targets: BTreeSet<String>,
     families: BTreeMap<String, Duration>,
     sequence: u64,
     active: Option<Admission>,
@@ -310,6 +312,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             focused_families: BTreeMap::new(),
             resources,
             held: BTreeSet::new(),
+            held_targets: BTreeSet::new(),
             families,
             sequence,
             active: None,
@@ -325,11 +328,26 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
     }
     pub fn is_all_held(&self) -> bool {
-        self.jobs.iter().all(|pending| self.held.contains(&pending.job.resource))
+        self.jobs.iter().all(|pending| self.is_held(&pending.job))
+    }
+    fn is_held(&self, job: &Job<N>) -> bool {
+        self.holds(&job.resource, &job.target)
+    }
+    fn holds(&self, resource: &str, target: &str) -> bool {
+        self.held.contains(resource) || self.held_targets.contains(target)
     }
     /// Start nothing on these resources until the next call leaves them out.
     pub fn hold(&mut self, resources: BTreeSet<String>) {
         self.held = resources;
+    }
+    /// Start nothing for these targets until the next call leaves them out. The others of their resource go on.
+    pub fn hold_targets(&mut self, targets: BTreeSet<String>) {
+        self.held_targets = targets;
+    }
+    /// The journal keys of everything that is scheduled for this target.
+    pub fn keys_of(&self, target: &str) -> Vec<String> {
+        let jobs = self.jobs.iter().map(|pending| &pending.job);
+        jobs.filter(|job| job.target == target).map(|job| job.key.clone()).collect()
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
@@ -391,7 +409,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 pending.status == FocusStatus::Pending
                     && ScheduleClass::bounded(&pending.job.budget)
                     && self.focus_ready_at(pending) <= now
-                    && !self.held.contains(&pending.job.resource)
+                    && !self.holds(&pending.job.resource, &pending.job.target)
                     && allowed(&pending.job)
                     && fits(Due::Focused(&pending.job))
             })
@@ -507,11 +525,12 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
     }
-    /// How long until the next activity or deadlock poll is due.
+    /// How long until the next activity or deadlock poll is due. A held one comes later.
     pub fn until_next_poll(&self, now: Duration) -> Duration {
         let polls = self
             .jobs
             .iter()
+            .filter(|pending| !self.is_held(&pending.job))
             .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident);
         polls.map(|poll| self.periodic_ready_at(poll)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
     }
@@ -522,8 +541,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         allowed: &impl Fn(&FocusedJob) -> bool,
         deadlines: &PeriodicDeadlines<'_>,
     ) -> Option<Duration> {
-        if pending.status != FocusStatus::Pending || self.held.contains(&pending.job.resource) || !allowed(&pending.job)
-        {
+        let held = self.holds(&pending.job.resource, &pending.job.target);
+        if pending.status != FocusStatus::Pending || held || !allowed(&pending.job) {
             return None;
         }
         let at = self.focus_ready_at(pending).max(now);

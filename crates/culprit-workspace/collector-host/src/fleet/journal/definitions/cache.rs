@@ -93,6 +93,12 @@ pub(super) fn store(db: &rusqlite::Transaction<'_>, scope: &str, results: Vec<Bo
     evict(db, MAX_CACHE_BYTES, MAX_ENTRIES)
 }
 
+/// "0" follows "/", so this range is every scope of the job. Its key is a digest and contains neither.
+pub(super) fn forget(db: &Connection, job: &str) -> Result<()> {
+    db.execute("DELETE FROM definition_cache WHERE scope>?1||'/' AND scope<?1||'0'", [job]).map_err(failed)?;
+    Ok(())
+}
+
 fn evict(db: &Connection, max_bytes: u32, max_entries: u32) -> Result<()> {
     while db
         .query_row(

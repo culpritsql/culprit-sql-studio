@@ -1,7 +1,7 @@
 //! While a read may still run on a server, none of the databases that share it starts another one.
 use super::{FleetBackend, schedule::Scheduler, scheduler};
 use crate::collector::outbox::Outbox;
-use culprit_collector::service::{GroupWait, SourceNotice, UnreadableRecord, WaitReason};
+use culprit_collector::service::{DatabaseChange, GroupWait, SourceNotice, UnreadableRecord, WaitReason};
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::{Error, ErrorDetail, Result, error::ErrorCode, error_detail::CollectionStop, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
+mod changed;
 
 /// The connection record that was written before a read still names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +66,8 @@ pub(super) struct Holds {
     next_check: Option<Duration>,
     /// Each unreadable record is reported once in a run.
     reported: BTreeSet<PathBuf>,
+    /// By target. Each waits alone, and only a person can end the wait.
+    changed: BTreeMap<String, DatabaseChange>,
 }
 #[derive(Clone)]
 struct Hold {
@@ -83,7 +86,7 @@ const LONGEST_GAP: Duration = Duration::from_secs(15 * 60);
 
 impl Holds {
     pub fn is_empty(&self) -> bool {
-        self.reads.is_empty()
+        self.reads.is_empty() && self.changed.is_empty()
     }
     /// How long the runner may sleep before it has to look again.
     pub fn wait(&self, now: Duration) -> Option<Duration> {
@@ -147,7 +150,7 @@ impl Holds {
             reads.insert(observation_id, hold);
         }
         let ended = std::mem::replace(&mut self.reads, reads);
-        self.next_check = (!self.reads.is_empty()).then(|| now.saturating_add(scheduler::RESOURCE_GAP));
+        self.next_check = (!self.is_empty()).then(|| now.saturating_add(scheduler::RESOURCE_GAP));
         scheduler.hold(self.reads.values().map(|hold| hold.group.clone()).collect());
         let next = |hold: &Hold| hold.ask_at.saturating_sub(now).max(scheduler::RESOURCE_GAP);
         let held = self.reads.iter().map(|(id, hold)| hold.wait(id, wall, Some(next(hold))));
@@ -179,8 +182,13 @@ impl Holds {
             ),
             None => t!("collector.source.unsettled", group = group, connection = connection, observation = id),
         });
+        let lines = lines.chain(self.changed.values().map(DatabaseChange::text));
+        let stop = match self.reads.is_empty() {
+            true => CollectionStop::SourceChanged,
+            false => CollectionStop::CancellationUnconfirmed,
+        };
         Error::new(ErrorCode::QueryFailed, lines.collect::<Vec<_>>().join(" "))
-            .with_detail(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+            .with_detail(ErrorDetail::CollectionStopped(stop))
     }
 }
 

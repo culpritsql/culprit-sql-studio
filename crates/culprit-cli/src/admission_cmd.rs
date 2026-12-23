@@ -1,10 +1,15 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::{
+    fleet::accept_database,
+    service::{database_text, name_text},
+};
 use culprit_protocol::CollectionAdmissionRecord;
 use culprit_workspace::{CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, Workspace};
 use serde::Serialize;
 use serde_json::json;
+use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(crate) enum AdmissionCommand {
@@ -15,6 +20,12 @@ pub(crate) enum AdmissionCommand {
         observation: String,
         #[arg(long,required=true,help=culprit_model::t!("outbox.cli.source_quiescent"))]
         source_quiescent: bool,
+    },
+    #[command(about=culprit_model::t!("collection.admission.accept_database"))]
+    AcceptDatabase {
+        connection: String,
+        #[arg(long,help=culprit_model::t!("collection.admission.accept_database_state"))]
+        state: PathBuf,
     },
 }
 
@@ -42,6 +53,21 @@ pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &
                 out.value(&json!({ "observation_id": observation, "acknowledged": true }));
             } else {
                 out.done(&culprit_model::t!("collection.admission.acknowledged", observation = observation));
+            }
+        }
+        AdmissionCommand::AcceptDatabase { connection, state } => {
+            let accepted = {
+                let connection = connection.clone();
+                workspace.blocking().run(move || accept_database(&state, &connection)).await?
+            };
+            if out.format() == Format::Json {
+                out.value(&json!({ "connection": connection, "database": accepted.found, "accepted": true }));
+            } else {
+                out.done(&culprit_model::t!(
+                    "collection.admission.database_accepted",
+                    connection = connection,
+                    database = database_text(&accepted.found)
+                ));
             }
         }
     }
@@ -108,7 +134,7 @@ impl<'a> PendingAdmission<'a> {
 
 fn display_label(label: Option<&RecoveryLabel>) -> String {
     match label {
-        Some(RecoveryLabel::Named { label }) => label.clone(),
+        Some(RecoveryLabel::Named { label }) => name_text(label),
         Some(RecoveryLabel::Masked) => culprit_model::t!("collection.admission.masked"),
         None => culprit_model::t!("collection.admission.unspecified"),
     }

@@ -206,7 +206,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         if !peer(pending) {
             return next;
         }
-        let mut polls = self.jobs.iter().filter(|job| peer(job)).map(|job| self.periodic_ready_at(job));
+        let polls = self.jobs.iter().filter(|job| peer(job) && !self.is_held(&job.job));
+        let mut polls = polls.map(|job| self.periodic_ready_at(job));
         let Some(anchor) = polls.next().filter(|due| now < *due && *due < next) else {
             return next;
         };
@@ -235,6 +236,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             .filter(|job| {
                 let schedule = &job.job.schedule;
                 ScheduleClass::short_batch(schedule)
+                    && !self.is_held(&job.job)
                     && ScheduleClass::for_schedule(schedule) == ScheduleClass::Background
                     && self.periodic_ready_at(job) <= now
             })
@@ -249,7 +251,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let Some(last) = self.resources.get(resource).and_then(ResourceAdmission::owed) else { return false };
         self.jobs
             .iter()
-            .filter(|job| job.job.resource == resource && job.due <= now)
+            .filter(|job| job.job.resource == resource && job.due <= now && !self.is_held(&job.job))
             .any(|job| last.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
     }
 
@@ -258,7 +260,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         for (resource, pool) in &self.resources {
             deadlines.last_reads.extend(pool.owed().map(|last| (resource.as_str(), *last)));
         }
-        for pending in self.jobs.iter().filter(|pending| !self.held.contains(&pending.job.resource)) {
+        for pending in self.jobs.iter().filter(|pending| !self.is_held(&pending.job)) {
             let due = self.periodic_ready_at(pending).max(pending.protected_deadline);
             let class = ScheduleClass::for_schedule(&pending.job.schedule);
             if pending.attempts > 0 {
@@ -281,7 +283,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let polls = self
             .jobs
             .iter()
-            .filter(|pending| !self.held.contains(&pending.job.resource))
+            .filter(|pending| !self.is_held(&pending.job))
             .map(|pending| &pending.job.schedule)
             .filter(|schedule| ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident)
             .collect::<Vec<_>>();
@@ -316,7 +318,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         deadlines: &PeriodicDeadlines,
     ) -> Option<Duration> {
         let job = &pending.job;
-        if self.held.contains(&job.resource) {
+        if self.is_held(job) {
             return None;
         }
         let at = self.periodic_ready_at(pending).max(now);

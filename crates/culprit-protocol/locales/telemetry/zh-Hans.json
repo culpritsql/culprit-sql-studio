@@ -1,6 +1,9 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.accept_database": "7d61311fb740591df0ad102c123a6f251696cffee1df0b035b1b5458f3ec2fbc",
+      "collection.admission.accept_database_state": "ca4aa636f5b82ee043d740bfe7bf0bd55f5d8cada30db9f9064fcea3c7530ba8",
+      "collection.admission.database_accepted": "afb34a1c0842c84fbe59c417421aa9d35e13ab4c178559c236cf6a556622008a",
       "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
@@ -33,6 +36,9 @@
       "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
+  "collection.admission.accept_database": "接受已保存的连接现在指向另一个数据库。收集器随后会从头读取它。",
+  "collection.admission.accept_database_state": "正在等待的收集器的状态目录，其日志和 /ready 中会显示。",
+  "collection.admission.database_accepted": "已为 {connection} 接受 {database}。正在运行的收集器会在一分钟内从头读取它，已停止的收集器则在启动时读取。",
   "collection.admission.pending": "观察 {observation} 阻止了对记录名称为 {connection} 的已保存连接进行采集。",
   "collection.file_error": "无法保存遥测导出文件。",
   "delivery.journal.unsupported_format": "此交付日志使用不受支持的格式。",

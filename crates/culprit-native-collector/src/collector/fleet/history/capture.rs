@@ -116,7 +116,14 @@ impl Interval {
             };
         let manifest = &capture.manifest;
         if let Some(description) = &manifest.description {
-            checkpoint.pin_target(&description.target)?;
+            match checkpoint.pin_target(&description.target) {
+                Ok(None) => {}
+                Ok(Some(other)) => {
+                    let (capture, source_work) = (capture.manifest.capture, backend.source_work());
+                    return work::changed(job, FleetWork::Capture, other, Some(capture), Some(source_work));
+                }
+                Err(error) => return work::failure(job, FleetWork::Capture, error, None),
+            }
         }
         if let Err(error) = self.verify(manifest, &request) {
             return work::failure(job, FleetWork::Capture, error, None);

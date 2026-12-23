@@ -38,13 +38,14 @@ async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_comple
         panic!("a foreign pool must fail response admission");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
-    // A changed pinned identity fences the assignment even when the response also has the wrong request.
+    // The answer to another request doesn't tell where this connection leads, whatever it names.
     manifest.request.budget.total_timeout_ms += 1;
-    assert!(matches!(progress.next.after_capture(&job, &manifest, now()), Err(Refusal::Checkpoint(_))));
-    let Err(Refusal::Capture(error)) = pending().after_capture(&job, &manifest, now()) else {
-        panic!("a changed request cannot be retried as an accepted capture");
-    };
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("fleet.capture.manifest_matches_request"));
+    for checkpoint in [progress.next, pending()] {
+        let Err(Refusal::Capture(error)) = checkpoint.after_capture(&job, &manifest, now()) else {
+            panic!("a changed request cannot be retried as an accepted capture");
+        };
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("fleet.capture.manifest_matches_request"));
+    }
 }
 
 /// Retire the caller as the native owner returns its settled answer. A cancellation

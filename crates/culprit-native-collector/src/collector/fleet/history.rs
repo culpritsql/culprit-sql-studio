@@ -92,7 +92,8 @@ impl Scan {
             };
         };
         let target = target.ok_or_else(|| locate_error!(state_failed()))?;
-        if target.database() != Some(&page.database)
+        // A renamed database is still the same one.
+        if target.database().is_none_or(|database| !database.same_telemetry_resource(&page.database))
             || !page.matches_request(&self.request)
             || self.next > page.intervals.len()
             || (self.next == page.intervals.len()
@@ -225,7 +226,11 @@ async fn discover(
             None,
         );
     }
-    checkpoint.pin_target(&CollectionTarget::Database(page.database.clone()))?;
+    match checkpoint.pin_target(&CollectionTarget::Database(page.database.clone())) {
+        Ok(None) => {}
+        Ok(Some(other)) => return work::changed(job, FleetWork::DiscoverIntervals, other, None, None),
+        Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, None),
+    }
     let more = !page.intervals.is_empty() || page.next_cursor.is_some();
     checkpoint.history = more.then_some(Scan { request, page: Some(page), next: 0, stage: Stage::Ready });
     journal.save(&job.key, checkpoint).await?;
@@ -279,6 +284,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             Outcome::Complete
         },
         refused: None,
+        changed: None,
     }
 }
 

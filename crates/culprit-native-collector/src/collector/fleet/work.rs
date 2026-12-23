@@ -13,9 +13,10 @@ use chrono::{DateTime, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::{
-    CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState, TelemetryRange,
+    ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
+    TelemetryRange,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -44,6 +45,13 @@ pub(super) struct WorkResult {
     pub cost: culprit_protocol::read_metrics::ReadCost,
     /// The full queue that refused this read.
     pub refused: Option<Error>,
+    pub changed: Option<Box<ChangedDatabase>>,
+}
+/// The connection leads to another database than the one that its checkpoint belongs to.
+#[derive(Debug)]
+pub(super) struct OtherDatabase {
+    expected: DatabaseIdentity,
+    found: DatabaseIdentity,
 }
 pub(super) struct WorkIdentity<'a> {
     target: &'a str,
@@ -104,6 +112,15 @@ pub(super) async fn execute(
     let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
         Ok(progress) => progress,
         Err(Refusal::Capture(error)) => return failure(job, FleetWork::Capture, error, gap),
+        Err(Refusal::OtherDatabase(other)) => {
+            return changed(
+                job,
+                FleetWork::Capture,
+                *other,
+                Some(capture.manifest.capture),
+                Some(backend.source_work()),
+            );
+        }
         Err(Refusal::Checkpoint(error)) => return Err(error),
     };
     let on_complete = progress.on_complete();
@@ -116,15 +133,38 @@ pub(super) async fn execute(
 }
 
 impl Checkpoint {
-    pub fn pin_target(&mut self, target: &CollectionTarget) -> Result<()> {
+    /// A checkpoint belongs to one database for good. It stays as it is when the read came from another one.
+    pub(super) fn pin_target(&mut self, target: &CollectionTarget) -> Result<Option<OtherDatabase>> {
         let current = target.telemetry_id()?;
-        let previous = self.target.as_ref().map(CollectionTarget::telemetry_id).transpose()?;
-        if previous.is_some_and(|before| before != current) {
-            return Err(locate_error!(Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
+        if let Some(before) = &self.target
+            && before.telemetry_id()? != current
+        {
+            return match (before.database(), target.database()) {
+                (Some(expected), Some(found)) => {
+                    Ok(Some(OtherDatabase { expected: expected.clone(), found: found.clone() }))
+                }
+                _ => Err(locate_error!(CollectionStop::SourceChanged.error())),
+            };
         }
         self.target = Some(target.clone());
-        Ok(())
+        Ok(None)
     }
+}
+
+/// The read has ended, and what it brought is kept under the name of its own database. It moves no checkpoint.
+pub(super) fn changed(
+    job: &Job,
+    work: FleetWork,
+    OtherDatabase { expected, found }: OtherDatabase,
+    capture: Option<CaptureIdentity>,
+    source_work: Option<SourceWorkState>,
+) -> Result<WorkResult> {
+    let error = locate_error!(CollectionStop::SourceChanged.error(), "fleet.target.same_database");
+    let mut result = failure_for(job.into(), work, error, None, source_work)?;
+    result.event.capture = capture;
+    let (target, connection) = (job.target.clone(), job.connection.clone());
+    result.changed = Some(Box::new(ChangedDatabase { target, connection, expected, found }));
+    Ok(result)
 }
 
 pub(super) fn completed_for(
@@ -186,6 +226,7 @@ pub(super) fn completed_for(
         outcome,
         cost,
         refused: None,
+        changed: None,
     })
 }
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, gap: Option<TelemetryRange>) -> Result<WorkResult> {
@@ -254,6 +295,7 @@ pub(super) fn failure_for(
         outcome,
         cost: Default::default(),
         refused: refused.then_some(error),
+        changed: None,
     })
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
@@ -384,7 +426,7 @@ mod tests {
     fn a_resource_change_or_invalid_identity_cannot_replace_the_pinned_subject() {
         let mut checkpoint = Checkpoint::default();
         let original = pool("instance-a");
-        checkpoint.pin_target(&original).unwrap();
+        assert!(checkpoint.pin_target(&original).unwrap().is_none());
         assert!(checkpoint.pin_target(&pool("instance-b")).is_err());
         assert!(checkpoint.pin_target(&pool("")).is_err());
         assert_eq!(checkpoint.target.as_ref(), Some(&original));
@@ -401,10 +443,13 @@ mod tests {
             None,
         );
         database.incarnation = Some("native-resource".into());
-        checkpoint.pin_target(&database.clone().into()).unwrap();
+        assert!(checkpoint.pin_target(&database.clone().into()).unwrap().is_none());
         database.database = "renamed".into();
-        checkpoint.pin_target(&database.clone().into()).unwrap();
+        assert!(checkpoint.pin_target(&database.clone().into()).unwrap().is_none());
+        let renamed = database.clone();
         database.incarnation = Some("recreated".into());
-        assert!(checkpoint.pin_target(&database.into()).is_err());
+        let other = checkpoint.pin_target(&database.clone().into()).unwrap().unwrap();
+        assert_eq!((other.expected, other.found), (renamed.clone(), database));
+        assert_eq!(checkpoint.target, Some(renamed.into()));
     }
 }

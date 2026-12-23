@@ -41,6 +41,11 @@ impl Investigations {
         self.bindings.get(&job.target).is_some()
     }
 
+    /// The route of this target leads to another database, so none of its questions can be asked there.
+    pub fn forget_route(&mut self, target: &str) {
+        self.bindings.invalidate(target);
+    }
+
     pub fn planning_time(&self) -> std::time::Duration {
         planning::PLANNING_TIME
     }

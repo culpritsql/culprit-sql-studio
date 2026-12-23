@@ -5,6 +5,7 @@ pub(super) use culprit_collector_host::fleet::journal::FocusedSettlement;
 pub(super) use culprit_collector_host::fleet::journal::FocusedStage;
 pub(super) use culprit_collector_host::fleet::journal::ScheduleDomain;
 use culprit_collector_host::fleet::journal::ScheduleJournal;
+pub use culprit_collector_host::fleet::journal::accept_database;
 use culprit_core::telemetry::{DiagnosticInvestigationIntent, MAX_SOURCE_READ_STAGES};
 use culprit_model::{Result, locate_error};
 

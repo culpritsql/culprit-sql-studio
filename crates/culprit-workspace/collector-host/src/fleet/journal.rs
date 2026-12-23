@@ -9,16 +9,18 @@ use culprit_protocol::{FleetGap, FleetGapPage, FleetHealthInventory};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+mod changes;
 mod definitions;
 mod investigations;
 mod scheduler;
+pub use changes::accept_database;
 pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
 // One scheduling limit and one native retention boundary can affect the same window.
 const MAX_GAPS_PER_CHECKPOINT: usize = 2;
-const JOURNAL_VERSION: i64 = 28;
+const JOURNAL_VERSION: i64 = 29;
 
 /// The native composition owns intent admission. Host persists the original payload, its
 /// authenticated identity and the independent scheduling state in one journal.
@@ -32,6 +34,7 @@ pub trait ScheduleDomain: Send + Sync + 'static {
 pub struct ScheduleJournal<D: ScheduleDomain> {
     files: BlockingState<Files<D>>,
     assignment: String,
+    directory: PathBuf,
 }
 struct Files<D: ScheduleDomain> {
     _domain: PhantomData<fn() -> D>,
@@ -46,14 +49,16 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     ) -> Result<Self> {
         inventory.visit_health_schedules(shard, true, &mut |_| Ok(()))?;
         let assignment = assignment_key(inventory, shard)?;
-        let directory = directory.to_owned();
-        let stored_assignment = assignment.clone();
+        let (owned, stored_assignment) = (directory.to_owned(), assignment.clone());
         let language = culprit_model::i18n::LanguageContext::current();
-        let files =
-            tokio::task::spawn_blocking(move || language.run(|| Files::<D>::open(&directory, &stored_assignment)))
-                .await
-                .map_err(|_| locate_error!(state_failed()))??;
-        Ok(Self { files: BlockingState::new(files, state_failed), assignment })
+        let files = tokio::task::spawn_blocking(move || language.run(|| Files::<D>::open(&owned, &stored_assignment)))
+            .await
+            .map_err(|_| locate_error!(state_failed()))??;
+        Ok(Self { files: BlockingState::new(files, state_failed), assignment, directory: directory.to_owned() })
+    }
+    /// Where a command finds this journal.
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
     pub fn validate_assignment(&self, inventory: &impl Serialize, shard: &str) -> Result<()> {
         let wanted = assignment_key(inventory, shard)?;
@@ -188,6 +193,7 @@ impl<D: ScheduleDomain> Files<D> {
                 CREATE TABLE investigation_receipts(id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,stage_key TEXT UNIQUE NOT NULL,receipt_json TEXT NOT NULL CHECK(length(receipt_json)<=4096));")
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             definitions::install(&transaction)?;
+            changes::install(&transaction)?;
             transaction
                 .execute("INSERT INTO assignment VALUES(?1)", [assignment])
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;

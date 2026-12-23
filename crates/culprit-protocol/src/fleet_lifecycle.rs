@@ -1,6 +1,6 @@
 //! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
 use crate::collector_fleet::MissingIdentity;
-use culprit_model::{CaptureIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
+use culprit_model::{CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -134,6 +134,17 @@ pub struct FleetGap {
     pub reason: FleetGapReason,
     pub recorded_at: String,
     pub capture: Option<CaptureIdentity>,
+}
+
+/// A saved connection leads to another database than the one that its progress belongs to. Nothing is read from it until
+/// somebody says that this is right.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangedDatabase {
+    pub target: String,
+    pub connection: String,
+    pub expected: DatabaseIdentity,
+    pub found: DatabaseIdentity,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

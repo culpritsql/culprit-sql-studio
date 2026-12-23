@@ -2209,6 +2209,25 @@ If the workspace's record of a connection can't be read, only that connection is
 and the file. If the queue remembers a lost read of it as well, its group is held. Verify that no earlier read still
 runs, then delete that file. A held group gets a new record at the next check, and the acknowledgement works again.
 
+If a saved connection leads to another database than before, for example because the database was restored or created
+again under its name, the collector no longer reads that connection. Its other databases go on, also those in the same
+pool. A renamed database is still the same one. The log reports `database-changed` with both databases, and `/ready`
+names them and answers 503 until somebody decides:
+
+- If the connection is wrong, correct it and restart the collector.
+- If the new database is right, accept it:
+
+  ```sh
+  culprit collect admission accept-database CONNECTION --state STATE_DIRECTORY
+  ```
+
+  `STATE_DIRECTORY` is the state directory that the log and `/ready` show. A running collector notices within a minute
+  and reports `database-accepted`. It reads the new database from the beginning. Everything in the archive and in the
+  warehouse stays, and so do the recorded gaps.
+
+After a restart the collector reads each of these connections once more, and holds it again if it still leads to the
+other database. A finite `--max-work` run ends with an error if only such databases are left.
+
 To recover and deliver data without source credentials or a source-quiescence assertion, run:
 
 ```sh
@@ -2493,6 +2512,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `outbox-unread` | 503 | The outbox couldn't be read for 30 seconds. |
 | `read-unconfirmed` | 503 | The collector only delivers, and a capture's read may still run on its server. Nobody asks that server, so an operator has to. |
 | `group-needs-operator` | 503 | An earlier read of this group may still run, and the collector can't find out. |
+| `database-changed` | 503 | A saved connection leads to another database than before. The collector no longer reads this one until somebody decides. The other databases go on. |
 | `every-group-held` | 503 | Every group is held, so nothing can be read. |
 | `reads-stopped` | 503 | A schedule is overdue, and in the time that it allows the collector neither tried a read nor decided to wait. |
 | `analysis-silent` | 503 | The analysis worker hasn't reported for 30 seconds. |

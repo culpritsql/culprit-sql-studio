@@ -22,7 +22,7 @@ mod windows;
 mod work;
 pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
 pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
-pub use journal::FleetJournal;
+pub use journal::{FleetJournal, accept_database};
 
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::outbox::{Outbox, UnsettledCapture};
@@ -274,6 +274,7 @@ impl<'a> FleetRunner<'a> {
                 self.scheduler.persisted(clock)?;
             }
         }
+        self.holds.look_again(self.journal, &self.scheduler).await?;
         self.plan_room().await?;
         self.reconcile(cancellation).await?;
         self.initialized = true;
@@ -365,7 +366,7 @@ impl<'a> FleetRunner<'a> {
                 .map(|(_, seen)| (started - seen).num_milliseconds().max(0).unsigned_abs());
             let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
             // A refused follow-up says itself how long it rests.
-            let waits = settled && result.event.refused_followup.is_none();
+            let waits = settled && result.event.refused_followup.is_none() && result.changed.is_none();
             if waits && result.event.status != CollectionStatus::Complete {
                 // Without a wait of its own it goes on as soon as the queue has room, which no time can tell.
                 result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
@@ -391,6 +392,11 @@ impl<'a> FleetRunner<'a> {
             report(&result.event)?;
             if result.event.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
                 self.check_holds(max_work, Some(&result.event.connection), &mut notice).await?;
+            }
+            if let Some(database) = result.changed {
+                self.investigations.forget_route(&database.target);
+                let now = self.started.elapsed();
+                notice(&self.holds.hold_database(self.journal, &mut self.scheduler, *database, now).await?)?;
             }
             if let Some(error) = result.refused {
                 self.storage.outbox.refused_for_room(&error);
@@ -424,6 +430,9 @@ impl<'a> FleetRunner<'a> {
         let now = self.started.elapsed();
         self.holds.ask(self.backend, now).await;
         for change in self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await? {
+            notice(&change)?;
+        }
+        for change in self.holds.start_accepted(self.journal, &mut self.scheduler).await? {
             notice(&change)?;
         }
         if max_work.is_some() && self.scheduler.is_all_held() && self.holds.has_waited_enough() {

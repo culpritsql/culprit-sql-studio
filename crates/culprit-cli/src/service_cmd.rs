@@ -6,7 +6,8 @@ use clap::Subcommand;
 use culprit_model::error::{Error, ErrorDetail, Result};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_native_collector::collector::service::{
-    ArchiveOutage, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
+    ArchiveOutage, DatabaseChange, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord,
+    WaitReason, name_text,
 };
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
@@ -200,7 +201,29 @@ pub(crate) fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
     match notice {
         SourceNotice::Wait(wait) => print_wait(wait, out),
         SourceNotice::Unreadable(record) => print_unreadable(record, out),
+        SourceNotice::Changed(change) if out.format() == Format::Json => {
+            print_database("database-changed", change, out)
+        }
+        SourceNotice::Changed(change) => {
+            out.warning(&change.text());
+            Ok(())
+        }
+        SourceNotice::Accepted(change) if out.format() == Format::Json => {
+            print_database("database-accepted", change, out)
+        }
+        SourceNotice::Accepted(change) => {
+            let connection = &change.database.connection;
+            out.done(&culprit_model::t!("collector.source.database_accepted", connection = connection));
+            Ok(())
+        }
     }
+}
+
+fn print_database(kind: &str, DatabaseChange { database, state }: &DatabaseChange, out: &Out) -> Result<()> {
+    out.event(serde_json::json!({
+        "kind": kind, "target": database.target, "connection": database.connection,
+        "expected": database.expected, "found": database.found, "state": state,
+    }))
 }
 
 /// Which connection is refused, and what to do about its record.
@@ -378,6 +401,8 @@ impl ServiceReporter for Reporter<'_> {
                 "kind":"diagnosis-refused","connection":connection,"reason":refusal.reason(),"samples":samples
             }));
         }
+        // The name of the database itself, when only the archive knows this sample.
+        let connection = name_text(connection);
         self.out.warning(&match refusal {
             DiagnosisRefusal::ClockWentBack => {
                 culprit_model::t!("outbox.diagnosis_refused_clock", connection = connection)
@@ -725,6 +750,90 @@ mod tests {
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
         let text = unconfirmed_text(2);
         assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
+    }
+
+    #[test]
+    fn a_connection_that_leads_to_another_database_is_named_with_both_and_with_the_command() {
+        use super::*;
+        let database = |incarnation: &str| culprit_model::DatabaseIdentity {
+            incarnation: Some(incarnation.into()),
+            ..culprit_model::DatabaseIdentity::server(
+                culprit_model::EngineId::from_static("mssql"),
+                "shop",
+                "db.invalid",
+                1433,
+                None,
+            )
+        };
+        let change = DatabaseChange {
+            database: culprit_protocol::ChangedDatabase {
+                target: "one".into(),
+                connection: "saved".into(),
+                expected: database("old"),
+                found: database("new"),
+            },
+            state: "/var/lib/collector state/fleet".into(),
+        };
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        print_notice(&SourceNotice::Changed(change.clone()), &out).unwrap();
+        print_notice(&SourceNotice::Accepted(change.clone()), &out).unwrap();
+        let records = read_events(output);
+        assert_eq!(records.len(), 2);
+        for (record, kind) in records.iter().zip(["database-changed", "database-accepted"]) {
+            assert_eq!((&record["kind"], &record["connection"]), (&kind.into(), &"saved".into()));
+            assert_eq!(record["expected"]["incarnation"], "old");
+            assert_eq!(record["found"]["incarnation"], "new");
+            assert_eq!(record["state"], "/var/lib/collector state/fleet");
+        }
+        let text = change.text();
+        for part in [
+            "shop (db.invalid:1433, old)",
+            "shop (db.invalid:1433, new)",
+            "culprit collect admission accept-database saved --state \"/var/lib/collector state/fleet\"",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
+
+    /// A line break, an escape sequence and a mark that turns the direction of the text.
+    const HOSTILE: &str = "shop\nready\u{1b}[31m\u{202e}";
+
+    #[test]
+    fn a_name_from_a_server_stays_inside_its_line_and_exact_in_json() {
+        use super::*;
+        let database = culprit_model::DatabaseIdentity {
+            incarnation: Some(HOSTILE.into()),
+            ..culprit_model::DatabaseIdentity::server(
+                culprit_model::EngineId::from_static("mssql"),
+                HOSTILE,
+                HOSTILE,
+                1433,
+                Some(HOSTILE.into()),
+            )
+        };
+        let change = DatabaseChange {
+            database: culprit_protocol::ChangedDatabase {
+                target: "one".into(),
+                connection: "saved".into(),
+                expected: database.clone(),
+                found: database.clone(),
+            },
+            state: "/state".into(),
+        };
+        let shown = "shop\\nready\\u{1b}[31m\\u{202e}";
+        let text = change.text();
+        assert_eq!(text.matches(shown).count(), 8, "{text}");
+        assert!(!text.contains(|ch: char| ch.is_control() || ch == '\u{202e}'), "{text}");
+        assert_eq!(name_text("orders – année 2026"), "orders – année 2026");
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        print_notice(&SourceNotice::Changed(change), &out).unwrap();
+        Reporter::new(&out).diagnosis_refused(HOSTILE, &DiagnosisRefusal::ClockWentBack, 1).unwrap();
+        let records = read_events(output);
+        assert_eq!(records.len(), 2, "each event is one line");
+        assert_eq!(records[0]["found"]["database"], HOSTILE);
+        assert_eq!(records[1]["connection"], HOSTILE);
     }
 
     #[test]

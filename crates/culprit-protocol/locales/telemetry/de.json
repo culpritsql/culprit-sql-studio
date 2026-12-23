@@ -2,7 +2,10 @@
   "_meta": {
     "source_hashes": {
       "collection.admission.about": "83ec563b8e202965934a0a448509582f905fdda9bfcf2cc4521e41bc92ccd464",
+      "collection.admission.accept_database": "7d61311fb740591df0ad102c123a6f251696cffee1df0b035b1b5458f3ec2fbc",
+      "collection.admission.accept_database_state": "ca4aa636f5b82ee043d740bfe7bf0bd55f5d8cada30db9f9064fcea3c7530ba8",
       "collection.admission.acknowledge": "fa23be36aeb5a81847b94fe487cfa6ffdc5e4b1b889b6ac6856f0465763357f3",
+      "collection.admission.database_accepted": "afb34a1c0842c84fbe59c417421aa9d35e13ab4c178559c236cf6a556622008a",
       "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.admission.pending_test": "c69531600f739c9e1683eabaefcb2f956bfc988e549c6604cfc58b542b827df0",
       "collection.admission.quiet": "df3fcba69a40dc3d141c9bf4ab873827328b17539fed62b96aa6daafd995faaf",
@@ -89,7 +92,10 @@
     }
   },
   "collection.admission.about": "Sicherheitsstatus der Erfassung des Arbeitsbereichs prüfen oder bestätigen.",
+  "collection.admission.accept_database": "Akzeptieren, dass eine gespeicherte Verbindung jetzt zu einer anderen Datenbank führt. Der Collector erfasst sie dann von Anfang an.",
+  "collection.admission.accept_database_state": "Zustandsverzeichnis des wartenden Collectors, wie es sein Protokoll und /ready zeigen.",
   "collection.admission.acknowledge": "Das geprüfte Ende der Datenbankarbeit für eine Beobachtung bestätigen.",
+  "collection.admission.database_accepted": "{database} wurde für {connection} akzeptiert. Ein laufender Collector erfasst sie innerhalb einer Minute von Anfang an, ein angehaltener beim nächsten Start.",
   "collection.admission.pending": "Beobachtung {observation} blockiert die Erfassung für die gespeicherte Verbindung, die als {connection} aufgezeichnet wurde.",
   "collection.admission.pending_test": "Die Erfassung wird durch die Beobachtung {observation} aus einem Test einer ungespeicherten Verbindung blockiert.",
   "collection.admission.quiet": "Für diesen Arbeitsbereich ist keine ungeklärte Datenbankarbeit vermerkt.",
