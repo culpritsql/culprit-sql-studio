@@ -113,6 +113,74 @@ fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
     ws
 }
 
+fn progress_lines(progress: &culprit_core::QueryProgress) -> Vec<String> {
+    let mut file = tempfile::tempfile().unwrap();
+    let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
+    let roster = culprit_portable_roster::builtin_roster();
+    out.query_progress(progress, false, &roster, || Ok(IdentityMasker::unstamped())).unwrap();
+    out.flush().unwrap();
+    file.rewind().unwrap();
+    let mut text = String::new();
+    file.read_to_string(&mut text).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
+    use culprit_model::actual::{NodeProgress, NodeState};
+
+    let report = report();
+    let plans = report.snapshot.queries().iter().filter_map(|query| query.plan.as_ref());
+    let plan = plans.max_by_key(|plan| plan.nodes().len()).unwrap().clone();
+    let steps: Vec<_> = plan.nodes().iter().map(|node| (node.id, node.op.clone())).collect();
+    assert!(steps.len() > 2);
+    let step = |index: usize, state, rows, fraction, over_estimate| NodeProgress {
+        node_id: steps[index].0,
+        state,
+        rows: Some(rows),
+        est_rows: Some(100.0),
+        elapsed_ms: None,
+        cpu_ms: None,
+        logical_reads: None,
+        fraction: Some(fraction),
+        over_estimate,
+    };
+    let mut progress =
+        culprit_core::QueryProgress::unobserved("42", report.snapshot.server.engine.clone(), "2020-01-01".into());
+    assert_eq!(progress_lines(&progress), ["No current request could be established for session 42."]);
+    progress.note = Some("Counters come from the engine.".into());
+    progress.running = Some(false);
+    assert_eq!(
+        progress_lines(&progress),
+        ["Session 42 isn't running a statement right now.", "Counters come from the engine."]
+    );
+
+    progress.running = Some(true);
+    progress.elapsed_ms = Some(2_000.0);
+    progress.logical_reads = Some(1.0);
+    progress.wait = Some("PAGEIOLATCH_SH".into());
+    progress.phase = Some("Sorting".into());
+    progress.phase_fraction = Some(0.25);
+    let basis = "Reported by the engine".to_owned();
+    progress.estimate = Some(culprit_protocol::StatementEstimate::Command { fraction: 0.5, basis });
+    progress.hot_node = Some(steps[1].0);
+    progress.nodes =
+        vec![step(0, NodeState::Running, 50.0, 0.5, None), step(1, NodeState::Done, 300.0, 1.0, Some(3.0))];
+    progress.plan = Some(plan);
+    let lines = progress_lines(&progress);
+    assert_eq!(lines.len(), 5 + steps.len());
+    assert_eq!(lines[0], "Session 42 · running 2 s · 1 read · waiting on PAGEIOLATCH_SH");
+    assert_eq!(lines[1], "Sorting · 25%");
+    assert_eq!(lines[2], format!("{}{} 50%  Reported by the engine", "█".repeat(12), "░".repeat(12)));
+    assert!(lines[3].starts_with(&format!("Busiest step right now: {}", steps[1].1)), "{}", lines[3]);
+    assert!(lines[4].starts_with(&format!("█████░░░░░  50%  {}", steps[0].1)), "{}", lines[4]);
+    assert!(lines[4].ends_with("50 / 100 rows  running"), "{}", lines[4]);
+    assert!(lines[5].starts_with(&format!("██████████ 100%    {}", steps[1].1)), "{}", lines[5]);
+    assert!(lines[5].contains("300 / 100 rows") && lines[5].contains("the estimate)"), "{}", lines[5]);
+    assert!(lines[6].contains(&steps[2].1) && lines[6].ends_with("est."), "{}", lines[6]);
+    assert_eq!(lines.last().unwrap(), "Counters come from the engine.");
+}
+
 #[test]
 fn cli_report_publication_refuses_excluded_builtins_and_nested_progress_plans() {
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
