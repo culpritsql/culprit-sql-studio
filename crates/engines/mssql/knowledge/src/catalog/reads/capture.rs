@@ -7,7 +7,7 @@ use crate::{
     row::{NativeRow, RowError, decode_rows, integer, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock},
 };
-use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount};
+use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount, serialization::json_size};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use cursor::CatalogCursor;
 use std::{
@@ -141,9 +141,22 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 owner.require_database_id(database)?;
             }
         }
-        let decoded = decode_rows(rows, &mut original.unread_counts, |row| self.recipe.decode(row, &original.layout))?;
-        original.cursor.observe(rows)?;
-        Ok(decoded)
+        let ObservedCatalog { layout, cursor, unread_counts, .. } = original;
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !cursor.has_room() {
+                break;
+            }
+            let decoded = decode_rows([row], unread_counts, |row| self.recipe.decode(row, layout))?;
+            let mut bytes = 0;
+            for row in &decoded {
+                bytes += json_size(row, self.budget.total_bytes as usize).map_err(|_| invalid_data())?;
+            }
+            if cursor.keep(row, bytes)? {
+                kept.extend(decoded);
+            }
+        }
+        Ok(kept)
     }
     fn advance(&mut self, took: Duration) -> bool {
         let left = self.ends.map_or(Duration::ZERO, |ends| ends.saturating_duration_since(Instant::now()));
@@ -187,7 +200,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             settings_context: None,
             scopes: vec![SnapshotScope::Available {
                 source: D::READ.source().into(),
-                complete: complete && cursor.read_everything(),
+                complete: complete && !cursor.is_cut_short(),
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
                 unread_counts: unread_counts.clone(),
             }],

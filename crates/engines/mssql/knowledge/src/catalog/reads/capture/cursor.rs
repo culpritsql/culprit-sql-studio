@@ -1,5 +1,5 @@
-//! Seek by SQL Server catalog identity, in pages that fit the time of one statement. The row limit includes one overflow
-//! witness across the entire capture, independent of transport batch sizes.
+//! Seek by SQL Server catalog identity, in pages that fit the time of one statement. A capture that reaches one of its
+//! limits ends with the rows it has. One more row than it may keep is asked for, to see whether there are more.
 use crate::{
     catalog::capture::CatalogRead,
     row::{NativeRow, integer, invalid_data, signed_integer},
@@ -23,6 +23,8 @@ const AUTHORITY_AND_RECHECK: u32 = 10;
 pub(crate) const MAX_QUERIES: u32 = AUTHORITY_AND_RECHECK + 2 * MAX_PAGES;
 /// The source is read once more after the last page.
 const RECHECK_RESERVE: Duration = Duration::from_secs(1);
+/// What the file adds to a row: the record around it, the capture's identity and the digests.
+const EXPORT_BYTES: usize = 1_024;
 
 /// Object IDs can be negative, so a page starts at the lowest one and not at 0.
 enum Seek {
@@ -32,18 +34,20 @@ enum Seek {
 
 pub(super) struct CatalogCursor {
     seek: Option<Seek>,
-    remaining: usize,
+    /// What the capture may still keep.
+    rows_left: usize,
+    bytes_left: usize,
+    /// How many rows this statement asks for, and how many it has sent.
     limit: usize,
     received: usize,
     pages_left: u32,
     statement_limit: Duration,
-    /// More rows may exist than the pages and the time allowed.
+    /// More rows may exist than the limits and the time allowed.
     cut_short: bool,
 }
 
 impl CatalogCursor {
     pub(super) fn new(read: CatalogRead, budget: &CollectionBudget) -> Self {
-        let remaining = budget.max_snapshot_rows as usize + 1;
         let members = |column| Seek::Members { column, after: (i64::from(i32::MIN), 0) };
         let seek = match read {
             CatalogRead::Tables => Some(Seek::Objects { from: i64::from(i32::MIN) }),
@@ -52,11 +56,19 @@ impl CatalogCursor {
             CatalogRead::Statistics => Some(members("stats_id")),
             _ => None,
         };
-        let limit = if seek.is_some() { remaining.min(FIRST_PAGE_ROWS) } else { remaining };
+        let rows_left = kept_rows(budget) as usize;
+        let limit = if seek.is_some() { FIRST_PAGE_ROWS.min(rows_left + 1) } else { rows_left + 1 };
         let pages = budget.max_queries.saturating_sub(AUTHORITY_AND_RECHECK) / 2;
-        let pages_left = pages.clamp(1, MAX_PAGES) - 1;
-        let statement_limit = Duration::from_millis(budget.statement_timeout_ms.into());
-        Self { seek, remaining, limit, received: 0, pages_left, statement_limit, cut_short: false }
+        Self {
+            seek,
+            rows_left,
+            bytes_left: budget.total_bytes as usize,
+            limit,
+            received: 0,
+            pages_left: pages.clamp(1, MAX_PAGES) - 1,
+            statement_limit: Duration::from_millis(budget.statement_timeout_ms.into()),
+            cut_short: false,
+        }
     }
 
     pub(super) fn statement(&self, sql: String) -> Result<StreamQuery> {
@@ -71,37 +83,52 @@ impl CatalogCursor {
         Ok(StreamQuery { sql, parameters, row_limit: self.limit })
     }
 
-    pub(super) fn observe(&mut self, rows: &[NativeRow]) -> Result<()> {
-        if rows.len() > self.limit - self.received {
+    /// Asked for each row that arrives. A row without room belongs to the next capture, and so do the ones after it.
+    pub(super) fn has_room(&mut self) -> bool {
+        self.cut_short |= self.rows_left == 0;
+        !self.cut_short
+    }
+
+    /// Whether the capture keeps this row, which has `bytes` without what the file adds to it.
+    pub(super) fn keep(&mut self, row: &NativeRow, bytes: usize) -> Result<bool> {
+        if self.received == self.limit {
             return Err(invalid_data());
         }
-        for row in rows {
-            match &mut self.seek {
-                Some(Seek::Objects { from }) => {
-                    let object = signed_integer(row, "object_id")?;
-                    if object < *from {
-                        return Err(invalid_data());
-                    }
-                    *from = object + 1;
+        self.received += 1;
+        let Some(bytes_left) = self.bytes_left.checked_sub(bytes + EXPORT_BYTES) else {
+            self.cut_short = true;
+            return Ok(false);
+        };
+        match &mut self.seek {
+            Some(Seek::Objects { from }) => {
+                let object = signed_integer(row, "object_id")?;
+                if object < *from {
+                    return Err(invalid_data());
                 }
-                Some(Seek::Members { column, after }) => {
-                    let key = (signed_integer(row, "object_id")?, integer(row, column)?);
-                    if key <= *after {
-                        return Err(invalid_data());
-                    }
-                    *after = key;
-                }
-                None => {}
+                *from = object + 1;
             }
+            Some(Seek::Members { column, after }) => {
+                let key = (signed_integer(row, "object_id")?, integer(row, column)?);
+                if key <= *after {
+                    return Err(invalid_data());
+                }
+                *after = key;
+            }
+            None => {}
         }
-        self.received += rows.len();
-        Ok(())
+        self.bytes_left = bytes_left;
+        self.rows_left -= 1;
+        Ok(true)
+    }
+
+    pub(super) fn is_cut_short(&self) -> bool {
+        self.cut_short
     }
 
     /// Whether another page follows. `took` is the time of this page, and `left` what the whole capture still has.
     pub(super) fn advance(&mut self, took: Duration, left: Duration) -> bool {
         let past_the_last_id = matches!(self.seek, Some(Seek::Objects { from }) if from > i64::from(i32::MAX));
-        if self.received < self.limit || self.remaining == self.limit || past_the_last_id {
+        if self.cut_short || self.received < self.limit || past_the_last_id {
             return false;
         }
         let next = next_page(self.limit, took, self.statement_limit);
@@ -110,15 +137,18 @@ impl CatalogCursor {
             return false;
         };
         self.pages_left -= 1;
-        self.remaining -= self.received;
-        self.limit = next.min(self.remaining);
+        self.limit = next.min(self.rows_left + 1);
         self.received = 0;
         true
     }
 
-    pub(super) fn read_everything(&self) -> bool {
-        !self.cut_short
-    }
+}
+
+/// The rows that fit into the pages of the file. Each statement can end with a page that isn't full, and one that has
+/// nothing left to send ends with an empty page.
+fn kept_rows(budget: &CollectionBudget) -> u32 {
+    let full_pages = budget.max_pages.saturating_sub(MAX_PAGES + 1).max(1);
+    budget.max_snapshot_rows.min(full_pages.saturating_mul(budget.page_rows))
 }
 
 /// A page aims at a quarter of the time that a statement has. Above half of it, the next one is half as large. If even

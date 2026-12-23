@@ -9,6 +9,8 @@ fn budget(max_rows: u32) -> CollectionBudget {
         max_snapshot_rows: max_rows,
         max_queries: MAX_QUERIES,
         statement_timeout_ms: 1_000,
+        max_pages: 64,
+        page_rows: 250,
         ..CollectionBudget::default()
     }
 }
@@ -29,17 +31,60 @@ fn parameters(cursor: &CatalogCursor) -> Vec<SqlParameter> {
     cursor.statement(String::new()).unwrap().parameters
 }
 
+/// Hands over the rows of a statement and returns how many of them are kept.
+fn observe(cursor: &mut CatalogCursor, rows: &[NativeRow]) -> Result<usize> {
+    let mut kept = 0;
+    for row in rows {
+        if !cursor.has_room() {
+            break;
+        }
+        kept += usize::from(cursor.keep(row, 100)?);
+    }
+    Ok(kept)
+}
+
 #[test]
-fn an_exact_boundary_requires_one_overflow_witness_and_rejects_a_repeated_key() {
-    let mut cursor = cursor(CatalogRead::Indexes, FIRST_PAGE_ROWS as u32);
+fn a_full_capture_asks_for_one_more_row_and_leaves_it_to_the_next_one() {
     let last = FIRST_PAGE_ROWS as i64;
-    let rows: Vec<_> = (1..=last).map(|id| index(50, id)).collect();
-    cursor.observe(&rows).unwrap();
-    assert!(cursor.advance(QUICK, PLENTY));
-    assert_eq!(parameters(&cursor), [1, 50, last].map(SqlParameter::Integer));
-    assert!(cursor.observe(&[index(50, last)]).is_err());
-    cursor.observe(&[index(55, 1)]).unwrap();
-    assert!(!cursor.advance(QUICK, PLENTY));
+    let full = || {
+        let mut cursor = cursor(CatalogRead::Indexes, FIRST_PAGE_ROWS as u32);
+        let rows: Vec<_> = (1..=last).map(|id| index(50, id)).collect();
+        assert_eq!(observe(&mut cursor, &rows).unwrap(), FIRST_PAGE_ROWS);
+        assert!(cursor.advance(QUICK, PLENTY));
+        assert_eq!(parameters(&cursor), [1, 50, last].map(SqlParameter::Integer));
+        cursor
+    };
+    let mut whole = full();
+    assert!(!whole.advance(QUICK, PLENTY));
+    assert!(!whole.is_cut_short(), "nothing came after the last row that had room");
+    let mut cut = full();
+    assert_eq!(observe(&mut cut, &[index(55, 1)]).unwrap(), 0);
+    assert!(!cut.advance(QUICK, PLENTY));
+    assert!(cut.is_cut_short());
+    assert_eq!(parameters(&cut), [1, 50, last].map(SqlParameter::Integer));
+}
+
+#[test]
+fn a_repeated_key_and_a_row_too_many_are_refused() {
+    let mut twice = cursor(CatalogRead::Indexes, 100);
+    observe(&mut twice, &[index(50, 1)]).unwrap();
+    assert!(observe(&mut twice, &[index(50, 1)]).is_err());
+    let mut tables_read = cursor(CatalogRead::Tables, 100);
+    observe(&mut tables_read, &tables(1..51)).unwrap();
+    assert!(observe(&mut tables_read, &tables(51..52)).is_err(), "the statement asked for 50 rows");
+}
+
+/// The file would refuse the page and with it the whole capture.
+#[test]
+fn a_capture_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
+    let mut cursor =
+        CatalogCursor::new(CatalogRead::Tables, &CollectionBudget { total_bytes: 3 * 2_000, ..budget(10_000) });
+    let rows = tables(1..5);
+    assert_eq!(rows.iter().filter(|row| cursor.keep(row, 2_000 - EXPORT_BYTES).unwrap()).count(), 3);
+    assert!(cursor.is_cut_short());
+    for (max_pages, rows) in [(64, 10_000), (32, 4_750), (13, 250), (1, 250)] {
+        assert_eq!(kept_rows(&CollectionBudget { max_pages, ..budget(10_000) }), rows);
+    }
 }
 
 #[test]
@@ -47,13 +92,13 @@ fn a_table_page_starts_at_the_lowest_id_and_goes_on_after_the_last_one() {
     let (lowest, highest) = (i64::from(i32::MIN), i64::from(i32::MAX));
     let mut cursor = cursor(CatalogRead::Tables, 10_000);
     assert_eq!(parameters(&cursor), [50, lowest].map(SqlParameter::Integer));
-    cursor.observe(&tables(lowest..lowest + 50)).unwrap();
+    observe(&mut cursor, &tables(lowest..lowest + 50)).unwrap();
     assert!(cursor.advance(QUICK, PLENTY));
     assert_eq!(parameters(&cursor), [200, lowest + 50].map(SqlParameter::Integer));
-    assert!(cursor.observe(&tables(lowest..lowest + 1)).is_err(), "a table can't come twice");
-    cursor.observe(&tables(highest - 199..highest + 1)).unwrap();
+    assert!(cursor.keep(&tables(lowest..lowest + 1)[0], 100).is_err(), "a table can't come twice");
+    observe(&mut cursor, &tables(highest - 198..highest + 1)).unwrap();
     assert!(!cursor.advance(QUICK, PLENTY), "there is no ID after the highest one");
-    assert!(cursor.read_everything());
+    assert!(!cursor.is_cut_short());
 }
 
 #[test]
@@ -69,20 +114,20 @@ fn a_page_follows_from_the_time_that_the_one_before_took() {
 fn read_all(mut cursor: CatalogCursor, took: Duration, left: Duration) -> (u32, usize, bool) {
     let (mut pages, mut read) = (1, 0);
     loop {
-        cursor.observe(&tables((read as i64 + 1..).take(cursor.limit))).unwrap();
-        read += cursor.limit;
+        let rows = tables((read as i64 + 1..).take(cursor.limit));
+        read += observe(&mut cursor, &rows).unwrap();
         if !cursor.advance(took, left) {
-            return (pages, read, cursor.read_everything());
+            return (pages, read, !cursor.is_cut_short());
         }
         pages += 1;
     }
 }
 
 #[test]
-fn a_catalog_that_runs_out_of_time_or_statements_ends_in_order_and_says_that_it_is_not_whole() {
+fn a_catalog_that_reaches_a_limit_ends_in_order_and_says_that_it_is_not_whole() {
     let tables =
         |max_queries| CatalogCursor::new(CatalogRead::Tables, &CollectionBudget { max_queries, ..budget(10_000) });
-    assert_eq!(read_all(tables(MAX_QUERIES), QUICK, PLENTY), (12, 10_001, true));
+    assert_eq!(read_all(tables(MAX_QUERIES), QUICK, PLENTY), (12, 10_000, false));
     assert_eq!(read_all(tables(MAX_QUERIES), QUICK, Duration::from_millis(1_900)), (1, 50, false));
     assert_eq!(read_all(tables(MAX_QUERIES), Duration::from_millis(400), PLENTY), (12, 600, false));
     assert_eq!(read_all(tables(17), QUICK, PLENTY), (3, 1_050, false));

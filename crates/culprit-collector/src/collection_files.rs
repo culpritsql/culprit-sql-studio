@@ -189,15 +189,6 @@ where
 
     pub fn begin_page(&mut self, index: usize) -> Result<(), CaptureStop> {
         let budget = D::budget(&self.manifest.request);
-        if D::is_snapshot(&self.manifest.request)
-            && self.manifest.files.iter().map(|file| u64::from(file.rows)).sum::<u64>()
-                >= u64::from(budget.max_snapshot_rows)
-        {
-            return Err(CaptureStop::from_error(locate_error!(
-                CollectionStop::RowLimit.error(),
-                "capture.page.snapshot_row_limit"
-            )));
-        }
         if self.manifest.files.iter().map(|file| file.pages).sum::<u32>() >= budget.max_pages {
             return Err(CaptureStop::from_error(locate_error!(
                 CollectionStop::PageLimit.error(),
