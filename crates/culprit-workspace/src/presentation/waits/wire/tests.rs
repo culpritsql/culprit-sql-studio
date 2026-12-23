@@ -532,7 +532,7 @@ fn compilation_report_data(entries: usize) -> Report {
                 )
                 .into(),
                 metrics: vec![
-                    Metric::said_text(key!("view.compilation.metric.count"), native.compilations.clone()),
+                    Metric::said_text(key!("view.compilation.metric.count"), native.compilations),
                     Metric::said_text(key!("common.metric.compile_memory_last"), "0 KiB"),
                     Metric::said_text(key!("common.metric.compile_memory_maximum"), "16384 KiB"),
                 ],

@@ -192,7 +192,7 @@ fn log_point_must_fit_the_original_native_read_and_unknown_is_not_a_measured_zer
     }
     for used in [None, Some(Counter::new(0))] {
         let mut row = row();
-        row_space_mut(&mut row).used_bytes = used.clone();
+        row_space_mut(&mut row).used_bytes = used;
         let read = StorageRead::from_source(&source, [&row], true).unwrap();
         assert_eq!(sample_space(&read.observations[0]).used_bytes, used);
     }

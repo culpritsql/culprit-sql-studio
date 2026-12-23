@@ -164,7 +164,7 @@ fn build_scalar_retained(
             };
             inner.context = template.context.clone();
             if ev != ParameterEvidenceCase::StatementUnavailable {
-                inner.context.source_text_bytes = inner.statement.source_utf16_bytes.clone();
+                inner.context.source_text_bytes = inner.statement.source_utf16_bytes;
             }
             *inner
         }

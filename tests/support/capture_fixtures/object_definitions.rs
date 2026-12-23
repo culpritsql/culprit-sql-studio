@@ -142,7 +142,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
         format!("SELECT {} FROM @Rows", (0..500).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(","));
     let mut definition = cached_definition();
     definition.statement = cached_payload_sql(&sql);
-    definition.context.source_text_bytes = definition.statement.source_utf16_bytes.clone();
+    definition.context.source_text_bytes = definition.statement.source_utf16_bytes;
     definition.estimated_plan = missing_payload(PayloadUnavailable::NotCollected);
     case(
         culprit_portable_roster::engine_ids::MSSQL,
@@ -206,7 +206,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
     second.query_plan_hash = Some("0xEFDCBA9876543210".into());
     second.module_parameters.as_mut().unwrap().sql_handle = second.context.identity.sql_handle.clone();
     second.statement = cached_payload_sql(&sql);
-    second.context.source_text_bytes = second.statement.source_utf16_bytes.clone();
+    second.context.source_text_bytes = second.statement.source_utf16_bytes;
     second.estimated_plan = cached_payload_plan(&join_xml);
     for definition in [&first, &second] {
         let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else {
@@ -571,7 +571,7 @@ mod tests {
         let original = "SELECT value FROM @Rows WHERE value = 9264 AND value <> 29";
         let mut native = cached_definition();
         native.statement = cached_payload_sql(original);
-        native.context.source_text_bytes = native.statement.source_utf16_bytes.clone();
+        native.context.source_text_bytes = native.statement.source_utf16_bytes;
         assert!(native.statement.native_sha256.as_ref().unwrap().contains("9264"));
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(

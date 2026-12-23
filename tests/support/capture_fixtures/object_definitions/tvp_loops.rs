@@ -83,7 +83,7 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
     };
     let mut cached = cached_definition();
     cached.statement = cached_payload_sql(sql);
-    cached.context.source_text_bytes = cached.statement.source_utf16_bytes.clone();
+    cached.context.source_text_bytes = cached.statement.source_utf16_bytes;
     let raw = document(case, sql);
     let mut native = MssqlRetainedPlanDefinition {
         context: cached.context,

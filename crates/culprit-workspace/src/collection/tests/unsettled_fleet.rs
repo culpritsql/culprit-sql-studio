@@ -34,11 +34,11 @@ struct Run {
 
 impl Run {
     fn hold(&self) -> &GroupWait {
-        let holds = self.notices.iter().filter_map(|notice| match notice {
+        let last = self.notices.iter().rev().find_map(|notice| match notice {
             SourceNotice::Wait(wait) => Some(wait),
             SourceNotice::Unreadable(_) => None,
         });
-        holds.last().expect("a group is held")
+        last.expect("a group is held")
     }
     fn unreadable(&self) -> Option<&PathBuf> {
         let WaitReason::MayStillRun { unreadable, .. } = &self.hold().reason;
