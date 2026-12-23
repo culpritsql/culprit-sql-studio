@@ -61,7 +61,7 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     assert!(participant.sql.is_none());
     let point = &participant.point;
     assert!(point.idle && point.elapsed_ms.is_none() && point.key.request.is_none());
-    assert_eq!(point.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert!(point.request_counters.is_none());
     assert_eq!(point.blocking_status, ActivityBlockingStatus::Known);
     let context = point.session_context.as_ref().unwrap();
@@ -450,8 +450,8 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert!(row.facts.wait.is_none());
     let context = row.facts.session_context.as_deref().unwrap();
     assert_eq!(context.last_request_end_age_ms.as_deref(), Some("60000"));
-    assert_eq!(row.facts.session_counters.physical_reads.as_deref(), Some("100"));
-    assert_eq!(row.facts.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(row.facts.session_counters.physical_reads, Some(culprit_model::Counter::new(100)));
+    assert_eq!(row.facts.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(reader.session().calls[0].limit, 501);
     assert!(matches!(
         reader.session().calls[0].parameters.as_slice(),

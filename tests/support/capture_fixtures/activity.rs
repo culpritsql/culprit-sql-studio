@@ -38,13 +38,13 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
         elapsed_ms: Some("9007199254740993".into()),
         transaction_age_ms: None,
         session_counters: ActivityCounters {
-            cpu_ms: Some("11".into()),
-            logical_reads: Some("18446744073709551615".into()),
+            cpu_ms: Some(culprit_model::Counter::new(11)),
+            logical_reads: Some(culprit_model::Counter::new(18_446_744_073_709_551_615)),
             ..Default::default()
         },
         request_counters: Some(ActivityCounters {
-            cpu_ms: Some("0".into()),
-            physical_reads: Some("0".into()),
+            cpu_ms: Some(culprit_model::Counter::new(0)),
+            physical_reads: Some(culprit_model::Counter::new(0)),
             ..Default::default()
         }),
         wait: Some(ActivityWait {
@@ -89,7 +89,8 @@ pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='private-activity-canary'",
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
-    first.request_counters.as_mut().unwrap().page_server_reads = Some("9007199254740993".into());
+    first.request_counters.as_mut().unwrap().page_server_reads =
+        Some(culprit_model::Counter::new(9_007_199_254_740_993));
     first.waiting_on_lock = Some(true);
     let mut page = first.clone();
     page.key.session.id = "63".into();

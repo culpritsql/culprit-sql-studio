@@ -14,16 +14,12 @@ pub use crate::activity::reads::fields::{age, value};
 fn generation(row: &NativeRow, name: &str) -> Result<String> {
     native_time(&text(row, name)?)
 }
-/// A counter as the observation keeps it. IDs go through `optional_counter`, which stays strict.
-fn measured(row: &NativeRow, name: &str) -> Result<Option<String>, RowError> {
-    Ok(optional_count(row, name)?.map(String::from))
-}
 fn counters(row: &NativeRow, prefix: &str) -> Result<ActivityCounters, RowError> {
     Ok(ActivityCounters {
-        cpu_ms: measured(row, &format!("{prefix}_cpu_ms"))?,
-        logical_reads: measured(row, &format!("{prefix}_logical_reads"))?,
-        physical_reads: measured(row, &format!("{prefix}_physical_reads"))?,
-        writes: measured(row, &format!("{prefix}_writes"))?,
+        cpu_ms: optional_count(row, &format!("{prefix}_cpu_ms"))?,
+        logical_reads: optional_count(row, &format!("{prefix}_logical_reads"))?,
+        physical_reads: optional_count(row, &format!("{prefix}_physical_reads"))?,
+        writes: optional_count(row, &format!("{prefix}_writes"))?,
         ..Default::default()
     })
 }

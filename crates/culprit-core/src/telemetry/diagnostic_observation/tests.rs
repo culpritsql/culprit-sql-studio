@@ -933,7 +933,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     let focus = first.focuses[0].1.page_wait().unwrap().clone();
     let mut request = focus.participant().original.clone();
     request.elapsed_ms = Some("121000".into());
-    request.session_counters.logical_reads = Some("99".into());
+    request.session_counters.logical_reads = Some(culprit_model::Counter::new(99));
     let page = PageWaitObservation {
         task_wait: None,
         source: crate::source_id::PAGE_WAIT_TARGETS.into(),

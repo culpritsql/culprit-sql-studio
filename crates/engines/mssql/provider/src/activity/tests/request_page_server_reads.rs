@@ -30,11 +30,14 @@ fn optional_native_layout_and_counters_keep_missing_null_zero_and_exact_bigint_d
     assert_eq!(page_server_reads::count(&Rec::of(&[])).unwrap(), None);
     for (value, expected) in [
         (Val::Null, None),
-        (Val::Int(0), Some("0")),
-        (Val::Int(9007199254740993), Some("9007199254740993")),
-        (Val::Int(i64::MAX), Some("9223372036854775807")),
+        (Val::Int(0), Some(0)),
+        (Val::Int(9007199254740993), Some(9007199254740993)),
+        (Val::Int(i64::MAX), Some(i64::MAX as u64)),
     ] {
-        assert_eq!(page_server_reads::count(&page_fields(&Rec::of(&[]), 1, value)).unwrap().as_deref(), expected);
+        assert_eq!(
+            page_server_reads::count(&page_fields(&Rec::of(&[]), 1, value)).unwrap().map(culprit_model::Counter::get),
+            expected
+        );
     }
     for unavailable in [0, 2, 3] {
         assert_eq!(page_server_reads::count(&page_fields(&Rec::of(&[]), unavailable, Val::Null)).unwrap(), None);
@@ -56,7 +59,10 @@ async fn same_held_profile_exposes_request_count_once_without_borrowing_session_
             reader(vec![Ok(vec![before.clone()]), Ok(vec![raw]), Ok(vec![before])], IdentityDetail::AzureDatabase);
         let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
         let records = &frame.rows;
-        assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, Some(pages.to_string()));
+        assert_eq!(
+            records[0].request_counters.as_ref().unwrap().page_server_reads,
+            culprit_model::Counter::from_i64(pages)
+        );
         assert!(records[0].session_counters.page_server_reads.is_none());
         assert_eq!(source.query_count(), 3);
         assert!(source.session().calls[1].sql.contains("r.page_server_reads"));
@@ -77,7 +83,7 @@ async fn unknown_unavailable_or_denied_metadata_never_promotes_a_later_capabilit
         let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
         let records = &frame.rows;
         assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, None);
-        assert_eq!(records[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+        assert_eq!(records[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
         assert!(!source.session().calls[1].sql.contains("r.page_server_reads"));
         assert_eq!(source.query_count(), 3);
     }
@@ -116,7 +122,7 @@ async fn final_optional_authority_denial_withholds_only_the_unattested_optional_
     assert_eq!(records.len(), 1);
     let counters = records[0].request_counters.as_ref().unwrap();
     assert!(counters.page_server_reads.is_none());
-    assert_eq!(counters.cpu_ms.as_deref(), Some("10"));
+    assert_eq!(counters.cpu_ms, Some(culprit_model::Counter::new(10)));
     let coverage = &frame.snapshot.coverage;
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));

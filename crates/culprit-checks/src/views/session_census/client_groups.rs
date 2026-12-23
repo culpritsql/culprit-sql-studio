@@ -1,6 +1,6 @@
 //! Group only a consistent session across all its current requests, using one original activity census.
 use super::{ActivityFrameEvidence, ClientReports};
-use culprit_model::{UtcInstant, format, t, time::parse_local_time};
+use culprit_model::{Counter, UtcInstant, format, t, time::parse_local_time};
 use culprit_protocol::activity::ActivityFrameEntry;
 use culprit_protocol::reports::session_census_report::{
     RecentClientDisposition, SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field,
@@ -36,8 +36,8 @@ pub struct SessionFacts<'a> {
     pub key: SessionClientGroupKey,
     pub times: SessionTimes<'a>,
     pub elapsed_ms: Option<&'a str>,
-    pub logical_reads: Option<&'a str>,
-    pub writes: Option<&'a str>,
+    pub logical_reads: Option<Counter>,
+    pub writes: Option<Counter>,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -231,7 +231,7 @@ fn entry<R>(
         Field::total(
             "session_age_ms",
             t!("view.session_census.groups.field.elapsed"),
-            group.sessions.iter().map(|session| session.facts.elapsed_ms),
+            group.sessions.iter().map(|session| Counter::parse(session.facts.elapsed_ms?).ok()),
         ),
     ]);
     if let Some(policy) = policy {

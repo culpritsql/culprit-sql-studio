@@ -20,7 +20,7 @@ struct ClientDetails<'a> {
     application: Option<&'a str>,
     login: Option<&'a str>,
     protocol: Option<&'a str>,
-    physical_reads: Option<&'a str>,
+    physical_reads: Option<culprit_model::Counter>,
     idle_connection: Option<&'a MssqlIdleSessionConnection>,
 }
 
@@ -37,7 +37,7 @@ impl MssqlSessionContext {
                 application: client.and_then(|client| client.application.as_deref()),
                 login: client.and_then(|client| client.user.as_deref()),
                 protocol: self.tds_protocol_version.as_deref(),
-                physical_reads: counters.physical_reads.as_deref(),
+                physical_reads: counters.physical_reads,
                 idle_connection: self.idle_connection.as_ref(),
             },
             request_connections: self.request_connection_id.as_deref().into_iter().collect(),

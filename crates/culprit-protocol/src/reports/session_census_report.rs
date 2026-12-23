@@ -1,6 +1,6 @@
 //! A census is an observed native population, never a diagnosis or a transport-connection count.
 use crate::{ActivityPopulation, DiagnosticEvidenceRef, NativeReadContext};
-use culprit_model::{ActivityKey, ActivityScopeBasis, MeasurementScope, SourceOutcome, StateSourceCoverage};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, MeasurementScope, SourceOutcome, StateSourceCoverage};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,12 +30,14 @@ impl SessionCensusField {
         Self::text(key, label, value.map(|value| culprit_model::format::digits(value.to_owned())))
     }
 
-    /// Keep a session total exact even above u64. A missing, negative or overflowing member withholds that total.
-    pub fn total<'a>(key: &str, label: String, values: impl IntoIterator<Item = Option<&'a str>>) -> Self {
+    /// Keep a session total exact even above u64. A missing member withholds that total.
+    pub fn total(key: &str, label: String, values: impl IntoIterator<Item = Option<Counter>>) -> Self {
+        let exact = |value: Counter| u128::from(value.get());
         let mut values = values.into_iter();
-        let total = values.next().flatten().and_then(|first| {
-            values.try_fold(first.parse::<u128>().ok()?, |total, value| total.checked_add(value?.parse().ok()?))
-        });
+        let total = values
+            .next()
+            .flatten()
+            .and_then(|first| values.try_fold(exact(first), |total, value| total.checked_add(exact(value?))));
         Self::number(key, label, total.map(|total| total.to_string()).as_deref())
     }
 }
@@ -167,18 +169,18 @@ pub struct SessionCensusRecentClients {
 
 #[cfg(test)]
 mod tests {
-    use super::SessionCensusField;
+    use super::{Counter, SessionCensusField};
 
     #[test]
-    fn census_totals_distinguish_zero_from_missing_inexact_and_invalid_observations() {
-        let total =
-            |values: &[Option<&str>]| SessionCensusField::total("reads", String::new(), values.iter().copied()).value;
+    fn census_totals_distinguish_zero_from_missing_observations_and_stay_exact() {
+        let total = |values: &[Option<u64>]| {
+            let values = values.iter().map(|value| value.map(Counter::new));
+            SessionCensusField::total("reads", String::new(), values).value
+        };
         assert_eq!(total(&[]), None);
-        assert_eq!(total(&[Some("0")]).as_deref(), Some("0"));
-        let max = u64::MAX.to_string();
-        assert_eq!(total(&[Some(&max), Some("1")]), Some((u128::from(u64::MAX) + 1).to_string()));
-        assert_eq!(total(&[Some("1"), None]), None);
-        assert_eq!(total(&[Some("-1"), Some("1")]), None);
-        assert_eq!(total(&[Some(&u128::MAX.to_string()), Some("1")]), None);
+        assert_eq!(total(&[Some(0)]).as_deref(), Some("0"));
+        assert_eq!(total(&[Some(u64::MAX), Some(1)]), Some((u128::from(u64::MAX) + 1).to_string()));
+        assert_eq!(total(&[Some(1), None]), None);
+        assert_eq!(total(&[None, Some(1)]), None);
     }
 }

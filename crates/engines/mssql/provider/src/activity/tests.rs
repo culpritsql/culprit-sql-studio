@@ -152,8 +152,8 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     assert_eq!(frame.rows.len(), 2, "ordinary short requests are baseline evidence too");
     let row = frame.rows.iter().find(|row| row.key.session.id == session.point.key.session.id).unwrap();
-    assert_eq!(row.request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
-    assert_eq!(row.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(row.request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
+    assert_eq!(row.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(row.database, session.point.database);
     assert_eq!(row.command, session.point.command);
     assert_eq!(row.transaction_age_ms.as_deref(), Some("90000"));
@@ -198,7 +198,7 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert!(sleeper.point.idle && sleeper.point.key.request.is_none());
     assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
     assert_eq!(sleeper.point.transaction_age_ms.as_deref(), Some("90000"));
-    assert_eq!(sleeper.point.session_counters.cpu_ms.as_deref(), Some("1000"));
+    assert_eq!(sleeper.point.session_counters.cpu_ms, Some(culprit_model::Counter::new(1000)));
     assert_eq!(interactive.session().calls[2].sql, sql::details(true, sql::QueryPolicy::Activity));
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
@@ -233,7 +233,7 @@ async fn native_identity_and_age_keep_local_ticks_without_treating_server_time_a
     assert_eq!(row.key.session.generation, "2020-01-01T07:00:00.1533333");
     assert_eq!(row.key.request.as_ref().unwrap().generation, "2020-01-01T07:58:00.3066667");
     assert_eq!(row.transaction_age_ms.as_deref(), Some("90000"));
-    assert_eq!(row.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(row.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     for start in ["2020-01-01T08:00:01", "2020-01-01T08:00:00.0000001"] {
         let input = replace(&metadata(42), &[("transaction_start", Val::Text(start.into()))]);
         assert!(rows::record(&input).unwrap().unwrap().facts.transaction_age_ms.is_none());
@@ -288,7 +288,7 @@ async fn null_request_counters_never_fall_back_to_session_lifetime_totals() {
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     let request = live.census.rows[0].point.request_counters.as_ref().unwrap();
     assert_eq!(request.cpu_ms, None);
-    assert_eq!(request.logical_reads.as_deref(), Some("0"));
+    assert_eq!(request.logical_reads, Some(culprit_model::Counter::new(0)));
 }
 #[tokio::test]
 async fn restricted_or_overflowed_activity_never_looks_like_a_clean_empty_database() {
@@ -310,7 +310,10 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
         reader(vec![Ok(vec![metadata(42)]), Err(refusal(ErrorCode::PermissionDenied, 300))], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
-    assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().logical_reads.as_deref(), Some("20"));
+    assert_eq!(
+        live.census.rows[0].point.request_counters.as_ref().unwrap().logical_reads,
+        Some(culprit_model::Counter::new(20))
+    );
     assert!(live.census.rows[0].sql.is_none());
     assert_eq!(live.notes.len(), 1);
     assert_eq!(reader.session().closed, 1);
@@ -369,7 +372,7 @@ async fn malformed_detail_sets_and_oversized_sql_do_not_replace_valid_metadata()
         let mut reader = reader(vec![Ok(vec![metadata(42)]), Ok(vec![payload])], IdentityDetail::AzureDatabase);
         let (actual_details, observations) = enriched(&mut reader).await;
         assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+        assert_eq!(observations[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
         assert_eq!(observations[0].statement, DefinitionPayload::Unavailable { reason: expected_reason });
         assert_eq!(actual_details, expected_details);
     }
@@ -440,13 +443,16 @@ async fn native_requests_without_a_statement_span_preserve_counters_without_fetc
         let mut interactive = reader(vec![Ok(vec![metadata.clone()])], IdentityDetail::Endpoint);
         let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
         assert_eq!(live.census.rows.len(), 1);
-        assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+        assert_eq!(
+            live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms,
+            Some(culprit_model::Counter::new(10))
+        );
         assert!(live.census.rows[0].sql.is_none());
         assert_eq!(interactive.query_count(), 1);
         let mut exporting = baseline_reader(vec![metadata]);
         let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
         assert_eq!(frame.rows.len(), 1);
-        assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+        assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
         assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
         assert_eq!(exporting.query_count(), 3);
     }
@@ -459,14 +465,17 @@ async fn an_observed_request_wins_over_a_later_absence_probe_without_attributing
     let mut interactive = reader(vec![Ok(vec![metadata.clone()]), Ok(vec![ended.clone()])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
-    assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+    assert_eq!(
+        live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms,
+        Some(culprit_model::Counter::new(10))
+    );
     assert_eq!(live.census.rows[0].point.command.as_deref(), Some("SELECT"));
     assert!(live.census.rows[0].sql.is_none());
     let mut exporting = baseline_reader(vec![metadata]);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
     assert!(!frame.rows[0].idle && frame.rows[0].key.request.is_some());
-    assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+    assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
     assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
 }
 

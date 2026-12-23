@@ -264,19 +264,19 @@ fn metrics(elapsed_ms: Option<&str>, counters: Option<&ActivityCounters>) -> Vec
         ));
     }
     if let Some(counters) = counters {
-        if let Some(cpu) = &counters.cpu_ms {
+        if let Some(cpu) = counters.cpu_ms {
             metrics.push(Metric::said_text(
                 key!("view.maintenance.metric.cpu"),
-                t!("view.maintenance.metric.milliseconds", count = format::digits(cpu.clone())),
+                t!("view.maintenance.metric.milliseconds", count = format::digits(cpu.into())),
             ));
         }
         for (label, value) in [
-            (key!("view.maintenance.metric.logical_reads"), &counters.logical_reads),
-            (key!("view.maintenance.metric.physical_reads"), &counters.physical_reads),
-            (key!("view.maintenance.metric.writes"), &counters.writes),
+            (key!("view.maintenance.metric.logical_reads"), counters.logical_reads),
+            (key!("view.maintenance.metric.physical_reads"), counters.physical_reads),
+            (key!("view.maintenance.metric.writes"), counters.writes),
         ] {
             if let Some(value) = value {
-                metrics.push(Metric::said_text(label, format::digits(value.clone())));
+                metrics.push(Metric::said_text(label, format::digits(value.into())));
             }
         }
     }

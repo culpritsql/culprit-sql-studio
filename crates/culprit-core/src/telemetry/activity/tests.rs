@@ -4,7 +4,7 @@ use super::{
 };
 use crate::telemetry::CapturedActivity;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIdentity};
 use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityProgress, ActivityWaitOwner, UnknownWaitOwner,
@@ -45,23 +45,24 @@ pub(crate) fn native_session_context(row: &mut ActivityObservation, state: &str,
 #[test]
 fn request_page_server_counts_keep_exact_native_bigint_and_do_not_compare_missing_or_decreased_counters() {
     let mut row = request("1");
-    for count in ["0", "9007199254740993", "9223372036854775807"] {
-        row.request_counters.as_mut().unwrap().page_server_reads = Some(count.into());
+    for count in [0, 9007199254740993, i64::MAX as u64] {
+        row.request_counters.as_mut().unwrap().page_server_reads = Some(Counter::new(count));
         assert!(row.is_valid());
-        let encoded = serde_json::to_string(&row).unwrap();
-        let decoded: ActivityObservation = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded.request_counters.as_ref().unwrap().page_server_reads.as_deref(), Some(count));
+        let encoded = serde_json::to_value(&row).unwrap();
+        assert_eq!(encoded["request_counters"]["page_server_reads"], count.to_string());
+        let decoded: ActivityObservation = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.request_counters.as_ref().unwrap().page_server_reads, Some(Counter::new(count)));
         assert!(decoded.session_counters.page_server_reads.is_none());
     }
-    for invalid in ["-1", "00", "1.0", "9223372036854775808", "18446744073709551615"] {
-        row.request_counters.as_mut().unwrap().page_server_reads = Some(invalid.into());
-        assert!(!row.is_valid(), "{invalid}");
+    for beyond_bigint in [i64::MAX as u64 + 1, u64::MAX] {
+        row.request_counters.as_mut().unwrap().page_server_reads = Some(Counter::new(beyond_bigint));
+        assert!(!row.is_valid(), "{beyond_bigint}");
     }
-    let count = |value: &str| ActivityCounters { page_server_reads: Some(value.into()), ..Default::default() };
-    assert_eq!(count("9007199254740994").progress(&count("9007199254740993")), ActivityProgress::ChangedCounters);
-    assert_eq!(count("9007199254740993").progress(&count("9007199254740994")), ActivityProgress::Unknown);
-    assert_eq!(count("0").progress(&ActivityCounters::default()), ActivityProgress::Unknown);
-    assert_eq!(count("0").progress(&count("0")), ActivityProgress::NoObservedCounterChange);
+    let count = |value| ActivityCounters { page_server_reads: Some(Counter::new(value)), ..Default::default() };
+    assert_eq!(count(9007199254740994).progress(&count(9007199254740993)), ActivityProgress::ChangedCounters);
+    assert_eq!(count(9007199254740993).progress(&count(9007199254740994)), ActivityProgress::Unknown);
+    assert_eq!(count(0).progress(&ActivityCounters::default()), ActivityProgress::Unknown);
+    assert_eq!(count(0).progress(&count(0)), ActivityProgress::NoObservedCounterChange);
 }
 
 const MSSQL_LOGIN: &str = "2020-01-01T07:00:00.1533333";
@@ -87,8 +88,8 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters {
-            cpu_ms: Some("0".into()),
-            logical_reads: Some("0".into()),
+            cpu_ms: Some(Counter::new(0)),
+            logical_reads: Some(Counter::new(0)),
             ..ActivityCounters::default()
         }),
         wait: None,

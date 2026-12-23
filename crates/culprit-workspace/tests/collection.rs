@@ -1454,7 +1454,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         elapsed_ms: Some("100000".into()),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
-        request_counters: Some(ActivityCounters { cpu_ms: Some("0".into()), ..ActivityCounters::default() }),
+        request_counters: Some(ActivityCounters { cpu_ms: Some(Counter::new(0)), ..ActivityCounters::default() }),
         wait: None,
         waiting_on_lock: None,
         query_hash: Some("query-hash".into()),

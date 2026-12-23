@@ -20,8 +20,8 @@ pub(crate) fn build_session_facts<'a>(
         },
         times,
         elapsed_ms,
-        logical_reads: row.session_counters.logical_reads.as_deref(),
-        writes: row.session_counters.writes.as_deref(),
+        logical_reads: row.session_counters.logical_reads,
+        writes: row.session_counters.writes,
     }
 }
 

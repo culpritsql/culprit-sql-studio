@@ -32,8 +32,8 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
     let mut first = *first;
     first.client.as_mut().unwrap().application = Some("fixture-application".into());
     first.client.as_mut().unwrap().user = Some("shared-login".into());
-    first.session_counters.physical_reads = Some("7".into());
-    first.session_counters.writes = Some("2".into());
+    first.session_counters.physical_reads = Some(culprit_model::Counter::new(7));
+    first.session_counters.writes = Some(culprit_model::Counter::new(2));
     context(&mut first).tds_protocol_version = Some("1946157060".into());
     let observations = match case {
         RecentClientCase::IdlePool | RecentClientCase::Subset | RecentClientCase::Partial => vec![first],
@@ -41,12 +41,12 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
             let mut one = current_request(first, "0", "11111111-1111-1111-1111-111111111111");
             context(&mut one).session_database_id = Some("7".into());
             context(&mut one).session_database_name = Some("db".into());
-            one.request_counters.as_mut().unwrap().logical_reads = Some("9999999".into());
+            one.request_counters.as_mut().unwrap().logical_reads = Some(culprit_model::Counter::new(9_999_999));
             let mut two = current_request(one.clone(), "1", "22222222-2222-2222-2222-222222222222");
             context(&mut two).session_database_id = Some("7".into());
             context(&mut two).session_database_name = Some("db".into());
             if matches!(case, RecentClientCase::ConflictingMars) {
-                two.session_counters.physical_reads = Some("8".into());
+                two.session_counters.physical_reads = Some(culprit_model::Counter::new(8));
             }
             vec![one, two]
         }
@@ -105,7 +105,7 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
             let mut other = session(&first, 1);
             other.session_counters.physical_reads = None;
             other.session_counters.logical_reads = None;
-            other.session_counters.writes = Some("0".into());
+            other.session_counters.writes = Some(culprit_model::Counter::new(0));
             other.client.as_mut().unwrap().user = None;
             context(&mut other).tds_protocol_version = None;
             context(&mut other).elapsed_ms = Some("-1".into());

@@ -415,7 +415,7 @@ async fn a_later_native_frame_with_the_same_ids_and_new_sql_cannot_substitute_fo
             "SELECT substituted_current_owner_sql_canary",
             mssql_payload_owner.grammar(),
         );
-        row.request_counters.as_mut().unwrap().cpu_ms = Some("123456".into());
+        row.request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(123_456));
     }
     let later = Fixture::with_sequence(investigation.parent.source().clone(), rows, PARENT_SEQUENCE + 100).await;
     let later = later.read_families(&[EvidenceFamily::ActivityObservations]).await;

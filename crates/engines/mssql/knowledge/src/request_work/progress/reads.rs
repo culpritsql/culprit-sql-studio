@@ -216,7 +216,7 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
         progress.note = Some(t!("provider.mssql.progress.unverified_request"));
         return Ok(progress);
     }
-    progress.page_server_reads = crate::activity::reads::held::page_server_reads::count(row)?;
+    progress.page_server_reads = crate::activity::reads::held::page_server_reads::count(row)?.map(String::from);
     let hash = point.check.query_hash().map(|hash| format!("0x{hash}"));
     let parse = |field| row.str(field).and_then(|xml| mssql::parse_native_statement(&xml, hash.as_deref()).ok());
     progress.plan = parse("live_plan")

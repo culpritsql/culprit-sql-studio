@@ -10,7 +10,7 @@ fn column<'a>(output: &'a ProjectedRow, name: &str) -> &'a Value {
 #[test]
 fn activity_keeps_request_and_session_lifetimes_and_the_prepared_statement_reference() {
     let mut row = request("41");
-    row.session_counters.cpu_ms = Some("9007199254740993".into());
+    row.session_counters.cpu_ms = Some(culprit_model::Counter::new(9_007_199_254_740_993));
     let record = TelemetryRecord::from(row.clone());
     let mut reference = cell(&row.statement).unwrap();
     reference["pointer"] = cell(&record.definition_payloads().next().unwrap().pointer).unwrap();

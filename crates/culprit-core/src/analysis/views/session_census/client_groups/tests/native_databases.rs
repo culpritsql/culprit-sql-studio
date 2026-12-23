@@ -89,8 +89,10 @@ fn native_backend_database_and_utc_start_group_without_reusing_request_time_or_m
     read.observations[0].state = "active".into();
     read.observations[0].key.request =
         Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:59.000001Z".into() });
-    read.observations[0].request_counters =
-        Some(ActivityCounters { logical_reads: Some("9007199254740993".into()), ..Default::default() });
+    read.observations[0].request_counters = Some(ActivityCounters {
+        logical_reads: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
+        ..Default::default()
+    });
     read.observations[0].session_context.as_deref_mut().unwrap().lifecycle = SessionLifecycle::Running;
     read.observations[0].session_context.as_deref_mut().unwrap().login_age_ms = Some("600000".into());
     let mut peer = read.observations[0].clone();

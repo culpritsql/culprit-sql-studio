@@ -222,8 +222,8 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         blocked_by,
         elapsed_ms: number(facts.elapsed_ms.filter(|_| facts.key.request.is_some())),
         transaction_ms: number(facts.transaction_age_ms),
-        cpu_ms: number(counters.cpu_ms.as_deref()),
-        reads: number(counters.logical_reads.as_deref()),
+        cpu_ms: counters.cpu_ms.map(|value| value.get() as f64),
+        reads: counters.logical_reads.map(|value| value.get() as f64),
         sql: facts.sql.clone(),
         maintenance: facts.maintenance,
     }

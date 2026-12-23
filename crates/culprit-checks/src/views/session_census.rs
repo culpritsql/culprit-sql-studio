@@ -231,22 +231,24 @@ fn append_counter_fields(fields: &mut Vec<Field>, counters: &ActivityCounters, l
     };
     fields.extend(
         [
-            (&counters.cpu_ms, "cpu"),
-            (&counters.logical_reads, "logical_reads"),
-            (&counters.physical_reads, "physical_reads"),
-            (&counters.writes, "writes"),
+            (counters.cpu_ms, "cpu"),
+            (counters.logical_reads, "logical_reads"),
+            (counters.physical_reads, "physical_reads"),
+            (counters.writes, "writes"),
         ]
         .into_iter()
         .zip(labels)
-        .map(|((value, key), label)| Field::number(&format!("{prefix}_{key}"), label, value.as_deref())),
+        .map(|((value, key), label)| {
+            Field::number(&format!("{prefix}_{key}"), label, value.map(String::from).as_deref())
+        }),
     );
     if matches!(lifetime, CounterLifetime::CurrentRequest)
-        && let Some(value) = counters.page_server_reads.as_deref()
+        && let Some(value) = counters.page_server_reads
     {
         fields.push(Field::number(
             "request_page_server_reads",
             t!("view.session_census.field.request_page_server_reads"),
-            Some(value),
+            Some(&value.to_string()),
         ));
     }
 }

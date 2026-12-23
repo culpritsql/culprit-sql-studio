@@ -7,7 +7,7 @@ fn session<'a>(application: Option<&'a str>, last_end_age_ms: Option<&'a str>) -
             application,
             login: Some("reported-login"),
             protocol: Some("42"),
-            physical_reads: Some("200"),
+            physical_reads: Some(culprit_model::Counter::new(200)),
             idle_connection: None,
         },
         request_connections: Vec::new(),

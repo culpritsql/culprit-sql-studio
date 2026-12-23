@@ -288,13 +288,13 @@ impl CurrentRequestWork {
             session_counters: ActivityCounters::default(),
             request_counters: Some(ActivityCounters {
                 resources: Some(Box::new(RequestResourceCounters {
-                    elapsed_us: work.elapsed_us.into(),
-                    read_rows: work.read_rows.into(),
-                    read_bytes: work.read_bytes.into(),
-                    written_rows: work.written_rows.into(),
-                    written_bytes: work.written_bytes.into(),
-                    memory_bytes: work.memory_bytes.map(Into::into),
-                    cpu_us: work.cpu_us.map(Into::into),
+                    elapsed_us: work.elapsed_us,
+                    read_rows: work.read_rows,
+                    read_bytes: work.read_bytes,
+                    written_rows: work.written_rows,
+                    written_bytes: work.written_bytes,
+                    memory_bytes: work.memory_bytes,
+                    cpu_us: work.cpu_us,
                 })),
                 ..Default::default()
             }),

@@ -4,7 +4,10 @@ mod reads;
 
 #[test]
 fn optional_request_page_server_counts_remain_exact_and_never_turn_session_context_into_request_work() {
-    let counters = ActivityCounters { page_server_reads: Some("9007199254740993".into()), ..Default::default() };
+    let counters = ActivityCounters {
+        page_server_reads: Some(culprit_model::Counter::new(9007199254740993)),
+        ..Default::default()
+    };
     let mut fields = Vec::new();
     append_counter_fields(&mut fields, &counters, CounterLifetime::CurrentRequest);
     assert_eq!(

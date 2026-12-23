@@ -381,7 +381,7 @@ fn native_signed_header_identifiers_remain_exact_and_catalog_absence_stays_unkno
 fn counter_progress_and_page_lsn_changes_do_not_replace_the_native_wait_row_identity() {
     let mut value = observation();
     let original = value.key().unwrap();
-    value.request.request_counters.as_mut().unwrap().cpu_ms = Some("9007199254740993".into());
+    value.request.request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(9_007_199_254_740_993));
     value.request.wait.as_mut().unwrap().elapsed_ms = Some("2000".into());
     value.target.as_mut().unwrap().header.lsn = Some("00000002:00000030:0002".into());
     value.observed_until = "2026-11-13T10:00:00.850000Z".into();

@@ -40,8 +40,8 @@ fn request(mut row: ActivityObservation, id: &str) -> ActivityObservation {
     row.state = "running".into();
     row.scope = ActivityScopeBasis::RequestDatabase;
     row.request_counters = Some(ActivityCounters {
-        logical_reads: Some("9999999".into()),
-        writes: Some("9999999".into()),
+        logical_reads: Some(culprit_model::Counter::new(9_999_999)),
+        writes: Some(culprit_model::Counter::new(9_999_999)),
         ..Default::default()
     });
     row.session_context.as_deref_mut().unwrap().lifecycle = SessionLifecycle::Running;
@@ -62,13 +62,13 @@ fn report(read: &ActivityCensusRead) -> culprit_protocol::reports::session_censu
 fn mars_groups_sessions_once_and_keeps_measured_session_totals_separate_from_request_work_and_shared_logins() {
     let read = read();
     let mut first = request(read.observations[0].clone(), "0");
-    first.session_counters.writes = Some("2".into());
+    first.session_counters.writes = Some(culprit_model::Counter::new(2));
     let mars = request(first.clone(), "1");
     let mut other = request(first.clone(), "0");
     other.key.session.id = "99".into();
     other.client.as_mut().unwrap().user = Some("another-login".into());
-    other.session_counters.logical_reads = Some("7".into());
-    other.session_counters.writes = Some("3".into());
+    other.session_counters.logical_reads = Some(culprit_model::Counter::new(7));
+    other.session_counters.writes = Some(culprit_model::Counter::new(3));
     native(&mut other).elapsed_ms = Some("300000".into());
     let read = with_rows(read, vec![first, mars, other]);
     let analysis = report(&read);
@@ -113,7 +113,7 @@ fn every_contradictory_mars_session_projection_withdraws_the_whole_session_in_ei
                         Some("2020-01-01T11:59:56.0000000".into())
                 }
                 "reads" => second.session_counters.logical_reads = None,
-                "session_writes" => second.session_counters.writes = Some("1234".into()),
+                "session_writes" => second.session_counters.writes = Some(culprit_model::Counter::new(1234)),
                 _ => native(&mut second).elapsed_ms = Some("600001".into()),
             }
             let mut rows = vec![first, second];
@@ -136,7 +136,7 @@ fn every_contradictory_mars_session_projection_withdraws_the_whole_session_in_ei
 fn unknown_member_values_withhold_only_their_totals_and_known_zero_stays_zero() {
     let read = read();
     let mut first = read.observations[0].clone();
-    first.session_counters.writes = Some("0".into());
+    first.session_counters.writes = Some(culprit_model::Counter::new(0));
     let mut second = first.clone();
     second.key.session.id = "99".into();
     second.session_counters.logical_reads = None;
@@ -263,8 +263,8 @@ fn group_presentation_cap_does_not_replace_observed_population_or_drop_raw_rows(
 fn integer_totals_remain_exact_above_u64_without_float_rounding_or_reusing_login_age() {
     let read = read();
     let mut first = read.observations[0].clone();
-    first.session_counters.logical_reads = Some(i64::MAX.to_string());
-    first.session_counters.writes = Some("0".into());
+    first.session_counters.logical_reads = culprit_model::Counter::from_i64(i64::MAX);
+    first.session_counters.writes = Some(culprit_model::Counter::new(0));
     native(&mut first).elapsed_ms = Some(i32::MAX.to_string());
     let mut second = first.clone();
     second.key.session.id = "99".into();
@@ -281,13 +281,13 @@ fn integer_totals_remain_exact_above_u64_without_float_rounding_or_reusing_login
 fn signed_native_elapsed_keeps_consistent_mars_and_positive_peers_but_withholds_only_the_age_sum() {
     let read = read();
     let mut first = request(read.observations[0].clone(), "0");
-    first.session_counters.writes = Some("2".into());
+    first.session_counters.writes = Some(culprit_model::Counter::new(2));
     native(&mut first).elapsed_ms = Some("-1".into());
     let mars = request(first.clone(), "1");
     let mut other = request(first.clone(), "0");
     other.key.session.id = "99".into();
-    other.session_counters.logical_reads = Some("7".into());
-    other.session_counters.writes = Some("3".into());
+    other.session_counters.logical_reads = Some(culprit_model::Counter::new(7));
+    other.session_counters.writes = Some(culprit_model::Counter::new(3));
     native(&mut other).elapsed_ms = Some("300000".into());
     let original = with_rows(read, vec![first, mars, other]);
     let analysis = report(&original);

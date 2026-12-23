@@ -58,7 +58,7 @@ impl OriginalFrame {
                     owner.grammar(),
                 )
             };
-            owner.request_counters.as_mut().unwrap().cpu_ms = Some("9007199254740993".into());
+            owner.request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(9_007_199_254_740_993));
             owner
         });
         let rows = std::iter::once(waiter.clone()).chain(owners).collect::<Vec<_>>();

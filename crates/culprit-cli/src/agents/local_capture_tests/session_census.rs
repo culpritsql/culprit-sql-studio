@@ -10,7 +10,7 @@ async fn actual_startup_mcp_route_reanalyzes_one_original_census_with_exact_valu
         let (source, rows) = session_census_evidence(case);
         let has_wide_native_session_count = rows.iter().any(|row| {
             matches!(row,
-            TelemetryRecord::Activity(row) if row.session_counters.logical_reads.as_deref() == Some("9007199254740993"))
+            TelemetryRecord::Activity(row) if row.session_counters.logical_reads == Some(culprit_model::Counter::new(9_007_199_254_740_993)))
         });
         let mut fixture = LocalCaptureFixture::activity(source.clone(), rows).await;
         let native = source.observation.activity().unwrap();

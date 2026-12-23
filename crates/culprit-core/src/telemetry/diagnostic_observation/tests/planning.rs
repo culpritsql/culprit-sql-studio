@@ -84,7 +84,7 @@ fn a_delayed_middle_parent_keeps_its_own_clock_and_counters_after_a_newer_baseli
     let middle = frame(2, vec![row.clone()], true);
     let second = observe(&middle, Some(&initial.checkpoint));
     row.elapsed_ms = Some("3".into());
-    row.request_counters.as_mut().unwrap().logical_reads = Some("99".into());
+    row.request_counters.as_mut().unwrap().logical_reads = Some(culprit_model::Counter::new(99));
     let latest = frame(3, vec![row], true);
     let third = observe(&latest, Some(&second.checkpoint));
     let restored = restore(&third.checkpoint);

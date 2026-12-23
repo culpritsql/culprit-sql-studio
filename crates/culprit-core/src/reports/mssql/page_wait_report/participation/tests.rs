@@ -259,7 +259,7 @@ fn later_frame_same_ids_or_changed_member_role_epoch_cannot_replace_original_par
     }
     let mut later_rows = fixture.rows.clone();
     later_rows[0].state = "running".into();
-    later_rows[0].request_counters.as_mut().unwrap().cpu_ms = Some("999".into());
+    later_rows[0].request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(999));
     assert!(
         fixture.explain_rows(&fixture.source, &later_rows, &references(&fixture.source, &later_rows), true).is_err()
     );
