@@ -2,10 +2,9 @@
 
 use crate::telemetry::*;
 use culprit_evidence::original_projection::state::reports::{SnapshotSources, invalid_receipt};
-use culprit_model::{Result, locate_error};
+use culprit_model::{GenericSection, Result, locate_error};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::resources::tempdb_metadata_memory::report as owner;
-use culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport;
 use culprit_protocol::NativeReadContext;
 
 pub struct TempdbMetadataMemoryEvidence<'a> {
@@ -16,14 +15,14 @@ pub struct TempdbMetadataMemoryEvidence<'a> {
 }
 
 /// A validated original body supplies both native scope and coverage; a current scan contributes no authority.
-pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TempdbMetadataMemoryReport> {
+pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GenericSection> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     SnapshotSources::All.interpret_local(read, explain_rows)
 }
 
-pub(crate) fn explain_rows(input: crate::evidence::OperationalRows<'_>) -> Result<TempdbMetadataMemoryReport> {
+pub(crate) fn explain_rows(input: crate::evidence::OperationalRows<'_>) -> Result<GenericSection> {
     let source = input.selected(crate::source_id::TEMPDB_METADATA_MEMORY)?;
     let context = input.source.snapshot_read_context().map_err(invalid_receipt)?;
     explain(TempdbMetadataMemoryEvidence {
@@ -35,7 +34,7 @@ pub(crate) fn explain_rows(input: crate::evidence::OperationalRows<'_>) -> Resul
     .map_err(invalid_receipt)
 }
 
-pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadataMemoryReport> {
+pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<GenericSection> {
     owner::validate_header(input.context, input.coverage, input.observations.len(), input.read_complete)?;
     let invalid = || CollectionStop::InvalidPage.error();
     let mut samples = Vec::with_capacity(input.observations.len());

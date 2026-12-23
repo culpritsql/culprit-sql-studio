@@ -1,24 +1,37 @@
 //! Native per-consumer reservation/usage points preserve unavailable values without a pressure or owner verdict.
 use std::collections::BTreeSet;
 
+use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
 use culprit_model::{
-    ErrorCode, ObservationBounds, Result, SourceState, StateSourceCoverage, locate_error,
-    native_counters::NativeCounterSet, t,
+    Counter, ErrorCode, GenericSection, ObservationBounds, Result, SectionBody, SectionCell, SectionEntry,
+    SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant, catalog_key,
+    locate_error, message, native_counters::NativeCounterSet,
 };
-use culprit_protocol::{NativeReadContext, ObservationReadContext};
+use culprit_protocol::NativeReadContext;
 
 use super::{
     MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer, TempdbMetadataFeature, invalid,
     tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
 };
 
-pub use culprit_mssql_portable::reports::memory::TempdbMetadataMemoryEntry;
-
-pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
-    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.tempdb_metadata_memory.title"));
-
-pub type TempdbMetadataMemoryReport =
-    culprit_mssql_portable::reports::memory::TempdbMetadataMemoryReport<culprit_protocol::ObservationReadContext>;
+pub const SECTION: GenericDecl = GenericDecl {
+    id: "tempdb_metadata_memory",
+    source: crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
+    title: SectionTitle::new(catalog_key!("view.tempdb_metadata_memory.title")),
+    invalid: catalog_key!("view.tempdb_metadata_memory.invalid"),
+    fields: &[
+        "source_rows",
+        "metadata_enabled",
+        "feature_observed_at",
+        "tempdb_created_without_offset",
+        "native_consumer_id",
+        "description",
+        "observed_at",
+        "allocated_bytes",
+        "used_bytes",
+    ],
+    reach: Reach::Report,
+};
 
 pub fn validate_header(
     context: &NativeReadContext,
@@ -42,7 +55,7 @@ pub fn explain_samples(
     coverage: &StateSourceCoverage,
     samples: &[(&str, &NativeCounterSet)],
     read_complete: bool,
-) -> Result<TempdbMetadataMemoryReport> {
+) -> Result<GenericSection> {
     validate_header(context, coverage, samples.len(), read_complete)?;
     let mut seen = BTreeSet::new();
     let mut native_point = None;
@@ -71,7 +84,7 @@ pub fn explain_samples(
         }
         native_point = Some(native.observed_at());
         database_created = Some(native.database_created());
-        entries.push(entry(row_key, &native)?);
+        entries.push(entry(&native)?);
     }
     if read_complete && !samples.is_empty() && profile.is_none() {
         return Err(locate_error!(invalid()));
@@ -90,87 +103,119 @@ pub fn explain_samples(
     } else {
         coverage.state
     };
-    let mut limitations = vec![
-        t!("view.tempdb_metadata_memory.limit.scope"),
-        t!("view.tempdb_metadata_memory.limit.point"),
-        t!("view.tempdb_metadata_memory.limit.owner"),
+    let limitations = [
+        Some(message!("ui.tempdb_metadata_memory.scope")),
+        Some(message!("view.tempdb_metadata_memory.limit.scope")),
+        Some(message!("view.tempdb_metadata_memory.limit.point")),
+        Some(message!("view.tempdb_metadata_memory.limit.owner")),
+        (source_state == SourceState::Partial).then(|| message!("view.tempdb_metadata_memory.limit.partial")),
     ];
-    if source_state == SourceState::Partial {
-        limitations.push(t!("view.tempdb_metadata_memory.limit.partial"));
-    }
-    if let Some(reason) = source_limitation(coverage) {
-        limitations.push(reason);
-    }
-    Ok(TempdbMetadataMemoryReport {
-        context: ObservationReadContext::Native { context: Box::new(context.clone()) },
-        native_source: coverage.clone(),
-        source_state,
-        read_complete,
-        metadata_enabled,
-        feature_observed_at: profile.as_ref().map(|profile| profile.observed_at().to_owned()),
-        tempdb_created_without_offset: profile
-            .as_ref()
-            .map(|profile| profile.database_created())
-            .or(database_created)
-            .map(str::to_owned),
-        native_rows: coverage.records,
-        observed_rows: samples.len().try_into().map_err(|_| locate_error!(invalid()))?,
-        title: REPORT_TITLE.display(),
-        summary: if metadata_enabled == Some(false) {
-            t!("view.tempdb_metadata_memory.summary.disabled")
-        } else if entries.is_empty() {
-            t!("view.tempdb_metadata_memory.summary.unavailable")
-        } else {
-            t!("view.tempdb_metadata_memory.summary.recorded")
-        },
-        limitations,
+    let summary = if metadata_enabled == Some(false) {
+        message!("view.tempdb_metadata_memory.summary.disabled")
+    } else if entries.is_empty() {
+        message!("view.tempdb_metadata_memory.summary.unavailable")
+    } else {
+        message!("view.tempdb_metadata_memory.summary.recorded")
+    };
+    let outcome = SourceOutcome {
+        source: SECTION.source_id(),
+        state: source_state,
+        reason: coverage
+            .failure_message(|error| match error {
+                ErrorCode::PermissionDenied => message!("view.tempdb_metadata_memory.source.denied"),
+                ErrorCode::Unsupported => message!("view.tempdb_metadata_memory.source.unsupported"),
+                _ => message!("view.tempdb_metadata_memory.source.failed"),
+            })
+            .map(Into::into),
+    };
+    let created = profile.as_ref().map(|profile| profile.database_created()).or(database_created);
+    let feature_observed_at = profile.as_ref().map(|profile| UtcInstant::parse(profile.observed_at())).transpose()?;
+    let body = SectionBody {
+        summary: Some(summary.into()),
+        values: vec![
+            // Source rows include the feature's own point, so they aren't a count of consumers.
+            SectionValue::new(
+                "source_rows",
+                message!("ui.replication.native_rows"),
+                Counter::new(coverage.records.into()),
+            ),
+            SectionValue::new(
+                "metadata_enabled",
+                message!("view.tempdb_metadata_memory.field.enabled"),
+                metadata_enabled.map(|enabled| SectionCell::Code { code: Counter::new(enabled.into()) }),
+            ),
+            SectionValue::new(
+                "feature_observed_at",
+                message!("view.tempdb_metadata_memory.field.feature_observed_at"),
+                feature_observed_at,
+            ),
+            SectionValue::new(
+                "tempdb_created_without_offset",
+                message!("view.tempdb_metadata_memory.field.created"),
+                created.map(|at| SectionCell::LocalTime { at: at.to_owned() }),
+            ),
+        ],
         entries,
-    })
+        ..Default::default()
+    };
+    let observed = samples.len().try_into().map_err(|_| locate_error!(invalid()))?;
+    let limitations = limitations.into_iter().flatten().map(Into::into).collect();
+    let mut section = SECTION.section(context.section_origin()?, &outcome, Some(observed), limitations, body);
+    let (from, until) = context.read_times()?;
+    read_between(&mut section, from, until);
+    Ok(section)
 }
 
-fn source_limitation(source: &StateSourceCoverage) -> Option<String> {
-    if let Some(stop) = source.stopped {
-        return Some(stop.error().message);
-    }
-    source.error_code.map(|error| match error {
-        ErrorCode::PermissionDenied => t!("view.tempdb_metadata_memory.source.denied"),
-        ErrorCode::Unsupported => t!("view.tempdb_metadata_memory.source.unsupported"),
-        _ => t!("view.tempdb_metadata_memory.source.failed"),
-    })
-}
-
-fn entry(observation_key: &str, native: &TempdbMetadataConsumer<'_>) -> Result<TempdbMetadataMemoryEntry> {
+fn entry(native: &TempdbMetadataConsumer<'_>) -> Result<SectionEntry> {
     let sample = native.sample();
     let explanation = if !native.usage_is_applicable() {
-        t!("view.tempdb_metadata_memory.usage.not_applicable")
+        message!("view.tempdb_metadata_memory.usage.not_applicable")
     } else {
         match (native.allocated_bytes(), native.used_bytes()) {
-            (Some(allocated), Some(used)) => {
-                if used > allocated {
-                    t!("view.tempdb_metadata_memory.usage.inconsistent")
-                } else if allocated == 0 {
-                    t!("view.tempdb_metadata_memory.usage.zero")
-                } else if used < allocated {
-                    t!("view.tempdb_metadata_memory.usage.reservation")
-                } else {
-                    t!("view.tempdb_metadata_memory.usage.used")
-                }
+            (Some(allocated), Some(used)) if used > allocated => {
+                message!("view.tempdb_metadata_memory.usage.inconsistent")
             }
-            _ => t!("view.tempdb_metadata_memory.usage.unknown"),
+            (Some(0), Some(_)) => message!("view.tempdb_metadata_memory.usage.zero"),
+            (Some(allocated), Some(used)) if used < allocated => {
+                message!("view.tempdb_metadata_memory.usage.reservation")
+            }
+            (Some(_), Some(_)) => message!("view.tempdb_metadata_memory.usage.used"),
+            _ => message!("view.tempdb_metadata_memory.usage.unknown"),
         }
     };
-    Ok(TempdbMetadataMemoryEntry {
-        observation_key: observation_key.to_owned(),
-        observed_at: native.observed_at().into(),
-        native_consumer_id: sample.identity.id.clone(),
-        native_type_code: native.native_type().to_string(),
-        native_type_name: sample.properties["memory_consumer_type_desc"].clone(),
-        description: sample.properties.get("memory_consumer_desc").cloned(),
-        allocated_bytes: native.allocated_bytes().map(|value| value.to_string()),
-        used_bytes: native.used_bytes().map(|value| value.to_string()),
-        explanation,
-        investigation: t!("view.tempdb_metadata_memory.investigate"),
-        verify: t!("view.tempdb_metadata_memory.verify"),
+    let private = |value: &String| SectionCell::private(SensitiveKind::NativeIdentity, value);
+    Ok(SectionEntry {
+        title: sample.properties["memory_consumer_type_desc"].as_str().into(),
+        explanation: explanation.into(),
+        values: vec![
+            SectionValue::new(
+                "native_consumer_id",
+                message!("view.tempdb_metadata_memory.field.consumer"),
+                private(&sample.identity.id),
+            ),
+            SectionValue::new(
+                "description",
+                message!("ui.tempdb_metadata_memory.consumer_description"),
+                sample.properties.get("memory_consumer_desc").map(private),
+            ),
+            SectionValue::new(
+                "observed_at",
+                message!("view.storage.field.observed_at"),
+                UtcInstant::parse(native.observed_at())?,
+            ),
+            SectionValue::new(
+                "allocated_bytes",
+                message!("view.tempdb_metadata_memory.field.reserved"),
+                native.allocated_bytes().map(Counter::new),
+            ),
+            SectionValue::new(
+                "used_bytes",
+                message!("view.tempdb_metadata_memory.field.used"),
+                native.used_bytes().map(Counter::new),
+            ),
+        ],
+        investigation: vec![message!("view.tempdb_metadata_memory.investigate").into()],
+        verification: vec![message!("view.tempdb_metadata_memory.verify").into()],
     })
 }
 
@@ -292,18 +337,24 @@ mod tests {
         let coverage =
             StateSourceCoverage::collected(crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(), 3);
         let report = explain_samples(&ctx, &coverage, &[(&fk, &feat), (&vk, &varheap), (&hk, &hash)], true).unwrap();
-        assert_eq!(report.metadata_enabled, Some(true));
-        assert_eq!(report.summary, t!("view.tempdb_metadata_memory.summary.recorded"));
-        assert_eq!(report.entries[0].explanation, t!("view.tempdb_metadata_memory.usage.reservation"));
-        assert_eq!(report.entries[1].explanation, t!("view.tempdb_metadata_memory.usage.not_applicable"));
+        assert_eq!(report.value("metadata_enabled").unwrap().shown(), "1");
+        assert_eq!(report.body.summary, Some(message!("view.tempdb_metadata_memory.summary.recorded").into()));
+        assert_eq!(
+            report.body.entries[0].explanation,
+            message!("view.tempdb_metadata_memory.usage.reservation").into()
+        );
+        assert_eq!(
+            report.body.entries[1].explanation,
+            message!("view.tempdb_metadata_memory.usage.not_applicable").into()
+        );
 
         let disabled = feature(Some(false), "2020-01-01T06:02:00Z");
         let dk = disabled.key().unwrap();
         let disabled_cov =
             StateSourceCoverage::collected(crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(), 1);
         let disabled_report = explain_samples(&ctx, &disabled_cov, &[(&dk, &disabled)], true).unwrap();
-        assert_eq!(disabled_report.metadata_enabled, Some(false));
-        assert_eq!(disabled_report.summary, t!("view.tempdb_metadata_memory.summary.disabled"));
+        assert_eq!(disabled_report.value("metadata_enabled").unwrap().shown(), "0");
+        assert_eq!(disabled_report.body.summary, Some(message!("view.tempdb_metadata_memory.summary.disabled").into()));
     }
 
     #[test]
@@ -315,7 +366,7 @@ mod tests {
             None,
         );
         let report = explain_samples(&ctx, &coverage, &[], true).unwrap();
-        assert!(report.limitations.contains(&t!("view.tempdb_metadata_memory.source.denied")));
-        assert_eq!(report.summary, t!("view.tempdb_metadata_memory.summary.unavailable"));
+        let denied = message!("view.tempdb_metadata_memory.source.denied").into();
+        assert_eq!(report.header.unavailable_reasons[0].message, denied);
     }
 }

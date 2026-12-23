@@ -4,7 +4,7 @@ use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, Error, ErrorCode, GenericSection, OwnerVisitor, OwnerWalkResult, Result,
     SectionBody, SectionCell, SectionEntry, SectionValue, SensitiveKind, SourceOutcome, SourceState,
-    StateSourceCoverage, UtcInstant, catalog_key,
+    StateSourceCoverage, catalog_key,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key,
     locate_error, message,
@@ -310,7 +310,8 @@ pub fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
         limitations.into_iter().flatten().map(Into::into).collect(),
         body,
     );
-    read_between(&mut section, UtcInstant::parse(&context.observed_from)?, UtcInstant::parse(&context.observed_until)?);
+    let (from, until) = context.read_times()?;
+    read_between(&mut section, from, until);
     Ok(section)
 }
 

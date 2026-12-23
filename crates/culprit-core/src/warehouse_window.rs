@@ -105,7 +105,7 @@ pub struct WindowMemoryClerkPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: culprit_mssql::resources::memory_clerks::report::MemoryClerkReport,
+    pub report: culprit_model::GenericSection,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

@@ -46,8 +46,6 @@ export const changeCapture = (snapshot: HasObservations): MssqlPayloadByKind["ch
   firstMssqlOf(snapshot, "change-capture") ?? { cdc: [], change_feed: [] };
 export const managedInstanceResources = (snapshot: HasObservations): MssqlPayloadByKind["managed-instance-resources"] | null =>
   firstMssqlOf(snapshot, "managed-instance-resources");
-export const tempdbMetadataMemory = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "tempdb-metadata-memory");
-export const memoryClerks = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "memory-clerks");
 export const indexedViews = (snapshot: HasObservations): MssqlIndexedViewCatalog | null => firstMssqlOf(snapshot, "indexed-views");
 export const memoryFailures = (snapshot: HasObservations): MemoryFailureSnapshot | null => firstMssqlOf(snapshot, "memory-failures");
 export const pageWaits = (snapshot: HasObservations): PageWaitSnapshot | null => firstMssqlOf(snapshot, "page-waits");

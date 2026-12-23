@@ -27,12 +27,12 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
 
     pub(super) fn memory_clerks(&mut self) -> Result<()> {
         let analysis = resources::memory_clerks_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::memory_clerks(&analysis.report))
+        self.output.emit(&analysis, || brief_text(&analysis.report))
     }
 
     pub(super) fn tempdb_metadata_memory(&mut self) -> Result<()> {
         let analysis = resources::tempdb_metadata_memory_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::tempdb_metadata_memory(&analysis.report))
+        self.output.emit(&analysis, || brief_text(&analysis.report))
     }
 
     pub(super) fn performance_counters(&mut self) -> Result<()> {

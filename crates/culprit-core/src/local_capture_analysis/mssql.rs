@@ -24,9 +24,8 @@ use culprit_mssql::{
     columnstore_rowgroups::ColumnstoreRowgroupReport, plan_cache::runtime::spills_report::CompletedSpillReport,
 };
 use culprit_mssql::{
-    configured_log_rates::ConfiguredLogRateReport,
-    query_store::compilation::report::CompilationReport,
-    resources::{instance::report::InstanceResourceReport, tempdb_metadata_memory::report::TempdbMetadataMemoryReport},
+    configured_log_rates::ConfiguredLogRateReport, query_store::compilation::report::CompilationReport,
+    resources::instance::report::InstanceResourceReport,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
@@ -71,7 +70,7 @@ native_analyses!(
         WaitCounters => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))]),
     },
     snapshots {
-        TempdbMetadataMemory(TempdbMetadataMemoryReport) => &[Dataset::Operational];
+        TempdbMetadataMemory(GenericSection) => &[Dataset::Operational];
             tempdb_metadata_memory(All, crate::analysis::tempdb_metadata_memory::explain_rows, admitted = tempdb_metadata_memory_in),
         PerformanceCounters(PerformanceCounterReport) => &[Dataset::Operational, Dataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))];
             performance_counters_in(All, performance_counters, owner = access),

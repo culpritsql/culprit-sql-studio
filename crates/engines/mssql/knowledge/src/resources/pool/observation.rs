@@ -82,25 +82,27 @@ pub enum MssqlPoolNativeScope {
     },
 }
 impl MssqlPoolNativeScope {
-    pub fn limitations(&self) -> Vec<String> {
-        let mut result = vec![culprit_model::t!("view.pool_operational.limit.scope")];
+    pub fn limitations(&self) -> Vec<culprit_model::i18n::Message> {
+        let mut result = vec![culprit_model::message!("view.pool_operational.limit.scope")];
         if let Self::Unavailable { reason } = self {
             result.push(match reason {
-                MssqlPoolNativeLimitation::UnqualifiedTier => culprit_model::t!("view.pool_operational.limit.tier"),
+                MssqlPoolNativeLimitation::UnqualifiedTier => {
+                    culprit_model::message!("view.pool_operational.limit.tier")
+                }
                 MssqlPoolNativeLimitation::VisibilityUnavailable => {
-                    culprit_model::t!("view.pool_operational.limit.visibility")
+                    culprit_model::message!("view.pool_operational.limit.visibility")
                 }
                 MssqlPoolNativeLimitation::ProcessEpochUnavailable => {
-                    culprit_model::t!("view.pool_operational.limit.epoch")
+                    culprit_model::message!("view.pool_operational.limit.epoch")
                 }
                 MssqlPoolNativeLimitation::ComputeMemberUnavailable => {
-                    culprit_model::t!("view.pool_operational.limit.member")
+                    culprit_model::message!("view.pool_operational.limit.member")
                 }
                 MssqlPoolNativeLimitation::MemberRosterUnavailable => {
-                    culprit_model::t!("view.pool_operational.limit.roster")
+                    culprit_model::message!("view.pool_operational.limit.roster")
                 }
                 MssqlPoolNativeLimitation::MemberRosterLimit => {
-                    culprit_model::t!("view.pool_operational.limit.roster_limit")
+                    culprit_model::message!("view.pool_operational.limit.roster_limit")
                 }
             });
         }

@@ -2,24 +2,23 @@
 use super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use culprit_model::{Roster, locate_error};
-use culprit_mssql::resources::memory_clerks::report::MemoryClerkReport;
+use culprit_model::{GenericSection, Roster, locate_error};
 
-pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<MemoryClerkReport>>> {
+pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
     memory_clerks_impl(capture, None)
 }
 
 pub fn memory_clerks_in(
     capture: &EvidenceCapture,
     roster: &Roster,
-) -> Result<CollectedResourceAnalysis<Box<MemoryClerkReport>>> {
+) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
     memory_clerks_impl(capture, Some(roster))
 }
 
 fn memory_clerks_impl(
     capture: &EvidenceCapture,
     roster: Option<&Roster>,
-) -> Result<CollectedResourceAnalysis<Box<MemoryClerkReport>>> {
+) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
     let input = CapturedState::selected(capture, SnapshotDataset::Operational, crate::source_id::MEMORY_CLERKS)?;
     if let Some(roster) = roster {
         roster.require(&capture.source().target.engine())?;

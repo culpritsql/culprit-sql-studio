@@ -520,12 +520,15 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
         .await;
         let xtp = crate::collected_resources::tempdb_metadata_memory(&xtp_cap).unwrap();
         if case == TempdbMetadataMemoryCase::Reserved {
-            assert_eq!(xtp.report.metadata_enabled, Some(true));
-            assert_eq!(xtp.report.entries.len(), 1);
-            assert_eq!(xtp.report.entries[0].explanation, t!("view.tempdb_metadata_memory.usage.reservation"));
+            assert_eq!(xtp.report.value("metadata_enabled").unwrap().shown(), "1");
+            assert_eq!(xtp.report.body.entries.len(), 1);
+            assert_eq!(
+                xtp.report.body.entries[0].explanation.text(),
+                t!("view.tempdb_metadata_memory.usage.reservation")
+            );
         } else {
-            assert_eq!(xtp.report.metadata_enabled, Some(false));
-            assert!(xtp.report.entries.is_empty());
+            assert_eq!(xtp.report.value("metadata_enabled").unwrap().shown(), "0");
+            assert!(xtp.report.body.entries.is_empty());
         }
     }
 

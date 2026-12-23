@@ -26,7 +26,6 @@ import {
   queryCompilation,
   storageRead as storageReadOf,
   taskSpace as taskSpaceRead,
-  tempdbMetadataMemory as tempdbMetadataReadOf,
 } from "./facts";
 import { instanceHealth } from "./InstanceHealth";
 import { memoryFailureReadIssue } from "./RetainedMemoryFailures";
@@ -73,13 +72,6 @@ export function mssqlHealthState(report: Report) {
   const managedInstanceResources = sectionBody(report, "native", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
   const fullTextPopulations = sectionBody(report, "native", "full_text_populations") ?? [];
-  const tempdbMetadataMemory = sectionBody(report, "native", "tempdb_metadata_memory");
-  const tempdbMetadataRead = tempdbMetadataReadOf(report.snapshot);
-  const tempdbMetadataRecorded = Boolean(tempdbMetadataRead) || sources.some((s) => s.source === SOURCE_IDS.TEMPDB_METADATA_MEMORY);
-  const tempdbMetadataIssue = observationReadIssue(SOURCE_IDS.TEMPDB_METADATA_MEMORY, sources, tempdbMetadataRecorded);
-  const memoryClerks = sectionBody(report, "native", "memory_clerks");
-  const memoryClerkRecorded = sources.some((s) => s.source === SOURCE_IDS.MEMORY_CLERKS);
-  const memoryClerkIssue = observationReadIssue(SOURCE_IDS.MEMORY_CLERKS, sources, memoryClerkRecorded);
   const pageServerReads = sectionBody(report, "native", "page_server_reads");
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);
@@ -98,8 +90,6 @@ export function mssqlHealthState(report: Report) {
     indexConfiguration, indexedViews, tableMemory,
     managedInstanceResources, managedInstanceResourcesRead,
     fullTextPopulations,
-    tempdbMetadataMemory, tempdbMetadataRead, tempdbMetadataRecorded, tempdbMetadataIssue,
-    memoryClerks, memoryClerkRecorded, memoryClerkIssue,
     pageServerReads, pageServerCarrier, pageServerIssue,
   };
 }
@@ -130,8 +120,7 @@ export const health = Object.freeze<HealthReader>({
       s.compilation && s.compilationReport, s.completedSpillRead, s.completedSpillReport,
       s.indexConfiguration.length > 0, s.indexedViews.length > 0, s.tableMemory.length > 0, s.fullTextPopulations.length > 0,
       s.managedInstanceResources, s.managedInstanceResourcesRead,
-      s.poolSettings, s.poolSettingsRead, s.memoryClerks, s.memoryClerkRecorded,
-      s.tempdbMetadataMemory, s.tempdbMetadataRead, s.tempdbMetadataRecorded,
+      s.poolSettings, s.poolSettingsRead,
       s.pageServerReads, s.pageServerCarrier,
     ].some(Boolean);
   },
@@ -141,7 +130,7 @@ export const health = Object.freeze<HealthReader>({
       s.memoryIssue, s.pageIssue, s.taskIssue, s.compilerAdmissionIssue,
       s.storageIssue, s.databasePropertiesIssue,
       s.cdcHistory.issue, s.changeFeedHistory.issue, s.compilationIssue, s.completedSpillIssue,
-      s.memoryClerkIssue, s.tempdbMetadataIssue, s.pageServerIssue,
+      s.pageServerIssue,
     ].some(Boolean);
   },
   extractCleanupReads: cleanupReads,

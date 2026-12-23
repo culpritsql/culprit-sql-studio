@@ -143,7 +143,7 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<S
 
 #[cfg(test)]
 mod tests {
-    use super::super::mssql::{database_properties, instance_resources, memory_clerks, performance_counters};
+    use super::super::mssql::{database_properties, instance_resources, performance_counters};
     use super::Snapshot;
     use crate::{source_id, telemetry};
     use culprit_model::EngineId;
@@ -181,7 +181,7 @@ mod tests {
             let reports = report.sections;
             assert!(reports.instance_resources().is_none());
             assert!(reports.performance_counters().unwrap_or_default().is_empty());
-            assert!(reports.memory_clerks().is_none());
+            assert!(reports.section("memory_clerks").is_none());
             assert!(reports.database_properties().is_none());
             assert!(reports.section(culprit_mssql::suspect_pages::SOURCE).is_none());
         }
@@ -273,14 +273,14 @@ mod tests {
         let unavailable = (
             instance_resources::explain(&mut raw).unwrap(),
             performance_counters::explain(&mut raw, access),
-            memory_clerks::explain(&mut raw).unwrap(),
+            crate::analysis::memory_clerks::explain_snapshot(&raw).unwrap().unwrap(),
             database_properties::explain(&mut raw, access).unwrap(),
             crate::analysis::suspect_pages::explain_snapshot(&raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
         assert_eq!(unavailable.1.len(), 1);
         assert_eq!(unavailable.1[0].source_state, Some(SourceState::Unavailable));
-        assert_eq!(unavailable.2.source_state, Some(SourceState::Unavailable));
+        assert_eq!(unavailable.2.header.status, culprit_model::SectionStatus::Unavailable);
         assert_eq!(unavailable.3.source_state, Some(SourceState::Unavailable));
         assert_eq!(unavailable.4.header.status, culprit_model::SectionStatus::Unavailable);
         let expected = serde_json::to_vec(&unavailable).unwrap();
@@ -292,7 +292,7 @@ mod tests {
             let actual = (
                 reports.instance_resources().unwrap(),
                 reports.performance_counters().unwrap_or_default(),
-                reports.memory_clerks().unwrap(),
+                reports.section("memory_clerks").unwrap(),
                 reports.database_properties().unwrap(),
                 section,
             );

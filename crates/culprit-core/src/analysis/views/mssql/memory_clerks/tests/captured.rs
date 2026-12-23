@@ -1,11 +1,11 @@
 use super::{
     CapturedOperationalRead, CollectionDescription, Snapshot, SnapshotDataset, SourceObservation, SourceState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, explain_snapshot, field, observation,
-    sample, snapshot,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, explain_snapshot, observation, sample,
+    snapshot,
 };
 use crate::analysis::views::mssql::memory_clerks::explain_captured;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision,
+    CaptureIdentity, CaptureRevision, SectionStatus,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
     runtime_measurement::MeasurementValue,
@@ -87,16 +87,13 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(raw.clone()))).unwrap();
     let decoded: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap().unwrap();
-    assert_eq!(report.context.as_ref().unwrap().native().unwrap().target, raw.description.target);
     let original_context = raw.context().unwrap();
-    assert_eq!(
-        report.context.as_ref().unwrap().bounds(),
-        (original_context.observed_from.as_str(), original_context.observed_until.as_str())
-    );
-    assert_eq!(report.native_rows, Some(2));
-    assert_eq!(report.observed_rows, 2);
-    assert_eq!(report.read_complete, Some(true));
-    assert_eq!(field(&report.entries[0], "pages_kb").value.as_deref(), Some("9007199254740993"));
+    assert_eq!(report.header.provenance, original_context.section_origin().unwrap());
+    assert_eq!(report.value("observed_from").unwrap().shown(), original_context.observed_from);
+    assert_eq!(report.value("observed_until").unwrap().shown(), original_context.observed_until);
+    assert_eq!(report.value("source_rows").unwrap().shown(), "2");
+    assert_eq!(report.header.observed_rows, Some(2));
+    assert_eq!(report.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
     let retained = crate::facts::mssql::memory_clerks(&decoded).unwrap();
     assert_eq!(retained.description.observation.snapshot().unwrap().records, 3);
     assert_eq!(retained.observations.len(), 3);
@@ -113,12 +110,12 @@ fn missing_original_clerk_bodies_retain_native_counts_and_other_source_positions
     raw.read_complete = false;
     assert!(raw.is_valid());
     let report = explain_captured(&raw).unwrap();
-    assert_eq!(report.source_state, Some(SourceState::Partial));
-    assert_eq!(report.native_source.as_ref().unwrap().state, SourceState::Collected);
-    assert_eq!((report.native_rows, report.observed_rows), (Some(2), 0));
+    assert_eq!(report.header.status, SectionStatus::Partial);
+    assert_eq!(report.value("source_rows").unwrap().shown(), "2");
+    assert_eq!(report.header.observed_rows, Some(0));
     assert_eq!(raw.origin.positions[0].row_ordinal, 2);
     assert_eq!(raw.observations[0].source, "unrelated original native source");
-    assert!(report.entries.is_empty());
+    assert!(report.body.entries.is_empty());
 }
 
 #[test]
@@ -132,7 +129,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.sections.memory_clerks().is_none());
+    assert_eq!(report.sections.section("memory_clerks").unwrap().header.status, SectionStatus::Unavailable);
     assert!(
         report
             .snapshot
@@ -205,15 +202,14 @@ fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_in
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
     let report = explain_snapshot(&shared).unwrap().unwrap();
-    assert_eq!(report.source_state, Some(SourceState::Unavailable));
-    assert!(report.entries.is_empty());
-    assert!(report.native_rows.is_none());
-    assert!(report.context.is_none());
+    assert_eq!(report.header.status, SectionStatus::Unavailable);
+    assert!(report.body.entries.is_empty());
+    assert!(report.body.values.is_empty());
     let repeated = {
         let snapshot: &crate::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
-    assert_eq!(explain_snapshot(&repeated).unwrap().unwrap().source_state, Some(SourceState::Unavailable));
+    assert_eq!(explain_snapshot(&repeated).unwrap().unwrap().header.status, SectionStatus::Unavailable);
     assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap());
 }

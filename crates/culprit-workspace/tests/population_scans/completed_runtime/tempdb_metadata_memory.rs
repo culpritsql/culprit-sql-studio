@@ -5,6 +5,7 @@ use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use culprit_core::Report;
 use culprit_model::{
+    SectionStatus,
     coverage::SourceState,
     error_detail::{CollectionStop, DeliveryProblem},
     identity::SharedResourceKind,
@@ -19,23 +20,15 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     let context = read.context().unwrap();
     assert!(matches!(&context.target, CollectionTarget::Shared(owner) if owner.kind==SharedResourceKind::Instance));
     assert!(matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-    let view = report.sections.tempdb_metadata_memory().unwrap();
-    assert_eq!(view.context.native(), Some(&context));
-    assert_eq!(view.native_rows, source.observation.snapshot().unwrap().sources[0].records);
-    assert_eq!(view.observed_rows, view.native_rows);
-    assert_eq!(view.feature_observed_at.as_deref(), Some("2020-01-01T12:00:00.2Z"));
+    let view = report.sections.section("tempdb_metadata_memory").unwrap();
+    assert_eq!(view.value("observed_from").unwrap().shown(), context.observed_from);
+    let rows = source.observation.snapshot().unwrap().sources[0].records;
+    assert_eq!(view.value("source_rows"), Some(&culprit_model::Counter::new(rows.into()).into()));
+    assert_eq!(view.header.observed_rows, Some(rows));
+    assert_eq!(view.value("feature_observed_at").unwrap().shown(), "2020-01-01T12:00:00.2Z");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
     let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
     assert_eq!(culprit_core::facts::mssql::tempdb_metadata_memory(retained), Some(read));
-    assert_eq!(
-        *culprit_workspace::reports::displayed_detail(
-            &serde_json::to_value(culprit_workspace::reports::display(report)).unwrap(),
-            "native",
-            "tempdb_metadata_memory"
-        )
-        .unwrap(),
-        serde_json::to_value(view).unwrap()
-    );
 }
 
 #[tokio::test]
@@ -60,7 +53,7 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
         assert_original(&report, &source);
         assert!(report.snapshot.identity.is_none());
-        assert_eq!(report.sections.tempdb_metadata_memory(), Some(expected.as_ref()));
+        assert_eq!(report.sections.section("tempdb_metadata_memory").unwrap().body, expected.body);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = report.snapshot.id.clone();
@@ -154,8 +147,8 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
         culprit_core::analysis::analyze_admitted(shared.clone(), &[], roster, owner)
             .unwrap()
             .sections
-            .tempdb_metadata_memory()
-            .is_none()
+            .section("tempdb_metadata_memory")
+            .is_some_and(|section| section.header.status == SectionStatus::Unavailable)
     );
     let again = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&shared, roster, owner).unwrap(),

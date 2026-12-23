@@ -253,7 +253,7 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
     assert_eq!(projected.storage.len(), 1);
     assert!(projected.storage[0].report.file_summary.is_some());
     assert_eq!(projected.memory_clerks.len(), 1);
-    assert!(!projected.memory_clerks[0].report.entries.is_empty());
+    assert!(!projected.memory_clerks[0].report.body.entries.is_empty());
     assert_eq!(projected.memory_grants.len(), 1);
     assert_eq!(projected.memory_grants[0].kind, WindowMemoryGrantKind::RequestGrants);
     assert_eq!(projected.spills.len(), 1);

@@ -13,11 +13,9 @@ mod backup_history;
 mod change_capture;
 mod columnstore_rowgroups;
 mod full_text_populations;
-mod memory_clerks;
 mod table_full_text;
 mod table_memory;
 mod table_temporal;
-mod tempdb_metadata_memory;
 
 use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 
@@ -88,7 +86,7 @@ pub(super) fn snapshot_with(
         }
         MssqlSnapshotReport::TempdbMetadataMemory(report) => {
             super::requires_query_grant(policy)?;
-            tempdb_metadata_memory::value(analysis, report)
+            brief_json(report)
         }
         MssqlSnapshotReport::InstanceResources(report) => match policy {
             Some(policy) => wire::instance_resources::value_with(report, policy, masker),
@@ -365,7 +363,7 @@ pub(super) fn captured_with(
         MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured_with(&analysis, policy)?,
         MssqlCapturedAnalysis::MemoryClerks(analysis) => {
             super::requires_query_grant(policy)?;
-            memory_clerks::captured(&analysis)?
+            captured_section("memory_clerks", analysis.report(), analysis.original())
         }
         MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => {
             super::requires_query_grant(policy)?;

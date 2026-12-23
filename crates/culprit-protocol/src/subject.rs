@@ -317,6 +317,11 @@ pub struct NativeReadContext {
 }
 
 impl NativeReadContext {
+    pub fn read_times(&self) -> Result<(culprit_model::UtcInstant, culprit_model::UtcInstant)> {
+        let time = culprit_model::UtcInstant::parse;
+        Ok((time(&self.observed_from)?, time(&self.observed_until)?))
+    }
+
     /// Where a section comes from when it explains one original read. A scan puts its own origin there.
     pub fn section_origin(&self) -> Result<culprit_model::SectionProvenance> {
         Ok(culprit_model::SectionProvenance {

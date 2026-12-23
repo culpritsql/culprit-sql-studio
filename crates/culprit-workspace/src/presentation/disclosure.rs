@@ -515,8 +515,6 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 | NativeDetail::InstanceResources(_)
                 | NativeDetail::Storage(_)
                 | NativeDetail::PerformanceCounters(_)
-                | NativeDetail::MemoryClerks(_)
-                | NativeDetail::TempdbMetadataMemory(_)
                 | NativeDetail::TableMemory(_)
                 | NativeDetail::GroupReplication(_)
                 | NativeDetail::Galera(_)

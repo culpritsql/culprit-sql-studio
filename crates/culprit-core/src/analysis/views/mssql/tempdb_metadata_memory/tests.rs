@@ -1,6 +1,5 @@
-use super::{TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain};
-use culprit_model::coverage::SourceState;
-use culprit_model::{ErrorCode, MeasurementScope, t};
+use super::{TempdbMetadataMemoryEvidence, explain};
+use culprit_model::{Counter, ErrorCode, GenericSection, MeasurementScope, SectionCell, SectionStatus, message};
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
@@ -106,7 +105,7 @@ fn coverage(records: u32, complete: bool) -> StateSourceCoverage {
     StateSourceCoverage::observed(crate::source_id::TEMPDB_METADATA_MEMORY.into(), records, complete)
 }
 
-fn report(rows: &[crate::Observation], complete: bool) -> TempdbMetadataMemoryReport {
+fn report(rows: &[crate::Observation], complete: bool) -> GenericSection {
     explain(TempdbMetadataMemoryEvidence {
         context: &context(),
         coverage: &coverage(rows.len() as u32, complete),
@@ -128,18 +127,16 @@ fn actual_feature_and_consumer_points_distinguish_reservation_usage_and_zero_wit
         let rows = rows(vec![feature(Some(true)), consumer(Some(allocated), Some(used))]);
         let original = serde_json::to_value(&rows).unwrap();
         let report = report(&rows, true);
-        assert_eq!(report.metadata_enabled, Some(true));
-        assert_eq!(report.feature_observed_at.as_deref(), Some("2020-01-01T06:02:00Z"));
-        assert_eq!(report.entries[0].observed_at, "2020-01-01T06:02:00.5Z");
-        assert_eq!(report.entries[0].allocated_bytes, Some(allocated.to_string()));
-        assert_eq!(report.entries[0].used_bytes, Some(used.to_string()));
-        assert_eq!(report.entries[0].explanation, culprit_model::i18n::t(key, &[]));
-        assert_eq!(report.entries[0].observation_key, rows[1].key);
+        assert_eq!(report.value("metadata_enabled").unwrap().shown(), "1");
+        assert_eq!(report.value("feature_observed_at").unwrap().shown(), "2020-01-01T06:02:00Z");
+        let entry = &report.body.entries[0];
+        assert_eq!(entry.value("observed_at").unwrap().shown(), "2020-01-01T06:02:00.5Z");
+        assert_eq!(entry.value("allocated_bytes"), Some(&Counter::new(allocated).into()));
+        assert_eq!(entry.value("used_bytes"), Some(&Counter::new(used).into()));
+        assert_eq!(entry.explanation.text(), culprit_model::i18n::t(key, &[]));
         assert_eq!(serde_json::to_value(&rows).unwrap(), original);
-        let json = serde_json::to_value(&report).unwrap();
-        for absent in ["severity", "cause", "fix_sql", "free_bytes", "reclaimable_bytes", "rate"] {
-            assert!(json.get(absent).is_none());
-            assert!(json["entries"][0].get(absent).is_none());
+        for absent in ["free_bytes", "reclaimable_bytes", "rate"] {
+            assert!(report.value(absent).is_none() && entry.value(absent).is_none());
         }
     }
 }
@@ -147,29 +144,30 @@ fn actual_feature_and_consumer_points_distinguish_reservation_usage_and_zero_wit
 #[test]
 fn native_feature_off_null_and_missing_consumer_data_remain_distinct_without_a_healthy_zero() {
     let off = report(&rows(vec![feature(Some(false))]), true);
-    assert_eq!(off.metadata_enabled, Some(false));
-    assert!(off.entries.is_empty());
-    assert_eq!(off.summary, t!("view.tempdb_metadata_memory.summary.disabled"));
+    assert_eq!(off.value("metadata_enabled").unwrap().shown(), "0");
+    assert!(off.body.entries.is_empty());
+    assert_eq!(off.body.summary, Some(message!("view.tempdb_metadata_memory.summary.disabled").into()));
     let unknown = report(&rows(vec![feature(None)]), false);
-    assert_eq!(unknown.metadata_enabled, None);
-    assert_eq!(unknown.source_state, SourceState::Partial);
-    assert_eq!(unknown.summary, t!("view.tempdb_metadata_memory.summary.unavailable"));
+    assert_eq!(unknown.value("metadata_enabled"), Some(&SectionCell::Missing));
+    assert_eq!(unknown.header.status, SectionStatus::Partial);
+    assert_eq!(unknown.body.summary, Some(message!("view.tempdb_metadata_memory.summary.unavailable").into()));
     let no_consumers = report(&rows(vec![feature(Some(true))]), true);
-    assert_eq!(no_consumers.metadata_enabled, Some(true));
-    assert_eq!(no_consumers.summary, t!("view.tempdb_metadata_memory.summary.unavailable"));
-    assert!(no_consumers.entries.is_empty());
+    assert_eq!(no_consumers.value("metadata_enabled").unwrap().shown(), "1");
+    assert_eq!(no_consumers.body.summary, Some(message!("view.tempdb_metadata_memory.summary.unavailable").into()));
+    assert!(no_consumers.body.entries.is_empty());
     let empty = report(&[], true);
-    assert!(empty.entries.is_empty() && empty.metadata_enabled.is_none());
-    assert_eq!(empty.summary, t!("view.tempdb_metadata_memory.summary.unavailable"));
+    assert!(empty.body.entries.is_empty());
+    assert_eq!(empty.value("metadata_enabled"), Some(&SectionCell::Missing));
+    assert_eq!(empty.body.summary, Some(message!("view.tempdb_metadata_memory.summary.unavailable").into()));
 }
 
 #[test]
 fn native_null_and_unsupported_usage_semantics_preserve_known_reservation_without_inventing_used_bytes() {
     for (allocated, used) in [(None, Some(4096)), (Some(8192), None)] {
         let report = report(&rows(vec![feature(Some(true)), consumer(allocated, used)]), true);
-        assert_eq!(report.entries[0].allocated_bytes, allocated.map(|value| value.to_string()));
-        assert_eq!(report.entries[0].used_bytes, used.map(|value| value.to_string()));
-        assert_eq!(report.entries[0].explanation, t!("view.tempdb_metadata_memory.usage.unknown"));
+        assert_eq!(report.body.entries[0].value("allocated_bytes"), Some(&allocated.map(Counter::new).into()));
+        assert_eq!(report.body.entries[0].value("used_bytes"), Some(&used.map(Counter::new).into()));
+        assert_eq!(report.body.entries[0].explanation, message!("view.tempdb_metadata_memory.usage.unknown").into());
     }
     for (code, name) in [(4, "PGPOOL"), (9, "FUTURE")] {
         let mut sample = consumer(Some(8192), None);
@@ -179,10 +177,13 @@ fn native_null_and_unsupported_usage_semantics_preserve_known_reservation_withou
         sample.properties.insert("native_used_bytes".into(), "4096".into());
         let rows = rows(vec![feature(Some(true)), sample]);
         let report = report(&rows, true);
-        assert_eq!(report.entries[0].allocated_bytes.as_deref(), Some("8192"));
-        assert_eq!(report.entries[0].used_bytes, None);
-        assert_eq!(report.entries[0].native_type_code, code.to_string());
-        assert_eq!(report.entries[0].explanation, t!("view.tempdb_metadata_memory.usage.not_applicable"));
+        assert_eq!(report.body.entries[0].title, name.into());
+        assert_eq!(report.body.entries[0].value("allocated_bytes").unwrap().shown(), "8192");
+        assert_eq!(report.body.entries[0].value("used_bytes"), Some(&SectionCell::Missing));
+        assert_eq!(
+            report.body.entries[0].explanation,
+            message!("view.tempdb_metadata_memory.usage.not_applicable").into()
+        );
         assert!(serde_json::to_string(&rows).unwrap().contains("native_used_bytes"));
     }
 }
@@ -191,9 +192,9 @@ fn native_null_and_unsupported_usage_semantics_preserve_known_reservation_withou
 fn partial_source_or_archive_visibility_retains_positive_consumers_and_independent_counts() {
     let rows = rows(vec![feature(Some(true)), consumer(Some(8192), Some(4096))]);
     let partial = report(&rows, false);
-    assert_eq!(partial.source_state, SourceState::Partial);
-    assert_eq!(partial.entries.len(), 1);
-    assert!(partial.limitations.contains(&t!("view.tempdb_metadata_memory.limit.partial")));
+    assert_eq!(partial.header.status, SectionStatus::Partial);
+    assert_eq!(partial.body.entries.len(), 1);
+    assert!(partial.header.limitations.contains(&message!("view.tempdb_metadata_memory.limit.partial").into()));
     let source = coverage(2, true);
     let captured = explain(TempdbMetadataMemoryEvidence {
         context: &context(),
@@ -202,10 +203,15 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
         read_complete: false,
     })
     .unwrap();
-    assert_eq!(captured.metadata_enabled, Some(true), "the actual consumer also reports native feature state");
-    assert!(captured.feature_observed_at.is_none());
-    assert_eq!((captured.native_rows, captured.observed_rows, captured.entries.len()), (2, 1, 1));
-    assert_eq!(captured.source_state, SourceState::Partial);
+    assert_eq!(
+        captured.value("metadata_enabled").unwrap().shown(),
+        "1",
+        "the actual consumer also reports native feature state"
+    );
+    assert_eq!(captured.value("feature_observed_at"), Some(&SectionCell::Missing));
+    assert_eq!(captured.value("source_rows").unwrap().shown(), "2");
+    assert_eq!((captured.header.observed_rows, captured.body.entries.len()), (Some(1), 1));
+    assert_eq!(captured.header.status, SectionStatus::Partial);
     assert!(
         explain(TempdbMetadataMemoryEvidence {
             context: &context(),
@@ -244,9 +250,9 @@ fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_
 fn source_failures_explain_missing_consumers_without_erasing_an_independent_native_feature_point() {
     let native = rows(vec![feature(Some(true))]);
     for (error, expected) in [
-        (ErrorCode::PermissionDenied, t!("view.tempdb_metadata_memory.source.denied")),
-        (ErrorCode::Unsupported, t!("view.tempdb_metadata_memory.source.unsupported")),
-        (ErrorCode::QueryFailed, t!("view.tempdb_metadata_memory.source.failed")),
+        (ErrorCode::PermissionDenied, message!("view.tempdb_metadata_memory.source.denied")),
+        (ErrorCode::Unsupported, message!("view.tempdb_metadata_memory.source.unsupported")),
+        (ErrorCode::QueryFailed, message!("view.tempdb_metadata_memory.source.failed")),
     ] {
         for retained_feature in [false, true] {
             let mut source = if retained_feature {
@@ -263,10 +269,11 @@ fn source_failures_explain_missing_consumers_without_erasing_an_independent_nati
                 read_complete: true,
             })
             .unwrap();
-            assert!(report.limitations.contains(&expected));
-            assert_eq!(report.native_source, source);
-            assert_eq!(report.metadata_enabled, retained_feature.then_some(true));
-            assert!(report.entries.is_empty(), "failed visibility cannot become measured zero consumer usage");
+            let reasons = report.header.unavailable_reasons.iter().map(|reason| &reason.message);
+            assert!(reasons.chain(&report.header.limitations).any(|text| *text == expected.clone().into()));
+            assert_eq!(report.header.sources[0].state, Some(source.state));
+            assert_eq!(report.value("metadata_enabled").is_some(), retained_feature);
+            assert!(report.body.entries.is_empty(), "failed visibility cannot become measured zero consumer usage");
         }
     }
 }
@@ -284,11 +291,9 @@ fn a_recorded_stop_keeps_its_specific_lifecycle_reason_instead_of_a_generic_read
             read_complete: true,
         })
         .unwrap();
-        assert!(report.limitations.contains(&error.message));
-        assert!(!report.limitations.contains(&t!("view.tempdb_metadata_memory.source.failed")));
-        assert_eq!(report.native_source.stopped, Some(stop));
-        assert_eq!(report.metadata_enabled, None);
-        assert!(report.entries.is_empty());
+        assert_eq!(report.header.unavailable_reasons[0].message, stop.message().into());
+        assert_eq!(report.value("metadata_enabled"), None);
+        assert!(report.body.entries.is_empty());
     }
 }
 

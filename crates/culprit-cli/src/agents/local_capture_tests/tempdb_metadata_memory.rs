@@ -3,7 +3,6 @@ use culprit_model::coverage::StateSourceCoverage;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::TempdbMetadataMemoryCase;
 use culprit_workspace::fixture_admission::recorded::tempdb_metadata_memory_evidence;
-use serde_json::Value;
 
 #[tokio::test]
 async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evidence_without_source_calls_or_private_proof()
@@ -38,25 +37,32 @@ async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evi
         assert_eq!(value["native_scope_qualified"], true);
         assert_eq!(value["local_verification_bytes"], fixture.original_bytes());
         let report = &value["tempdb_metadata_memory"];
-        assert_eq!(report["native_source"]["state"], json!(expected.state));
-        assert_eq!(report["native_rows"], expected.records);
-        assert_eq!(report["observed_rows"], expected.records);
-        assert_eq!(report["read_complete"], true);
-        assert_eq!(report["tempdb_created_without_offset"], "2020-01-01T14:00:00.003");
-        assert_eq!(report["feature_observed_at"], "2020-01-01T12:00:00.2Z");
+        assert_eq!(report["header"]["sources"][0]["state"], json!(expected.state));
+        assert_eq!(report["header"]["observed_rows"], expected.records);
+        let shown = |key| section_cell(&report["body"], key).unwrap();
+        assert_eq!(shown("source_rows"), json!({"kind":"counter","value":expected.records.to_string()}));
+        assert_eq!(shown("tempdb_created_without_offset"), json!({"kind":"local-time","at":"2020-01-01T14:00:00.003"}));
+        assert_eq!(shown("feature_observed_at"), json!({"kind":"time","at":"2020-01-01T12:00:00.2Z"}));
         if matches!(case, TempdbMetadataMemoryCase::Reserved | TempdbMetadataMemoryCase::NativePartial) {
-            assert_eq!(report["metadata_enabled"], true);
-            assert_eq!(report["entries"][0]["allocated_bytes"], "9007199254740993");
-            assert_eq!(report["entries"][0]["used_bytes"], "9007199254740992");
-            assert_eq!(report["entries"][0]["observed_at"], "2020-01-01T12:00:00.5Z");
-            for field in ["explanation", "investigation", "verify"] {
-                assert!(report["entries"][0][field].as_str().is_some_and(|text| !text.is_empty()));
+            assert_eq!(shown("metadata_enabled"), json!({"kind":"code","code":"1"}));
+            let entry = &report["body"]["entries"][0];
+            for (key, bytes) in [("allocated_bytes", "9007199254740993"), ("used_bytes", "9007199254740992")] {
+                assert_eq!(section_cell(entry, key).unwrap(), json!({"kind":"counter","value":bytes}));
+            }
+            assert_eq!(
+                section_cell(entry, "observed_at").unwrap(),
+                json!({"kind":"time","at":"2020-01-01T12:00:00.5Z"})
+            );
+            assert!(entry["explanation"]["text"].as_str().is_some_and(|text| !text.is_empty()));
+            for advice in ["investigation", "verification"] {
+                assert_eq!(entry[advice].as_array().unwrap().len(), 1);
             }
         } else {
-            assert!(report["entries"].as_array().unwrap().is_empty());
+            assert!(report["body"]["entries"].as_array().unwrap().is_empty());
+            let disabled = case == TempdbMetadataMemoryCase::Disabled;
             assert_eq!(
-                report["metadata_enabled"],
-                if case == TempdbMetadataMemoryCase::Disabled { json!(false) } else { Value::Null }
+                shown("metadata_enabled"),
+                if disabled { json!({"kind":"code","code":"0"}) } else { json!({"kind":"missing"}) }
             );
         }
         let text = value.to_string();
@@ -121,13 +127,9 @@ async fn metadata_local_action_caps_five_consumers_without_changing_native_count
     assert!(!error, "{value}");
     let report = &value["tempdb_metadata_memory"];
     assert_eq!(value["native_rows"], 9, "the full original also retains its independent native counter");
-    assert_eq!(report["native_rows"], 8, "one feature point plus seven consumers");
-    assert_eq!(report["observed_rows"], 8);
-    assert_eq!(report["entries_available"], 7);
-    assert_eq!(report["entries_presented"], 5);
-    assert_eq!(report["entries_omitted"], 2);
-    assert_eq!(report["entries_limited"], true);
-    assert_eq!(report["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(report["header"]["observed_rows"], 8, "one feature point plus seven consumers");
+    assert_eq!(report["entries"], json!({"available":7,"presented":5}));
+    assert_eq!(report["body"]["entries"].as_array().unwrap().len(), 5);
     assert!(!value.to_string().contains("consumer-5"));
     assert!(!value.to_string().contains("consumer-6"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);

@@ -4,15 +4,14 @@ use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     error_detail::DeliveryProblem, identity::SharedResourceKind, runtime_measurement::MeasurementValue,
 };
-use culprit_protocol::{CollectionTarget, ObservationReadContext, TelemetryStream};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_model::{MeasurementScope, SectionCell, SectionStatus, coverage::SourceState};
 use culprit_workspace::collected_resources;
-use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[tokio::test]
 async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts_nodes_and_allocation_unknowns() {
@@ -27,15 +26,9 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
         let CollectionTarget::Shared(instance) = &source.target else { panic!("native shared clerk source") };
         assert_eq!(instance.kind, SharedResourceKind::Instance);
         assert_eq!(source.target.database(), None);
-        let Some(ObservationReadContext::Native { context }) = &analysis.report.context else {
-            panic!("original native context")
-        };
-        assert_eq!(context.target, source.target);
-        assert_eq!(context.partition, source.partition);
-        assert_eq!(
-            (context.observed_from.as_str(), context.observed_until.as_str()),
-            ("2020-01-01T12:00:00.000000001Z", "2020-01-01T12:00:00.000000009Z")
-        );
+        let shown = |key: &str| analysis.report.value(key).map(SectionCell::shown);
+        assert_eq!(shown("observed_from").as_deref(), Some("2020-01-01T12:00:00.000000001Z"));
+        assert_eq!(shown("observed_until").as_deref(), Some("2020-01-01T12:00:00.000000009Z"));
         assert_eq!(analysis.context.records.len(), records.len());
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let context = source.snapshot_read_context().unwrap();
@@ -54,54 +47,31 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
         })
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
-        assert_eq!(analysis.report.native_rows, Some(coverage.records));
-        assert_eq!(analysis.report.native_source.as_ref(), Some(coverage));
-        assert_eq!(analysis.report.observed_rows, coverage.records);
-        assert_eq!(analysis.report.read_complete, Some(true));
-        assert_eq!(analysis.report.source_state, Some(coverage.state));
-        assert!(analysis.report.entries.iter().all(|entry| entry.scope == MeasurementScope::Server));
+        assert_eq!(analysis.report.header.sources[0].state, Some(coverage.state));
+        let read = coverage.state != SourceState::Unavailable;
+        assert_eq!(shown("source_rows"), read.then(|| coverage.records.to_string()));
+        let entries = &analysis.report.body.entries;
         if matches!(case, MemoryClerkCase::Exact | MemoryClerkCase::SharedInstance) {
-            assert_eq!(analysis.report.entries.len(), 2);
-            assert_ne!(analysis.report.entries[0].observation_key, analysis.report.entries[1].observation_key);
-            assert!(analysis.report.entries.iter().all(|entry| entry.fields.len() == 9));
-            for entry in &analysis.report.entries {
-                assert_eq!(
-                    entry.fields.iter().find(|field| field.key == "pages_kb").unwrap().value.as_deref(),
-                    Some("9007199254740993")
-                );
-                assert_eq!(
-                    entry.fields.iter().find(|field| field.key == "shared_memory_reserved_kb").unwrap().value,
-                    None
-                );
-                assert_eq!(
-                    entry
-                        .fields
-                        .iter()
-                        .find(|field| field.key == "shared_memory_committed_kb")
-                        .unwrap()
-                        .value
-                        .as_deref(),
-                    Some("0")
-                );
+            assert_eq!(entries.len(), 2);
+            assert_ne!(entries[0].values, entries[1].values);
+            for entry in entries {
+                assert_eq!(entry.values.len(), 11);
+                assert_eq!(entry.value("pages_kb").unwrap().shown(), "9007199254740993");
+                assert_eq!(entry.value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
+                assert_eq!(entry.value("shared_memory_committed_kb").unwrap().shown(), "0");
             }
         }
+        let measured = |entry: &culprit_model::SectionEntry| {
+            let named = ["name", "memory_node_id", "clerk_count"];
+            let cells = entry.values.iter().filter(|value| !named.contains(&value.key.as_str()));
+            cells.map(|value| value.cell.clone()).collect::<Vec<_>>()
+        };
         if case == MemoryClerkCase::Unreported {
-            assert!(
-                analysis
-                    .report
-                    .entries
-                    .iter()
-                    .all(|entry| entry.fields.iter().all(|field| field.key == "clerk_count" || field.value.is_none()))
-            );
+            assert!(entries.iter().flat_map(measured).all(|cell| cell == SectionCell::Missing));
         }
         if case == MemoryClerkCase::MeasuredZero {
-            assert!(analysis.report.entries.iter().all(|entry| {
-                entry
-                    .fields
-                    .iter()
-                    .filter(|field| field.key != "clerk_count")
-                    .all(|field| field.value.as_deref().is_none_or(|value| value == "0"))
-            }));
+            let zero = SectionCell::from(culprit_model::Counter::new(0));
+            assert!(entries.iter().flat_map(measured).all(|cell| cell == SectionCell::Missing || cell == zero));
         }
         assert_eq!(fixture.recovery_object_reads(), opened);
         assert_eq!(capture.metrics().recovery_objects, 0);
@@ -122,11 +92,10 @@ async fn missing_all_clerk_bodies_remains_a_gap_with_original_native_count_and_u
     let analysis = collected_resources::memory_clerks(&capture).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), 1);
-    assert_eq!(analysis.report.native_rows, Some(2));
-    assert_eq!(analysis.report.observed_rows, 0);
-    assert_eq!(analysis.report.read_complete, Some(false));
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-    assert!(analysis.report.entries.is_empty());
+    assert_eq!(analysis.report.value("source_rows").unwrap().shown(), "2");
+    assert_eq!(analysis.report.header.observed_rows, Some(0));
+    assert_eq!(analysis.report.header.status, SectionStatus::Partial);
+    assert!(analysis.report.body.entries.is_empty());
     assert_eq!(fixture.recovery_object_reads(), opened);
 }
 
@@ -217,39 +186,4 @@ async fn controlled_database_clerk_captures_cannot_be_promoted_to_shared_instanc
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
-}
-
-#[tokio::test]
-async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_absent_report() {
-    let snapshot: culprit_core::SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    let mut report = {
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    };
-    assert!(report.sections.memory_clerks().is_none());
-    assert!(
-        culprit_workspace::reports::displayed_detail(
-            &serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap(),
-            "native",
-            "memory_clerks"
-        )
-        .is_none()
-    );
-
-    let (source, records) =
-        crate::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let fixture = Fixture::new(source, records).await;
-    let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis = collected_resources::memory_clerks(&capture).unwrap();
-    let expected = serde_json::to_value(&analysis.report).unwrap();
-    report.put_native_fixture(culprit_core::NativeDetail::MemoryClerks(analysis.report));
-    let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
-    assert_eq!(*culprit_workspace::reports::displayed_detail(&display, "native", "memory_clerks").unwrap(), expected);
-    assert_eq!(
-        culprit_workspace::reports::displayed_detail(&display, "native", "memory_clerks").unwrap()["entries"][0]["fields"]
-            [1]["value"],
-        "9007199254740993"
-    );
 }

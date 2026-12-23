@@ -1,36 +1,54 @@
 //! Native allocation dimensions remain separate exact gauges, without pressure or statement ownership.
 use std::collections::BTreeSet;
 
+use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
 use culprit_model::{
-    Error, LocalizedText, MeasurementScope, ResetMarker, Result, SourceOutcome, SourceState, StateSourceCoverage,
+    Counter, Error, GenericSection, LocalizedText, MeasurementScope, ResetMarker, Result, SectionBody, SectionCell,
+    SectionEntry, SectionProvenance, SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage,
+    catalog_key,
     coverage::consistent_source,
-    format, locate_error,
+    i18n::{Message, MessageValue},
+    locate_error,
     measurement::CounterUnit,
     message,
-    native_counters::{CounterNature, MeasurementValue, NativeCounterSet},
+    native_counters::{CounterNature, NativeCounterSet},
     plan::digest,
     t,
 };
-use culprit_protocol::{CollectionBudget, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{CollectionBudget, NativeReadContext};
 
 use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_source_is_valid};
 
-pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
-    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("collected.memory_clerks.title"));
+pub const SECTION: GenericDecl = GenericDecl {
+    id: "memory_clerks",
+    source: crate::read_sources::resources::MEMORY_CLERKS.id,
+    title: SectionTitle::new(catalog_key!("collected.memory_clerks.title")),
+    invalid: catalog_key!("collected.memory_clerks.invalid"),
+    fields: &[
+        "source_rows",
+        "name",
+        "memory_node_id",
+        "clerk_count",
+        "pages_kb",
+        "virtual_memory_reserved_kb",
+        "virtual_memory_committed_kb",
+        "awe_allocated_kb",
+        "shared_memory_reserved_kb",
+        "shared_memory_committed_kb",
+        "minimum_page_size_in_bytes",
+        "maximum_page_size_in_bytes",
+    ],
+    reach: Reach::Report,
+};
 
 pub const MAX_MEMORY_CLERK_ENTRIES: usize = 256;
-
-pub use culprit_mssql_portable::reports::memory::{MemoryClerkEntry, MemoryClerkField};
-
-pub type MemoryClerkReport =
-    culprit_mssql_portable::reports::memory::MemoryClerkReport<culprit_protocol::ObservationReadContext>;
 
 pub fn explain_captured_observations<'a>(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
     observations: impl IntoIterator<Item = Option<&'a NativeCounterSet>>,
     read_complete: bool,
-) -> Result<MemoryClerkReport> {
+) -> Result<GenericSection> {
     let samples = observations
         .into_iter()
         .map(|sample| sample.ok_or_else(|| locate_error!(invalid())))
@@ -43,7 +61,7 @@ pub fn explain_captured_samples(
     coverage: &StateSourceCoverage,
     samples: &[&NativeCounterSet],
     read_complete: bool,
-) -> Result<MemoryClerkReport> {
+) -> Result<GenericSection> {
     if !context.is_valid()
         || !memory_clerk_source_is_valid(coverage)
         || samples.len() > coverage.records as usize
@@ -59,28 +77,30 @@ pub fn explain_captured_samples(
         reason: (if missing { Some(message!("collected.memory_clerks.limit.read")) } else { source_reason(coverage) })
             .map(LocalizedText::new),
     };
-    let mut report = render(samples, Some(&source), Some(read_complete))?;
-    report.context = Some(ObservationReadContext::Native { context: Box::new(context.clone()) });
-    report.native_source = Some(coverage.clone());
-    report.native_rows = Some(coverage.records);
+    let mut report =
+        render(samples, Some(&source), context.section_origin()?, Some((coverage.records, read_complete)))?;
     if !context.has_qualified_local_owner() {
-        report.limitations.push(t!("collected.memory_clerks.limit.owner"));
+        report.header.limitations.push(message!("collected.memory_clerks.limit.owner").into());
     }
+    let (from, until) = context.read_times()?;
+    read_between(&mut report, from, until);
     Ok(report)
 }
 
 pub fn explain_snapshot_samples(
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
-) -> Result<MemoryClerkReport> {
-    render(samples, source, None)
+    origin: SectionProvenance,
+) -> Result<GenericSection> {
+    render(samples, source, origin, None)
 }
 
 fn render(
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
-    read_complete: Option<bool>,
-) -> Result<MemoryClerkReport> {
+    origin: SectionProvenance,
+    original: Option<(u32, bool)>,
+) -> Result<GenericSection> {
     let source_name = crate::read_sources::resources::MEMORY_CLERKS.id;
     if samples.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
         || source.is_some_and(|source| source.source != source_name)
@@ -95,119 +115,127 @@ fn render(
             return Err(locate_error!(invalid()));
         }
     }
+    let read_complete = original.map(|(_, complete)| complete);
     let entries = groups.iter().take(MAX_MEMORY_CLERK_ENTRIES).map(entry).collect::<Vec<_>>();
     let entries_limited = entries.len() < samples.len();
     let partial = read_complete == Some(false) || source.is_some_and(|source| source.state == SourceState::Partial);
     let unavailable =
         source.is_some_and(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable));
-    let mut limitations = vec![
-        t!("collected.memory_clerks.limit.scope"),
-        t!("collected.memory_clerks.limit.dimensions"),
-        t!("collected.memory_clerks.limit.cause"),
-        t!("collected.memory_clerks.limit.clock"),
-        t!("collected.memory_clerks.investigation"),
-        t!("collected.memory_clerks.verify"),
+    let unrecorded;
+    let outcome = match source {
+        Some(outcome) => outcome,
+        // Rows whose read left no outcome may not be all there was.
+        None => {
+            unrecorded = SourceOutcome {
+                source: SECTION.source_id(),
+                state: SourceState::Partial,
+                reason: Some(message!("collected.memory_clerks.limit.coverage").into()),
+            };
+            &unrecorded
+        }
+    };
+    let limitations = [
+        Some(message!("collected.memory_clerks.scope")),
+        Some(message!("collected.memory_clerks.limit.scope")),
+        Some(message!("collected.memory_clerks.limit.dimensions")),
+        Some(message!("collected.memory_clerks.limit.cause")),
+        Some(message!("collected.memory_clerks.limit.clock")),
+        Some(message!("collected.memory_clerks.investigation")),
+        Some(message!("collected.memory_clerks.verify")),
+        original.is_none().then(|| message!("collected.memory_clerks.limit.original")),
+        (read_complete == Some(false)).then(|| message!("collected.memory_clerks.limit.read")),
+        partial.then(|| message!("collected.memory_clerks.limit.partial")),
+        entries_limited.then(|| message!("collected.memory_clerks.limit.presentation")),
     ];
-    if read_complete.is_none() {
-        limitations.push(t!("collected.memory_clerks.limit.original"));
-    }
-    if source.is_none() {
-        limitations.push(t!("collected.memory_clerks.limit.coverage"));
-    }
-    if read_complete == Some(false) {
-        limitations.push(t!("collected.memory_clerks.limit.read"));
-    }
-    if partial {
-        limitations.push(t!("collected.memory_clerks.limit.partial"));
-    }
-    if entries_limited {
-        limitations.push(t!("collected.memory_clerks.limit.presentation"));
-    }
-    Ok(MemoryClerkReport {
-        context: None,
-        native_source: None,
-        source_state: source.map(|source| source.state),
-        source_reason: source.and_then(SourceOutcome::report_reason),
-        read_complete,
-        native_rows: None,
-        observed_rows: samples.len() as u32,
-        presented_rows: entries.len() as u32,
-        entries_limited,
-        title: REPORT_TITLE.display(),
-        summary: if unavailable {
-            t!("collected.memory_clerks.summary.unavailable")
-        } else if partial {
-            t!("collected.memory_clerks.summary.partial")
-        } else if samples.is_empty() {
-            t!("collected.memory_clerks.summary.empty")
-        } else {
-            t!("collected.memory_clerks.summary.observed", count = format::digits(samples.len().to_string()))
-        },
-        limitations,
+    let summary = if unavailable {
+        message!("collected.memory_clerks.summary.unavailable")
+    } else if partial {
+        message!("collected.memory_clerks.summary.partial")
+    } else if samples.is_empty() {
+        message!("collected.memory_clerks.summary.empty")
+    } else {
+        message!("collected.memory_clerks.summary.observed", count = MessageValue::Digits(samples.len().to_string()))
+    };
+    let body = SectionBody {
+        summary: Some(summary.into()),
+        values: original
+            .map(|(rows, _)| {
+                SectionValue::new("source_rows", message!("ui.replication.native_rows"), Counter::new(rows.into()))
+            })
+            .into_iter()
+            .collect(),
         entries,
-    })
+        ..Default::default()
+    };
+    Ok(SECTION.section(
+        origin,
+        outcome,
+        Some(samples.len() as u32),
+        limitations.into_iter().flatten().map(Into::into).collect(),
+        body,
+    ))
 }
 
 struct Field {
     key: &'static str,
     native_name: &'static str,
     unit: CounterUnit,
-    label: fn() -> String,
+    label: fn() -> Message,
 }
 const FIELDS: &[Field] = &[
     Field {
         key: "clerk_count",
         native_name: "COUNT_BIG(*)",
         unit: CounterUnit::Count,
-        label: || t!("collected.memory_clerks.field.clerk_count"),
+        label: || message!("collected.memory_clerks.field.clerk_count"),
     },
     Field {
         key: "pages_kb",
         native_name: "pages_kb",
         unit: CounterUnit::Kibibytes,
-        label: || t!("collected.memory_clerks.field.pages_kb"),
+        label: || message!("collected.memory_clerks.field.pages_kb"),
     },
     Field {
         key: "virtual_memory_reserved_kb",
         native_name: "virtual_memory_reserved_kb",
         unit: CounterUnit::Kibibytes,
-        label: || t!("collected.memory_clerks.field.virtual_memory_reserved_kb"),
+        label: || message!("collected.memory_clerks.field.virtual_memory_reserved_kb"),
     },
     Field {
         key: "virtual_memory_committed_kb",
         native_name: "virtual_memory_committed_kb",
         unit: CounterUnit::Kibibytes,
-        label: || t!("collected.memory_clerks.field.virtual_memory_committed_kb"),
+        label: || message!("collected.memory_clerks.field.virtual_memory_committed_kb"),
     },
     Field {
         key: "awe_allocated_kb",
         native_name: "awe_allocated_kb",
         unit: CounterUnit::Kibibytes,
-        label: || t!("collected.memory_clerks.field.awe_allocated_kb"),
+        label: || message!("collected.memory_clerks.field.awe_allocated_kb"),
     },
     Field {
         key: "shared_memory_reserved_kb",
         native_name: "shared_memory_reserved_kb",
         unit: CounterUnit::Kibibytes,
-        label: || t!("collected.memory_clerks.field.shared_memory_reserved_kb"),
+        label: || message!("collected.memory_clerks.field.shared_memory_reserved_kb"),
     },
     Field {
         key: "shared_memory_committed_kb",
         native_name: "shared_memory_committed_kb",
         unit: CounterUnit::Kibibytes,
-        label: || t!("collected.memory_clerks.field.shared_memory_committed_kb"),
+        label: || message!("collected.memory_clerks.field.shared_memory_committed_kb"),
     },
     Field {
         key: "minimum_page_size_in_bytes",
         native_name: "page_size_in_bytes",
         unit: CounterUnit::Bytes,
-        label: || t!("collected.memory_clerks.field.minimum_page_size_in_bytes"),
+        label: || message!("collected.memory_clerks.field.minimum_page_size_in_bytes"),
     },
     Field {
         key: "maximum_page_size_in_bytes",
         native_name: "page_size_in_bytes",
         unit: CounterUnit::Bytes,
-        label: || t!("collected.memory_clerks.field.maximum_page_size_in_bytes"),
+        label: || message!("collected.memory_clerks.field.maximum_page_size_in_bytes"),
     },
 ];
 
@@ -274,29 +302,24 @@ fn validate(sample: &NativeCounterSet) -> Result<Group<'_>> {
     Ok(Group { sample, observation_key: sample.key()?, clerk_type: kind, name, node })
 }
 
-fn entry(group: &Group<'_>) -> MemoryClerkEntry {
-    let sample = group.sample;
-    MemoryClerkEntry {
-        observation_key: group.observation_key.clone(),
-        scope: sample.scope,
-        clerk_type: group.clerk_type.to_owned(),
-        name: group.name.to_owned(),
-        memory_node_id: group.node.to_owned(),
-        explanation: t!("collected.memory_clerks.entry.explanation"),
-        fields: FIELDS
-            .iter()
-            .map(|field| MemoryClerkField {
-                key: field.key.into(),
-                label: (field.label)(),
-                unit: field.unit,
-                value: sample.counters.iter().find(|counter| counter.key == field.key).and_then(
-                    |counter| match &counter.value {
-                        MeasurementValue::Integer(value) => Some(value.to_string()),
-                        _ => None,
-                    },
-                ),
-            })
-            .collect(),
+fn entry(group: &Group<'_>) -> SectionEntry {
+    let native = |value: &str| SectionCell::private(SensitiveKind::NativeIdentity, value);
+    let measured = |field: &Field| {
+        let counter = group.sample.counters.iter().find(|counter| counter.key == field.key)?;
+        counter.value.integer().map(Counter::new)
+    };
+    SectionEntry {
+        title: group.clerk_type.into(),
+        explanation: message!("collected.memory_clerks.entry.explanation").into(),
+        values: [
+            SectionValue::new("name", message!("collected.memory_clerks.native.name"), native(group.name)),
+            SectionValue::new("memory_node_id", message!("collected.memory_clerks.native.node"), native(group.node)),
+        ]
+        .into_iter()
+        .chain(FIELDS.iter().map(|field| SectionValue::new(field.key, (field.label)(), measured(field))))
+        .collect(),
+        investigation: Vec::new(),
+        verification: Vec::new(),
     }
 }
 
@@ -314,7 +337,10 @@ pub fn invalid() -> Error {
 mod tests {
     use std::collections::BTreeMap;
 
-    use culprit_model::{DatabaseIdentity, ErrorCode, NativeIdentity, SourceId, native_counters::NativeCounterSample};
+    use culprit_model::{
+        DatabaseIdentity, ErrorCode, NativeIdentity, SectionStatus, SourceId,
+        native_counters::{MeasurementValue, NativeCounterSample},
+    };
     use culprit_protocol::SourcePartition;
 
     use super::*;
@@ -415,13 +441,18 @@ mod tests {
         }
     }
 
-    fn point(samples: &[NativeCounterSet]) -> Result<MemoryClerkReport> {
+    fn point(samples: &[NativeCounterSet]) -> Result<GenericSection> {
         let refs = samples.iter().collect::<Vec<_>>();
-        explain_snapshot_samples(&refs, Some(&source(SourceState::Collected)))
+        let origin = context().section_origin().unwrap();
+        explain_snapshot_samples(&refs, Some(&source(SourceState::Collected)), origin)
     }
 
-    fn field<'a>(entry: &'a MemoryClerkEntry, key: &str) -> &'a MemoryClerkField {
-        entry.fields.iter().find(|field| field.key == key).unwrap()
+    fn rows_of(section: &GenericSection) -> (Option<String>, Option<u32>, usize) {
+        (section.value("source_rows").map(SectionCell::shown), section.header.observed_rows, section.body.entries.len())
+    }
+
+    fn summary(section: &GenericSection) -> Option<&LocalizedText> {
+        section.body.summary.as_ref()
     }
 
     #[test]
@@ -431,24 +462,34 @@ mod tests {
         let context = context();
         let coverage = StateSourceCoverage::collected(crate::read_sources::resources::MEMORY_CLERKS.id.into(), 2);
         let report = explain_captured_samples(&context, &coverage, &references, true).unwrap();
-        assert_eq!(report.native_source, Some(coverage));
-        assert_eq!(
-            report.context.as_ref().unwrap().bounds(),
-            (context.observed_from.as_str(), context.observed_until.as_str())
-        );
-        assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (Some(2), 2, 2));
-        let entry = &report.entries[0];
-        assert_eq!(entry.scope, MeasurementScope::Server);
-        assert_eq!(entry.fields.len(), 9);
-        assert_eq!(field(entry, "pages_kb").value.as_deref(), Some("9007199254740993"));
-        assert_eq!(field(entry, "virtual_memory_reserved_kb").value.as_deref(), Some("1024"));
-        assert_eq!(field(entry, "virtual_memory_committed_kb").value.as_deref(), Some("512"));
-        assert_eq!(field(entry, "awe_allocated_kb").value.as_deref(), Some("0"));
-        assert_eq!(field(entry, "shared_memory_reserved_kb").value, None);
-        assert_ne!(report.entries[0].observation_key, report.entries[1].observation_key);
-        assert!(report.limitations.contains(&t!("collected.memory_clerks.limit.scope")));
-        assert!(report.limitations.contains(&t!("collected.memory_clerks.limit.owner")));
-        assert!(!serde_json::to_string(&report).unwrap().contains("\"severity\""));
+        assert_eq!(report.value("observed_from").unwrap().shown(), context.observed_from);
+        assert_eq!(report.value("observed_until").unwrap().shown(), context.observed_until);
+        assert_eq!(rows_of(&report), (Some("2".into()), Some(2), 2));
+        let entry = &report.body.entries[0];
+        assert_eq!(entry.values.len(), 11);
+        for (key, value) in [
+            ("pages_kb", "9007199254740993"),
+            ("virtual_memory_reserved_kb", "1024"),
+            ("virtual_memory_committed_kb", "512"),
+            ("awe_allocated_kb", "0"),
+        ] {
+            assert_eq!(entry.value(key).unwrap().shown(), value);
+        }
+        assert_eq!(entry.value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
+        assert_ne!(entry.value("memory_node_id"), report.body.entries[1].value("memory_node_id"));
+        for name in ["name", "memory_node_id"] {
+            assert!(matches!(entry.value(name), Some(SectionCell::Private { .. })), "{name}");
+        }
+        assert!(report.header.limitations.contains(&message!("collected.memory_clerks.limit.scope").into()));
+        assert!(report.header.limitations.contains(&message!("collected.memory_clerks.limit.owner").into()));
+    }
+
+    #[test]
+    fn rows_whose_read_left_no_outcome_are_shown_as_part_of_what_there_was() {
+        let row = sample(0);
+        let report = explain_snapshot_samples(&[&row], None, context().section_origin().unwrap()).unwrap();
+        assert_eq!(report.header.status, SectionStatus::Partial);
+        assert_eq!(rows_of(&report), (None, Some(1), 1));
     }
 
     #[test]
@@ -457,23 +498,24 @@ mod tests {
         let source_name = crate::read_sources::resources::MEMORY_CLERKS.id;
         let original = StateSourceCoverage::collected(source_name.into(), 2);
         let report = explain_captured_samples(&context, &original, &[], false).unwrap();
-        assert_eq!(report.source_state, Some(SourceState::Partial));
-        assert_eq!(report.native_source, Some(original.clone()));
-        assert_eq!((report.native_rows, report.observed_rows), (Some(2), 0));
-        assert_eq!(report.read_complete, Some(false));
+        assert_eq!(report.header.status, SectionStatus::Partial);
+        assert_eq!(rows_of(&report), (Some("2".into()), Some(0), 0));
         assert!(explain_captured_samples(&context, &original, &[], true).is_err());
-        for coverage in [
-            StateSourceCoverage::unavailable(source_name.into(), ErrorCode::PermissionDenied, None),
-            StateSourceCoverage::not_applicable(source_name.into()),
+        for (coverage, status) in [
+            (
+                StateSourceCoverage::unavailable(source_name.into(), ErrorCode::PermissionDenied, None),
+                SectionStatus::Unavailable,
+            ),
+            (StateSourceCoverage::not_applicable(source_name.into()), SectionStatus::NotApplicable),
         ] {
             let report = explain_captured_samples(&context, &coverage, &[], false).unwrap();
-            assert_eq!(report.source_state, Some(coverage.state));
-            assert_eq!(report.summary, t!("collected.memory_clerks.summary.unavailable"));
+            assert_eq!(report.header.status, status);
+            assert_eq!(summary(&report), Some(&message!("collected.memory_clerks.summary.unavailable").into()));
         }
         let empty = StateSourceCoverage::collected(source_name.into(), 0);
         let report = explain_captured_samples(&context, &empty, &[], true).unwrap();
-        assert_eq!(report.summary, t!("collected.memory_clerks.summary.empty"));
-        assert!(report.entries.is_empty());
+        assert_eq!(summary(&report), Some(&message!("collected.memory_clerks.summary.empty").into()));
+        assert!(report.body.entries.is_empty());
     }
 
     #[test]
@@ -544,10 +586,8 @@ mod tests {
             StateSourceCoverage::collected(crate::read_sources::resources::MEMORY_CLERKS.id.into(), rows.len() as u32);
         let refs = rows.iter().collect::<Vec<_>>();
         let report = explain_captured_samples(&context(), &coverage, &refs, true).unwrap();
-        assert_eq!(report.native_rows, Some(257));
-        assert_eq!(report.observed_rows, 257);
-        assert_eq!(report.presented_rows, 256);
-        assert!(report.entries_limited);
+        assert_eq!(rows_of(&report), (Some("257".into()), Some(257), 256));
+        assert!(report.header.limitations.contains(&message!("collected.memory_clerks.limit.presentation").into()));
         let mut bad = rows;
         bad.last_mut().unwrap().counters[1].unit = CounterUnit::Bytes;
         let refs = bad.iter().collect::<Vec<_>>();

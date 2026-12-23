@@ -512,7 +512,7 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
 fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
     use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport, ReportEvidence, StatementWorkReport};
     use culprit_model::{
-        ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
+        ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity,
         plan::{ActivityClient, DefinitionPayload},
     };
     use culprit_model::{
@@ -533,11 +533,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
     };
-    use culprit_mssql_portable::reports::{
-        capacity::PoolSettingsReport,
-        memory::{MemoryClerkEntry, MemoryClerkReport, TempdbMetadataMemoryReport},
-        storage::StorageReport,
-    };
+    use culprit_mssql_portable::reports::{capacity::PoolSettingsReport, storage::StorageReport};
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::reports::replication_report::ReplicationReport;
     use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
@@ -569,14 +565,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         session: NativeActivityIdentity { id: session.into(), generation: "2026-10-01T09:00:00Z".into() },
         request: Some(NativeActivityIdentity { id: "1".into(), generation: "2026-10-01T10:00:00Z".into() }),
         transaction: None,
-    };
-    let state_coverage = |source: &str| StateSourceCoverage {
-        source: source.into(),
-        state: SourceState::Collected,
-        records: 1,
-        complete_scope: true,
-        error_code: None,
-        stopped: None,
     };
 
     let mut r = report();
@@ -836,23 +824,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         investigation: "Pool investigate".into(),
         verify: "Pool verify".into(),
     })));
-    r.put_native_fixture(culprit_core::NativeDetail::TempdbMetadataMemory(Box::new(TempdbMetadataMemoryReport {
-        context: ObservationReadContext::Native {
-            context: Box::new(native_context("canary-tempdb-host.invalid", "canary-tempdb-db")),
-        },
-        native_source: state_coverage("mssql.tempdb_metadata_memory"),
-        source_state: SourceState::Collected,
-        read_complete: true,
-        metadata_enabled: Some(true),
-        feature_observed_at: None,
-        tempdb_created_without_offset: None,
-        native_rows: 0,
-        observed_rows: 0,
-        title: culprit_model::message!("view.tempdb_metadata_memory.title").into(),
-        summary: "Tempdb summary".into(),
-        limitations: vec![],
-        entries: vec![],
-    })));
     r.put_native_fixture(culprit_core::NativeDetail::Storage(Box::new(StorageReport {
         target: CollectionTarget::Database(DatabaseIdentity::server(
             engine_ids::MSSQL,
@@ -934,31 +905,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             .unwrap(),
         },
     )));
-    r.put_native_fixture(culprit_core::NativeDetail::MemoryClerks(Box::new(MemoryClerkReport {
-        context: Some(ObservationReadContext::Native {
-            context: Box::new(native_context("canary-clerk-host.invalid", "canary-clerk-db")),
-        }),
-        native_source: None,
-        source_state: Some(SourceState::Collected),
-        source_reason: None,
-        read_complete: Some(true),
-        native_rows: Some(1),
-        observed_rows: 1,
-        presented_rows: 1,
-        entries_limited: false,
-        title: culprit_model::message!("collected.memory_clerks.title").into(),
-        summary: "Memory clerks summary".into(),
-        limitations: vec![],
-        entries: vec![MemoryClerkEntry {
-            observation_key: "clerk-1".into(),
-            scope: culprit_model::MeasurementScope::Server,
-            clerk_type: "MEMORYCLERK_SQLBUFFERPOOL".into(),
-            name: "canary-clerk-name".into(),
-            memory_node_id: "0".into(),
-            explanation: "Clerk".into(),
-            fields: vec![],
-        }],
-    })));
     r.put_shared_fixture(culprit_core::SharedDetail::WaitCounters(Box::new(WaitCounterReport {
         context: Some(ObservationReadContext::Native {
             context: Box::new(native_context("canary-wait-host.invalid", "canary-wait-db")),
@@ -1102,8 +1048,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         "canary-pool-member-db",
         "canary-pool-logical-server.invalid",
         "canary-pool-ctx.invalid",
-        "canary-tempdb-host.invalid",
-        "canary-tempdb-db",
         "canary-storage-host.invalid",
         "canary-storage-db",
         "canary-storage-ctx.invalid",
@@ -1113,8 +1057,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         "canary_tablemem_table",
         "canary-compiler-session",
         "canary-compiler-gateway",
-        "canary-clerk-host.invalid",
-        "canary-clerk-name",
         "canary-wait-host.invalid",
         "canary-repl-host.invalid",
         "canary-stmtwork-host.invalid",

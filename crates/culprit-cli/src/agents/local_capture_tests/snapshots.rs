@@ -166,16 +166,8 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         };
         if !title_key.is_empty() {
             let expected = culprit_model::i18n::scope("en", || culprit_model::i18n::t(title_key, &[]));
-            let title = if matches!(
-                kind,
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages
-                )
-            ) {
-                &report["header"]["title"]["text"]
-            } else {
-                &report["title"]
-            };
+            let title =
+                if report["header"].is_object() { &report["header"]["title"]["text"] } else { &report["title"] };
             assert_eq!(title, &json!(expected));
         }
         if let Some(entries) = report["entries"].as_array() {

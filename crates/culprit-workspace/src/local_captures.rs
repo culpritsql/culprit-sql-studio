@@ -1,5 +1,4 @@
 //! An optional local-original reader is independent of native providers and warehouse adapters.
-use crate::reports::mssql::MemoryClerkReport;
 #[cfg(feature = "collector")]
 use culprit_core::LocalCaptureReadPlan;
 pub use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
@@ -343,7 +342,7 @@ impl LocalPageServerReads {
 #[derive(Debug)]
 pub struct LocalMemoryClerks {
     original: LocalOperationalCapture,
-    report: Box<MemoryClerkReport>,
+    report: Box<culprit_model::GenericSection>,
 }
 impl LocalMemoryClerks {
     pub fn original(&self) -> &LocalOperationalCapture {
@@ -352,7 +351,7 @@ impl LocalMemoryClerks {
     pub fn into_read(self) -> Box<CapturedOperationalRead> {
         self.original.into_read()
     }
-    pub fn report(&self) -> &MemoryClerkReport {
+    pub fn report(&self) -> &culprit_model::GenericSection {
         &self.report
     }
 }

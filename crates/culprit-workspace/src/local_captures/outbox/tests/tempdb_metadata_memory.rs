@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
-use culprit_model::coverage::SourceState;
+use culprit_model::SectionStatus;
 use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
@@ -79,11 +79,11 @@ async fn metadata_action_retains_one_original_owner_and_canonical_feature_usage_
         assert_eq!(report.as_ref(), &expected);
         assert_eq!(original.read().source_coverage("independent-native-counters").unwrap().records, 1);
         if matches!(case, TempdbMetadataMemoryCase::Reserved | TempdbMetadataMemoryCase::NativePartial) {
-            assert_eq!(report.entries[0].allocated_bytes.as_deref(), Some("9007199254740993"));
-            assert_eq!(report.entries[0].used_bytes.as_deref(), Some("9007199254740992"));
+            assert_eq!(report.body.entries[0].value("allocated_bytes").unwrap().shown(), "9007199254740993");
+            assert_eq!(report.body.entries[0].value("used_bytes").unwrap().shown(), "9007199254740992");
         }
         if matches!(case, TempdbMetadataMemoryCase::Unknown | TempdbMetadataMemoryCase::NativePartial) {
-            assert_eq!(report.source_state, SourceState::Partial);
+            assert_eq!(report.header.status, SectionStatus::Partial);
         }
     }
 }

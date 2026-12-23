@@ -347,6 +347,10 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     (source, rows)
 }
 
+fn section_cell(values: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    values["values"].as_array().unwrap().iter().find(|value| value["key"] == key).map(|value| value["cell"].clone())
+}
+
 #[tokio::test]
 async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_coverage_and_bounded_private_output() {
     use culprit_workspace::LocalCaptureAnalysisKind;
@@ -372,32 +376,27 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         assert!(value.get("page_server_reads").is_none());
         let view = &value["memory_clerks"];
         assert_eq!(
-            view["title"],
+            view["header"]["title"]["text"],
             culprit_model::i18n::scope("en", || culprit_model::t!("collected.memory_clerks.title"))
         );
-        assert_eq!(view["native_rows"], groups);
-        assert_eq!(view["observed_rows"], groups);
-        assert_eq!(view["native_source_state"], json!(state));
-        assert_eq!(view["source_state"], json!(state));
-        assert_eq!(view["read_complete"], true, "native availability is independent of fully verified local bytes");
-        assert_eq!(view["historical_context"], true);
-        assert_eq!(view["independent_shared_scope"], true);
-        assert_eq!(view["original_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
-        assert_eq!(view["entries_presented"], groups.min(5));
-        assert_eq!(view["entries_limited"], groups > 5);
+        assert_eq!(view["header"]["sources"][0]["state"], json!(state));
+        assert_eq!(value["historical_context"], true);
+        assert_eq!(section_cell(&view["body"], "observed_from").unwrap()["at"], native.observed_from);
+        assert_eq!(section_cell(&view["body"], "observed_until").unwrap()["at"], native.observed_until);
+        assert_eq!(view["entries"], json!({"available":groups,"presented":groups.min(5)}));
+        assert_eq!(view["body"]["entries"].as_array().unwrap().len(), groups.min(5));
         assert_eq!(value["collected_from"], fixture.manifest.started_at);
         assert_eq!(value["collected_until"], fixture.manifest.finished_at.as_deref().unwrap());
         assert_eq!(value["local_verification_bytes"], fixture.original_bytes());
         if groups > 0 {
-            let fields = view["entries"][0]["fields"].as_array().unwrap();
-            let field = |name: &str| fields.iter().find(|field| field["key"] == name).unwrap();
-            assert_eq!(field("pages_kb")["value"], "9007199254740993");
-            assert_eq!(field("awe_allocated_kb")["value"], "0");
-            assert_eq!(field("shared_memory_reserved_kb")["value"], serde_json::Value::Null);
-            assert_eq!(view["entries"][0]["scope"], json!(culprit_model::MeasurementScope::Server));
+            assert_eq!(view["header"]["observed_rows"], groups);
+            let entry = &view["body"]["entries"][0];
+            assert_eq!(section_cell(entry, "pages_kb").unwrap(), json!({"kind":"counter","value":"9007199254740993"}));
+            assert_eq!(section_cell(entry, "awe_allocated_kb").unwrap(), json!({"kind":"counter","value":"0"}));
+            assert_eq!(section_cell(entry, "shared_memory_reserved_kb").unwrap(), json!({"kind":"missing"}));
         } else {
-            assert!(view["entries"].as_array().unwrap().is_empty());
-            assert!(view["source_reason"].is_string());
+            assert_eq!(view["header"]["status"], "unavailable");
+            assert!(!view["header"]["unavailable_reasons"].as_array().unwrap().is_empty());
         }
         let text = value.to_string();
         for private in [

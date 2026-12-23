@@ -1,13 +1,13 @@
 //! Bind original memory-clerk observations to the owner's pure memory-clerk interpretation.
 use crate::{SnapshotDraft as Snapshot, telemetry::CapturedOperationalRead};
-use culprit_model::{Result, locate_error};
+use culprit_model::{GenericSection, Result, SectionProvenance, locate_error};
 use culprit_model::{
     coverage::{SourceOutcome, StateSourceCoverage},
     native_counters::NativeCounterSet,
 };
 use culprit_mssql::resources::memory_clerks::owns_population;
 use culprit_mssql::resources::memory_clerks::report::{
-    self as owner, MemoryClerkReport, explain_captured_observations, explain_snapshot_samples,
+    self as owner, explain_captured_observations, explain_snapshot_samples,
 };
 use culprit_protocol::NativeReadContext;
 
@@ -22,10 +22,11 @@ pub enum MemoryClerkEvidence<'a> {
     Snapshot {
         samples: &'a [&'a NativeCounterSet],
         source: Option<&'a SourceOutcome>,
+        origin: SectionProvenance,
     },
 }
 
-pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>> {
+pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<GenericSection>> {
     let samples = crate::facts::mssql::memory_clerk_samples(snapshot).collect::<Vec<_>>();
     if let Some(captured) = crate::facts::mssql::memory_clerks(snapshot) {
         if !samples.is_empty() {
@@ -37,7 +38,8 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    explain(MemoryClerkEvidence::Snapshot { samples: &samples, source }).map(Some)
+    let origin = snapshot.section_origin()?;
+    explain(MemoryClerkEvidence::Snapshot { samples: &samples, source, origin }).map(Some)
 }
 
 /// Only the authenticated operational source can name the memory-clerk population.
@@ -51,7 +53,7 @@ pub fn captured_coverage(read: &CapturedOperationalRead) -> Result<&StateSourceC
 }
 
 /// Interpret one original shared capture. Structural binding is separate from the input owner's authentication.
-pub fn explain_captured(read: &CapturedOperationalRead) -> Result<MemoryClerkReport> {
+pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GenericSection> {
     let coverage = captured_coverage(read)?;
     let observations = read.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
     explain_source(&read.description, coverage, &observations, read.read_complete)
@@ -62,7 +64,7 @@ pub fn explain_source(
     coverage: &StateSourceCoverage,
     observations: &[&crate::Observation],
     read_complete: bool,
-) -> Result<MemoryClerkReport> {
+) -> Result<GenericSection> {
     let pool = crate::telemetry::mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
     if !owns_population(&source.target, pool) {
         return Err(locate_error!(owner::invalid()));
@@ -80,11 +82,11 @@ pub fn explain_source(
     let context = source.snapshot_read_context()?;
     let mut report =
         explain(MemoryClerkEvidence::Captured { context: &context, coverage, observations, read_complete })?;
-    report.limitations.extend(super::pool_operational_context::limitations(source)?);
+    report.header.limitations.extend(super::pool_operational_context::limitations(source)?.into_iter().map(Into::into));
     Ok(report)
 }
 
-pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<MemoryClerkReport> {
+pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<GenericSection> {
     match evidence {
         MemoryClerkEvidence::Captured { context, coverage, observations, read_complete } => {
             explain_captured_observations(
@@ -101,7 +103,7 @@ pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<MemoryClerkReport> {
                 read_complete,
             )
         }
-        MemoryClerkEvidence::Snapshot { samples, source } => explain_snapshot_samples(samples, source),
+        MemoryClerkEvidence::Snapshot { samples, source, origin } => explain_snapshot_samples(samples, source, origin),
     }
 }
 

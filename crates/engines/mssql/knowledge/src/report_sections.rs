@@ -3,8 +3,12 @@ use culprit_check_kit::sections::{DetailSection, GenericDecl};
 use culprit_model::{Result, SectionHeader};
 
 /// The sections that are only labels and values. Every other one has a function below, and a screen of its own.
-pub const GENERIC: &[&GenericDecl] =
-    &[&crate::suspect_pages::SECTION, &crate::resources::hyperscale_log_components::SECTION];
+pub const GENERIC: &[&GenericDecl] = &[
+    &crate::suspect_pages::SECTION,
+    &crate::resources::hyperscale_log_components::SECTION,
+    &crate::resources::memory_clerks::report::SECTION,
+    &crate::resources::tempdb_metadata_memory::report::SECTION,
+];
 
 pub fn counter_ratios(
     item: &culprit_mssql_portable::reports::performance::CounterRatioReport,
@@ -176,36 +180,6 @@ pub fn performance_counters(
                 item.source_reason.as_ref(),
             )
         },
-    )
-}
-
-pub fn memory_clerks(
-    item: &crate::resources::memory_clerks::report::MemoryClerkReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::memory_clerks::report::REPORT_TITLE,
-        &item.title,
-        |sources| {
-            sources.record(
-                item.native_source
-                    .as_ref()
-                    .map_or(crate::read_sources::resources::MEMORY_CLERKS.id, |source| source.source.as_str()),
-                item.source_state,
-                item.source_reason.as_ref(),
-            )
-        },
-    )
-}
-
-pub fn tempdb_metadata_memory(
-    item: &crate::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::tempdb_metadata_memory::report::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.native_source.source, item.source_state, None),
     )
 }
 

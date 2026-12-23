@@ -207,17 +207,9 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     assert_eq!(original.description, source);
     assert_eq!(original.observations.len(), 3, "unrelated source body is retained too");
     assert_eq!(original.origin.capture.capture, fixture.manifest.capture);
-    assert_eq!(report.sections.memory_clerks().unwrap().native_rows, Some(2));
-    assert_eq!(
-        report.sections.memory_clerks().unwrap().entries[0]
-            .fields
-            .iter()
-            .find(|field| field.key == "pages_kb")
-            .unwrap()
-            .value
-            .as_deref(),
-        Some("9007199254740993")
-    );
+    let clerks = report.sections.section("memory_clerks").unwrap();
+    assert_eq!(clerks.value("source_rows").unwrap().shown(), "2");
+    assert_eq!(clerks.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
     let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
     let no_source = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
@@ -236,10 +228,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     .unwrap();
     let reopened = no_source.reports().analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
-    assert_eq!(
-        serde_json::to_value(reopened.sections.memory_clerks()).unwrap(),
-        serde_json::to_value(report.sections.memory_clerks()).unwrap()
-    );
+    assert_eq!(reopened.sections.section("memory_clerks"), Some(clerks));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 

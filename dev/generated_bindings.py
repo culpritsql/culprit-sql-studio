@@ -69,7 +69,6 @@ NATIVE_PLAN = {
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
         PerformanceCounterFamily MssqlResourceGovernorCounterContext
         PerformanceCounterAvailability PerformanceCounterEntry PerformanceCounterReport
-        MemoryClerkEntry MemoryClerkField MemoryClerkReport TempdbMetadataMemoryEntry TempdbMetadataMemoryReport
         InstanceResourceField InstanceResourceGroup InstanceResourceReport MssqlNumaNodeKind NumaNodeEntry
         NumaNodeField NumaNodeFieldAvailability NumaNodePopulationReport NumaNodeReport ProcessCpuIntervalReport
         ProcessCpuPopulationReport ProcessCpuReport SchedulerEntry SchedulerField SchedulerFieldAvailability

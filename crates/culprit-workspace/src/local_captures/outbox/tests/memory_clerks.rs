@@ -2,8 +2,8 @@ use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_core::source_id;
-use culprit_model::coverage::SourceState;
 use culprit_model::{
+    SectionCell, SectionStatus,
     coverage::StateSourceCoverage,
     error::{ErrorDetail, Result},
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
@@ -63,19 +63,20 @@ async fn shared_originals_reach_the_same_view_with_exact_counts_positions_and_in
     assert_eq!(raw.origin.capture.capture, fixture.manifest.capture);
     assert_eq!(raw.captured_references().unwrap().len(), 3);
     let report = result.report();
-    assert_eq!(report.native_rows, Some(2));
-    assert_eq!(report.observed_rows, 2);
-    assert_eq!(report.read_complete, Some(true));
+    assert_eq!(report.value("source_rows").unwrap().shown(), "2");
+    assert_eq!(report.header.observed_rows, Some(2));
+    assert_eq!(report.header.status, SectionStatus::Collected);
     assert_eq!(
         serde_json::to_value(report).unwrap(),
         serde_json::to_value(culprit_core::analysis::memory_clerks::explain_captured(raw).unwrap()).unwrap()
     );
-    assert_eq!(report.context.as_ref().unwrap().native(), Some(&expected_context));
-    for entry in &report.entries {
-        let value = |key: &str| entry.fields.iter().find(|field| field.key == key).unwrap().value.as_deref();
-        assert_eq!(value("pages_kb"), Some("9007199254740993"));
-        assert_eq!(value("shared_memory_committed_kb"), Some("0"));
-        assert_eq!(value("shared_memory_reserved_kb"), None);
+    assert_eq!(report.value("observed_from").unwrap().shown(), expected_context.observed_from);
+    assert_eq!(report.header.provenance, expected_context.section_origin().unwrap());
+    assert!(!report.body.entries.is_empty());
+    for entry in &report.body.entries {
+        assert_eq!(entry.value("pages_kb").unwrap().shown(), "9007199254740993");
+        assert_eq!(entry.value("shared_memory_committed_kb").unwrap().shown(), "0");
+        assert_eq!(entry.value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
     }
     let retained = result.into_read();
     assert_eq!(retained.description, source);
@@ -103,16 +104,13 @@ async fn native_partial_and_denied_sources_do_not_become_healthy_empty_after_a_c
         } else {
             header.sources[0] = StateSourceCoverage::observed(source_id::MEMORY_CLERKS.into(), 2, false);
         }
-        let native_source = header.sources[0].clone();
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let result = clerks(&reader(&fixture), &fixture.manifest.capture.observation_id).await.unwrap();
-        assert_eq!(result.report().native_source.as_ref(), Some(&native_source));
-        assert_eq!(result.report().read_complete, Some(true));
         assert_eq!(
-            result.report().source_state,
-            Some(if denied { SourceState::Unavailable } else { SourceState::Partial })
+            result.report().header.status,
+            if denied { SectionStatus::Unavailable } else { SectionStatus::Partial }
         );
-        assert_eq!(result.report().observed_rows, if denied { 0 } else { 2 });
+        assert_eq!(result.report().body.entries.len(), if denied { 0 } else { 2 });
         assert_eq!(result.original().read().observations.len(), if denied { 1 } else { 3 });
         assert_eq!(result.original().read().source_coverage("independent-native-counters").unwrap().records, 1);
     }
@@ -165,8 +163,13 @@ async fn both_analysis_kinds_share_the_original_filesystem_lock_and_saved_connec
     assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Locked)));
     drop(fixture.outbox.take());
     assert_eq!(
-        clerks(&directory_reader, &fixture.manifest.capture.observation_id).await.unwrap().report().observed_rows,
-        2
+        clerks(&directory_reader, &fixture.manifest.capture.observation_id)
+            .await
+            .unwrap()
+            .report()
+            .header
+            .observed_rows,
+        Some(2)
     );
     let guard = OperationGuard::new(directory_reader.timeout()).unwrap();
     let error = directory_reader

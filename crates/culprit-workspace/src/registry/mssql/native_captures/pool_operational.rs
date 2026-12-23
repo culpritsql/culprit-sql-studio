@@ -48,7 +48,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert!(original.is_valid() && original.read_complete);
     assert!(original.captured_references().unwrap().len() == original.observations.len());
     let clerks = culprit_core::analysis::memory_clerks::explain_captured(&original).unwrap();
-    assert_eq!(clerks.entries.len(), 1);
+    assert_eq!(clerks.body.entries.len(), 1);
     let mut foreign_coverage = captured_coverage(&original).unwrap().clone();
     foreign_coverage.complete_scope = !foreign_coverage.complete_scope;
     let clerk_rows =
@@ -65,7 +65,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let mut scan = empty_scan();
     culprit_core::facts::mssql::set_memory_clerks(&mut scan, Some(Box::new(original.clone()))).unwrap();
     let scan_report = culprit_core::analysis::memory_clerks::explain_snapshot(&scan).unwrap().unwrap();
-    assert_eq!(scan_report.entries.len(), clerks.entries.len());
+    assert_eq!(scan_report.body.entries.len(), clerks.body.entries.len());
     let coverage = original.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
     let rows = original.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
     let counters = culprit_core::analysis::performance_counters::explain_source_in(

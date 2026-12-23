@@ -44,11 +44,6 @@ pub(crate) type SchedulerReport =
 pub(crate) type NumaNodeReport =
     culprit_mssql_portable::reports::instance::NumaNodeReport<culprit_protocol::ObservationReadContext>;
 
-pub(crate) type MemoryClerkReport =
-    culprit_mssql_portable::reports::memory::MemoryClerkReport<culprit_protocol::ObservationReadContext>;
-pub(crate) type TempdbMetadataMemoryReport =
-    culprit_mssql_portable::reports::memory::TempdbMetadataMemoryReport<culprit_protocol::ObservationReadContext>;
-
 pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::StorageReport<
     culprit_protocol::CollectionTarget,
     culprit_protocol::ObservationReadContext,

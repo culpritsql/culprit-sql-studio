@@ -8,13 +8,14 @@ use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_core::Report;
 use culprit_model::{
-    coverage::{SourceState, StateSourceCoverage},
+    SectionCell, SectionStatus,
+    coverage::StateSourceCoverage,
     error_detail::{CollectionStop, DeliveryProblem},
     identity::SharedResourceKind,
     plan::digest,
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition, SourceShutdown};
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalMemoryClerks;
 
 async fn capture(partial: bool) -> Captured {
@@ -63,20 +64,12 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert!(matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     assert_eq!(context.observed_from, "2020-01-01T12:00:00.000000001Z");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
-    let view = report.sections.memory_clerks().unwrap();
-    assert_eq!(view.native_rows, Some(2));
-    assert_eq!(view.observed_rows, 2);
-    assert_eq!(view.read_complete, Some(true));
-    assert_eq!(view.context.as_ref().and_then(ObservationReadContext::native), Some(&context));
-    assert!(view.entries.iter().all(|entry| entry.scope == culprit_model::MeasurementScope::Server));
-    assert_eq!(
-        view.entries[0].fields.iter().find(|field| field.key == "pages_kb").unwrap().value.as_deref(),
-        Some("9007199254740993")
-    );
-    assert_eq!(
-        view.entries[0].fields.iter().find(|field| field.key == "shared_memory_reserved_kb").unwrap().value,
-        None
-    );
+    let view = report.sections.section("memory_clerks").unwrap();
+    assert_eq!(view.value("source_rows").unwrap().shown(), "2");
+    assert_eq!(view.header.observed_rows, Some(2));
+    assert_eq!(view.value("observed_from").unwrap().shown(), context.observed_from);
+    assert_eq!(view.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
+    assert_eq!(view.body.entries[0].value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
     let evidence = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(evidence), Some(read));
     assert!(
@@ -109,7 +102,7 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert!(
         reports.populations.iter().all(|report| culprit_core::facts::mssql::memory_clerks(&report.snapshot).is_none()
-            && report.sections.memory_clerks().is_none())
+            && report.sections.section("memory_clerks").is_none())
     );
     let id = reports.requested.snapshot.id.clone();
     drop(captured);
@@ -130,7 +123,7 @@ async fn opaque_local_result_preserves_historical_shared_scope_when_current_data
     let original = captured.read(ScanAttachment::MEMORY_CLERKS).await;
     let report = attach(&workspace, "shop", ScanAttachment::MEMORY_CLERKS, original).await.unwrap();
     assert_original(&report, captured.source());
-    assert_eq!(report.sections.memory_clerks().unwrap().source_state, Some(SourceState::Partial));
+    assert_eq!(report.sections.section("memory_clerks").unwrap().header.status, SectionStatus::Partial);
     assert!(report.snapshot.identity.is_none());
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }

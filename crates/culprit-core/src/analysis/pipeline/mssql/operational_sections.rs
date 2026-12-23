@@ -1,7 +1,7 @@
 //! Bind the owner's section preparation to the concrete retained report.
 
 use crate::NativeDetail;
-use crate::analysis::pipeline::operational_reports::{ReportPreparation, Step};
+use crate::analysis::pipeline::operational_reports::Step;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
 use culprit_mssql::operational_sections as slot;
@@ -36,11 +36,16 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         })
     }),
     slot::MEMORY_CLERKS.bind(|report| {
-        report.project(|snapshot, _| super::memory_clerks::explain(snapshot), NativeDetail::MemoryClerks)
+        report.labelled(&culprit_mssql::resources::memory_clerks::report::SECTION, |snapshot| {
+            crate::analysis::memory_clerks::explain_snapshot(snapshot)
+        })
     }),
     slot::TEMPDB_METADATA_MEMORY.bind(|report| {
-        report
-            .project(|snapshot, _| super::tempdb_metadata_memory::explain(snapshot), NativeDetail::TempdbMetadataMemory)
+        report.labelled(&culprit_mssql::resources::tempdb_metadata_memory::report::SECTION, |snapshot| {
+            crate::facts::mssql::tempdb_metadata_memory(snapshot)
+                .map(crate::analysis::tempdb_metadata_memory::explain_captured)
+                .transpose()
+        })
     }),
     slot::MANAGED_INSTANCE_RESOURCES.bind(|report| {
         report.project(

@@ -3,14 +3,13 @@ use super::{
 };
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
-use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope, SectionStatus};
 use culprit_model::{
     identity::NativeIdentity,
     native_counters::{CounterUnit, NativeCounterSample},
     plan::digest,
 };
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
-use culprit_mssql::resources::memory_clerks::report::{MemoryClerkEntry, MemoryClerkField};
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
@@ -116,10 +115,6 @@ fn observation(sample: NativeCounterSet) -> crate::Observation {
     )
 }
 
-fn field<'a>(entry: &'a MemoryClerkEntry, key: &str) -> &'a MemoryClerkField {
-    entry.fields.iter().find(|field| field.key == key).unwrap()
-}
-
 #[test]
 fn body_and_native_source_bindings_cannot_be_replaced() {
     let context = context();
@@ -169,11 +164,10 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
     let report = explain_snapshot(&snapshot).unwrap().unwrap();
-    assert!(report.context.is_none());
-    assert!(report.native_source.is_none());
-    assert!(report.native_rows.is_none());
-    assert!(report.read_complete.is_none());
-    assert_eq!(report.entries.len(), 1);
+    for unknown in ["observed_from", "observed_until", "source_rows"] {
+        assert!(report.value(unknown).is_none(), "{unknown}");
+    }
+    assert_eq!(report.body.entries.len(), 1);
     let pressure = snapshot.pressure.as_mut().unwrap();
     pressure.native.resource_counters.as_mut().unwrap()[0].counters[1].unit = CounterUnit::Bytes;
     let report = {
@@ -181,7 +175,7 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(report.sections.memory_clerks().is_none());
+    assert_eq!(report.sections.section("memory_clerks").unwrap().header.status, SectionStatus::Unavailable);
     assert!(
         report
             .snapshot
@@ -202,17 +196,16 @@ fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
     };
     assert!(!serde_json::to_string(&shared).unwrap().contains("private clerk name"));
     let report = explain_snapshot(&shared).unwrap().unwrap();
-    assert_eq!(report.source_state, Some(SourceState::Unavailable));
-    assert_eq!(report.observed_rows, 0);
-    assert!(report.entries.is_empty());
+    assert_eq!(report.header.status, SectionStatus::Unavailable);
+    assert!(report.body.entries.is_empty());
     let again = {
         let snapshot: &crate::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
     let report = explain_snapshot(&again).unwrap().unwrap();
-    assert_eq!(report.source_state, Some(SourceState::Unavailable));
-    assert!(report.source_reason.is_some());
+    assert_eq!(report.header.status, SectionStatus::Unavailable);
+    assert!(!report.header.unavailable_reasons.is_empty());
     assert_eq!(
         original.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap()[0].properties["name"],
         "private clerk name"

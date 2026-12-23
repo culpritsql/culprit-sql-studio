@@ -11,7 +11,6 @@ import { IndexConfigurations } from "./IndexConfigurations";
 import { IndexedViews } from "./IndexedViews";
 import { InstanceResources } from "./InstanceResources";
 import { ManagedInstanceResources } from "./ManagedInstanceResources";
-import { MemoryClerks } from "./MemoryClerks";
 import { PageServerReads } from "./PageServerReads";
 import { PageWaitTargets } from "./PageWaitTargets";
 import { PoolSettings } from "./PoolSettings";
@@ -20,7 +19,6 @@ import { RetainedMemoryFailures } from "./RetainedMemoryFailures";
 import { StorageEvidence } from "./StorageEvidence";
 import { TableMemory } from "./TableMemory";
 import { TaskSpace } from "./TaskSpace";
-import { TempdbMetadataMemory } from "./TempdbMetadataMemory";
 
 type Row = { health: ReturnType<typeof mssqlHealthState>; snapshot: string };
 
@@ -31,20 +29,8 @@ function MemoryFailuresRow({ health: s }: Row) {
     evidence={s.memoryFailures && s.memoryReport && <RetainedMemoryFailures key={`retained-memory-failures:${s.memoryFailures.observed_until}`} evidence={s.memoryFailures} report={s.memoryReport} />} />;
 }
 
-function MemoryClerksRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("collected.memory_clerks.title")} issue={s.memoryClerkIssue}
-    evidence={s.memoryClerks && <MemoryClerks key={`memory-clerks:${snapshot}`} report={s.memoryClerks} />}
-    unexplained={s.memoryClerkRecorded ? t("collected.memory_clerks.invalid") : null} />;
-}
-
 function TableMemoryRow({ health: s, snapshot }: Row) {
   return s.tableMemory.length > 0 && <TableMemory key={`table-memory:${snapshot}`} reports={s.tableMemory} />;
-}
-
-function TempdbMetadataRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("view.tempdb_metadata_memory.title")} issue={s.tempdbMetadataIssue}
-    evidence={s.tempdbMetadataMemory && <TempdbMetadataMemory key={`tempdb-metadata-memory:${snapshot}`} report={s.tempdbMetadataMemory} />}
-    unexplained={s.tempdbMetadataRecorded ? t("view.tempdb_metadata_memory.invalid") : null} />;
 }
 
 function NumaNodesRow({ health: s, snapshot }: Row) {
@@ -143,9 +129,7 @@ function FullTextPopulationsRow({ health: s, snapshot }: Row) {
 const MSSQL_HEALTH: HealthLayout<Row> = {
   "cpu-memory": {
     "allocation-failures": MemoryFailuresRow,
-    "memory-clerks": MemoryClerksRow,
     "table-memory": TableMemoryRow,
-    "tempdb-metadata": TempdbMetadataRow,
     "numa-nodes": NumaNodesRow,
     "pool-settings": PoolSettingsRow,
     "managed-instance": ManagedInstanceRow,
@@ -173,6 +157,8 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
 /** The sections that are only labels and values follow the rows above. */
 export const MSSQL_SECTIONS: SectionGroups = {
   hyperscale_log_components: "storage",
+  memory_clerks: "cpu-memory",
+  tempdb_metadata_memory: "cpu-memory",
 };
 
 export function MssqlHealthPanels({ report, group }: HealthPanelsProps) {
