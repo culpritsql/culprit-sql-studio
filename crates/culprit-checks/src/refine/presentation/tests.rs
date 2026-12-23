@@ -1,0 +1,105 @@
+//! Wording can be cleaned up without touching what a finding says was measured.
+use super::{super::test_support::*, Policy};
+use crate::refine::RefinePolicy::Presentation as Rule;
+use culprit_model::{
+    Fix, Metric, Unit,
+    finding::{Category, Finding, QueryRef, SubjectKind},
+};
+
+fn measured() -> Finding {
+    let id = "orders-by-state";
+    let mut f = finding("heavy-query", id, Category::Queries, subject(SubjectKind::Query, id));
+    f.queries = vec![QueryRef { id: id.into(), plan_node: None, note: None }];
+    f.impact.db_time_share = Some(0.5);
+    f.metrics = vec![Metric::new("Average duration", 10_000.0, Unit::Ms)];
+    f.fix = Some(Fix { summary: String::new(), sql: None, cost: Some("Writes".into()) });
+    f
+}
+
+/// Everything about a finding except its words.
+fn measured_part(f: &Finding) -> Finding {
+    let mut f = f.clone();
+    f.title.clear();
+    f.summary.clear();
+    f.caveats.clear();
+    f.verify.clear();
+    f.impact.label.clear();
+    if let Some(fix) = &mut f.fix {
+        fix.summary.clear();
+    }
+    f
+}
+
+#[test]
+fn presentation_changes_neither_analysis_state_nor_fix_sql() {
+    let s = snapshot();
+    let mut f = measured();
+    let prefix = format!("\"{}\".\"shop\".\"orders\"", s.server.database);
+    f.summary = format!("{prefix} is measured.");
+    f.caveats = vec!["A repeated complete message.".into(), "Another caveat.".into()];
+    if let Some(fix) = &mut f.fix {
+        fix.summary = "A repeated complete message.".into();
+        fix.sql = Some(culprit_model::SuggestedSql::user_statement(format!("SELECT * FROM {prefix}")));
+    }
+    let before = measured_part(&f);
+    let mut findings = vec![f];
+    for policy in [Policy::AbsoluteCost, Policy::Names, Policy::Caveats] {
+        refine(Rule(policy), &s, &mut findings);
+        assert_eq!(before, measured_part(&findings[0]));
+    }
+    assert!(!findings[0].summary.contains(&format!("\"{}\".", s.server.database)));
+    assert_eq!(findings[0].caveats, ["Another caveat."]);
+}
+
+#[test]
+fn presentation_refine_syncs_recorded_fix_summary_and_verify_r44b_m4() {
+    let s = snapshot();
+    let mut f = measured();
+
+    let db_prefix = format!("\"{}\".", s.server.database);
+    let qualified = format!("{db_prefix}\"shop\".\"orders\"");
+    let fix_msg = culprit_model::i18n::Message::from(format!("Inspect {qualified} before deploying."));
+    let verify_msg = culprit_model::i18n::Message::from(format!("Re-check {qualified} after deploying."));
+    f.fix = Some(culprit_model::Fix { summary: fix_msg.render(), sql: None, cost: None });
+    f.verify = vec![verify_msg.render()];
+    f.facts.messages.fix_summary = Some(fix_msg);
+    f.facts.messages.verify = vec![verify_msg];
+
+    let mut findings = vec![f];
+    refine(Rule(Policy::Names), &s, &mut findings);
+    let refined = &findings[0];
+
+    assert!(!refined.fix.as_ref().unwrap().summary.contains(&db_prefix));
+    assert!(!refined.verify[0].contains(&db_prefix));
+    assert_eq!(
+        refined.facts.messages.fix_summary.as_ref().expect("fix_summary").render(),
+        refined.fix.as_ref().unwrap().summary,
+        "recorded fix_summary must match prefix-stripped fix.summary"
+    );
+    assert_eq!(
+        refined.facts.messages.verify[0].render(),
+        refined.verify[0],
+        "recorded verify[0] must match prefix-stripped verify[0]"
+    );
+}
+
+#[test]
+fn repeated_caveats_preserve_complete_messages_in_every_script() {
+    let s = snapshot();
+    let mut f = finding("tuning-advice", "x", Category::Indexes, subject(SubjectKind::Table, "app.job_runs"));
+    f.summary = "索引有帮助。每次写入都有代价。".into();
+    f.fix = Some(Fix { summary: "Rien à créer : ix_a existe déjà.".into(), sql: None, cost: None });
+    f.caveats = vec![
+        f.summary.clone(),
+        f.fix.as_ref().unwrap().summary.clone(),
+        "It costs every write. Measure it first.".into(),
+        "Quoted, as recorded:\nIt costs every write.".into(),
+        "It costs every write. Measure it first.".into(),
+    ];
+    let mut findings = vec![f];
+    refine(Rule(Policy::Caveats), &s, &mut findings);
+    assert_eq!(
+        findings[0].caveats,
+        ["It costs every write. Measure it first.", "Quoted, as recorded:\nIt costs every write.",]
+    );
+}

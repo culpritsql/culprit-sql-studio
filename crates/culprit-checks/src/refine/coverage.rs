@@ -280,3 +280,6 @@ fn heavy_causes<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     }
     causes
 }
+
+#[cfg(test)]
+mod tests;

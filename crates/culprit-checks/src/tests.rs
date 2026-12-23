@@ -34,7 +34,7 @@ fn admitted_catalog(fixture: &FixtureScan, watched_days: f64) -> AdmittedCatalog
 }
 
 /// An estimated plan whose only step works on `app.<table>`.
-fn one_step_plan(table: &str, kind: NodeKind, change: impl FnOnce(&mut PlanNode)) -> PortablePlan {
+pub(crate) fn one_step_plan(table: &str, kind: NodeKind, change: impl FnOnce(&mut PlanNode)) -> PortablePlan {
     let mut root = PlanNode {
         id: 0,
         names: PlanNodeNames {

@@ -1,4 +1,5 @@
-use super::{Snapshot, SubjectKind, query_quiet, query_stopped, stopped_running, support};
+use super::{Finding, RefineFixture, Snapshot, SubjectKind, query_quiet, query_stopped, support};
+use culprit_checks::refine::{RefinePolicy, lifecycle};
 use culprit_model::WorkloadKind;
 use culprit_model::{
     check_evidence::CheckEvidence,
@@ -37,6 +38,10 @@ fn snapshot() -> Snapshot {
         reason: None,
     }];
     snapshot
+}
+
+fn stopped_running(snapshot: &Snapshot, findings: &mut Vec<Finding>) {
+    RefinePolicy::Lifecycle(lifecycle::Policy::Stopped).refine_fixture(snapshot, findings);
 }
 
 #[test]

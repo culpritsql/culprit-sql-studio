@@ -10,6 +10,8 @@ pub mod maintenance;
 pub mod merge;
 pub mod presentation;
 pub mod queries;
+#[cfg(test)]
+mod test_support;
 pub mod writes;
 
 use crate::table_catalog::TableCatalogIndex;

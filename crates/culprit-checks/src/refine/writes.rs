@@ -381,3 +381,6 @@ fn log_of_writers_message<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
         }
     })
 }
+
+#[cfg(test)]
+mod tests;

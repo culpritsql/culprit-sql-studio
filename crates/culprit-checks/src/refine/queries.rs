@@ -255,3 +255,6 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
     }
     trace
 }
+
+#[cfg(test)]
+mod tests;

@@ -20,6 +20,7 @@ use culprit_model::{
 pub const ID: EngineId = EngineId::from_static("fixture-owner");
 const SHARDED_ID: EngineId = EngineId::from_static("fixture-sharded");
 const PER_NODE_ID: EngineId = EngineId::from_static("fixture-per-node");
+const QUALIFIED_ID: EngineId = EngineId::from_static("fixture-qualified");
 const KEY_TEXT: &str = "core.engines.refusal.cant";
 const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("core.engines.refusal.cant");
 
@@ -87,6 +88,18 @@ static SHARDED_PROFILE: Profile = Profile { id: &SHARDED_ID, capabilities: &SHAR
 static PER_NODE_REPORTING: ReportingProfile = reporting(true);
 
 static PER_NODE_PROFILE: Profile = Profile { id: &PER_NODE_ID, reporting: &PER_NODE_REPORTING, ..PROFILE };
+
+static QUALIFIED_GRAMMAR: GrammarProfile = GrammarProfile {
+    modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+    ..base_grammar()
+};
+
+static QUALIFIED_REPORTING: ReportingProfile =
+    ReportingProfile { strips_bracketed_database_prefix: true, ..reporting(false) };
+
+/// Double quotes always name something here, and advice leaves out the database it was measured in.
+pub static QUALIFIED_PROFILE: Profile =
+    Profile { id: &QUALIFIED_ID, grammar: &QUALIFIED_GRAMMAR, reporting: &QUALIFIED_REPORTING, ..PROFILE };
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,

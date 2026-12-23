@@ -111,3 +111,6 @@ impl<F: RefinableFinding> Absorption<F> {
         if self.from < self.into { self.into - 1 } else { self.into }
     }
 }
+
+#[cfg(test)]
+mod tests;

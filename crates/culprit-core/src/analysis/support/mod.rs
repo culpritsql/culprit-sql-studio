@@ -17,15 +17,9 @@ use culprit_model::Severity;
 use culprit_model::finding::{
     Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, Subject,
 };
-#[cfg(test)]
-use culprit_model::format;
-#[cfg(test)]
-use culprit_model::key;
 
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_check_kit::lock_advice::LockHolder;
-#[cfg(test)]
-use culprit_check_kit::workload_finding::QueryImpact;
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -95,14 +89,6 @@ pub(crate) fn index_work_is_material(snapshot: &Snapshot, queries: &[&QueryStat]
         workload_absence_problem(snapshot).is_none(),
         queries,
     )
-}
-
-#[cfg(test)]
-pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
-    f.impact.db_time_share = Some(impact.share);
-    f.impact.time_ms_per_day = impact.per_day_ms;
-    f.impact.score = culprit_check_kit::index_findings::score_for_share(impact.share);
-    f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
 /// Keep the existing observation and its table's stored allocation together.
