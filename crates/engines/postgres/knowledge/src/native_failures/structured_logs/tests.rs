@@ -116,26 +116,11 @@ fn wrong_or_missing_database_context_cannot_be_assigned_to_the_selected_database
 }
 
 #[test]
-fn a_recycled_pid_different_generation_or_missing_session_identity_never_becomes_the_same_local_tuple() {
-    let first = native("53200");
-    let mut recycled = first.clone();
-    recycled["session_id"] = json!("6915d000.21b");
-    recycled["session_start"] = json!("2026-11-13 13:30:00 UTC");
-    let mut missing = first.clone();
-    missing.as_object_mut().unwrap().remove("session_id");
-    let batch = json_batch(&[first, recycled, missing]);
-    assert_eq!(batch.records[0].process_id, batch.records[1].process_id);
-    assert_ne!(batch.records[0].native_session_line(), batch.records[1].native_session_line());
-    assert!(batch.records[2].native_session_line().is_none(), "no PID/time/content-hash fallback");
-}
-
-#[test]
 fn native_duplicates_remain_distinct_input_observations_until_feed_namespace_is_qualified() {
     let value = native("53200");
     let batch = json_batch(&[value.clone(), value]);
     assert_eq!(batch.records.len(), 2);
     assert_eq!(batch.records.iter().map(|record| record.position).collect::<Vec<_>>(), [0, 1]);
-    assert_eq!(batch.records[0].native_session_line(), batch.records[1].native_session_line());
     assert_eq!(batch.records[0].timestamp, batch.records[1].timestamp);
 }
 

@@ -435,11 +435,28 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
 fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_lock() {
     use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 
+    #[cfg(feature = "mysql")]
+    const SIGNAL_READS: [culprit_model::Source; 11] = {
+        use culprit_mysql_knowledge::reads::sources::*;
+        [
+            QUERY_ERRORS,
+            HISTOGRAMS,
+            TRIGGERS,
+            PARTITIONS,
+            FILE_LATENCY,
+            CONNECTIONS,
+            SERVER_VARIABLES,
+            REPLICATION,
+            REDO_PRESSURE,
+            CLUSTER_HEALTH,
+            SEQUENCE_CAPACITY,
+        ]
+    };
     let groups = [
         #[cfg(feature = "postgres")]
         (include_str!("../../../fixtures/postgres-demo.json"), culprit_postgres_provider::sources::MISC, "config"),
         #[cfg(feature = "mysql")]
-        (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::SIGNAL_READS, "config"),
+        (include_str!("../../../fixtures/mysql-demo.json"), &SIGNAL_READS, "config"),
         #[cfg(feature = "mysql")]
         (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::MISC, "config"),
         #[cfg(feature = "mssql")]

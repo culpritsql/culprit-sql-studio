@@ -59,7 +59,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         .unwrap();
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-        let acquisitions = report.snapshot.source_acquisitions_vec();
+        let acquisitions = report.snapshot.source_acquisitions().cloned().collect::<Vec<_>>();
         let [RecordedSourceAcquisition::Captured { read: original }] = acquisitions.as_slice() else { panic!() };
         assert_eq!(original.as_ref(), &expected);
         let [HistoricalSourceOverhead::Available { report: view, .. }] =

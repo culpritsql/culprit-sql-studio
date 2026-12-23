@@ -16,7 +16,7 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{
-    CheckPlans, Fix, Metric, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
+    CheckPlans, Fix, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::IndexStat,
     finding::{
         Actionability, AdviceDisposition, Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject,
@@ -48,7 +48,7 @@ pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
 pub use rewrite::{Narrowing, RewriteCatalog, or_across_tables};
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
-pub use shared::{average_metrics, describe_node, reads_table};
+pub use shared::{describe_node, reads_table};
 pub use writes::WriteFacts;
 
 use crate::indexes::{AdmittedCatalog, catalog::SearchIndex};

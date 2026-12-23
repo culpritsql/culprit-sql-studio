@@ -5,7 +5,7 @@ use super::{
     NotificationRoute, NotificationSink, NotificationTransport, Notifier, ObservedHttpResponse, OutboundHttpRequest,
     OutboundHttpResponse, PendingRouteDelivery, RecordedCall, RecordedTransport, RedactedAlertEvent,
     RegressionAlertInput, ResponseBodyError, SanitizedAlertEvent, SinkDeliveryReceipt, deterministic_dedup_key,
-    resolve_secret_endpoint, sanitize_text, store, test_support::StaticSecretCredentials,
+    resolve_secret_endpoint, store, test_support::StaticSecretCredentials,
 };
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
@@ -554,14 +554,6 @@ fn secret_endpoint_resolution_enforces_https_origin_pinning_and_rejects_host_red
     );
     assert!(resolve_secret_endpoint("https://hooks.slack.com", &"//evil.example.com/services/T1".into()).is_err());
     assert!(resolve_secret_endpoint("https://hooks.slack.com", &"/services/../admin".into()).is_err());
-}
-
-#[test]
-fn the_preview_adds_another_escape_to_quotes_and_backslashes_on_a_second_pass() {
-    for (input, once, twice) in [("'", r"\'", r"\\\'"), (r#"""#, r#"\""#, r#"\\\""#), (r"\", r"\\", r"\\\\")] {
-        assert_eq!(sanitize_text(input, 32), once);
-        assert_eq!(sanitize_text(once, 32), twice);
-    }
 }
 
 #[test]

@@ -599,10 +599,6 @@ fn index_covers_prefix(index_cols: &[String], fk_cols: &[String]) -> bool {
     })
 }
 
-pub fn normalized_base_type(ty: &str) -> String {
-    normalized_base_type_with(ty, &[])
-}
-
 pub fn normalized_base_type_with(ty: &str, aliases: &[(&str, &str)]) -> String {
     let lower = ty.trim().to_ascii_lowercase();
     let is_unsigned = lower.split_whitespace().any(|w| w == "unsigned" || w.ends_with(")unsigned"));

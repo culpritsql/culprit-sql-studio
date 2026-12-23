@@ -1,7 +1,6 @@
 //! Pure portable pipeline stages: snapshot preparation, check-evidence gating, and post-refinement ranking.
 
 use culprit_check_kit::query_health::InflatedLockTime;
-use culprit_model::catalog::IndexStat;
 use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
 use culprit_model::finding::{Actionability, CheckInfo, Finding, LockedCheck};
 use culprit_model::i18n::Message;
@@ -81,17 +80,6 @@ pub fn prepare_index_state(
             Some(IndexState::Invalid) => None,
             _ => Some(true),
         };
-    }
-}
-
-/// Fill each portable index's state and maintenance flag from the engine profile's inactive-index policy.
-pub fn prepare_index_states<'a>(
-    indexes: impl IntoIterator<Item = &'a mut IndexStat>,
-    profile: &Profile,
-    server: &ServerInfo,
-) {
-    for index in indexes {
-        prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, server);
     }
 }
 

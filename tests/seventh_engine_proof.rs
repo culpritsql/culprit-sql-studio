@@ -565,7 +565,7 @@ mod evidence {
 
         fn word(&self, wording: &Wording<'_>, case: &MeasuredAccessCase<'_>) -> Words {
             Words {
-                title: wording.quote_identifier(case.database),
+                title: wording.qualified_name(&[case.database]),
                 summary: seventh_say("fixture.measured_access.summary", &[("rows", Arg::from(case.rows))]),
                 metric_labels: vec![seventh_say("fixture.measured_access.metric", &[])],
                 ..Default::default()

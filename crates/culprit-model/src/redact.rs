@@ -259,12 +259,6 @@ pub fn visit_reference(reference: &ScanReference, visit: &mut dyn FnMut(Sensitiv
     }
 }
 
-pub fn redact_baseline(reference: &mut BaselineReference) {
-    let stamps = reference.redaction_stamps.take().unwrap_or_default();
-    let lookup = stamps.lookup();
-    redact_baseline_with(reference, &lookup);
-}
-
 pub fn redact_baseline_with(reference: &mut BaselineReference, lookup: &StampLookup<'_>) {
     let own = reference.redaction_stamps.take();
     if let Some(stamps) = &own {
@@ -939,7 +933,7 @@ mod tests {
         let stamps = stamps_for(|visit| visit_baseline_sensitive(&baseline, visit));
         baseline.redaction_stamps = Some(stamps);
         let original = baseline.clone();
-        redact_baseline(&mut baseline);
+        redact_baseline_with(&mut baseline, &StampLookup::unstamped());
         assert!(baseline.redaction_stamps.take().is_some_and(|stamps| stamps.is_already_shared()));
         assert_eq!(baseline, BaselineReference { redaction_stamps: None, ..original });
     }

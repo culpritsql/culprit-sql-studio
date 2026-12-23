@@ -66,10 +66,6 @@ pub struct LoggedError<'s> {
 }
 
 impl LoggedError<'_> {
-    pub fn is_allocation_failure(&self) -> bool {
-        self.code == ErrorCode::Allocation
-    }
-
     pub fn verdict(&self) -> (Severity, Actionability) {
         if self.critical {
             (Severity::Medium, Actionability::NeedsAttention)

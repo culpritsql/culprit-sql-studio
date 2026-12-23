@@ -513,12 +513,12 @@ fn stretched(hours: f64) -> Snapshot {
 fn a_regression_link_needs_one_original_query_even_when_only_one_has_a_timeline() {
     let mut workload = stretched(1.0).workload.unwrap();
     let timeline = |workload: &culprit_core::Workload| {
-        culprit_checks::regression::regression_timeline_with(
+        culprit_checks::regression::regression_timeline_message_with(
             workload,
             None,
             "8",
             workload.queries.iter().filter(|query| query.trend.is_some()),
-            "time".into(),
+            culprit_model::i18n::Message::from("time".to_owned()),
         )
     };
     assert!(timeline(&workload).is_some());

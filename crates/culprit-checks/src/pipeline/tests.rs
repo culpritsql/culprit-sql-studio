@@ -106,8 +106,8 @@ fn an_index_is_maintained_unless_it_is_disabled() {
             (index.is_disabled, index.maintained) = (is_disabled, maintained);
         });
         let mut fields = scan.admit().base().fields().clone();
-        prepare_index_states(&mut fields.indexes, profile, &fields.server);
-        let index = fields.indexes.iter().find(|index| index.name == "by_day").unwrap();
+        let index = fields.indexes.iter_mut().find(|index| index.name == "by_day").unwrap();
+        prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, &fields.server);
         (index.state.unwrap(), index.maintained)
     };
     assert_eq!(prepared(&DISABLES, false, None), (IndexState::Active, Some(true)));

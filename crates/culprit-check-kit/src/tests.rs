@@ -127,10 +127,6 @@ fn optional_rates_refuse_unknown_and_keep_measured_zero() {
     assert!(RateBasis::CounterHours(20.0).per_day_is_measured());
     assert!(!evidence::silent_long_enough(71_999.0));
     assert!(evidence::silent_long_enough(72_000.0));
-    assert!(!evidence::selective_enough_for_index(None));
-    assert!(evidence::selective_enough_for_index(Some(0.0)));
-    assert!(evidence::selective_enough_for_index(Some(evidence::INDEX_KEEPS_AT_MOST)));
-    assert!(!evidence::selective_enough_for_index(Some(0.5)));
 }
 
 mod external_consumer {
@@ -202,12 +198,9 @@ mod external_consumer {
             self.visits.lock().unwrap().push("word");
             assert!(wording.rate_basis().per_day_is_measured());
             assert_eq!(wording.tense(), Tense::Historical);
-            assert_eq!(wording.first_statement_word(" /* trivia */ SELECT x"), Some("SELECT"));
-            assert_eq!(wording.first_statement_word(" /* unterminated SELECT"), None);
-            assert_eq!(wording.first_statement_word(r#""quoted" SELECT"#), None);
             Words {
-                subject_name: Some(wording.quote_identifier(case)),
-                title: wording.quote_identifier(case),
+                subject_name: Some(wording.qualified_name(&[case])),
+                title: wording.qualified_name(&[case]),
                 summary: culprit_model::t!("core.finding.actionability.history"),
                 metric_labels: vec![culprit_model::t!("common.metric.runs"); 2],
                 metric_texts: vec![None, Some("recorded".into())],

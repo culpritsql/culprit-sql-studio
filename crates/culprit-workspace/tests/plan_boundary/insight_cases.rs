@@ -106,7 +106,7 @@ use super::fixture::apply_changed_columns;
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
 use culprit_checks::plan_catalog::CatalogTable;
-use culprit_checks::plan_catalog::mark_query_with;
+use culprit_checks::plan_catalog::mark_statistics_maintenance;
 use culprit_checks::plan_catalog::statistics_maintenance_note;
 use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
@@ -127,6 +127,14 @@ use culprit_plans::insights::{
 };
 use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
+
+/// Record the statement a plan ran for, as the analysis of a scan does.
+fn mark_statement(plan: &mut Plan, statement: &str) {
+    let policy = crate::fixture_admission::admit_plan(plan).policy();
+    super::fixture::edit(plan, |plan| {
+        mark_statistics_maintenance(plan, statement, policy, builtin_analysis_policies())
+    });
+}
 
 #[test]
 fn the_admitted_owner_decides_whether_advice_can_target_a_physical_partition() {
@@ -470,28 +478,23 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
         "/* scheduled */ UPDATE STATISTICS [dbo].[orders] WITH SAMPLE 20 PERCENT, MAXDOP = 2",
     ] {
         crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.into()));
-        let policy = crate::fixture_admission::admit_plan(&p).policy();
-        mark_query_with(&mut p, sql, policy, builtin_analysis_policies()).unwrap();
+        mark_statement(&mut p, sql);
         assert!(insight_items(&p).is_empty(), "{sql}");
         assert!(coverage_note_in(crate::plan_boundary::portable_input(&p)).unwrap().contains("maintenance work"));
     }
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("UPDATE dbo.statistics SET n = n + 1 WHERE id = @id".into())
     });
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_with(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id", policy, builtin_analysis_policies())
-        .unwrap();
+    mark_statement(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id");
     assert!(rules(&p).contains(&"big-sort".to_string()), "a table named statistics is ordinary SQL");
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement =
             Some("SELECT StatMan([SC0]) FROM (SELECT role AS SC0 FROM dbo.orders) AS samples ORDER BY SC0".into())
     });
     assert!(rules(&p).contains(&"big-sort".to_string()), "the outer operation is not yet known");
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_with(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy, builtin_analysis_policies()).unwrap();
+    mark_statement(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN");
     assert!(insight_items(&p).is_empty(), "the recorded operation identifies internal sample work");
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_with(&mut p, "SELECT id FROM dbo.orders ORDER BY id", policy, builtin_analysis_policies()).unwrap();
+    mark_statement(&mut p, "SELECT id FROM dbo.orders ORDER BY id");
     assert!(rules(&p).contains(&"big-sort".to_string()), "a stale context mark must clear");
 }
 
@@ -2522,9 +2525,7 @@ fn said_words() -> String {
     super::edit(&mut generic, |plan| plan.kind = PlanKind::Generic);
     notes.push(("generic sqlite", generic));
     let mut stats = noted(ids::MSSQL, false);
-    let policy = crate::fixture_admission::admit_plan(&stats).policy();
-    mark_query_with(&mut stats, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy, builtin_analysis_policies())
-        .unwrap();
+    mark_statement(&mut stats, "UPDATE STATISTICS dbo.orders WITH FULLSCAN");
     notes.push(("statistics maintenance", stats));
     let mut schema = noted(ids::POSTGRES, false);
     super::edit(&mut schema, |plan| plan.statement = Some("CREATE INDEX ix_orders_status ON orders (status)".into()));

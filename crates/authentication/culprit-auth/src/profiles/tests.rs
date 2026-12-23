@@ -56,7 +56,6 @@ fn secret_environment_profiles_require_no_username_and_refuse_password_capabilit
         "variable": "CULPRIT_UNUSED_SECRET_ENV"
     }))
     .unwrap();
-    assert_eq!(profile, CredentialProfile::secret_environment("CULPRIT_UNUSED_SECRET_ENV"));
     let profiles = ConfiguredCredentials::builtins(&[("webhook".into(), profile)].into()).unwrap();
     profiles.validate_secret("webhook").unwrap();
     assert_eq!(profiles.owner_kind("webhook").unwrap(), SECRET_ENVIRONMENT_KIND);

@@ -25,20 +25,6 @@ pub fn statistics_maintenance_note(
         .map(|_| culprit_model::message!("insight.note.statistics_maintenance"))
 }
 
-/// Mark the statement under the admitted owner and the caller’s analysis policy registry.
-pub fn mark_query_with<F: culprit_model::plan::NativePlanFacts>(
-    plan: &mut culprit_model::plan::PlanWire<F>,
-    statement: &str,
-    policy: culprit_model::PlanPolicy,
-    policies: &AnalysisPolicies,
-) -> culprit_model::error::Result<()> {
-    let _ = culprit_model::engine_access::PlanView::open(plan, policy)?;
-    plan.edit_portable(|plan| {
-        mark_statistics_maintenance(plan, statement, policy, policies);
-        Ok(())
-    })
-}
-
 /// Mark or clear the engine-declared statistics-maintenance operation and display property on a plan.
 pub fn mark_statistics_maintenance(
     plan: &mut PortablePlan,

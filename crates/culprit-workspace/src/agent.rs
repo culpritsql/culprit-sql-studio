@@ -556,11 +556,6 @@ impl AgentRead<'_> {
         self.workspace.paths.reports_dir(&self.admission.route().stored.id)
     }
 
-    /// The current owner metadata and grant come from the same store snapshot, even after a rename.
-    pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
-        self.workspace.connections().connection_by_id(&self.admission.route().stored.id)
-    }
-
     /// Recheck the grant and exact route of the original connection before publishing.
     pub fn current_grant(&self) -> Result<Option<AgentConnectionMetadata>> {
         self.checked_current_grant().map_err(AgentRouteReadError::into_error)
@@ -946,20 +941,6 @@ impl Workspace {
     fn bind_agent_route(&self, route: crate::connection::SavedRoute) -> AgentRead<'_> {
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
         AgentRead { workspace: self, admission: culprit_model::error::bind_agent_error_route(route, query_granted) }
-    }
-
-    /// Freeze each visible route after testing its grant on one validated store snapshot.
-    pub fn visible_agent_reads(&self, visible: impl Fn(&str, AgentAccess) -> bool) -> Result<Vec<AgentRead<'_>>> {
-        self.store
-            .capture_agent_rows(|rows| {
-                rows.iter()
-                    .filter(|(name, row)| visible(name, row.agent.unwrap_or_default()))
-                    .map(|(name, _)| name.clone())
-                    .collect()
-            })?
-            .into_iter()
-            .map(|(name, row)| self.bind_agent_read(&name, row))
-            .collect()
     }
 
     fn queue(&self) -> Queue {
@@ -1450,7 +1431,6 @@ mod tests {
             })
             .unwrap();
         ws.set_agent_access("pg-demo", AgentAccess::Off).unwrap();
-        assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
         let occupied: Error = read.live().await.unwrap_err();
         assert_eq!(serde_json::to_value(&vacant).unwrap(), serde_json::to_value(occupied).unwrap());
         let sql = "SELECT 1";

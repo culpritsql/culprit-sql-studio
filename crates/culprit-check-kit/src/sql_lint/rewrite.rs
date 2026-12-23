@@ -14,10 +14,6 @@ use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
 use super::lex::StatementSpan;
 use super::{MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS, SqlLintContribution, SqlLintRefusal};
 
-pub fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
-    try_confirmed_statement_spans(sql, grammar).unwrap_or_default()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SpanKind {
     Whitespace,

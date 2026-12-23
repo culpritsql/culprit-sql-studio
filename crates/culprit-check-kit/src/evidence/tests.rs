@@ -120,13 +120,6 @@ fn runs_are_said_per_day_only_after_most_of_one() {
     assert_eq!(said(240.0, 5.0), "5 times in the last 10 days");
 }
 
-#[test]
-fn an_index_has_to_keep_a_small_share_of_the_rows() {
-    let kept = |share| selective_enough_for_index(Some(share));
-    assert!(kept(0.0) && kept(INDEX_KEEPS_AT_MOST));
-    assert!(!kept(INDEX_KEEPS_AT_MOST + 0.001) && !kept(-0.001) && !selective_enough_for_index(None));
-}
-
 /// A nightly job is quiet all day. Only work that was seen for most of the window has stopped after one day.
 #[test]
 fn a_statement_has_stopped_once_a_nightly_run_is_overdue() {

@@ -430,10 +430,6 @@ impl Connections<'_> {
         self.info(name, &stored)
     }
 
-    pub(crate) fn connection_by_id(&self, id: &str) -> Result<Option<ConnectionInfo>> {
-        self.store.find_by_id(id)?.map(|(name, stored)| self.info(&name, &stored)).transpose()
-    }
-
     pub(crate) fn connection_at_route_in(
         &self,
         route: &SavedRoute,

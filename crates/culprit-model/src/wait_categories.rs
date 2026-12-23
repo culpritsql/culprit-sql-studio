@@ -59,30 +59,3 @@ pub fn category_gist_in(class: WaitClass, profile: &Profile) -> String {
         WaitClass::Other => category_info_in(class, profile).1,
     }
 }
-
-/// Fold an engine category name into the shared wait classes.
-pub fn category_class(category: &str) -> WaitClass {
-    WaitClass::classify(category)
-}
-
-/// Known analytical wait classes, without treating an unrecognized native label as a proven Other measurement.
-pub fn known_category_class(category: &str) -> Option<WaitClass> {
-    WaitClass::from_label(category)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::category_class;
-    use crate::waits::WaitClass;
-
-    #[test]
-    fn category_names_share_keys() {
-        assert_eq!(category_class("Network"), WaitClass::Network);
-        assert_eq!(category_class("Tran Log IO"), WaitClass::Log);
-        assert_eq!(category_class("Log Rate Governor"), WaitClass::LogGovernance);
-        assert_eq!(category_class("Log Governance"), WaitClass::LogGovernance);
-        assert_eq!(category_class("LWLock"), WaitClass::Latch);
-        assert_eq!(category_class("Table IO"), WaitClass::Rows);
-        assert_eq!(category_class("Idle"), WaitClass::Other);
-    }
-}

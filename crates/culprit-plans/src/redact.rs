@@ -11,7 +11,6 @@ use culprit_model::{
     PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile, redact::is_valid_timestamp,
 };
 
-pub use culprit_model::plan::is_measurement;
 use culprit_model::sql::redact_expression_for_grammar;
 
 #[derive(Clone, Copy)]

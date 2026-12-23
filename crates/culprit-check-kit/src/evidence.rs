@@ -85,10 +85,6 @@ pub fn silent_long_enough(seconds: f64) -> bool {
     seconds.is_finite() && seconds >= PER_DAY_MIN_HOURS * SECONDS_PER_HOUR
 }
 
-pub fn selective_enough_for_index(kept_share: Option<f64>) -> bool {
-    kept_share.is_some_and(|share| (0.0..=INDEX_KEEPS_AT_MOST).contains(&share))
-}
-
 pub use culprit_model::finding::FixActionKind;
 
 pub fn severity_for_share(share: f64) -> Severity {

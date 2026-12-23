@@ -94,10 +94,6 @@ impl GaleraRead {
     }
 }
 
-pub fn galera_status_query() -> String {
-    GaleraRead::Selected.query()
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct ClusterHealth {

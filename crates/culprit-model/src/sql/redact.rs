@@ -67,11 +67,6 @@ pub fn redact_sql_checked(text: &str, grammar: &GrammarProfile) -> Result<String
     Ok(run_statements_checked(text, grammar, &|_| false)?.out)
 }
 
-/// Redact SQL statements under the grammar; all modeled modes in `grammar.modes` are scanned in lock-step (S8).
-pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, _ansi_quotes: bool) -> String {
-    redact_sql_for_grammar(text, grammar)
-}
-
 /// Redact a SQL expression (plan predicate, index/partition expression, filter, default, check constraint)
 /// under the grammar, failing closed to `"…"` when a resource limit is exceeded (S9).
 pub fn redact_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
@@ -100,25 +95,6 @@ pub fn redact_expression_checked(text: &str, grammar: &GrammarProfile) -> Result
 /// `ProseSource::Engine` always returns the withheld placeholder whole.
 pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile, source: ProseSource) -> String {
     redact_prose_checked(text, grammar, source).unwrap_or_else(|_| "…".to_owned())
-}
-
-/// Redact prose under the grammar according to its declared source, returning a typed limit error on overflow.
-pub fn redact_prose_checked(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> Result<String, RedactLimit> {
-    redact_prose_checked_inner(text, source, false)
-}
-
-pub fn redact_prose_in_mode_for_grammar(
-    text: &str,
-    grammar: &GrammarProfile,
-    _ansi_quotes: bool,
-    source: ProseSource,
-) -> String {
-    redact_prose_for_grammar(text, grammar, source)
-}
-
-/// Keep existing clean labels. Any quoted literal span or source-disallowed token makes the whole label unfit to share.
-pub fn redact_finding_label_for_grammar(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> String {
-    redact_prose_checked_inner(text, source, true).unwrap_or_else(|_| "…".to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -2410,7 +2386,8 @@ pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backsl
 // Prose Redactor v2 (P1–P5 + ProseSource; 10:37 Amendment)
 // ---------------------------------------------------------------------------
 
-fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span: bool) -> Result<String, RedactLimit> {
+/// Redact prose under the grammar according to its declared source, returning a typed limit error on overflow.
+pub fn redact_prose_checked(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> Result<String, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {
         return Err(RedactLimit::InputTooLarge);
     }
@@ -2430,9 +2407,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
 
     let withhold_from =
         |plain_start: usize, cut_at: usize, out: &mut String, tokens_seen: &mut usize| -> Result<String, RedactLimit> {
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
             push_withhold_ellipsis(out);
             Ok(std::mem::take(out))
@@ -2444,9 +2418,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
                                  out: &mut String,
                                  tokens_seen: &mut usize|
      -> Result<String, RedactLimit> {
-        if withhold_on_span {
-            return Ok("…".to_owned());
-        }
         if let Some(opener_len) = ambiguous_out_len {
             out.truncate(opener_len);
             push_withhold_ellipsis(out);
@@ -2468,9 +2439,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             let Some(end) = scan_prose_backtick(text, i, run_len) else {
                 return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
             };
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
             bump_prose_token(&mut tokens_seen)?;
             let fence = &text[i..run_end];
@@ -2527,9 +2495,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             let Some(end) = scan_prose_ascii_quote(text, i, b'\'') else {
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("'?'");
@@ -2544,9 +2509,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             let Some(end) = scan_prose_ascii_quote(text, i, b'"') else {
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("\"?\"");
@@ -2560,9 +2522,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             let Some(end) = scan_prose_bracket(text, i) else {
                 return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
             };
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("[…]");
@@ -2580,9 +2539,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             let Some((end, closer)) = scan_prose_unicode_quote(text, i, ch, closers) else {
                 return withhold_from(plain_start, span_start, &mut out, &mut tokens_seen);
             };
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..span_start], source, &mut out, &mut tokens_seen)?;
             if closer != ch && unicode_quote_closers(closer).is_some() {
                 ambiguous_closer_opener_out_len = Some(out.len());
@@ -2606,9 +2562,6 @@ fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span:
             let Some(end) = scan_prose_dollar_quote(text, i, tag) else {
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
-            if withhold_on_span {
-                return Ok("…".to_owned());
-            }
             emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("'?'");

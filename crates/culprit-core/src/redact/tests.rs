@@ -5,7 +5,7 @@ use super::{
 use crate::SnapshotDraft;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::message;
-use culprit_model::plan::is_measurement;
+use culprit_model::plan::{PlanMetric, matches_plan_metric};
 use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::sql::{
     ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
@@ -643,10 +643,9 @@ fn mysql_literals_go_names_and_markers_stay() {
     assert_eq!(redact_sql_for_grammar("SELECT 1--2", mysql_grammar), "SELECT ?--?");
     assert_eq!(redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar), "SELECT /* … */ ?");
     assert_eq!(
-        culprit_model::sql::redact_sql_in_mode_for_grammar(
+        redact_sql_for_grammar(
             "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = 'secret'",
-            mysql_grammar,
-            true
+            mysql_grammar
         ),
         "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = '?'"
     );
@@ -757,11 +756,16 @@ fn a_number_with_a_unit_is_a_measurement() {
     );
     assert!(out.contains("\"data_read_per_join\": \"106M\""), "{out}");
     assert!(out.contains("(`o`.`code` = '?')"), "{out}");
+    let measured = |value| {
+        [PlanMetric::Size, PlanMetric::Percent, PlanMetric::Duration]
+            .into_iter()
+            .any(|metric| matches_plan_metric(metric, value))
+    };
     for kept in ["106M", "3.5K", "1G", "8kB", "0.5 ms", "10%", "1.25"] {
-        assert!(is_measurement(kept), "{kept}");
+        assert!(measured(kept), "{kept}");
     }
     for masked in ["106 rows", "M106", "abc", "10M'", "'106M'"] {
-        assert!(!is_measurement(masked), "{masked}");
+        assert!(!measured(masked), "{masked}");
     }
 }
 

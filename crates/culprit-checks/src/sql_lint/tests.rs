@@ -19,13 +19,13 @@ use culprit_model::{
     i18n::CatalogKey,
 };
 
-use super::{normalized_base_type, normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with};
+use super::{normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with};
 use culprit_check_kit::sql_lint::{
     LintStatementContext, LintSubject, LintTable, MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS,
     MAX_LINT_TOKENS_PER_STATEMENT, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog, SqlLintContribution, SqlLintLimitation,
-    SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, TokenizeError, confirmed_statement_spans, contains_identifier,
-    lint_finding, split_statements, table_size_label, try_confirmed_statement_spans, try_split_statement_spans,
-    try_tokenize, unquote_ident_for_grammar,
+    SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, TokenizeError, lint_finding, split_statements, table_size_label,
+    try_confirmed_statement_spans, try_contains_identifier, try_split_statement_spans, try_tokenize,
+    unquote_ident_for_grammar,
 };
 
 const FIXTURE_ID: EngineId = EngineId::from_static("fixture-lint");
@@ -532,10 +532,10 @@ fn workload_column_references_require_an_unambiguous_name() {
     let sql = r#"SELECT public.orders.id, nickname, "maybe_column", 'literal', /* comment */ total
                  FROM public.orders WHERE note = 'canary' -- hidden"#;
     for name in ["ID", "nickname", "total", "note"] {
-        assert!(contains_identifier(sql, name, &GRAMMAR), "{name}");
+        assert!(try_contains_identifier(sql, name, &GRAMMAR).unwrap(), "{name}");
     }
     for name in ["public", "nick", "maybe_column", "literal", "comment", "canary", "hidden"] {
-        assert!(!contains_identifier(sql, name, &GRAMMAR), "{name}");
+        assert!(!try_contains_identifier(sql, name, &GRAMMAR).unwrap(), "{name}");
     }
     let grammar = make_grammar(
         &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
@@ -545,9 +545,9 @@ fn workload_column_references_require_an_unambiguous_name() {
         HashLineComment::Disabled,
     );
     let quoted = r#"SELECT [db].[records]."actual column" FROM records"#;
-    assert!(contains_identifier(quoted, "actual column", &grammar));
+    assert!(try_contains_identifier(quoted, "actual column", &grammar).unwrap());
     for name in ["db", "actual", "column"] {
-        assert!(!contains_identifier(quoted, name, &grammar), "{name}");
+        assert!(!try_contains_identifier(quoted, name, &grammar).unwrap(), "{name}");
     }
 }
 
@@ -559,7 +559,7 @@ fn input_byte_bound_refuses_before_lexing() {
     let refusal = SqlLintRefusal::InputTooLarge { bytes: oversized.len(), max_bytes: MAX_LINT_SQL_BYTES };
     assert_eq!(try_split_statement_spans(&oversized, &GRAMMAR).err(), Some(refusal.clone()));
     assert_eq!(try_confirmed_statement_spans(&oversized, &GRAMMAR), Err(refusal.clone()));
-    assert!(!contains_identifier(&oversized, "select", &GRAMMAR));
+    assert!(try_contains_identifier(&oversized, "select", &GRAMMAR).is_err());
 
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
@@ -586,11 +586,11 @@ fn confirmed_spans_scans_many_hashes_in_linear_time() {
     );
     let hashes = "#".repeat(100_000);
     let inside_literal = format!("SELECT '{hashes}'; SELECT 2;");
-    let confirmed = confirmed_statement_spans(&inside_literal, &HASH_GRAMMAR);
+    let confirmed = try_confirmed_statement_spans(&inside_literal, &HASH_GRAMMAR).unwrap();
     assert_eq!(confirmed.len(), 2);
 
     let active_hash = format!("SELECT 1; SELECT '{hashes}'; SELECT 2 #bad; SELECT 3;");
-    let confirmed = confirmed_statement_spans(&active_hash, &HASH_GRAMMAR);
+    let confirmed = try_confirmed_statement_spans(&active_hash, &HASH_GRAMMAR).unwrap();
     assert_eq!(confirmed.len(), 2, "only statements before the active hash are confirmed");
 }
 
@@ -628,8 +628,8 @@ fn contribution_keywords_volatile_functions_and_type_aliases_drive_portable_rule
         "{volatile:?}"
     );
 
-    assert_eq!(normalized_base_type("bigint(20) unsigned"), "bigint unsigned");
-    assert_eq!(normalized_base_type("int4"), "int4");
+    assert_eq!(normalized_base_type_with("bigint(20) unsigned", &[]), "bigint unsigned");
+    assert_eq!(normalized_base_type_with("int4", &[]), "int4");
     assert_eq!(normalized_base_type_with("int4", FIXTURE_CONTRIBUTION.type_aliases), "integer");
 }
 
@@ -646,9 +646,11 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
         HashLineComment::Disabled,
     );
 
-    assert_eq!(confirmed_statement_spans("SELECT 1; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).len(), 2);
+    assert_eq!(try_confirmed_statement_spans("SELECT 1; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).unwrap().len(), 2);
     // Semicolon aligns across backslash modes, but canonical scanner token spans diverge.
-    assert!(confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).is_empty());
+    assert!(
+        try_confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).unwrap().is_empty()
+    );
     // Unclosed string, block comment, dollar-quote, or quoted identifier anywhere in the script fails closed.
     for sql in [
         "SELECT 1; SELECT 'unclosed",
@@ -656,7 +658,7 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
         "SELECT 1; SELECT $tag$unclosed",
         "SELECT 1; SELECT \"unclosed",
     ] {
-        assert!(confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).is_empty(), "{sql}");
+        assert!(try_confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).unwrap().is_empty(), "{sql}");
     }
 }
 
@@ -717,21 +719,33 @@ fn confirmed_spans_compare_span_kind_with_double_quote_tolerance_only_when_decla
     // Without unambiguous_double_quoted_identifiers, a double-quoted token disagrees in span kind
     // across DoubleQuote::{Identifier, String} even when byte ranges match.
     assert!(
-        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).is_empty()
+        try_confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR)
+            .unwrap()
+            .is_empty()
     );
-    assert_eq!(confirmed_statement_spans("SELECT orders FROM t; SELECT 2;", &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).len(), 2);
+    assert_eq!(
+        try_confirmed_statement_spans("SELECT orders FROM t; SELECT 2;", &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR)
+            .unwrap()
+            .len(),
+        2
+    );
 
     // With unambiguous_double_quoted_identifiers, identical-range QuotedIdentifier/StringLiteral
     // disagreement on double-quoted tokens is tolerated, while any byte-range disagreement still refuses.
     assert_eq!(
-        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).len(),
+        try_confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .unwrap()
+            .len(),
         2
     );
     assert!(
-        confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).is_empty()
+        try_confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .unwrap()
+            .is_empty()
     );
     assert!(
-        confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+        try_confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .unwrap()
             .is_empty()
     );
 }

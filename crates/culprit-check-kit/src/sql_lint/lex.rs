@@ -24,10 +24,6 @@ pub fn compact_sql(stmt: &str) -> String {
     stmt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub fn contains_identifier(sql_text: &str, ident: &str, grammar: &GrammarProfile) -> bool {
-    try_contains_identifier(sql_text, ident, grammar).unwrap_or(false)
-}
-
 pub fn try_contains_identifier(
     sql_text: &str,
     ident: &str,

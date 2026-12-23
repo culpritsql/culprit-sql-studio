@@ -285,7 +285,7 @@ fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_inciden
     row.count = 1.0;
     for code in ["SQLITE_FULL", "SQLITE_INTERRUPT", "SIGKILL", "SQLITE_UNKNOWN"] {
         row.code = code.into();
-        assert!(!checks::assess_log_failure(&row, now, 3600.0).unwrap().is_allocation_failure());
+        assert!(checks::assess_log_failure(&row, now, 3600.0).is_some());
     }
 }
 

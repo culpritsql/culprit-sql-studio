@@ -426,14 +426,6 @@ pub fn rejection_class<T>(response: &Response<T>, received_at: DateTime<Utc>) ->
     FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
 }
 
-/// Read an HTTP response body into memory while enforcing a hard byte ceiling.
-pub fn read_bounded_bytes(
-    response: &mut Response<ureq::Body>,
-    limit: u64,
-) -> std::result::Result<Vec<u8>, ureq::Error> {
-    response.body_mut().with_config().limit(limit).read_to_vec()
-}
-
 /// Read a UTF-8 HTTP response body into memory while enforcing a hard byte ceiling.
 pub fn read_bounded_string(
     response: &mut Response<ureq::Body>,
@@ -445,8 +437,8 @@ pub fn read_bounded_string(
 #[cfg(test)]
 mod tests {
     use crate::{
-        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_bytes,
-        read_bounded_string, rejection_class,
+        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_string,
+        rejection_class,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -860,12 +852,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
 
     #[test]
     fn bounded_body_readers_enforce_their_byte_cap() {
-        let mut ok = Response::builder().status(200).body(Body::builder().data(b"hello".to_vec())).unwrap();
-        assert_eq!(read_bounded_bytes(&mut ok, 5).unwrap(), b"hello");
-
-        let mut too_large = Response::builder().status(200).body(Body::builder().data(b"hello!".to_vec())).unwrap();
-        assert!(read_bounded_bytes(&mut too_large, 5).is_err());
-
         let mut text = Response::builder().status(200).body(Body::builder().data(b"ok".to_vec())).unwrap();
         assert_eq!(read_bounded_string(&mut text, 2).unwrap(), "ok");
     }

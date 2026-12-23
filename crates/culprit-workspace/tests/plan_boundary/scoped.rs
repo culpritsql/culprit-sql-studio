@@ -11,6 +11,7 @@ use culprit_portable_roster::PlanView;
 use culprit_portable_roster::builtin_roster;
 use serde::Serialize;
 
+use culprit_checks::plan_catalog::mark_statistics_maintenance;
 use culprit_core::analysis::plan_catalog as insights;
 use culprit_core::analysis::plan_presentation::{self as presentation, PlanInput};
 use culprit_core::analysis::plan_runs::WorkloadPlan;
@@ -221,13 +222,9 @@ fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
             let view = PlanView::resolve(plan, &roster).unwrap();
             let detached = insights::mark_plan_in(view, admitted).unwrap();
             let mut query_mark = plan.clone();
-            culprit_checks::plan_catalog::mark_query_with(
-                &mut query_mark,
-                &query.text,
-                view.policy(),
-                admitted.policies(),
-            )
-            .unwrap();
+            super::edit(&mut query_mark, |plan| {
+                mark_statistics_maintenance(plan, &query.text, view.policy(), admitted.policies())
+            });
             let projected = workload[index].as_ref().unwrap();
             assert_eq!(projected.root.facts().possible_index_columns, detached.root.facts().possible_index_columns);
             assert_eq!(projected.root.facts().index_method, detached.root.facts().index_method);
@@ -266,17 +263,15 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     assert!(scoped.root.facts().table_indexes.is_none(), "a detached plan has no catalog association");
 
     let foreign_policy = admitted.engine().plan_policy();
-    let before = serde_json::to_vec(&plan).unwrap();
-    assert!(
-        culprit_checks::plan_catalog::mark_query_with(
-            &mut plan,
-            "SELECT * FROM orders",
-            foreign_policy,
-            admitted.policies()
-        )
-        .is_err()
+    let mut marked = scoped.clone();
+    super::edit(&mut marked, |plan| {
+        mark_statistics_maintenance(plan, "SELECT * FROM orders", foreign_policy, admitted.policies())
+    });
+    assert_eq!(
+        marked.facts().statistics_maintenance,
+        scoped.facts().statistics_maintenance,
+        "another engine's rule neither sets nor clears the mark"
     );
-    assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
 }
 
 fn scan_plan(engine: EngineId, object: &str, cost: f64) -> Plan {

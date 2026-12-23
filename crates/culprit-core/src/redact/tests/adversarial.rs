@@ -545,9 +545,7 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
         if models_dq_string {
             for input in [r#"Deadlock on "SECRET_CANARY""#, r#"Deadlock on "SECRET_UNCLOSED"#] {
                 let prose = redact_prose_for_grammar(input, grammar, ProseSource::Product);
-                let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar, ProseSource::Product);
                 assert!(!prose.contains("SECRET_"), "{id:?} outer prose leaked double-quoted literal: {prose:?}");
-                assert!(!label.contains("SECRET_"), "{id:?} finding label leaked double-quoted literal: {label:?}");
                 assert_eq!(
                     redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
                     prose,
@@ -566,9 +564,7 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
             ("Error near X'DEADBEEF'", "DEADBEEF"),
         ] {
             let prose = redact_prose_for_grammar(input, grammar, ProseSource::Product);
-            let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar, ProseSource::Product);
             assert!(!prose.contains(canary), "{id:?} outer prose leaked {canary}: {prose:?}");
-            assert!(!label.contains(canary), "{id:?} finding label leaked {canary}: {label:?}");
             assert_eq!(
                 redact_prose_for_grammar(&prose, grammar, ProseSource::Product),
                 prose,
@@ -579,24 +575,10 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
         let english = "Plan 7 isn't the table's fault; don't rebuild yet";
         assert_eq!(redact_prose_for_grammar(english, grammar, ProseSource::Product), english, "{id:?}");
 
-        // 4. Public ansi_quotes = true override must never weaken DoubleQuote::String masking.
+        // 4. A double-quoted text of a statement.
         if models_dq_string {
-            let sql_override =
-                culprit_model::sql::redact_sql_in_mode_for_grammar(r#"SELECT "SECRET_CANARY" FROM t"#, grammar, true);
-            assert!(
-                !sql_override.contains("SECRET_CANARY"),
-                "{id:?} ansi_quotes=true override leaked double-quoted string: {sql_override:?}"
-            );
-            let prose_override = culprit_model::sql::redact_prose_in_mode_for_grammar(
-                r#"Deadlock on "SECRET_CANARY""#,
-                grammar,
-                true,
-                ProseSource::Product,
-            );
-            assert!(
-                !prose_override.contains("SECRET_CANARY"),
-                "{id:?} prose ansi_quotes=true override leaked double-quoted string: {prose_override:?}"
-            );
+            let sql = redact_sql_for_grammar(r#"SELECT "SECRET_CANARY" FROM t"#, grammar);
+            assert!(!sql.contains("SECRET_CANARY"), "{id:?} statement leaked a double-quoted text: {sql:?}");
         }
 
         // 5. Partition-bound backslash & UTF-8 escape fail-closed cases.

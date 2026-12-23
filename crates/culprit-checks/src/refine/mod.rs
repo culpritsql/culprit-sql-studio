@@ -867,12 +867,7 @@ pub(crate) fn about_queries<F: RefinableFinding>(f: &F) -> bool {
 }
 
 /// Whether fix SQL creates something in the database (an index or statistics, not an event watch or setting).
-/// Fails cautiously (`false`) when `sql` exceeds [`MAX_REFINE_SQL_BYTES`] or [`MAX_REFINE_TOKENS`].
-pub fn creates_something_for<F: RefinableFinding>(f: &F, grammar: &GrammarProfile) -> bool {
-    try_creates_something_for(f, grammar).unwrap_or(false)
-}
-
-/// Like [`creates_something_for`], surfacing a typed limitation when fix SQL exceeds refine bounds.
+/// A text over [`MAX_REFINE_SQL_BYTES`] or [`MAX_REFINE_TOKENS`] is a limitation, not an answer.
 pub fn try_creates_something_for<F: RefinableFinding>(
     f: &F,
     grammar: &GrammarProfile,
@@ -892,10 +887,6 @@ fn creates_index_advice(facts: &FindingFacts) -> bool {
         Some(kind) => kind == FixActionKind::CreateIndex,
         None => facts.index_advice == Some(culprit_model::finding::IndexAdviceRole::Add),
     }
-}
-
-pub fn creates_something(sql: &str, grammar: &GrammarProfile) -> bool {
-    try_creates_something(sql, grammar).unwrap_or(false)
 }
 
 pub fn try_creates_something(sql: &str, grammar: &GrammarProfile) -> std::result::Result<bool, RefineLimitation> {

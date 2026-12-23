@@ -100,10 +100,6 @@ impl AlertSeverity {
     }
 }
 
-pub fn sanitize_text(value: &str, max_chars: usize) -> String {
-    format::escaped_preview(value.trim(), max_chars).text
-}
-
 /// Literal text inside a Markdown paragraph, heading, or Adaptive Card fact.
 pub fn markdown_text(value: &str) -> String {
     let mut text = String::with_capacity(value.len());

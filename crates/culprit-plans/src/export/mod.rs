@@ -72,10 +72,6 @@ pub fn kind_inline(kind: PlanKind) -> String {
     }
 }
 
-pub fn share_in(view: PlanInput<'_>, node: &PlanNode) -> Option<f64> {
-    view.step_share(node)
-}
-
 const PREDICATE_CHARS: usize = 160;
 
 fn clip_inline(text: &str, grammar: &culprit_model::GrammarProfile) -> String {

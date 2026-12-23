@@ -13,7 +13,7 @@ mod record;
 mod tests;
 
 pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
-pub use record::{NativeSessionLine, PostgresFailureKind, PostgresLogRecord};
+pub use record::{PostgresFailureKind, PostgresLogRecord};
 
 pub use super::log::{PostgresLogFailureObservation, PostgresLogFormat};
 

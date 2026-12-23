@@ -540,10 +540,6 @@ impl crate::SnapshotDraft {
         })
     }
 
-    pub fn source_acquisitions_vec(&self) -> Vec<RecordedSourceAcquisition> {
-        self.source_acquisitions().cloned().collect()
-    }
-
     pub fn push_source_acquisition(&mut self, value: RecordedSourceAcquisition) {
         self.observations.push(Observation::database(SOURCE_ACQUISITION, ObservationBody::SourceAcquisition(value)));
     }

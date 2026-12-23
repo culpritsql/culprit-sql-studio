@@ -498,26 +498,3 @@ fn valid_distribution(distribution: RuntimeDistribution) -> RuntimeDistribution 
         )
     }
 }
-
-/// MariaDB has no MySQL bucket producer. Its admitted slow log contributes only the captured sample.
-pub fn captured_slow_log(rows: &[SlowLogRow], database: &str) -> Result<Option<RuntimeDistribution>> {
-    if rows.len() > MAX_SLOW_LOG_ROWS || rows.iter().any(|row| !row.valid_for(database)) {
-        return Err(invalid());
-    }
-    let mut samples = rows.iter().map(|row| row.elapsed_ms).collect::<Vec<_>>();
-    if samples.is_empty() {
-        return Ok(None);
-    }
-    samples.sort_by(f64::total_cmp);
-    let at = |percent: usize| Some(RuntimeQuantile::sample(samples[(samples.len() * percent).div_ceil(100) - 1]));
-    Ok(Some(RuntimeDistribution {
-        source: SLOW_LOG.into(),
-        origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(samples.len() as u64) },
-        p50: at(50),
-        p95: at(95),
-        p99: at(99),
-        histogram: Vec::new(),
-        issue: None,
-    }))
-}

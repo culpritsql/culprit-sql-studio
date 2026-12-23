@@ -13,14 +13,12 @@ use culprit_model::finding::{Category, Confidence, Finding, FindingFacts, Impact
 use culprit_model::{CheckId, FindingId, Metric, Profile, ServerInfo, Severity, Unit, format, key, t};
 
 pub use lex::{
-    StatementSpan, TokenizeError, clean_identifier_for_grammar, compact_sql, contains_identifier,
-    identifier_parts_for_grammar, parse_paren_list, split_statement_spans, split_statements, split_top_level_commas,
-    tokenize, try_contains_identifier, try_split_statement_spans, try_tokenize, try_tokenize_bounded,
-    unquote_ident_for_grammar,
+    StatementSpan, TokenizeError, clean_identifier_for_grammar, compact_sql, identifier_parts_for_grammar,
+    parse_paren_list, split_statement_spans, split_statements, split_top_level_commas, tokenize,
+    try_contains_identifier, try_split_statement_spans, try_tokenize, try_tokenize_bounded, unquote_ident_for_grammar,
 };
 pub use rewrite::{
-    AcceptedSpan, ConfirmedStatement, CursorToken, LintScript, RewriteCursor, SourceName, confirmed_statement_spans,
-    try_confirmed_statement_spans,
+    AcceptedSpan, ConfirmedStatement, CursorToken, LintScript, RewriteCursor, SourceName, try_confirmed_statement_spans,
 };
 pub use target::{IndexTarget, established_index, established_table};
 

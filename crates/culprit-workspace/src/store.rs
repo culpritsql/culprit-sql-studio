@@ -1259,7 +1259,6 @@ mod generation_tests {
 
         workspace.store.check_integrity().unwrap();
         assert!(workspace.agent_read_if("orders", |_| false).unwrap().is_none());
-        assert!(workspace.visible_agent_reads(|_, _| false).unwrap().is_empty());
         assert!(!state.exists());
 
         let grant = workspace.agent_read_if("orders", |_| true).unwrap().unwrap();

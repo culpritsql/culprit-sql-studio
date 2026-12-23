@@ -518,7 +518,7 @@ fn a_type_is_compared_by_its_name_and_its_sign() {
         ("bigint(20)unsigned", "bigint unsigned"),
         ("double  precision", "double precision"),
     ] {
-        assert_eq!(normalized_base_type(spelled), name, "{spelled}");
+        assert_eq!(normalized_base_type_with(spelled, &[]), name, "{spelled}");
     }
 }
 

@@ -393,9 +393,9 @@ mod tests {
             assert!(lookup.token(SensitiveKind::ScanId, reference.scan.id.as_deref().unwrap()).is_some());
         }
         let mut published = retained[0].clone();
-        culprit_model::redact::redact_baseline(&mut published);
+        culprit_model::redact::redact_baseline_with(&mut published, &culprit_model::StampLookup::unstamped());
         let once = published.clone();
-        culprit_model::redact::redact_baseline(&mut published);
+        culprit_model::redact::redact_baseline_with(&mut published, &culprit_model::StampLookup::unstamped());
         assert_eq!(published, once);
         assert_eq!(published.scan.database.as_ref().unwrap().database, database);
     }

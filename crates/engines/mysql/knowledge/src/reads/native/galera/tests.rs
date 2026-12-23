@@ -106,7 +106,7 @@ fn one_fixed_status_read_keeps_exact_gauges_totals_native_null_and_missing_disti
         assert_eq!(reader.queries.len(), 1);
         let (sql, parameters, bound) = &reader.queries[0];
         assert_eq!(GaleraRead::Selected.fields(), &MARIADB_GALERA_FIELDS);
-        assert_eq!(sql, &crate::operations::galera_status_query());
+        assert_eq!(sql, &GaleraRead::Selected.query());
         assert!(sql.starts_with("SHOW GLOBAL STATUS WHERE Variable_name IN ("));
         assert!(parameters.is_empty());
         assert_eq!(*bound, 18);

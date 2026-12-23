@@ -1043,7 +1043,7 @@ async fn no_tool_opens_a_connection_that_replaced_the_selected_one() {
     }
 
     let mut asked = std::collections::BTreeSet::new();
-    for tool in definitions(ToolMode::Standard, true, true, &culprit_portable_roster::builtin_roster()) {
+    for tool in definitions(crate::ToolMode::Standard, true, true, &culprit_portable_roster::builtin_roster()) {
         let name = tool.name.as_ref();
         let accepts = |field: &str| tool.input_schema.get("properties").is_some_and(|all| all.get(field).is_some());
         if WITHOUT_A_CONNECTION.iter().any(|(excused, _)| excused.name() == name) {

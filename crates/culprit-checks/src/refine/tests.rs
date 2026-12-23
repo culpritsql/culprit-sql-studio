@@ -35,6 +35,7 @@ fn prose_names_lose_the_database_per_grammar() {
 
 #[test]
 fn creates_something_uses_grammar_aware_comments_and_fails_cautiously_over_bound() {
+    let creates_something = |sql, grammar| try_creates_something(sql, grammar).unwrap();
     assert!(creates_something("CREATE INDEX ix_a ON shop.orders (id);", &DOUBLE_GRAMMAR));
     assert!(creates_something("ALTER TABLE shop.orders ADD CONSTRAINT uq UNIQUE (code);", &DOUBLE_GRAMMAR));
     assert!(!creates_something("CREATE EVENT SESSION trace_me ON SERVER ADD EVENT x;", &DOUBLE_GRAMMAR));
@@ -45,9 +46,10 @@ fn creates_something_uses_grammar_aware_comments_and_fails_cautiously_over_bound
 
     let oversized = format!("CREATE INDEX ix_a ON shop.orders (id); {}", " ".repeat(MAX_REFINE_SQL_BYTES));
     assert!(oversized.len() > MAX_REFINE_SQL_BYTES);
-    assert!(
-        !creates_something(&oversized, &DOUBLE_GRAMMAR),
-        "over-bound fix SQL must fail cautiously so fixes are never cleared blindly"
+    assert_eq!(
+        try_creates_something(&oversized, &DOUBLE_GRAMMAR),
+        Err(RefineLimitation::SqlTooLarge { bytes: oversized.len(), max_bytes: MAX_REFINE_SQL_BYTES }),
+        "a fix is never cleared for a text nobody read"
     );
 }
 
@@ -281,17 +283,16 @@ fn oversized_create_statement_cannot_establish_a_creation() {
         }),
         ..query_finding()
     };
-    assert!(!super::creates_something_for(&finding, &DOUBLE_GRAMMAR));
+    assert!(matches!(
+        super::try_creates_something_for(&finding, &DOUBLE_GRAMMAR),
+        Err(RefineLimitation::SqlTooLarge { .. })
+    ));
 }
 
 #[test]
 fn creates_something_enforces_token_cap_before_unbounded_allocation() {
     let wide_alter = format!("ALTER TABLE t {};", "ADD COLUMN c int, ".repeat(4_200));
     assert!(wide_alter.len() <= MAX_REFINE_SQL_BYTES);
-    assert!(
-        !creates_something(&wide_alter, &DOUBLE_GRAMMAR),
-        "statements exceeding the refine token cap must fail closed rather than allocating unbounded tokens"
-    );
     assert_eq!(
         super::try_creates_something(&wide_alter, &DOUBLE_GRAMMAR),
         Err(super::RefineLimitation::TooManyTokens { max_tokens: super::MAX_REFINE_TOKENS }),
@@ -460,7 +461,7 @@ fn a_fix_creates_something_by_its_kind_its_advice_or_its_text() {
     let creates = |change: fn(&mut Finding)| {
         let mut found = about(SubjectKind::Table, &[]);
         change(&mut found);
-        creates_something_for(&found, &DOUBLE_GRAMMAR)
+        try_creates_something_for(&found, &DOUBLE_GRAMMAR).unwrap()
     };
     fn fix(sql: SuggestedSql) -> Option<Fix> {
         Some(Fix { summary: String::new(), sql: Some(sql), cost: None })
@@ -484,7 +485,7 @@ fn a_fix_creates_something_by_its_kind_its_advice_or_its_text() {
 
 #[test]
 fn altering_a_table_or_an_index_creates_only_what_it_adds_rebuilds_or_includes() {
-    let creates = |sql: &str| creates_something(sql, &DOUBLE_GRAMMAR);
+    let creates = |sql: &str| try_creates_something(sql, &DOUBLE_GRAMMAR).unwrap();
     for sql in ["ALTER INDEX a REBUILD", "ALTER INDEX a INCLUDE (b)", "ALTER TABLE a ADD b int"] {
         assert!(creates(sql), "{sql}");
     }

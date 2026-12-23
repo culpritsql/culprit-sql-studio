@@ -24,14 +24,6 @@ impl DiagnosticEpisode {
         Ok(self.enrolled_or_nominated(question))
     }
 
-    /// Order is canonical model representation, never scheduling priority or proof of native eligibility.
-    pub fn source_read_foci(&self) -> Result<Vec<SourceReadFocus>> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(SourceReadQuestion::all().filter_map(|question| self.enrolled_or_nominated(question)).collect())
-    }
-
     fn enrolled_or_nominated(&self, question: SourceReadQuestion) -> Option<SourceReadFocus> {
         if let Some(stage) = self.source_reads.latest(question) {
             return Some(stage.focus.clone());

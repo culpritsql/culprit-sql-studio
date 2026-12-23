@@ -153,17 +153,6 @@ fn a_share_is_of_the_time_the_source_could_attribute() {
     assert!(summary(Some(1.0)).contains("could attribute"));
 }
 
-/// An average beside another list's finding follows the same rule as the metrics here.
-#[test]
-fn an_average_is_repeated_only_where_the_scans_differ() {
-    let shown = |runs, mean_ms| {
-        let fixture = scanned(READ, runs, mean_ms, 0.0, |_| {}).admit();
-        let workload = fixture.base().fields().workload.as_ref().unwrap();
-        average_metrics(Some(workload), &workload.queries[0]).len()
-    };
-    assert_eq!([shown(100.0, 10.0), shown(100.0, 20.0), shown(500.0, 20.0)], [1, 2, 1]);
-}
-
 #[test]
 fn a_step_reads_a_table_by_its_kind_and_name() {
     let reads = |kind, object: Option<&str>, index: Option<&str>| {

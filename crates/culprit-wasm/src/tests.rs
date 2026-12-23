@@ -1198,7 +1198,7 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
             assert_eq!(view.cost_note, culprit_plans::export::shares_note_in(input, runs), "{label}");
             for node in input.wire().nodes() {
                 let op = view.nodes.iter().find(|entry| entry.id == node.id).unwrap();
-                assert_eq!(op.cost_share, culprit_plans::export::share_in(input, node), "{label} node {}", node.id);
+                assert_eq!(op.cost_share, input.step_share(node), "{label} node {}", node.id);
                 assert_eq!(
                     op.no_share_reason,
                     culprit_plans::export::no_share_reason_in(input, node, runs),

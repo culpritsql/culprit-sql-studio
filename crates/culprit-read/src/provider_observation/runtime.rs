@@ -247,10 +247,6 @@ impl<Native: NativeWork> ProviderReadContext<Native> {
         self
     }
 
-    pub fn template_grammar(&self) -> Option<&'static culprit_model::dialect::grammar::GrammarProfile> {
-        self.engine.map(|owner| owner.grammar())
-    }
-
     pub fn admitted_engine(&self) -> Option<culprit_model::Engine> {
         self.engine
     }

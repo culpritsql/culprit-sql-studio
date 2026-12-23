@@ -24,7 +24,7 @@ use culprit_model::finding::{FindingCause, StatementEvidence};
 use culprit_model::{CheckId, Profile};
 
 use alter_table::check_alter_table;
-pub use alter_table::{normalized_base_type, normalized_base_type_with};
+pub use alter_table::normalized_base_type_with;
 use index_ddl::{check_drop_or_truncate, collect_script_indexes, collect_statement_indexes};
 
 fn tokenize_script(

@@ -487,24 +487,6 @@ pub fn step_sentence_message<P, C, V, W>(
 }
 
 /// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
-pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W>(
-    workload: &'s Workload<P, C, V, W>,
-    started_at: Option<&str>,
-    query: &str,
-    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
-    time_noun: String,
-) -> Option<String> {
-    regression_timeline_message_with(
-        workload,
-        started_at,
-        query,
-        queries,
-        culprit_model::i18n::Message::from(time_noun),
-    )
-    .map(|message| message.render())
-}
-
-/// Typed catalog-message form of [`regression_timeline_with`].
 pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W>(
     workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,

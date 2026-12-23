@@ -87,12 +87,6 @@ impl CredentialProfile {
         options.insert("variable".into(), Value::String(variable.into()));
         Self { kind: CredentialProfileKind::from_static(PASSWORD_ENVIRONMENT_KIND), options }
     }
-
-    pub fn secret_environment(variable: impl Into<String>) -> Self {
-        let mut options = Map::new();
-        options.insert("variable".into(), Value::String(variable.into()));
-        Self { kind: CredentialProfileKind::from_static(SECRET_ENVIRONMENT_KIND), options }
-    }
 }
 
 /// Capabilities produced by a registered `CredentialProfileProvider` for one named profile.

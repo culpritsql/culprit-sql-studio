@@ -170,7 +170,7 @@ fn appending_an_acquisition_keeps_other_observations_in_place_and_refuses_a_comp
     let next = CapturedSourceAcquisition::captured(digest(b"next manifest"), first.seal, later).unwrap();
     snapshot.append_source_acquisition(Box::new(next)).unwrap();
     assert_eq!(&snapshot.observations[..before.len()], before);
-    let records = snapshot.source_acquisitions_vec();
+    let records = snapshot.source_acquisitions().cloned().collect::<Vec<_>>();
     let value = serde_json::to_value(&records).unwrap();
     assert_eq!(value[0]["read"], serde_json::to_value(first).unwrap());
     assert_eq!(serde_json::from_value::<Vec<RecordedSourceAcquisition>>(value).unwrap(), records);

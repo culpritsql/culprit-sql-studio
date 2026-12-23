@@ -233,19 +233,6 @@ fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     let sql = workload::histogram_query(&requested, 1).unwrap();
     assert!(!sql.contains(DIGEST));
     assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IN (?)") && sql.ends_with("LIMIT 2"));
-
-    let slow = workload::SlowLogRow {
-        database: "orders".into(),
-        observed_at: instant(CLOCK),
-        elapsed_ms: 3.0,
-        lock_ms: None,
-        rows_sent: None,
-        rows_examined: None,
-        statement: None,
-    };
-    let sampled = workload::captured_slow_log(&[slow], "orders").unwrap().unwrap();
-    assert_eq!(sampled.population.sample_count(), Some(1));
-    assert_eq!(sampled.p50.unwrap().upper_ms(), Some(3.0));
 }
 
 #[test]

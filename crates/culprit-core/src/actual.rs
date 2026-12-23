@@ -13,17 +13,8 @@ pub fn explain_page_reads(pages: &str, engine: culprit_model::Engine) -> culprit
     crate::native_spec(engine).requests().explain_pages(pages)
 }
 
-/// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster (`W5`).
-pub fn present_query_progress_in(
-    progress: QueryProgress,
-    session: &str,
-    engine: culprit_model::Engine,
-    roster: &culprit_model::Roster,
-) -> culprit_model::error::Result<QueryProgress> {
-    present_query_progress_with(progress, session, engine, roster, || {})
-}
-
-/// Variant of [`present_query_progress_in`] allowing callers or unit tests to observe plan-view projection passes.
+/// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster. `on_projection` lets a
+/// caller count how often the plan is projected.
 pub fn present_query_progress_with(
     mut progress: QueryProgress,
     session: &str,
@@ -184,7 +175,7 @@ mod tests {
             let owner = roster.require(&engine).unwrap();
             let mut read = QueryProgress::unobserved("7", engine, "2026-10-11T12:00:00Z".into());
             read.wait = Some(wait.into());
-            let shown = super::present_query_progress_in(read, "7", owner, &roster).unwrap();
+            let shown = super::present_query_progress_with(read, "7", owner, &roster, || {}).unwrap();
             assert_eq!(shown.wait_class, class, "{wait}");
         }
     }

@@ -252,8 +252,7 @@ fn plan_policy_coverage_precedence_matrix() {
     for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         let mut plan = plan(engine.clone(), node(0, "Sort", NodeKind::Sort));
         if engine == ids::MSSQL {
-            let policy = crate::fixture_admission::admit_plan(&plan).policy();
-            mark_query_with(&mut plan, "UPDATE STATISTICS app.orders", policy, builtin_analysis_policies()).unwrap();
+            mark_statement(&mut plan, "UPDATE STATISTICS app.orders");
             assert!(plan.facts().statistics_maintenance.is_some());
         }
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {

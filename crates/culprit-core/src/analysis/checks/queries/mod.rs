@@ -9,8 +9,6 @@ pub(crate) use crate::analysis::support::find_lock_holder_in;
 pub(crate) use crate::analysis::support::{check_query_plan, log_lock_waits};
 pub(crate) use crate::{Finding, QueryStat};
 pub(crate) use culprit_check_kit::lock_advice::LockHolder;
-#[cfg(test)]
-use culprit_model::Metric;
 
 pub(crate) mod chatty_query;
 pub(crate) mod heavy_query;
@@ -40,14 +38,6 @@ pub(crate) use plan_warnings::PlanWarningsCheck;
 pub(crate) use regression::RegressionCheck;
 pub(crate) use temp_spill::TempSpillCheck;
 pub(crate) use unstable_query::UnstableQueryCheck;
-
-/// A statement's average run as a metric, named for what it is over: over Culprit's scans where they measured it, with
-/// the totals' beside it where the two differ twofold (never for a recent entry, whose totals are those runs diluted);
-/// otherwise its average. Every check that shows a statement's average beside its share says it this way.
-#[cfg(test)]
-pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric> {
-    culprit_checks::heavy_query::average_metrics(snapshot.workload.as_ref(), q)
-}
 
 /// What a workload's times add up to, in sentences: "database time", or "logged slow-run time" when the slow query log
 /// keeps only runs over long_query_time.

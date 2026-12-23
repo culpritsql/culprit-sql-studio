@@ -71,13 +71,6 @@ impl<'a> PlanVocab<'a> {
     }
 }
 
-/// Recognition for existing consumers. An individual plan field must also match its role.
-pub fn is_measurement(value: &str) -> bool {
-    [PlanMetric::Size, PlanMetric::Percent, PlanMetric::Duration]
-        .into_iter()
-        .any(|metric| matches_plan_metric(metric, value))
-}
-
 /// Apply the grammar declared by the producing engine to a plan display value.
 pub fn matches_plan_metric(metric: PlanMetric, value: &str) -> bool {
     match metric {

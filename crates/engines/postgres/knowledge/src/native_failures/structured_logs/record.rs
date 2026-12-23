@@ -53,16 +53,6 @@ pub(super) fn known_field(name: &str) -> bool {
     CSV_FIELDS.contains(&name) || matches!(name, "remote_host" | "remote_port")
 }
 
-/// PostgreSQL documents session_id as quasi-unique and formats session_start only to seconds. This is native
-/// context, not an exact backend generation or occurrence identity. Each native log format has its own line counter;
-/// even candidate matching needs independently qualified stream/format/incarnation before comparing this tuple.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NativeSessionLine<'a> {
-    pub session_id: &'a str,
-    pub session_start: &'a str,
-    pub line_number: &'a str,
-}
-
 /// Native/private parser output. A message, its detail and its context can hold values and must not be exported
 /// unchanged; the ingestion adapter owns privacy policy and uses DefinitionPayload::sql for retained SQL.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,14 +85,6 @@ pub struct PostgresLogRecord {
     pub deadlock: Option<Deadlock>,
 }
 impl PostgresLogRecord {
-    pub fn native_session_line(&self) -> Option<NativeSessionLine<'_>> {
-        Some(NativeSessionLine {
-            session_id: self.session_id.as_deref()?,
-            session_start: self.session_start.as_deref()?,
-            line_number: self.session_line_number.as_deref()?,
-        })
-    }
-
     /// Consume private parser output into the safe export contract. Free-form diagnostics are deliberately omitted,
     /// and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_observation(self) -> Result<PostgresLogFailureObservation> {
