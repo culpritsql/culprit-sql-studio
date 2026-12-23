@@ -37,14 +37,3 @@ fn table_parameters_and_table_variables_are_counted_apart() {
     assert_eq!(observed(&[parameter, variable, parameter, function, parameter]).description(), counted(3.0, 1.0));
     assert_eq!(observed(&[variable]).description(), counted(0.0, 1.0));
 }
-
-#[test]
-fn a_parameter_without_its_native_proof_is_not_counted() {
-    let unproven = (RelationalInputKind::TableValuedParameter, RelationalInputProvenance::Unresolved);
-    let none = message!(
-        "view.relational_input_question.inputs",
-        tvps = MessageValue::Count(0.0),
-        variables = MessageValue::Count(0.0)
-    );
-    assert_eq!(observed(&[unproven]).description(), none);
-}

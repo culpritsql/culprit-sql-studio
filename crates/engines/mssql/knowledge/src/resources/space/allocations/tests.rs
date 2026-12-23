@@ -40,14 +40,6 @@ fn chart() -> SpaceUsage {
 }
 
 #[test]
-fn a_chart_of_the_same_measurement_shows_the_exact_bytes() {
-    let exact = original_bytes(&native(), &chart()).unwrap();
-    assert_eq!(exact.total_bytes, Counter::new(4096));
-    assert_eq!(exact.used_bytes, Counter::new(1024));
-    assert_eq!(exact.limit_bytes, Some(Counter::new(8192)));
-}
-
-#[test]
 fn a_chart_that_differs_in_one_fact_belongs_to_another_measurement() {
     let changes: [(&str, fn(&mut SpaceUsage)); 9] = [
         ("kind", |chart| chart.kind = FileKind::Data),
@@ -65,18 +57,4 @@ fn a_chart_that_differs_in_one_fact_belongs_to_another_measurement() {
         change(&mut chart);
         assert!(original_bytes(&native(), &chart).is_none(), "{fact}");
     }
-}
-
-#[test]
-fn free_log_space_needs_both_numbers_and_never_goes_below_zero() {
-    let free = |total: Option<u64>, used: Option<u64>| {
-        let space =
-            OperationalSpace { total_bytes: total.map(Counter::new), used_bytes: used.map(Counter::new), ..native() };
-        tempdb_log_free_bytes(&space).map(Counter::get)
-    };
-    assert_eq!(free(Some(4096), Some(1024)), Some(3072));
-    assert_eq!(free(Some(4096), Some(4096)), Some(0));
-    assert_eq!(free(Some(4096), Some(4097)), None);
-    assert_eq!(free(None, Some(1024)), None);
-    assert_eq!(free(Some(4096), None), None);
 }

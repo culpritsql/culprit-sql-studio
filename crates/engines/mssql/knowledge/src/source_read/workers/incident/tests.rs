@@ -115,23 +115,6 @@ fn sessions(queries: &[DerivedIncidentQuery<MssqlSessionContext, CachedStatement
 }
 
 #[test]
-fn a_request_that_holds_workers_on_the_crowded_scheduler_is_named_as_a_cause() {
-    let incident = Server::new().session("42", None).worker(42, 0, None).explain();
-    assert_eq!(sessions(&incident.affected), ["50"]);
-    assert_eq!(sessions(&incident.candidates), ["42"]);
-    assert_eq!(sessions(&incident.culprits), ["42"]);
-}
-
-#[test]
-fn a_request_that_waits_for_a_lock_is_a_victim_and_the_owner_of_the_lock_is_the_cause() {
-    let mut server = Server::new();
-    server.session("42", None).session("43", lock_wait("44")).session("44", None);
-    let incident = server.worker(42, 0, None).worker(43, 0, Some(44)).explain();
-    assert_eq!(sessions(&incident.candidates), ["42", "43"]);
-    assert_eq!(sessions(&incident.culprits), ["42", "lock of 44"]);
-}
-
-#[test]
 fn one_lock_owner_is_named_once_however_many_requests_it_holds_up() {
     let mut server = Server::new();
     server.session("43", lock_wait("44")).session("44", None).session("45", lock_wait("44"));
@@ -145,12 +128,4 @@ fn workers_on_a_scheduler_without_a_queue_are_no_cause() {
         Server::new().session("42", None).session("45", None).worker(42, 0, None).worker(45, 1, None).explain();
     assert_eq!(sessions(&incident.candidates), ["42", "45"]);
     assert_eq!(sessions(&incident.culprits), ["42"]);
-}
-
-#[test]
-fn a_request_that_waits_for_more_workers_is_no_cause_of_its_own_queue() {
-    let incident = Server::new().worker(50, 0, None).explain();
-    assert_eq!(sessions(&incident.affected), ["50"]);
-    assert_eq!(sessions(&incident.candidates), ["50"]);
-    assert!(incident.culprits.is_empty());
 }

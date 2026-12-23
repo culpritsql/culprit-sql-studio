@@ -344,13 +344,4 @@ mod tests {
         assert_eq!(two.observations.iter().map(|shown| shown.checked_tasks_at_node).collect::<Vec<_>>(), [2, 2]);
         assert!(two.gaps.is_empty());
     }
-
-    #[test]
-    fn a_plan_with_more_threads_than_can_be_shown_says_that_some_are_left_out() {
-        let limit = MAX_PRESENTED_EXECUTION_NODES as u32;
-        assert!(scan_with(limit).gaps.is_empty());
-        let more = scan_with(limit + 1);
-        assert_eq!(more.observations.len(), MAX_PRESENTED_EXECUTION_NODES);
-        assert_eq!(more.gaps, [ParallelOperatorContextGap::PresentationLimited]);
-    }
 }

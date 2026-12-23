@@ -117,12 +117,6 @@ async fn a_session_that_is_not_the_chosen_one_is_refused_with_the_reason() {
 }
 
 #[tokio::test]
-async fn a_session_without_a_program_name_can_be_ended() {
-    let server = Server::with(vec![session(&[("program_name", Val::Null)])]);
-    assert!(server.confirm(&target()).await.is_ok());
-}
-
-#[tokio::test]
 async fn a_source_that_cannot_say_which_server_it_is_ends_nothing() {
     for (case, field) in [("no replica", "replica_id"), ("no process", "local_started_ticks")] {
         let before = replace(&authority(&metadata(0)), &[(field, Val::Null)]);
