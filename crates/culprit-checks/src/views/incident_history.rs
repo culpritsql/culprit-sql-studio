@@ -243,12 +243,10 @@ fn entry<E: ReportedEpisode>(
         issue: episode.issue.clone(),
         reasons: reasons.into_iter().map(ReportText::from).collect(),
         next_step: next_step
-            .unwrap_or_else(|| {
-                if episode.analysis == DiagnosticAnalysisStatus::Analyzed {
-                    message!("view.incident_history.next.analyzed")
-                } else {
-                    message!("view.incident_history.next.incomplete")
-                }
+            .unwrap_or_else(|| match episode.analysis {
+                DiagnosticAnalysisStatus::Analyzed => message!("view.incident_history.next.analyzed"),
+                DiagnosticAnalysisStatus::Recorded => message!("view.incident_history.next.recorded"),
+                _ => message!("view.incident_history.next.incomplete"),
             })
             .into(),
     })
@@ -375,6 +373,7 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
         DiagnosticAnalysisStatus::Collecting => "collecting",
         DiagnosticAnalysisStatus::Partial => "partial",
         DiagnosticAnalysisStatus::Analyzed => "analyzed",
+        DiagnosticAnalysisStatus::Recorded => "recorded",
         DiagnosticAnalysisStatus::Unresolved => "unresolved",
     }
 }

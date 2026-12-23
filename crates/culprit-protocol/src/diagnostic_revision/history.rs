@@ -213,6 +213,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         (self.analysis != DiagnosticAnalysisStatus::Analyzed || self.report.is_some())
             && (!matches!(self.analysis, DiagnosticAnalysisStatus::Deferred | DiagnosticAnalysisStatus::Unresolved)
                 || self.issue.is_some())
+            && (self.analysis != DiagnosticAnalysisStatus::Recorded || self.issue.is_none())
             && (self.report.is_none() || self.report_origin().is_some())
     }
 

@@ -119,6 +119,6 @@ async fn automatic_query_compilation_answer_replays_original_incarnations_gaps_a
                 .iter()
                 .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.gap.waits"))
         );
-        assert_eq!(entry.analysis, DiagnosticAnalysisStatus::Unresolved);
+        assert_eq!(entry.analysis, DiagnosticAnalysisStatus::Recorded);
     }
 }

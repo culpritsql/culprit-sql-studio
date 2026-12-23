@@ -31,6 +31,8 @@ pub enum DiagnosticAnalysisStatus {
     Collecting,
     Partial,
     Analyzed,
+    /// The original event is the whole classification. Its follow-up reads keep their own results.
+    Recorded,
     Unresolved,
 }
 impl DiagnosticAnalysisStatus {

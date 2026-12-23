@@ -464,7 +464,7 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
             assert_native_caller(query);
             assert!(matches!(query.identity, Some(DerivedQueryIdentity::Activity { statement: Some(_), .. })));
         }
-        assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Unresolved);
+        assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Recorded);
         let missing = project(&[&revisions, &basis], vec![DerivedContextIssue::MissingOriginal]).unwrap();
         assert!(missing.incidents[0].candidate_queries.is_empty());
         assert_eq!(missing.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);

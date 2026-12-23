@@ -148,7 +148,7 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     assert_eq!(answered.first, original.first);
     assert_eq!(answered.report, original.report);
-    assert_eq!(answered.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(answered.analysis, DiagnosticAnalysisStatus::Recorded);
     assert_eq!(answered.lifecycle, DiagnosticLifecycle::Uncertain);
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);

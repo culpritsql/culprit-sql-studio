@@ -17,7 +17,7 @@
     "entries": [
       {
         "controller_version": 22,
-        "revision_id": "c16c8cbbc24b97944286a0accc562fc3d9cb92e2c471315783dfbda19ab55f70",
+        "revision_id": "441ccc972d1943d5bee88094056b794a11bccff8a2330eb2bbaee1ee3fad037e",
         "episode_id": "576549d207bb88bd8286da4fa40a05def9ff71334f879d969a9479b23a31a3b4",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -29,9 +29,9 @@
         "previous_revision": "1",
         "predecessor_selected": false,
         "lifecycle": "uncertain",
-        "analysis": "unresolved",
+        "analysis": "recorded",
         "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis remained unresolved.",
+        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
         "first_seen_at": "2020-01-01T12:00:01Z",
         "last_seen_at": "2020-01-01T12:00:01Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
@@ -210,11 +210,8 @@
         "input_references": 2,
         "followup_recipe": "fixture.query-history-compilation-context",
         "followup_recipe_version": 1,
-        "issue": {
-          "kind": "unsupported"
-        },
+        "issue": null,
         "reasons": [
-          "This follow-up was unsupported.",
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
@@ -229,7 +226,7 @@
           "A follow-up capture was retained. The original work owner confirmed settlement.",
           "A typed analysis reference is retained in this revision."
         ],
-        "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
+        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
       }
     ]
   },
@@ -251,7 +248,7 @@
     "entries": [
       {
         "controller_version": 22,
-        "revision_id": "366468639129da6c4b5d6a699183f66c363b90d956dd83a014a0455fbee1756a",
+        "revision_id": "c580ce5df097435ede1678e189c454c8a84c196b2407b29f2f88081b537edc47",
         "episode_id": "576549d207bb88bd8286da4fa40a05def9ff71334f879d969a9479b23a31a3b4",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -263,9 +260,9 @@
         "previous_revision": "1",
         "predecessor_selected": false,
         "lifecycle": "uncertain",
-        "analysis": "unresolved",
+        "analysis": "recorded",
         "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis remained unresolved.",
+        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
         "first_seen_at": "2020-01-01T12:00:01Z",
         "last_seen_at": "2020-01-01T12:00:01Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
@@ -444,11 +441,8 @@
         "input_references": 1,
         "followup_recipe": "fixture.query-history-compilation-context",
         "followup_recipe_version": 1,
-        "issue": {
-          "kind": "unsupported"
-        },
+        "issue": null,
         "reasons": [
-          "This follow-up was unsupported.",
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
@@ -463,7 +457,7 @@
           "A follow-up capture was retained. The original work owner confirmed settlement.",
           "A typed analysis reference is retained in this revision."
         ],
-        "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
+        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
       }
     ]
   },
@@ -485,7 +479,7 @@
     "entries": [
       {
         "controller_version": 22,
-        "revision_id": "45b8eb3893fbac1d9f463732bc11381ef924a78e96615b0c59a198dcdbbf8441",
+        "revision_id": "063ab9b87ce6e6c416effceee45587717fccfaf7826175a59f27620b7d6b0bb6",
         "episode_id": "576549d207bb88bd8286da4fa40a05def9ff71334f879d969a9479b23a31a3b4",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -497,9 +491,9 @@
         "previous_revision": "1",
         "predecessor_selected": false,
         "lifecycle": "uncertain",
-        "analysis": "unresolved",
+        "analysis": "recorded",
         "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis remained unresolved.",
+        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
         "first_seen_at": "2020-01-01T12:00:01Z",
         "last_seen_at": "2020-01-01T12:00:01Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
@@ -678,11 +672,8 @@
         "input_references": 2,
         "followup_recipe": "fixture.query-history-compilation-context",
         "followup_recipe_version": 1,
-        "issue": {
-          "kind": "unsupported"
-        },
+        "issue": null,
         "reasons": [
-          "This follow-up was unsupported.",
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
@@ -698,7 +689,7 @@
           "A follow-up capture was retained. The original work owner confirmed settlement.",
           "A typed analysis reference is retained in this revision."
         ],
-        "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
+        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
       }
     ]
   },
@@ -720,7 +711,7 @@
     "entries": [
       {
         "controller_version": 22,
-        "revision_id": "29e17a7e3ca6ee7dc493376b0c7aa56d58520f3c8b63bf63640947f5d99c1298",
+        "revision_id": "662a3042837a22075a870d62f53b713a5e947d87b1e3aa036dd34377221d180d",
         "episode_id": "576549d207bb88bd8286da4fa40a05def9ff71334f879d969a9479b23a31a3b4",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -732,9 +723,9 @@
         "previous_revision": "1",
         "predecessor_selected": false,
         "lifecycle": "uncertain",
-        "analysis": "unresolved",
+        "analysis": "recorded",
         "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis remained unresolved.",
+        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
         "first_seen_at": "2020-01-01T12:00:01Z",
         "last_seen_at": "2020-01-01T12:00:01Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
@@ -913,11 +904,8 @@
         "input_references": 1,
         "followup_recipe": "fixture.query-history-compilation-context",
         "followup_recipe_version": 1,
-        "issue": {
-          "kind": "unsupported"
-        },
+        "issue": null,
         "reasons": [
-          "This follow-up was unsupported.",
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
@@ -933,7 +921,7 @@
           "A follow-up capture was retained. The original work owner confirmed settlement.",
           "A typed analysis reference is retained in this revision."
         ],
-        "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
+        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
       }
     ]
   },
@@ -3407,7 +3395,7 @@
     "entries": [
       {
         "controller_version": 22,
-        "revision_id": "34684c155e6312aa6bb00abc823ae5f469d9d6c30e3ab85694153e3972993e7b",
+        "revision_id": "2f9edfd97d57bbaecb791b38f5a345c393ac1bb6be07d8c2f67f40f0e939ff08",
         "episode_id": "c583fdff2dddf9201371ef36a6379550ec391427d4a252668a71125faf9db852",
         "target_id": "e07fa26bc9d41533f42691d2889c08a1b1ee0f6c4875f9fe5daa309a58d3b996",
         "target_scope": "database",
@@ -3419,9 +3407,9 @@
         "previous_revision": null,
         "predecessor_selected": true,
         "lifecycle": "active",
-        "analysis": "unresolved",
+        "analysis": "recorded",
         "title": "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary? · revision 1",
-        "phase": "Observed active in this revision. Analysis remained unresolved.",
+        "phase": "Observed active in this revision. The event was recorded and needs no further analysis of its own.",
         "first_seen_at": "2020-01-01T12:00:01Z",
         "last_seen_at": "2020-01-01T12:00:01Z",
         "recorded_at": "2020-01-01T12:00:12Z",
@@ -3571,11 +3559,8 @@
         "input_references": 3,
         "followup_recipe": null,
         "followup_recipe_version": null,
-        "issue": {
-          "kind": "unsupported"
-        },
+        "issue": null,
         "reasons": [
-          "This follow-up was unsupported.",
           "A source question retained its bounded answer.",
           "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary?",
           "Several contributors may coexist. The selected originals establish context, without proving a dominant or exclusive cause.",
@@ -3620,7 +3605,7 @@
     "entries": [
       {
         "controller_version": 22,
-        "revision_id": "6690a2134f03a99b56c5a7bf53819f4aab5df6b34967aa350121f3c34942f53d",
+        "revision_id": "0257b43b3142619191b5370c5696f0fa91fd806a88fff20d03fb8f072ae278aa",
         "episode_id": "c583fdff2dddf9201371ef36a6379550ec391427d4a252668a71125faf9db852",
         "target_id": "e07fa26bc9d41533f42691d2889c08a1b1ee0f6c4875f9fe5daa309a58d3b996",
         "target_scope": "database",
@@ -3632,9 +3617,9 @@
         "previous_revision": null,
         "predecessor_selected": true,
         "lifecycle": "active",
-        "analysis": "unresolved",
+        "analysis": "recorded",
         "title": "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary? · revision 1",
-        "phase": "Observed active in this revision. Analysis remained unresolved.",
+        "phase": "Observed active in this revision. The event was recorded and needs no further analysis of its own.",
         "first_seen_at": "2020-01-01T12:00:01Z",
         "last_seen_at": "2020-01-01T12:00:01Z",
         "recorded_at": "2020-01-01T12:00:12Z",
@@ -3784,11 +3769,8 @@
         "input_references": 5,
         "followup_recipe": null,
         "followup_recipe_version": null,
-        "issue": {
-          "kind": "unsupported"
-        },
+        "issue": null,
         "reasons": [
-          "This follow-up was unsupported.",
           "A source question retained its bounded answer.",
           "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary?",
           "Several contributors may coexist. The selected originals establish context, without proving a dominant or exclusive cause.",

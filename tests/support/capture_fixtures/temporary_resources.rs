@@ -214,7 +214,7 @@ mod tests {
     use crate::capture_fixtures::{fixture, temporary_resources::temporary_resource_history};
     use culprit_core::telemetry::original_revision;
     use culprit_mssql_portable::capture::MssqlQuestion;
-    use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
+    use culprit_protocol::DiagnosticAnalysisStatus;
 
     #[test]
     fn full_and_partial_final_canonical_revisions_preserve_settled_original_analysis_and_typed_answer_on_replay() {
@@ -224,8 +224,8 @@ mod tests {
             let record = records.iter().find(|record| original_revision(record).is_some()).unwrap();
             let revision = original_revision(record).unwrap();
             assert!(revision.is_valid());
-            assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-            assert_eq!(revision.episode.issue, Some(DiagnosticAnalysisIssue::Unsupported));
+            assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Recorded);
+            assert_eq!(revision.episode.issue, None);
             let SourceReadStageState::Answered { answer } = &revision
                 .episode
                 .source_reads
@@ -257,8 +257,8 @@ mod tests {
             assert_eq!(serde_json::to_vec(&replayed).unwrap(), bytes);
             let final_revision = original_revision(&replayed.record).unwrap();
             assert_eq!(final_revision, revision);
-            assert_eq!(final_revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-            assert_eq!(final_revision.episode.issue, Some(DiagnosticAnalysisIssue::Unsupported));
+            assert_eq!(final_revision.episode.analysis, DiagnosticAnalysisStatus::Recorded);
+            assert_eq!(final_revision.episode.issue, None);
         }
     }
 }

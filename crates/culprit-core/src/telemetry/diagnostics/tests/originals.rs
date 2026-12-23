@@ -22,7 +22,10 @@ use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL};
 use culprit_postgres_knowledge::{
     diagnostic_incident::PostgresDiagnosticIncident, replication::slot::PostgresSlotLoss,
 };
-use culprit_protocol::{DiagnosticInputIneligibility, SourcePartition, TelemetryRange, batch_id};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticInputIneligibility, SourcePartition, TelemetryRange, batch_id,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 
 fn database_queue(
     owner: EngineId,
@@ -202,6 +205,45 @@ fn a_saved_worker_queue_cannot_replace_the_qualified_member_with_a_database_rout
     ] {
         assert!(database_queue(MSSQL, MeasurementScope::Server, partition).is_err());
     }
+}
+
+#[test]
+fn a_recorded_event_is_finished_without_a_missing_answer() {
+    let saved = database_queue(MSSQL, MeasurementScope::Server, local(MSSQL, SharedResourceKind::Instance)).unwrap();
+    assert_eq!(saved.analysis, DiagnosticAnalysisStatus::Pending);
+    let settled = saved.finish_original_observation_planning().unwrap();
+    assert_eq!((settled.analysis, settled.issue.clone()), (DiagnosticAnalysisStatus::Recorded, None));
+    assert_eq!(settled.finish_original_observation_planning().unwrap(), settled);
+
+    let mut contradicted = settled;
+    contradicted.issue = Some(DiagnosticAnalysisIssue::Unsupported);
+    assert!(!contradicted.is_valid(), "a finished event can't also name something it lacks");
+}
+
+#[test]
+fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
+    let recorded = (DiagnosticAnalysisStatus::Recorded, None);
+    for condition in [
+        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
+        DiagnosticOriginalCondition::MysqlError,
+        DiagnosticOriginalCondition::PostgresFailure,
+        DiagnosticOriginalCondition::DeadlockEvent,
+    ] {
+        for reported in [false, true] {
+            assert_eq!(condition.settled_analysis(reported), recorded, "{condition:?}");
+        }
+    }
+    let provider = DiagnosticOriginalCondition::Provider {
+        incident: ProviderIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+            job: "aa100000-0000-0000-0000-000000000001".into(),
+            run: "431".into(),
+        }),
+    };
+    assert_eq!(provider.settled_analysis(true), (DiagnosticAnalysisStatus::Analyzed, None));
+    assert_eq!(
+        provider.settled_analysis(false),
+        (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::Unsupported))
+    );
 }
 
 #[test]
