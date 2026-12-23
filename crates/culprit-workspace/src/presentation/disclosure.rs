@@ -126,7 +126,6 @@ fn project_refinement(
         public((rule, queries));
         *finding = mask_finding_id_str(finding, policy, masker, Some(finding_ids));
         for table in tables {
-            // Where a schema is a database, its name is private.
             *table = policy.object_name(table).unwrap_or_else(|| "…".into());
         }
         match outcome {

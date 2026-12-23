@@ -6,13 +6,11 @@ use std::collections::BTreeMap;
 use culprit_core::{Finding, SnapshotDraft};
 use culprit_model::{
     ActivityKey, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
-    SectionCell, coverage::SourceOutcome, i18n::Message, identity::NativeIdentity, plan::ActivityClient,
+    SectionCell, coverage::SourceOutcome, identity::NativeIdentity, plan::ActivityClient,
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
-    SectionReason, SectionTable, SectionValue, SensitiveKind,
-    disclosure::SqlDisclosure,
-    redact::{identity_kind_for_key, shown_argument},
+    SectionReason, SectionTable, SectionValue, SensitiveKind, disclosure::SqlDisclosure, redact::shown_argument,
     redaction_token::StampLookup,
 };
 
@@ -175,17 +173,6 @@ pub(crate) fn unique_finding_match<'f>(
     findings.into_iter().enumerate().find(|(_, finding)| finding.id == requested)
 }
 
-fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    culprit_model::redact::redact_message_with(message, &mut |arg_name, raw| {
-        if let Some(kind) = identity_kind_for_key(arg_name) {
-            masker.mask(kind, raw)
-        } else {
-            // This callback receives only free-form Text. Model validates the typed Digits, Timestamp and Number.
-            shown_argument(arg_name, raw, policy.grammar()).unwrap_or_else(|| policy.opaque(raw).to_owned())
-        }
-    });
-}
-
 /// What a session waits for, in our words, or the engine's own name for the wait when nothing more was read.
 pub(crate) fn shown_wait(
     words: &culprit_model::i18n::ReportText,
@@ -198,35 +185,29 @@ pub(crate) fn shown_wait(
     policy.report_text(words)
 }
 
-/// Immediate reports retain the recipe only in memory. Treat imported text,
-/// including a string that resembles a key, as an opaque display value.
+/// As [`SqlDisclosure::report_text`].
 pub(crate) fn project_report_text(
     text: &culprit_model::i18n::ReportText,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
+    _: &IdentityMasker<'_>,
 ) -> culprit_model::i18n::ReportText {
-    if policy.allows_original() {
-        return text.clone();
-    }
-    let Some(source) = text.source().filter(|message| message.is_our_sentence()) else {
-        return culprit_model::i18n::ReportText::display_only(policy.opaque(text));
-    };
-    let mut recipe = source.clone();
-    mask_message(&mut recipe, policy, masker);
-    recipe.into()
+    policy.report_text(text)
 }
 
-/// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
-/// uncataloged free text is the opaque cut (`"…"` when non-empty), not a value replaced inside kept structure.
-pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+/// Write the text again from its recipe. One that has none is hidden.
+pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, _: &IdentityMasker<'_>) {
     if policy.allows_original() {
         return;
     }
-    if text.source().is_some() {
-        text.redact(|message| mask_message(message, policy, masker));
-    } else {
+    if text.source().is_none() {
         *text = LocalizedText::engine(policy.opaque(text.text()).to_owned());
+        return;
     }
+    text.redact(|message| {
+        culprit_model::redact::redact_message_with(message, &mut |role, value| {
+            shown_argument(role, value, policy.grammar()).unwrap_or_else(|| policy.opaque(value).to_owned())
+        });
+    });
 }
 
 pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
