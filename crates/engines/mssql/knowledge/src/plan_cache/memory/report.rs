@@ -174,7 +174,7 @@ fn render(observation_key: &str, entry: &MssqlCacheEntryMemory) -> CacheEntryMem
     let (summary, investigation) = entry_words(entry);
     CacheEntryMemoryExplanation {
         observation_key: observation_key.to_owned(),
-        title: t!("view.cache_entry_memory.entry.title", handle = &entry.plan_handle),
+        title: t!("view.cache_entry_memory.entry.title", plan_handle = &entry.plan_handle),
         explanation: format!(
             "{} {}",
             summary,

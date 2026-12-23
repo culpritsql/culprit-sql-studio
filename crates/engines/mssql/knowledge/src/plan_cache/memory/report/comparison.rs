@@ -204,7 +204,7 @@ fn render_retained(entry: Retained<'_>) -> CacheEntryRetainedChange {
         ],
         explanation: t!(
             "view.cache_entry_memory.comparison.retained",
-            handle = &after.1.plan_handle,
+            plan_handle = &after.1.plan_handle,
             before_bytes = format::digits(before.1.size_bytes.into()),
             after_bytes = format::digits(after.1.size_bytes.into()),
             lookups = format::digits(lookup_delta.to_string())

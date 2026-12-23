@@ -282,6 +282,8 @@ mod tests {
     fn an_argument_nobody_sorted_is_hidden() {
         assert_eq!(shown_argument("a_role_nobody_sorted", "alice", &TEST_GRAMMAR), None);
         assert_eq!(shown_argument("error", "duplicate key (alice)", &TEST_GRAMMAR), None);
+        // `handle` names a query. The handle of a plan in SQL Server's cache is something else.
+        assert_eq!(shown_argument("plan_handle", "0x0600", &TEST_GRAMMAR), None);
         assert_eq!(shown_argument("table", "orders", &TEST_GRAMMAR).as_deref(), Some("orders"));
         // An index can be on an expression.
         assert_eq!(shown_argument("table", "f(a, 'x')", &TEST_GRAMMAR).as_deref(), Some("f(a, '?')"));
