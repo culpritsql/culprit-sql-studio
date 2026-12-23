@@ -69,9 +69,8 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             && frame.is_qualified()
             && frame.context().has_qualified_local_owner()
             && frame.has_session_generation_authority(&actor.key.session)
-            && actor.key.request.is_some()
+            // An admitted row has a statement only while a request runs, so its session isn't idle.
             && actor.statement_identity.is_some()
-            && !actor.idle
             && !matches!(actor.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
             && supports_a_stage(&native.coverage);
         let stage = qualified.then(|| stage(actor, classify)).flatten();

@@ -318,19 +318,12 @@ fn definition(row: &SearchIndex<'_>) -> String {
 
 type PositionedIndex<'a> = (usize, &'a SearchIndex<'a>);
 
-fn shared_indexes<'a>(
-    s: &'a DriftSnapshot<'_>,
-    ta: &BTreeMap<TableKey, String>,
-    tb: &BTreeMap<TableKey, String>,
-) -> BTreeMap<TableKey, Vec<PositionedIndex<'a>>> {
-    let mut shared = BTreeMap::<_, Vec<_>>::new();
+fn indexes_by_table<'a>(s: &'a DriftSnapshot<'_>) -> BTreeMap<TableKey, Vec<PositionedIndex<'a>>> {
+    let mut by_table = BTreeMap::<_, Vec<_>>::new();
     for (position, row) in s.catalog.indexes.iter().enumerate() {
-        let table = key(&row.index.schema, &row.index.table);
-        if ta.contains_key(&table) && tb.contains_key(&table) {
-            shared.entry(table).or_default().push((position, row));
-        }
+        by_table.entry(key(&row.index.schema, &row.index.table)).or_default().push((position, row));
     }
-    shared
+    by_table
 }
 
 fn indexes(
@@ -342,8 +335,8 @@ fn indexes(
 ) {
     // Index changes only compare definitions on the same table. Keep the
     // original ordinal for the engine binding that grants creation advice.
-    let a = shared_indexes(input.a, ta, tb);
-    let b = shared_indexes(input.b, ta, tb);
+    let a = indexes_by_table(input.a);
+    let b = indexes_by_table(input.b);
     for table in ta.keys().filter(|table| tb.contains_key(*table)) {
         let left = a.get(table).map_or(&[][..], Vec::as_slice);
         let right = b.get(table).map_or(&[][..], Vec::as_slice);

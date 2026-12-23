@@ -165,20 +165,21 @@ const UNSTABLE_MAX_FACTOR: f64 = 50.0;
 /// the average (ms): every slow run is at most the slowest one, so the variance they explain needs at least that much.
 fn unstable_excess_ms(q: &QueryStat) -> Option<f64> {
     let (sd, max, n, mean) = (q.stddev_time_ms?, q.max_time_ms?, q.executions, q.mean_time_ms);
-    if n < 50.0 || mean <= 0.0 || sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
+    if n < 50.0 || sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
         return None;
     }
     let variance = sd * sd;
     let rest_variance = variance - (max - mean).powi(2) / n;
     let rest_mean = (mean * n - max) / (n - 1.0);
-    if rest_variance <= 0.0 || rest_mean <= 0.0 || rest_variance.sqrt() / rest_mean < UNSTABLE_CV {
+    // A saved row can contradict itself: a slowest run that took all the time its average allows.
+    if rest_mean <= 0.0 || rest_variance.sqrt() / rest_mean < UNSTABLE_CV {
         return None;
     }
     // Σ(x − mean)² over the slow runs ≤ (max − mean)·Σ(x − mean); the fast runs add at most mean² each.
-    let excess = ((variance - mean * mean).max(0.0) * n / (max - mean)).min(q.total_time_ms);
+    let excess = ((variance - mean * mean) * n / (max - mean)).min(q.total_time_ms);
     // Each slow run is at most the slowest, so it took at least excess / (max − mean) of them: two runs that hit one
     // blocking incident aren't a statement whose runs swing, however wide they make the spread.
-    (excess > 0.0 && excess / (max - mean) >= crate::runtime_variation::MIN_TAIL_RUNS).then_some(excess)
+    (excess / (max - mean) >= crate::runtime_variation::MIN_TAIL_RUNS).then_some(excess)
 }
 
 /// A statement whose run times swing on one plan, and what its numbers establish about why.

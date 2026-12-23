@@ -80,8 +80,8 @@ fn fix(finding: &Finding) -> &str {
     &finding.fix.as_ref().unwrap().summary
 }
 
-/// The extra time of `runs` runs that average `mean`, spread by `stddev`, up to `max`.
-fn excess(runs: f64, mean: f64, stddev: f64, max: f64) -> Option<f64> {
+/// `runs` runs that average `mean`, spread by `stddev`, up to `max`.
+fn statement(runs: f64, mean: f64, stddev: f64, max: f64) -> QueryStat {
     let scan = ScanFixture::healthy()
         .query("report", "SELECT 1", |query| {
             query.executions = runs;
@@ -91,7 +91,12 @@ fn excess(runs: f64, mean: f64, stddev: f64, max: f64) -> Option<f64> {
             query.max_time_ms = Some(max);
         })
         .admit();
-    unstable_excess_ms(&scan.base().fields().workload.as_ref().unwrap().queries[0])
+    scan.base().fields().workload.as_ref().unwrap().queries[0].clone()
+}
+
+/// The extra time of the slow ones among them.
+fn excess(runs: f64, mean: f64, stddev: f64, max: f64) -> Option<f64> {
+    unstable_excess_ms(&statement(runs, mean, stddev, max))
 }
 
 #[test]
@@ -104,6 +109,14 @@ fn a_wide_spread_is_three_averages_and_a_slowest_run_of_fifty() {
     // Under a second, nobody waits for the slowest run.
     assert!(excess(100_000.0, 1.0, 20.0, 1_000.0).is_some());
     assert_eq!(excess(100_000.0, 1.0, 20.0, 999.0), None);
+}
+
+/// The slowest run took all the time the average leaves for a thousand runs, yet the total has five times as much.
+#[test]
+fn a_row_that_contradicts_itself_shows_no_slow_runs() {
+    let mut row = statement(1_000.0, 2.0, 1_000.0, 2_000.0);
+    row.total_time_ms = 10_000.0;
+    assert_eq!(unstable_excess_ms(&row), None);
 }
 
 /// One lock wait during a migration widens the spread of a statement that is fast otherwise.
