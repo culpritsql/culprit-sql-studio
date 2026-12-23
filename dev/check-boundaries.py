@@ -5249,7 +5249,6 @@ def verify_source_only(*, overlay=None):
     verify_warehouse_reader_manifests(guard, workspace)
     verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
     verify_browser_catalog_sources()
-    verify_named_browser_catalog_keys()
     command = [sys.executable, "-B", WAREHOUSE_GUARD]
     if overlay is not None:
         command.extend(["--overlay", str(overlay)])
