@@ -214,7 +214,8 @@ pub struct IndexStat {
     pub definition: Option<String>,
     /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
     /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
-    /// see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
+    /// see, or its usage counters started over (`counters_since`), or the scans since then couldn't list the indexes.
+    /// Its usage counters cover the time since at least.
     /// `None`: as old as the counters, as far as anyone knows.
     pub created_at_latest: Option<String>,
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its

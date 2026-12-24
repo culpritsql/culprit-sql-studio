@@ -1,7 +1,9 @@
 //! What a shared copy says about storage, signals and replicas.
 use crate::dialect::GrammarProfile;
 use crate::i18n::Message;
-use crate::resources::{Pressure, Signal};
+#[cfg(feature = "native-profile")]
+use crate::resources::Pressure;
+use crate::resources::Signal;
 use crate::waits::SignalScope;
 use crate::{MeasurementScope, hide_secrets};
 
