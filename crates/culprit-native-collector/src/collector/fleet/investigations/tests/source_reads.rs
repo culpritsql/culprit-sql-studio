@@ -29,6 +29,7 @@ mod output_grants;
 mod oversized;
 pub(super) mod query_history;
 pub(super) mod recovery;
+mod retired;
 pub(super) mod temporary;
 mod transaction_metadata;
 pub(super) mod workers;
