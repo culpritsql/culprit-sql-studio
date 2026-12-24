@@ -11,7 +11,6 @@ use culprit_model::Profile;
 use culprit_model::Severity;
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{Digest, DigestDeadlocks, DigestFinding, DigestTopQuery};
 
 pub fn digest_in(
@@ -39,7 +38,7 @@ pub struct DigestView<'a> {
     snapshot: Cow<'a, crate::SnapshotDraft>,
     findings: Cow<'a, [Finding]>,
     headline: Cow<'a, str>,
-    project_advice_messages: fn(&mut IndexAdvice),
+    shared: bool,
 }
 
 impl<'a> DigestView<'a> {
@@ -50,16 +49,13 @@ impl<'a> DigestView<'a> {
             snapshot: Cow::Borrowed(&report.snapshot),
             findings: Cow::Borrowed(&report.findings),
             headline: Cow::Borrowed(&report.summary.headline),
-            project_advice_messages: |_| {},
+            shared: false,
         }
     }
 
     /// Keep private join keys until the publisher can issue scoped public IDs.
     /// The intermediate view is deliberately not serializable.
-    pub fn for_publication(
-        source: &ResolvedReport<'a>,
-        project_advice_messages: fn(&mut IndexAdvice),
-    ) -> culprit_model::error::Result<Self> {
+    pub fn for_publication(source: &ResolvedReport<'a>) -> culprit_model::error::Result<Self> {
         let report = source.wire();
         let snapshot = crate::redact::redact_snapshot_in(source.snapshot())?;
         let findings = report
@@ -80,7 +76,7 @@ impl<'a> DigestView<'a> {
             snapshot: Cow::Owned(snapshot),
             findings: Cow::Owned(findings),
             headline: Cow::Owned(headline),
-            project_advice_messages,
+            shared: true,
         })
     }
 
@@ -145,7 +141,9 @@ fn build(
     let report = view.source.wire();
     let profile = view.source.snapshot().engine().spec();
     let mut advice = crate::analysis::index_advice_in(&view.source);
-    (view.project_advice_messages)(&mut advice);
+    if view.shared {
+        advice.share_sentences(culprit_model::disclosure::SqlDisclosure::redacted(view.source.snapshot().engine()));
+    }
     let finding_inputs: Vec<_> = view.inputs(native).collect();
     let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
@@ -892,7 +890,7 @@ mod tests {
         }
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
-        let mut view = super::DigestView::for_publication(&source, |_| {}).unwrap();
+        let mut view = super::DigestView::for_publication(&source).unwrap();
         let top = |view: &super::DigestView<'_>| super::heaviest_queries(view, &[], 1);
         let ranked = top(&view).unwrap();
         assert_eq!(ranked.len(), 1);
@@ -926,7 +924,7 @@ mod tests {
         let contributions = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&contributions).unwrap();
         assert_eq!(scan.application_queries().map(|(position, _)| position).collect::<Vec<_>>(), [1, 3]);
-        let view = super::DigestView::for_publication(&source, |_| {}).unwrap();
+        let view = super::DigestView::for_publication(&source).unwrap();
         let top = super::heaviest_queries(&view, &[], 4).unwrap();
         assert_eq!(top.len(), 2);
         for position in [1, 3] {

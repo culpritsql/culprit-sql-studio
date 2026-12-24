@@ -309,7 +309,7 @@ pub fn compose_index_advice(
             keys: candidate.keys,
             include: candidate.include,
             source: culprit_model::wire_name(&candidate.source),
-            reason: candidate.reason,
+            reason: candidate.reason.to_string(),
             db_time_share: candidate.db_time_share,
             sql: candidate.sql,
             finding: candidate.finding_id,
@@ -327,14 +327,21 @@ pub fn compose_index_advice(
             keys: cleanup.keys,
             other: cleanup.other,
             size_bytes: cleanup.size_bytes,
-            reason: cleanup.reason,
+            reason: cleanup.reason.to_string(),
             sql: cleanup.sql,
             finding: cleanup.finding_id,
         })
         .chain(native_drops)
         .take(top)
         .collect();
-    DigestIndexAdvice { create, create_total, drop, drop_total, counters: advice.counters, notes: advice.notes }
+    DigestIndexAdvice {
+        create,
+        create_total,
+        drop,
+        drop_total,
+        counters: advice.counters.to_string(),
+        notes: advice.notes.iter().map(ToString::to_string).collect(),
+    }
 }
 
 pub fn pattern_name(p: DeadlockPattern) -> &'static str {

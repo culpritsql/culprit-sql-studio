@@ -24,28 +24,26 @@ pub(super) fn index_advice_with(
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
-    let candidates = CandidateSources {
+    let catalog = diagnosis::catalog_review(s, profile);
+    let candidates = || CandidateSources {
         scans: scan_groups_in(s, engine, Some(plans)),
         constraints: &s.constraints,
         catalog_for_key: foreign_key_coverage(source),
         plans,
     };
-    let catalog = diagnosis::catalog_review(s, profile);
-    let tables = ObservedTables::new(&s.tables);
-    Advisor {
+    let advisor = || Advisor {
         catalog: &catalog,
         connection: &s.connection,
         server: source.server(),
         policies: source.policies(),
-        tables,
+        tables: ObservedTables::new(&s.tables),
         findings: &report.findings,
         workload: s.workload.as_ref(),
         sources: &s.sources,
         reading: diagnosis::counter_reading(s, engine),
-    }
-    .compose(candidates, |links| {
-        crate::native_spec(engine.resolved()).catalog().optimizer_candidates(source, plans, links)
-    })
+    };
+    let native = crate::native_spec(engine.resolved()).catalog();
+    IndexAdvice::worded(|| advisor().compose(candidates(), |links| native.optimizer_candidates(source, plans, links)))
 }
 
 /// Whether a statement on the child table goes through the foreign key.

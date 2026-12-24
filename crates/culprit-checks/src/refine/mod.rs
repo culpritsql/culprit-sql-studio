@@ -63,7 +63,7 @@ pub enum RefineLimitation {
 }
 
 /// Access the portable finding facts carried by a finding.
-pub trait PortableFacts {
+pub trait PortableFacts: culprit_model::finding::RecordedFindingMessages {
     fn portable(&self) -> &FindingFacts;
     fn portable_mut(&mut self) -> &mut FindingFacts;
 }

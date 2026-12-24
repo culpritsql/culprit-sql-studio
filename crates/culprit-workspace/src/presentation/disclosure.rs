@@ -425,7 +425,7 @@ pub(crate) fn project_advice_relation(schema: &mut String, table: &mut String, p
 
 mod advisor;
 pub use advisor::index_advice;
-pub(crate) use advisor::{digest_advice, project_advice_messages};
+pub(crate) use advisor::digest_advice;
 
 mod verification;
 pub use verification::{VerificationIdentities, redact_verification, verification};
@@ -974,6 +974,34 @@ mod tests {
     }
 
     #[test]
+    fn shared_index_advice_says_why_in_the_same_words() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let told = |advice: &culprit_model::reports::advice::IndexAdvice| {
+            let wire = serde_json::to_value(advice).unwrap();
+            let rows = ["candidates", "cleanups", "tables"].iter().flat_map(|list| wire[list].as_array().unwrap());
+            let texts = rows.flat_map(|row| ["reason", "write_cost", "verify", "caveats"].map(|key| row[key].clone()));
+            texts.chain([wire["counters"].clone(), wire["notes"].clone()]).map(|t| t.to_string()).collect::<Vec<_>>()
+        };
+        for fixture in [
+            include_str!("../../../../fixtures/mssql-demo.report.json"),
+            include_str!("../../../../fixtures/pg-demo.report.json"),
+            include_str!("../../../../fixtures/mysql-demo.report.json"),
+        ] {
+            let report: Report = serde_json::from_str(fixture).unwrap();
+            let advice = crate::index_advice_in(&crate::resolve_report(&report, &roster).unwrap());
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            let mut shared = advice.clone();
+            index_advice(&mut shared, SqlDisclosure::redacted(owner), &roster).unwrap();
+            let (shared, whole) = (told(&shared), told(&advice));
+            assert!(shared.iter().filter(|text| text.len() > 40).count() > 5, "{shared:#?}");
+            for (shared, whole) in shared.iter().zip(&whole) {
+                // Only a condition can hold a value.
+                assert!(shared == whole || (shared.contains('?') && shared.len() > 40), "{shared}\n{whole}");
+            }
+        }
+    }
+
+    #[test]
     fn advisor_takes_the_values_out_of_a_query_before_it_cuts_it() {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
@@ -1045,7 +1073,7 @@ mod tests {
                 keys: vec!["id".into()],
                 include: Vec::new(),
                 source: culprit_model::reports::advice::CandidateSource::Optimizer,
-                reason: String::new(),
+                reason: Default::default(),
                 sql: Some(culprit_model::SuggestedSql::user_statement("SELECT 'CANARY_SQL'")),
                 filter: None,
                 widens: None,

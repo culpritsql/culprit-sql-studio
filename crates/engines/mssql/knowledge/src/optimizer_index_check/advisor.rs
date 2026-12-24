@@ -143,8 +143,8 @@ impl Assessment {
             keys: index.keys,
             include: index.include,
             source: CandidateSource::Optimizer,
-            reason: words.reason.join(" "),
-            write_cost: index.sql.as_ref().and(evidence.write_cost),
+            reason: words.reason.join(" ").into(),
+            write_cost: index.sql.as_ref().and(evidence.write_cost).map(Into::into),
             sql: index.sql,
             filter: index.filter,
             widens: index.widens,
@@ -155,7 +155,7 @@ impl Assessment {
             estimated_improvement: Some(improvement),
             table_rows: evidence.table_rows,
             writes_per_day: evidence.writes_per_day,
-            verify: words.verify,
+            verify: words.verify.into_iter().map(Into::into).collect(),
             finding_id: evidence.finding_id,
         })
     }

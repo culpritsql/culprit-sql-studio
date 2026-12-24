@@ -390,7 +390,7 @@ fn notes_say_what_the_advice_left_out() {
 fn cleanups(scan: ScanFixture, days: f64, optimizer: Vec<IndexCandidate>) -> Vec<(CleanupKind, String, usize)> {
     let scan = scan.admit();
     let advice = Case { optimizer, days, ..Case::of(&scan) }.advice();
-    advice.cleanups.into_iter().map(|row| (row.kind, row.reason, row.caveats.len())).collect()
+    advice.cleanups.into_iter().map(|row| (row.kind, row.reason.to_string(), row.caveats.len())).collect()
 }
 
 fn read(scan: ScanFixture, name: &str, keys: &[&str], reads: f64) -> ScanFixture {

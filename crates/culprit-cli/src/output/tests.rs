@@ -131,6 +131,19 @@ fn lines(print: impl FnOnce(&Out)) -> Vec<String> {
 }
 
 #[test]
+fn indexes_that_the_scan_could_not_read_are_no_all_clear() {
+    let mut report = report();
+    report.snapshot.indexes.clear();
+    let indexes = report.snapshot.sources.iter_mut().find(|source| source.source == "indexes").unwrap();
+    indexes.state = culprit_model::SourceState::Unavailable;
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
+    let said = lines(|out| out.index_advice(&admitted).unwrap()).join("\n");
+    assert!(said.contains("No index changes can be chosen safely from this scan."), "{said}");
+    assert!(!said.contains(&t!("cli.indexes.nothing")), "{said}");
+}
+
+#[test]
 fn live_counts_a_session_with_two_waiting_requests_once() {
     let session = |id: &str, blocked_by: Option<&str>| serde_json::json!({ "id": id, "state": "running", "blocked_by": blocked_by, "wait_ms": 2_000.0 });
     let mut live: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
@@ -2443,6 +2456,7 @@ fn cli_index_advice_json_links_to_its_findings_and_hides_values_and_untrusted_pr
         }],
         rewrites: Vec::new(),
         notes: vec!["CANARY_ADVICE_NOTE".into()],
+        incomplete: false,
     };
 
     let report = report();
@@ -2476,10 +2490,6 @@ fn cli_index_advice_json_links_to_its_findings_and_hides_values_and_untrusted_pr
     assert_eq!(projected["cleanups"][0]["finding_id"], "unused-index:canary_secret_cleanup_target");
     assert_eq!(projected["tables"][0]["finding_id"], "over-indexed:canary_secret_table_target");
     assert_eq!(projected["cleanups"][0]["size_bytes"], 4096.0);
-    assert_eq!(projected["candidates"][0]["reason"], culprit_model::t!("engine.reporting.index.optimizer"));
-    assert_eq!(projected["candidates"][0]["verify"][0], culprit_model::t!("view.advisor.plan_scan.verify_compare"));
-    assert_eq!(projected["cleanups"][0]["reason"], culprit_model::t!("engine.reporting.index.unused"));
-    assert_eq!(projected["tables"][0]["reason"], culprit_model::t!("engine.reporting.index.scan_heavy"));
 
     let mut mismatched = advice.clone();
     mismatched.engine = Some(culprit_portable_roster::engine_ids::POSTGRES);

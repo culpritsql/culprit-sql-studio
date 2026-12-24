@@ -942,16 +942,17 @@ mod leak {
             connection: "shop".into(),
             engine: Some(engine.clone()),
             taken_at: "2026-01-01T00:00:00Z".into(),
-            counters: format!("counters {VALUE}"),
+            counters: format!("counters {VALUE}").into(),
             rewrites: Vec::new(),
-            notes: vec![format!("note {VALUE}")],
+            notes: vec![format!("note {VALUE}").into()],
+            incomplete: false,
             candidates: vec![culprit_model::reports::advice::IndexCandidate {
                 schema: SCHEMA.into(),
                 table: TABLE.into(),
                 keys: vec![COLUMN.into()],
                 include: vec![],
                 source: culprit_model::reports::advice::CandidateSource::PlanScan,
-                reason: format!("because {VALUE}"),
+                reason: format!("because {VALUE}").into(),
                 sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
                 filter: Some(format!("{COLUMN} = '{VALUE}'")),
                 widens: None,
@@ -1162,6 +1163,12 @@ mod leak {
                 hits.document("report-html", label, report_html_in(&admitted, &options));
                 hits.output("dashboard", label, &dashboards(&admitted)[1].to_string());
                 verification_of(hits, engine, &report);
+                let advice = culprit_core::analysis::index_advice_in(&admitted);
+                hits.project("index-advice-of-a-scan", label, advice, |mut advice| {
+                    let owner = roster.require(engine)?;
+                    index_advice(&mut advice, SqlDisclosure::redacted(owner), roster)?;
+                    Ok(advice)
+                });
                 plans_of(hits, engine, &report);
                 hits.project("share-json", label, report, |report| {
                     let admitted = culprit_core::ResolvedReport::resolve(&report, roster)?;
@@ -1490,13 +1497,10 @@ mod leak {
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
             let mut boards = dashboards(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap());
             for tile in boards.iter_mut().flat_map(|board| board["tiles"].as_array_mut().unwrap()) {
-                // The notes of the index advice are plain text, and its tile repeats the first one. The SQL that turns
-                // the statistics on needs access to queries.
-                match tile["key"].as_str().unwrap() {
-                    "indexes" => tile["detail"].take(),
-                    "statistics" => tile["fix_sql"].take(),
-                    _ => continue,
-                };
+                // The SQL that turns the statistics on needs access to queries.
+                if tile["key"] == "statistics" {
+                    tile["fix_sql"].take();
+                }
             }
             let [whole, shared] = boards;
             found.extend(violation(&shared.to_string()).map(|leak| format!("{name}: {leak}")));

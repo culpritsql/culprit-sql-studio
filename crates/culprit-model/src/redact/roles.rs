@@ -69,6 +69,7 @@ pub const NAMES: &[&str] = &[
     "op",
     "operator",
     "option",
+    "other",
     "outer",
     "owners",
     "param",

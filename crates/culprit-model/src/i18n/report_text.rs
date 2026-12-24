@@ -6,7 +6,7 @@ use std::borrow::Borrow;
 use std::ops::Deref;
 use ts_rs::TS;
 
-#[derive(Clone, TS, crate::EngineOwners)]
+#[derive(Clone, Default, TS, crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
 #[ts(export, type = "string")]
 pub struct ReportText(LocalizedText);
@@ -68,6 +68,19 @@ impl ReportText {
 
     pub fn into_message(self) -> Message {
         self.0.into()
+    }
+}
+
+/// Finished words. Their recipe is learned by wording them once more, see [`ReportText::keep`].
+impl From<String> for ReportText {
+    fn from(words: String) -> Self {
+        Self::display_only(words)
+    }
+}
+
+impl From<&str> for ReportText {
+    fn from(words: &str) -> Self {
+        Self::display_only(words)
     }
 }
 

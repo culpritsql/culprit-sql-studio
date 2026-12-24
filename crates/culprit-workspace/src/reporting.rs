@@ -895,7 +895,7 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
 /// Preserve private join keys through comparison and issue the public selectors
 /// only after the advisory rows, top queries and finding details have been joined.
 pub(crate) fn digest_view<'a>(source: &ResolvedReport<'a>) -> Result<DigestView<'a>> {
-    DigestView::for_publication(source, crate::presentation::disclosure::project_advice_messages)
+    DigestView::for_publication(source)
 }
 
 /// Render the selected original findings with the same disclosure policy as an export.

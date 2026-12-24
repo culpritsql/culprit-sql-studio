@@ -168,9 +168,9 @@ fn cleanup(
         size_bytes: row.index.size_bytes,
         reads: row.index.reads,
         writes: row.index.writes,
-        reason,
+        reason: reason.into(),
         sql: sql.map(Into::into),
-        caveats,
+        caveats: caveats.into_iter().map(Into::into).collect(),
         finding_id,
     }
 }

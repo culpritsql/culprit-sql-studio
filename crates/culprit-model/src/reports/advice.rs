@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::EngineId;
+use crate::disclosure::SqlDisclosure;
+use crate::{EngineId, i18n::ReportText};
 
 /// The index advisor's plan for a database, built from one report: indexes to add, indexes to clean up, and tables
 /// whose shape costs reads or writes. Every item points at the finding that explains it, when there is one.
@@ -14,7 +15,7 @@ pub struct IndexAdvice {
     pub engine: Option<EngineId>,
     pub taken_at: String,
     /// "in the 6 days since the server last restarted": what the usage counters cover. Empty where unavailable.
-    pub counters: String,
+    pub counters: ReportText,
     pub candidates: Vec<IndexCandidate>,
     pub cleanups: Vec<IndexCleanup>,
     pub tables: Vec<TableAdvice>,
@@ -24,7 +25,46 @@ pub struct IndexAdvice {
     #[ts(as = "Option<Vec<AdviceQuery>>", optional)]
     pub rewrites: Vec<AdviceQuery>,
     /// What this engine or login can't tell the advisor, in plain language.
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
+    /// The scan didn't read enough definitions to choose any change, so an empty list doesn't mean that all is well.
+    /// The note says what is missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub incomplete: bool,
+}
+
+impl IndexAdvice {
+    /// Build the advice twice, the second time to learn the recipe of each sentence, so that a shared copy can write it
+    /// again.
+    pub fn worded(build: impl Fn() -> Self) -> Self {
+        let mut advice = build();
+        let (mut recorded, recording) = crate::i18n::record(build);
+        for (text, recorded) in advice.sentences().into_iter().zip(recorded.sentences()) {
+            text.keep(recorded, &recording);
+        }
+        advice
+    }
+
+    /// Write each sentence as a shared copy shows it.
+    pub fn share_sentences(&mut self, policy: SqlDisclosure) {
+        for text in self.sentences() {
+            *text = policy.report_text(text);
+        }
+    }
+
+    fn sentences(&mut self) -> Vec<&mut ReportText> {
+        let Self { counters, candidates, cleanups, tables, notes, .. } = self;
+        let mut all = vec![counters];
+        all.extend(notes);
+        for IndexCandidate { reason, write_cost, verify, .. } in candidates {
+            all.extend([reason].into_iter().chain(write_cost).chain(verify));
+        }
+        for IndexCleanup { reason, caveats, .. } in cleanups {
+            all.extend([reason].into_iter().chain(caveats));
+        }
+        all.extend(tables.iter_mut().map(|table| &mut table.reason));
+        all
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +92,7 @@ pub struct IndexCandidate {
     pub include: Vec<String>,
     pub source: CandidateSource,
     /// One plain sentence: why this index.
-    pub reason: String,
+    pub reason: ReportText,
     /// Copy-only DDL; Culprit never runs it.
     #[ts(as = "Option<String>")]
     pub sql: Option<crate::SuggestedSql>,
@@ -71,8 +111,8 @@ pub struct IndexCandidate {
     pub estimated_improvement: Option<f64>,
     pub table_rows: Option<f64>,
     pub writes_per_day: Option<f64>,
-    pub write_cost: Option<String>,
-    pub verify: Vec<String>,
+    pub write_cost: Option<ReportText>,
+    pub verify: Vec<ReportText>,
     pub finding_id: Option<String>,
 }
 
@@ -124,10 +164,10 @@ pub struct IndexCleanup {
     pub size_bytes: Option<f64>,
     pub reads: Option<f64>,
     pub writes: Option<f64>,
-    pub reason: String,
+    pub reason: ReportText,
     #[ts(as = "Option<String>")]
     pub sql: Option<crate::SuggestedSql>,
-    pub caveats: Vec<String>,
+    pub caveats: Vec<ReportText>,
     pub finding_id: Option<String>,
 }
 
@@ -150,7 +190,7 @@ pub struct TableAdvice {
     pub kind: TableAdviceKind,
     pub schema: String,
     pub table: String,
-    pub reason: String,
+    pub reason: ReportText,
     pub rows: Option<f64>,
     pub indexes: Option<f64>,
     pub writes_per_day: Option<f64>,

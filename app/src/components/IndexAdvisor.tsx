@@ -191,7 +191,11 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
   return (
     <div className="ia">
       <Header />
-      {empty ? (
+      {advice.incomplete ? (
+        <div className="ia-empty">
+          <p>{advice.notes[0]}</p>
+        </div>
+      ) : empty ? (
         <div className="ia-empty">
           <span className="ia-empty-mark">
             <Check size={18} />
@@ -259,7 +263,7 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
       )}
       <AboutFold>
         <p>{advice.counters ? t("ui.index_advisor.usage_counted", { counters: advice.counters }) : t("ui.index_advisor.no_usage_counters")}</p>
-        {advice.notes.map((note) => <p key={note}>{note}</p>)}
+        {!advice.incomplete && advice.notes.map((note) => <p key={note}>{note}</p>)}
         <p>{t("ui.index_advisor.suggests_only")}</p>
       </AboutFold>
       {!empty && (

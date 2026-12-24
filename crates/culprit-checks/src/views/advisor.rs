@@ -8,7 +8,7 @@ use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
-use culprit_model::{Capability, LocalizedText, ServerInfo, SourceOutcome};
+use culprit_model::{Capability, LocalizedText, ServerInfo, SourceOutcome, i18n::ReportText, message};
 use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
@@ -119,12 +119,13 @@ pub fn catalog_incomplete(
         connection,
         engine: Some(engine),
         taken_at,
-        counters: String::new(),
+        counters: ReportText::default(),
         candidates: Vec::new(),
         cleanups: Vec::new(),
         tables: Vec::new(),
         rewrites: Vec::new(),
-        notes: vec![t!("view.advisor.note.catalog_incomplete", reason = reason)],
+        notes: vec![message!("view.advisor.note.catalog_incomplete", reason = reason).into()],
+        incomplete: true,
     }
 }
 
@@ -194,14 +195,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             sources.constraints,
             &links,
         );
-        let skipped = admission::prune_and_rank(
-            profile,
-            &self.server.wire().database,
-            observed,
-            self.findings,
-            &statements,
-            &mut candidates,
-        );
+        let skipped = admission::prune_and_rank(observed, self.findings, &statements, &mut candidates);
         let since = self.reading.period.say();
         let mut cleanups = cleanup::index_cleanups(
             self.catalog,
@@ -218,12 +212,13 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             connection: self.connection.to_owned(),
             engine: Some(self.server.engine().id()),
             taken_at: self.catalog.taken_at.to_owned(),
-            counters: if self.server.wire().has(Capability::IndexUsage) { since } else { String::new() },
+            counters: if self.server.wire().has(Capability::IndexUsage) { since } else { String::new() }.into(),
             candidates,
             cleanups,
             tables,
             rewrites,
-            notes: self.notes(skipped, small_foreign_keys),
+            notes: self.notes(skipped, small_foreign_keys).into_iter().map(Into::into).collect(),
+            incomplete: false,
         }
     }
 
@@ -269,7 +264,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 "view.advisor.note.small_foreign_keys",
                 count = format::digits(small.to_string()),
                 rows = format::count(FK_OWN_FINDING_ROWS),
-                finding = aggregate.finding().title.as_str()
+                finding = aggregate.finding().recorded_title().message().render()
             ));
         }
         if skipped > 0 {

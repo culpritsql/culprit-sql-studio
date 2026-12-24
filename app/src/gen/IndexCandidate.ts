@@ -2,12 +2,13 @@
 import type { AdviceQuery } from "./AdviceQuery";
 import type { CandidateSource } from "./CandidateSource";
 import type { MergedRequest } from "./MergedRequest";
+import type { ReportText } from "./ReportText";
 
 export type IndexCandidate = { schema: string, table: string, keys: Array<string>, include: Array<string>, source: CandidateSource, 
 /**
  * One plain sentence: why this index.
  */
-reason: string, 
+reason: ReportText, 
 /**
  * Copy-only DDL; Culprit never runs it.
  */
@@ -27,4 +28,4 @@ requests: Array<MergedRequest>,
 /**
  * Share of database time of the queries that asked for it.
  */
-db_time_share: number | null, lookups: number | null, estimated_improvement: number | null, table_rows: number | null, writes_per_day: number | null, write_cost: string | null, verify: Array<string>, finding_id: string | null, };
+db_time_share: number | null, lookups: number | null, estimated_improvement: number | null, table_rows: number | null, writes_per_day: number | null, write_cost: ReportText | null, verify: Array<ReportText>, finding_id: string | null, };

@@ -581,7 +581,7 @@ impl Out {
                 },
             )
         ));
-        if a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() {
+        if !a.incomplete && a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() {
             self.line(format_args!("\n{}", t!("cli.indexes.nothing")));
         }
         if !a.candidates.is_empty() {

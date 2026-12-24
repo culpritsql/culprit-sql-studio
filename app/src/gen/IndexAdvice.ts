@@ -3,6 +3,7 @@ import type { AdviceQuery } from "./AdviceQuery";
 import type { Engine } from "./Engine";
 import type { IndexCandidate } from "./IndexCandidate";
 import type { IndexCleanup } from "./IndexCleanup";
+import type { ReportText } from "./ReportText";
 import type { TableAdvice } from "./TableAdvice";
 
 /**
@@ -13,7 +14,7 @@ export type IndexAdvice = { connection: string, engine: Engine | null, taken_at:
 /**
  * "in the 6 days since the server last restarted": what the usage counters cover. Empty where unavailable.
  */
-counters: string, candidates: Array<IndexCandidate>, cleanups: Array<IndexCleanup>, tables: Array<TableAdvice>, 
+counters: ReportText, candidates: Array<IndexCandidate>, cleanups: Array<IndexCleanup>, tables: Array<TableAdvice>, 
 /**
  * Statements to try rewriting before indexing for them: their plans filter an OR across tables after a scan.
  * Structural observations, not indexes to create.
@@ -22,4 +23,9 @@ rewrites?: Array<AdviceQuery>,
 /**
  * What this engine or login can't tell the advisor, in plain language.
  */
-notes: Array<string>, };
+notes: Array<ReportText>, 
+/**
+ * The scan didn't read enough definitions to choose any change, so an empty list doesn't mean that all is well.
+ * The note says what is missing.
+ */
+incomplete?: boolean, };

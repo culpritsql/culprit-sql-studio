@@ -86,7 +86,7 @@ fn advice_for(
         schema: table.schema.clone(),
         table: table.name.clone(),
         rows: table.rows,
-        reason,
+        reason: reason.into(),
         indexes: Some(indexes as f64),
         writes_per_day,
         full_scans_per_day: None,

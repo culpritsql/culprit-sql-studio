@@ -12,6 +12,10 @@ use culprit_model::{
 };
 
 pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
+    let note = advice.notes.first().map(|note| note.message().render());
+    if advice.incomplete {
+        return Tile::new(TileKey::Indexes, TileStatus::Unavailable, note.unwrap_or_default());
+    }
     // A query that asks for two indexes still only takes its share of time once. A foreign key's index is for deletes on
     // the parent: the queries that merely name the key wouldn't necessarily get faster, so they don't count here.
     let mut seen = HashSet::new();
@@ -85,7 +89,7 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
         TileStatus::Good
     };
     let mut tile = Tile::new(TileKey::Indexes, status, takeaway);
-    tile.detail = advice.notes.first().cloned().or_else(|| {
+    tile.detail = note.or_else(|| {
         (!advice.counters.is_empty()).then(|| t!("view.dashboard.indexes.counted", period = &advice.counters))
     });
     tile.metrics = vec![
@@ -158,7 +162,7 @@ mod tests {
             table: "orders".into(),
             keys: vec!["customer".into()],
             include: vec![],
-            reason: String::new(),
+            reason: Default::default(),
             sql: None,
             filter: None,
             widens: None,
@@ -208,7 +212,7 @@ mod tests {
             size_bytes,
             reads: Some(0.0),
             writes: None,
-            reason: String::new(),
+            reason: Default::default(),
             sql: None,
             caveats: Vec::new(),
             finding_id: None,
@@ -248,6 +252,13 @@ mod tests {
         };
         assert_eq!(alone(vec![]), t!("view.dashboard.indexes.add_worth", n = 1, count = "1"));
         assert_ne!(alone(vec![cleanup(None)]), few);
+    }
+
+    #[test]
+    fn definitions_that_nobody_could_read_are_no_all_clear() {
+        let advice = IndexAdvice { incomplete: true, notes: vec!["Nobody could look.".into()], ..Default::default() };
+        let tile = indexes(&advice, true);
+        assert_eq!((tile.status, tile.takeaway.as_str()), (TileStatus::Unavailable, "Nobody could look."));
     }
 
     #[test]

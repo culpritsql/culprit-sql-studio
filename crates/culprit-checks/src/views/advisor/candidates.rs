@@ -7,7 +7,7 @@ use crate::indexes::{
     filtered_scan::{disabled_leading_index, filtered_scan_finding_id, leading_index},
     foreign_keys::{observed_keys, parent_quiet, quiet_parent_sentence, unindexed_fk_finding_id},
 };
-use crate::refine::{RefinableFinding, RefineTable};
+use crate::refine::{RefinableFinding, RefineTable, without_database};
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::{
     IndexTarget,
@@ -19,6 +19,7 @@ use culprit_model::{
     catalog::ConstraintIssue,
     finding::FindingRole,
     format,
+    i18n::ReportText,
     reports::advice::{AdviceQuery, CandidateSource, IndexCandidate},
     t,
 };
@@ -59,7 +60,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         IndexTarget { schema, table, kind }.create(self.server, keys, &[], None).map(Into::into)
     }
 
-    fn writes(&self, schema: &str, table: &str) -> (Option<f64>, Option<String>) {
+    fn writes(&self, schema: &str, table: &str) -> (Option<f64>, Option<ReportText>) {
         let cost = IndexWriteCost::measure(
             schema,
             table,
@@ -68,7 +69,17 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             self.tables.unique(schema, table),
             self.catalog.rows.iter().map(|row| row.index),
         );
-        IndexWriteCost::advice(cost.as_ref())
+        let (per_day, cost) = IndexWriteCost::advice(cost.as_ref());
+        (per_day, cost.map(Into::into))
+    }
+
+    /// The condition as the advice quotes it. All of it is about the scanned database, so its name only makes it longer.
+    fn condition(&self, predicate: &str) -> String {
+        let (profile, predicate) = (self.catalog.profile, predicate.trim().replace("  ", " "));
+        match profile.advisor_strips_database_prefix() {
+            true => without_database(&predicate, self.database(), profile.grammar()),
+            false => predicate,
+        }
     }
 
     fn absorbed_by(&self, group: &ScanGroup<'_>) -> Option<&str> {
@@ -131,14 +142,14 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                     n = query_count,
                     count = format::digits(query_count.to_string()),
                     table = &table_name,
-                    predicate = g.predicate.trim(),
+                    predicate = self.condition(&g.predicate),
                     keys = format::list(&g.keys),
                     rows = g.row_basis(table_rows)
                 )
-                .replace("  ", " "),
+                .into(),
                 verify: vec![
-                    t!("view.advisor.plan_scan.verify_plan", table = &g.table),
-                    t!("view.advisor.plan_scan.verify_compare"),
+                    t!("view.advisor.plan_scan.verify_plan", table = &g.table).into(),
+                    t!("view.advisor.plan_scan.verify_compare").into(),
                 ],
                 schema: g.schema,
                 table: g.table,
@@ -197,15 +208,15 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             }
             candidates.push(IndexCandidate {
                 verify: vec![
-                    t!("view.advisor.engine_built.verify_explain", table = &g.table),
-                    t!("view.advisor.engine_built.verify_rescan"),
+                    t!("view.advisor.engine_built.verify_explain", table = &g.table).into(),
+                    t!("view.advisor.engine_built.verify_rescan").into(),
                 ],
                 schema: g.schema,
                 table: g.table,
                 keys: g.keys,
                 include: Vec::new(),
                 source: CandidateSource::EngineBuilt,
-                reason: reason.join(" "),
+                reason: reason.join(" ").into(),
                 sql,
                 filter: None,
                 widens: None,
@@ -273,8 +284,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                             parent = &fk.ref_table
                         ),
                     };
-                    planned.reason.push(' ');
-                    planned.reason.push_str(&also);
+                    planned.reason = format!("{} {also}", planned.reason).into();
                 }
                 if planned.finding_id.is_none() {
                     planned.finding_id = unindexed_fk_finding_id(fk).and_then(|id| links.foreign_key(id, fk));
@@ -296,8 +306,9 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 ))
                 .chain(quiet)
                 .collect::<Vec<_>>()
-                .join(" "),
-                verify: vec![t!("view.advisor.foreign_key.verify", parent = &fk.ref_table, table = &fk.table)],
+                .join(" ")
+                .into(),
+                verify: vec![t!("view.advisor.foreign_key.verify", parent = &fk.ref_table, table = &fk.table).into()],
                 schema: fk.schema.clone(),
                 table: fk.table.clone(),
                 keys: fk.columns.clone(),
