@@ -40,7 +40,7 @@ const USUAL_BATCHES: usize = 17;
 /// The pools of the first installation's five databases.
 const POOLS: [&str; 5] = ["west", "west", "north", "east", "east"];
 
-fn at(time: &str) -> DateTime<Utc> {
+pub(super) fn at(time: &str) -> DateTime<Utc> {
     work::parse_time(&format!("2026-12-01T{time}Z")).unwrap()
 }
 
@@ -74,7 +74,7 @@ struct Shard {
     wrong_lists: Option<&'static str>,
     /// When a list of it was asked for.
     lists: Mutex<Vec<DateTime<Utc>>>,
-    /// When a poll was complete, for each database.
+    /// When each database was polled.
     polls: Mutex<BTreeMap<String, Vec<DateTime<Utc>>>>,
     /// How far back the schedule looks, and what it reconciles, in seconds.
     history: (u32, u32),
@@ -347,7 +347,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
 }
 
 /// Every database is polled each minute. `pools` names the pool of each one.
-fn fleet(pools: &[&str], (lookback_seconds, reconcile_seconds): (u32, u32)) -> FleetInventory {
+pub(super) fn fleet(pools: &[&str], (lookback_seconds, reconcile_seconds): (u32, u32)) -> FleetInventory {
     let mut fleet = inventory(ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds });
     let mut target = fleet.targets.remove(0);
     let history = &mut target.schedules[0];
@@ -367,14 +367,39 @@ fn fleet(pools: &[&str], (lookback_seconds, reconcile_seconds): (u32, u32)) -> F
     fleet
 }
 
+/// What a simulated fleet reads. Its clock follows the scheduler.
+pub(super) trait Simulated: FleetBackend<BuiltinCaptureFiles> {
+    fn set_clock(&self, now: DateTime<Utc>);
+    fn polled(&self, _connection: &str, _at: DateTime<Utc>) {}
+}
+
+impl Simulated for Shard {
+    fn set_clock(&self, now: DateTime<Utc>) {
+        *self.now.lock().unwrap() = now;
+    }
+    fn polled(&self, connection: &str, at: DateTime<Utc>) {
+        self.polls.lock().unwrap().entry(connection.to_owned()).or_default().push(at);
+    }
+}
+
 async fn run(shard: &Shard, pools: &[&str], start: DateTime<Utc>, end: DateTime<Utc>) {
     run_in(tempfile::tempdir().unwrap().path(), shard, pools, start, end).await;
 }
 
-/// Run the fleet from `start` to `end`, as fast as this machine can. The reads take as long as measured ones.
 async fn run_in(root: &Path, shard: &Shard, pools: &[&str], start: DateTime<Utc>, end: DateTime<Utc>) {
-    let fleet = fleet(pools, shard.history);
-    let journal = FleetJournal::open(&root.join("state"), &fleet, "one").await.unwrap();
+    simulate(root, &fleet(pools, shard.history), shard, start, end).await;
+}
+
+/// Run the fleet from `start` to `end`, as fast as this machine can. The reads take as long as measured ones.
+/// Another run with the same `root` is the collector after a restart.
+pub(super) async fn simulate(
+    root: &Path,
+    fleet: &FleetInventory,
+    backend: &impl Simulated,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) {
+    let journal = FleetJournal::open(&root.join("state"), fleet, "one").await.unwrap();
     let queue = root.join("outbox");
     let mut outbox = if queue.exists() {
         let mut outbox = Outbox::open(test_capture_admission(), &queue).unwrap();
@@ -384,7 +409,7 @@ async fn run_in(root: &Path, shard: &Shard, pools: &[&str], start: DateTime<Utc>
         outbox(&queue).await
     };
     let mut storage = CaptureStorage::local(&mut outbox);
-    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut scheduler = Scheduler::new(fleet, "one").unwrap();
     let mut now = Duration::ZERO;
     let clock = |now: Duration| start + TimeDelta::from_std(now).unwrap();
     loop {
@@ -396,15 +421,15 @@ async fn run_in(root: &Path, shard: &Shard, pools: &[&str], start: DateTime<Utc>
             panic!("nothing was enqueued")
         };
         if !matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. }) {
+            backend.polled(&job.connection, clock(now));
             now += Duration::from_secs(2);
             scheduler.finish(now, Outcome::Complete).unwrap();
-            shard.polls.lock().unwrap().entry(job.target).or_default().push(clock(now));
             continue;
         }
-        *shard.now.lock().unwrap() = clock(now);
+        backend.set_clock(clock(now));
         let cancellation = CancellationToken::new();
         let result =
-            work::execute(&admitted(shard), &journal, &mut storage, &job, &cancellation, clock(now)).await.unwrap();
+            work::execute(&admitted(backend), &journal, &mut storage, &job, &cancellation, clock(now)).await.unwrap();
         let (seconds, cost) = match result.event.work {
             FleetWork::Capture => (10, ReadCost { statements: 12, cpu_ms: Some(1_900), ..Default::default() }),
             FleetWork::ReadDefinitions => (3, result.cost),
