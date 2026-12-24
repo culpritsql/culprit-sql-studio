@@ -5,6 +5,8 @@ mod activity_live_routes;
 mod activity_routes;
 pub(crate) mod builtin_safety;
 mod declared;
+#[cfg(all(test, feature = "collector"))]
+mod outbox_capture;
 #[cfg(all(test, debug_assertions))]
 mod performance_routes;
 #[cfg(test)]

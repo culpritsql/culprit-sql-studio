@@ -1,6 +1,6 @@
 //! Replay the canonical resource history writer over the shared scripted native owner.
 
-use super::scripted;
+use crate::registry::mssql::outbox_capture;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
@@ -24,7 +24,7 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     let request = request();
     let binding = super::MssqlBinding(readonly_history_fixture().unwrap());
     let source = binding.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
-    let (_directory, mut outbox, manifest, output) = scripted::capture("readonly-member", request, source).await;
+    let (_directory, mut outbox, manifest, output) = outbox_capture::capture("readonly-member", request, source).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 9);
     let description = manifest.description.as_ref().unwrap();

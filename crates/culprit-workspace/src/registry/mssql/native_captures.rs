@@ -39,7 +39,6 @@ mod request_memory;
 mod rowgroups;
 mod scalar;
 mod schema_queue;
-mod scripted;
 mod shared_deadlocks;
 mod source_diagnostics;
 mod state;
@@ -119,7 +118,7 @@ impl OwnedCaptures {
                     fixture_capture_route(SAVED_ID),
                     request.clone(),
                     cancellation,
-                    |_| scripted::SingleSource::new(request, source),
+                    |_| super::outbox_capture::SingleSource::new(request, source),
                 )
                 .await
         })
