@@ -59,6 +59,8 @@ impl ProviderReads for PlanSource {
             baseline_total: before.clone(),
             recent_total: after.clone(),
             baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries: vec![QueryPeriods {
                 query_id: "42".into(),
                 text: self.first.statement.clone().unwrap(),

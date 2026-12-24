@@ -163,6 +163,8 @@ impl ProviderReads for ParserProvider {
             baseline_total: Default::default(),
             recent_total: Default::default(),
             baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries: Vec::new(),
             notes: Vec::new(),
             unavailable: None,

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use culprit_model::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
 use culprit_model::workload::TimelineSource;
 
 use crate::query_store::reads::definitions::{Kind, MAX_QUERY_BYTES};
@@ -75,10 +75,20 @@ pub async fn collect<R: crate::session::SqlServerSession>(
     if data.recent.start.is_empty() {
         data.recent = recent.clone();
     }
-    let coverage = reader.read_rows(&coverage_sql(&b0, &r0, population)?).await?.into_iter().next();
+    let coverage = reader.read_rows(&coverage_sql(&b0, &r0, &r1, population)?).await?.into_iter().next();
     let covered = coverage.as_ref().and_then(|r| r.f64("covered")).unwrap_or(0.0);
     let wanted = coverage.as_ref().and_then(|r| r.f64("wanted")).unwrap_or(baseline.hours() * 3600.0);
     data.baseline_coverage = if wanted > 0.0 { (covered / wanted).clamp(0.0, 1.0) } else { 0.0 };
+    // Query Store doesn't say whether a time without an interval was idle or not recorded. So it counts as a gap, and
+    // the comparison says where the data ends.
+    data.recent_coverage = coverage
+        .as_ref()
+        .and_then(|r| Some((r.f64("recent_covered").unwrap_or(0.0), r.f64("recent_wanted").filter(|w| *w > 0.0)?)))
+        .map(|(covered, wanted)| (covered / wanted).clamp(0.0, 1.0));
+    data.recorded_until = coverage
+        .as_ref()
+        .and_then(|r| r.str("recorded_until"))
+        .filter(|until| epoch(until).zip(epoch(&recent.end)).is_some_and(|(until, end)| until < end));
 
     let mut queries: BTreeMap<String, QueryPeriods> = BTreeMap::new();
     for r in reader.read_rows(&per_plan_sql(&b0, &r0, &r1, population)).await? {
@@ -129,7 +139,7 @@ pub async fn collect<R: crate::session::SqlServerSession>(
 }
 
 fn min_iso(a: &str, b: &str) -> String {
-    match (culprit_model::period::epoch(a), culprit_model::period::epoch(b)) {
+    match (epoch(a), epoch(b)) {
         (Some(x), Some(y)) if y < x => b.to_string(),
         (Some(_), _) => a.to_string(),
         _ => b.to_string(),

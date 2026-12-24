@@ -101,6 +101,11 @@ pub struct PeriodData {
     /// Share of the baseline period the source has data for (0–1). Below one half, a query missing from the baseline
     /// may simply not have been recorded, so it is "not comparable" rather than "new".
     pub baseline_coverage: f64,
+    /// The same share of the recent period, `None` when the source can't tell. Unless at least one half is known to be
+    /// recorded, a query missing from the recent period may still run, so it is "not comparable" rather than "stopped".
+    pub recent_coverage: Option<f64>,
+    /// When the source's data ends (UTC ISO 8601), if it says so and that is before the end of the recent period.
+    pub recorded_until: Option<String>,
     pub queries: Vec<QueryPeriods>,
     pub notes: Vec<ReportText>,
     /// Why the source can't compare these periods at all (too few scans, no data inside them), when it can't.

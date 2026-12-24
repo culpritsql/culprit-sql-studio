@@ -1737,6 +1737,8 @@ impl ProviderReads for CanarySweepProvider {
             baseline_total: PeriodStats::measured(100.0, 200.0),
             recent_total: PeriodStats::measured(100.0, 8000.0),
             baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries: vec![QueryPeriods {
                 query_id: QUERY_ID.into(),
                 text: SQL.into(),

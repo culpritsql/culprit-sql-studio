@@ -115,6 +115,8 @@ mod tests {
             baseline_total: PeriodStats::measured(0.0, 0.0),
             recent_total: PeriodStats::measured(100.0, 300.0),
             baseline_coverage: 0.4,
+            recent_coverage: None,
+            recorded_until: None,
             queries: vec![query],
             notes: vec![],
             unavailable: None,
@@ -204,6 +206,8 @@ mod comparison_tests {
             baseline_total,
             recent_total,
             baseline_coverage: coverage,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries,
             notes: vec![],
             unavailable: None,
@@ -310,6 +314,49 @@ mod comparison_tests {
         );
         assert_eq!(changes.queries[0].status, ChangeStatus::NotComparable);
         assert!(changes.notes[0].contains("20%"), "{:?}", changes.notes);
+    }
+
+    /// A recording that ended looks like a query that stopped. Only a recorded period can tell them apart.
+    #[test]
+    fn a_query_stopped_only_when_the_recent_period_was_recorded() {
+        use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
+        let roster = culprit_portable_roster::builtin_subset(&[MSSQL, MYSQL]).unwrap();
+        let compare = |engine: &culprit_model::EngineId, source, recent_coverage, recorded_until: Option<&str>| {
+            let input = PeriodData {
+                source,
+                recent_coverage,
+                recorded_until: recorded_until.map(Into::into),
+                ..data(vec![query("gone", Some(stats(50.0, 3.0)), None)], 1.0)
+            };
+            let changes = compare_in("shop", roster.require(engine).unwrap(), input, &CompareOptions::default());
+            let gone = &changes.queries[0];
+            format!("{:?}: {} | {} | {}", gone.status, gone.headline, changes.summary, changes.notes.join(" "))
+        };
+        let intervals = TimelineSource::IntervalHistory;
+        assert_eq!(
+            compare(&MSSQL, intervals, Some(1.0), None),
+            "Stopped: Stopped running: it ran 50 times before, averaging 3.0 ms. | No queries ran in the recent \
+             period. No query changed by more than the threshold. | "
+        );
+        assert_eq!(
+            compare(&MSSQL, intervals, Some(0.5), None),
+            "Stopped: Stopped running: it ran 50 times before, averaging 3.0 ms. | No queries ran in the recent \
+             period. No query changed by more than the threshold. | There is data for 50% of the recent period; a \
+             query missing from it may still run."
+        );
+        assert_eq!(
+            compare(&MSSQL, intervals, Some(0.25), Some("2026-10-11T11:00:00Z")),
+            "NotComparable: Ran 50 times before; can't tell whether it still runs: there isn't enough data for the \
+             recent period. | There isn't enough data to compare the whole workload. No query changed by more than \
+             the threshold. | There is data for 25% of the recent period and none after Sun Oct 11 11:00 UTC: \
+             nothing ran since then, or it wasn't recorded."
+        );
+        assert_eq!(
+            compare(&MYSQL, TimelineSource::SlowLog, None, None),
+            "NotComparable: Ran 50 times before; can't tell whether it still runs: the slow query log has no recent \
+             run of it, and a run faster than its threshold isn't logged. | There isn't enough data to compare the \
+             whole workload. No query changed by more than the threshold. | "
+        );
     }
 
     #[test]

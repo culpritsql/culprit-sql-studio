@@ -27,6 +27,42 @@ fn native_row(group: i64) -> NativeRow {
     NativeRow::of(&[("replica_group_id", Val::Int(group))])
 }
 
+/// What Query Store recorded of two hours: the whole first one, and this much of the second.
+fn coverage(recent_seconds: i64, until: Option<&str>) -> NativeRow {
+    NativeRow::of(&[
+        ("covered", Val::Int(3600)),
+        ("wanted", Val::Int(3600)),
+        ("recent_covered", Val::Int(recent_seconds)),
+        ("recent_wanted", Val::Int(3600)),
+        ("recorded_until", until.map_or(Val::Null, |at| Val::Text(at.into()))),
+    ])
+}
+
+/// Without its rows for the recent period, Query Store can't tell a query that stopped from one it didn't record.
+#[tokio::test]
+async fn a_recording_that_ended_says_how_much_of_the_recent_period_it_has() {
+    for (row, expected) in [
+        (vec![coverage(0, Some("2026-11-01T01:00:00Z"))], (Some(0.0), Some("2026-11-01T01:00:00Z"))),
+        (vec![coverage(900, Some("2026-11-01T01:15:00Z"))], (Some(0.25), Some("2026-11-01T01:15:00Z"))),
+        (vec![coverage(2700, Some("2026-11-01T02:00:00Z"))], (Some(0.75), None)),
+        (vec![], (None, None)),
+    ] {
+        let mut reader = Reader::new(FakeRead::new(vec![
+            Ok(vec![layout()]),
+            Ok(groups()),
+            Ok(vec![]),
+            Ok(row),
+            Ok(vec![]),
+            Ok(groups()),
+        ]));
+        reader.select_population(Some(&NativeIdentity::new("7"))).unwrap();
+        let (baseline, recent) = periods();
+        let result = collect(&mut reader, &baseline, &recent).await.unwrap().unwrap();
+        assert_eq!((result.recent_coverage, result.recorded_until.as_deref()), expected);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[tokio::test]
 async fn unconfirmed_period_close_cannot_publish_even_an_empty_result() {
     let mut io = FakeRead::new(Vec::new());
@@ -43,7 +79,7 @@ async fn exact_native_population_is_retained_even_when_both_periods_are_empty() 
         Ok(vec![layout()]),
         Ok(groups()),
         Ok(vec![]),
-        Ok(vec![NativeRow::of(&[("covered", Val::Int(3600)), ("wanted", Val::Int(3600))])]),
+        Ok(vec![coverage(3600, Some("2026-11-01T02:00:00Z"))]),
         Ok(vec![]),
         Ok(groups()),
     ]));
@@ -53,6 +89,7 @@ async fn exact_native_population_is_retained_even_when_both_periods_are_empty() 
     assert_eq!(result.population, Some(NativeIdentity::new("7")));
     assert!(result.queries.is_empty());
     assert_eq!(result.baseline_coverage, 1.0);
+    assert_eq!((result.recent_coverage, result.recorded_until), (Some(1.0), None));
     assert_eq!(reader.queries(), 6);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

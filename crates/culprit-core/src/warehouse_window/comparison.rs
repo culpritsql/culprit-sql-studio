@@ -115,6 +115,8 @@ fn judge(engine: Engine, before: &Period, after: &Period, gaps: &mut Vec<Gap>) -
         baseline_total,
         recent_total,
         baseline_coverage: 1.0,
+        // Time may be missing between the sections of a window, so a query without a run there is only unobserved.
+        recent_coverage: None,
         queries: query_periods(&before.queries(), &after.queries(), gaps),
         ..Default::default()
     };

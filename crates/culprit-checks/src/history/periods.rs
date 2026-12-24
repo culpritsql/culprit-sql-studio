@@ -191,6 +191,10 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     data.recent = Period { start: iso(points[mid].0), end: iso(points[end].0) };
     let wanted = (r0 - b0).max(1.0);
     data.baseline_coverage = ((points[mid].0 - points[start].0) / wanted).clamp(0.0, 1.0);
+    // What the scans say about a later or earlier stretch says nothing about the one that was asked for.
+    let observed = points[end].0.min(r1) - points[mid].0.max(r0);
+    data.recent_coverage = Some((observed / (r1 - r0).max(1.0)).clamp(0.0, 1.0));
+    data.recorded_until = (points[end].0 < r1).then(|| iso(points[end].0));
     let scans = end - start + 1;
     data.periods_from_scans = Some(ReportText::worded(|| {
         t!(

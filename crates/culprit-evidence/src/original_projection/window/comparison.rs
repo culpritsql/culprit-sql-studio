@@ -102,6 +102,8 @@ impl PeriodSelection {
             baseline_total,
             recent_total,
             baseline_coverage: 1.0,
+            // The chain was admitted without a missing interval, up to the end of the recent period.
+            recent_coverage: Some(1.0),
             queries: query_periods(&before_queries, &after_queries, gaps)?,
             ..Default::default()
         };

@@ -128,6 +128,9 @@ impl ProviderReads for Recorded {
             baseline_total: changes.baseline_total,
             recent_total: changes.recent_total,
             baseline_coverage: changes.baseline_coverage,
+            // A query whose recent runs weren't recorded says so itself.
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             notes: changes.notes,
             unavailable: None,
             periods_from_scans: changes.periods_from_scans,

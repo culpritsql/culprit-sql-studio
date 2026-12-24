@@ -453,6 +453,9 @@ pub fn periods(
         source: TimelineSource::SlowLog,
         baseline: baseline.clone(),
         recent: recent.clone(),
+        // A run faster than the threshold leaves no trace, and neither does a log that was off for a while. So nothing
+        // here says that a statement missing from the recent period stopped running.
+        recent_coverage: None,
         ..Default::default()
     };
     let mut by_key: HashMap<String, QueryPeriods> = HashMap::new();
@@ -729,6 +732,7 @@ mod tests {
         assert_eq!(q.baseline.as_ref().map(|s| (s.executions, s.mean_ms)), Some((Some(2.0), Some(110.0))));
         assert_eq!(q.recent.as_ref().map(|s| s.max_ms), Some(Some(900.0)));
         assert_eq!(data.baseline_coverage, 1.0);
+        assert_eq!(data.recent_coverage, None, "a statement missing from the log may have become fast");
     }
 
     // What the slow query log's notes say, word for word: their messages come from locales/en.json.

@@ -147,6 +147,20 @@ fn a_period_is_moved_to_its_nearest_scans() {
     assert_eq!(compared(["10:00", "10:30"], ["10:30", "11:00"]), None);
 }
 
+/// The last scan can be long before the end of the period that was asked for.
+#[test]
+fn scans_say_how_much_of_the_recent_period_they_saw() {
+    let history = [0, 1, 2].map(|at| scan(at, &[("known", [10.0 * at as f64, 10.0 * at as f64])], None));
+    let seen = |start: &str, end: &str| {
+        let baseline = Period { start: SCANS[0].into(), end: start.into() };
+        let data = from_scans(&history, &baseline, &Period { start: start.into(), end: end.into() });
+        (data.recent_coverage, data.recorded_until)
+    };
+    assert_eq!(seen(SCANS[1], SCANS[2]), (Some(1.0), None));
+    assert_eq!(seen(SCANS[1], "2026-10-11T15:00:00Z"), (Some(0.25), Some(SCANS[2].into())));
+    assert_eq!(seen("2026-10-11T13:00:00Z", "2026-10-11T14:00:00Z"), (Some(0.0), Some(SCANS[2].into())));
+}
+
 /// A statement that left the list stopped only if its last run came before the recent period.
 #[test]
 fn a_statement_that_left_the_list_stopped_when_its_source_says_so() {

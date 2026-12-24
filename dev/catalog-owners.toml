@@ -1872,12 +1872,16 @@ prefixes = [
 ]
 keys = [
   "core.changes.coverage.native_intervals",
+  "core.changes.coverage.recent",
+  "core.changes.coverage.recent_until",
   "core.changes.coverage.scans",
   "core.changes.coverage.slow_log",
   "core.changes.much",
   "core.changes.per_run",
   "core.changes.reason.native_intervals",
   "core.changes.reason.no_data",
+  "core.changes.reason.recent",
+  "core.changes.reason.recent_slow_log",
   "core.changes.reason.scans",
   "core.changes.reason.slow_log",
   "core.changes.switch.captured",

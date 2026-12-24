@@ -329,7 +329,10 @@ pub fn compare_queries<Identity>(
     options: &CompareOptions,
 ) -> Changes<Identity> {
     let min = options.min_executions.max(1.0);
-    let covered = data.baseline_coverage >= 0.5;
+    let covered = Covered {
+        baseline: data.baseline_coverage >= HALF_RECORDED,
+        recent: data.recent_coverage.is_some_and(|share| share >= HALF_RECORDED),
+    };
     let recent_total_ms = data.recent_total.total_ms;
     let wording = wording.filter(|_| data.source.is_recorded_by_the_engine());
     let mut judged: Vec<QueryChange> = data
@@ -361,11 +364,31 @@ pub fn compare_queries<Identity>(
             }
         }));
     }
+    if let Some(share) = data.recent_coverage.filter(|share| *share < 0.999)
+        && data.unavailable.is_none()
+        && data.recent.hours() > 0.0
+    {
+        notes.push(ReportText::worded(|| {
+            let share = format::percent(share);
+            match &data.recorded_until {
+                Some(until) => t!("core.changes.coverage.recent_until", share = share, at = dated_time(until)),
+                None => t!("core.changes.coverage.recent", share = share),
+            }
+        }));
+    }
     let workload = WorkloadChange::between(&data.baseline, &data.baseline_total, &data.recent, &data.recent_total);
     // A comparison that couldn't be made says so first, rather than "no queries ran".
     let summary = ReportText::worded(|| match &data.unavailable {
         Some(why) => [t!("core.changes.unavailable"), why.message().render()].join(" "),
-        None => summarize(&judged, workload, &data.baseline, &data.recent, &data.baseline_total, &data.recent_total),
+        None => summarize(
+            &judged,
+            workload,
+            &data.baseline,
+            &data.recent,
+            &data.baseline_total,
+            &data.recent_total,
+            covered.recent,
+        ),
     });
     Changes {
         connection: connection.into(),
@@ -389,11 +412,21 @@ pub fn compare_queries<Identity>(
     }
 }
 
+/// Below this share of a period, a query missing from it may simply not have been recorded.
+const HALF_RECORDED: f64 = 0.5;
+
+/// Which periods the source recorded well enough for a missing query to mean that it didn't run.
+#[derive(Clone, Copy)]
+struct Covered {
+    baseline: bool,
+    recent: bool,
+}
+
 fn judge(
     q: QueryPeriods,
     wording: Option<HistoryWording>,
     source: TimelineSource,
-    covered: bool,
+    covered: Covered,
     recent_total_ms: Option<f64>,
     options: &CompareOptions,
 ) -> Option<QueryChange> {
@@ -427,7 +460,10 @@ fn judge(
     let reason = match status {
         ChangeStatus::NotComparable if unknown => Some(message!("core.changes.reason.no_data").into()),
         ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| {
+            let missing_recently = r.is_none();
             ReportText::worded(|| match (wording, source) {
+                (_, TimelineSource::SlowLog) if missing_recently => t!("core.changes.reason.recent_slow_log"),
+                _ if missing_recently => t!("core.changes.reason.recent"),
                 (Some(own), _) => (own.incomplete)(),
                 (None, TimelineSource::Scans) => t!("core.changes.reason.scans"),
                 (None, TimelineSource::SlowLog) => t!("core.changes.reason.slow_log"),
@@ -460,7 +496,7 @@ fn assess_periods(
     baseline: Option<&PeriodStats>,
     recent: Option<&PeriodStats>,
     untracked: bool,
-    covered: bool,
+    covered: Covered,
     min: f64,
     options: &CompareOptions,
 ) -> Option<(ChangeStatus, Option<f64>, f64)> {
@@ -473,11 +509,12 @@ fn assess_periods(
     };
     let result = match (baseline.and_then(measured), recent.and_then(measured)) {
         (None, None) => return None,
-        (None, Some((_, total, _))) if untracked || !covered => (ChangeStatus::NotComparable, None, total),
+        (None, Some((_, total, _))) if untracked || !covered.baseline => (ChangeStatus::NotComparable, None, total),
         (None, Some((runs, total, _))) if runs >= min => (ChangeStatus::New, None, total),
         (None, Some((_, total, _))) => (ChangeStatus::LowSample, None, total),
         (Some((runs, total, _)), None) if runs >= min => {
-            (if untracked { ChangeStatus::NotComparable } else { ChangeStatus::Stopped }, None, total)
+            let unrecorded = untracked || !covered.recent;
+            (if unrecorded { ChangeStatus::NotComparable } else { ChangeStatus::Stopped }, None, total)
         }
         (Some(_), None) => return None,
         (Some((before_runs, _, _)), Some((runs, total, _))) if before_runs < min || runs < min => {
@@ -664,6 +701,7 @@ fn summarize(
     recent: &Period,
     baseline_total: &PeriodStats,
     recent_total: &PeriodStats,
+    recent_covered: bool,
 ) -> String {
     use crate::format::duration;
     // Rates per hour are only honest when the periods are at least that long; otherwise say what was measured.
@@ -717,11 +755,11 @@ fn summarize(
                 }
             }
         }
-        (Some(_), Some(recent_ms), None) => match per_hour(recent_ms, recent) {
-            after if after > 0.0 => t!("core.changes.workload.recent_only", after = duration(after)),
-            _ => t!("core.changes.workload.none"),
-        },
-        _ => [t!("core.changes.unavailable"), t!("core.changes.reason.no_data")].join(" "),
+        (Some(_), Some(recent_ms), None) if per_hour(recent_ms, recent) > 0.0 => {
+            t!("core.changes.workload.recent_only", after = duration(per_hour(recent_ms, recent)))
+        }
+        (Some(_), Some(_), None) if recent_covered => t!("core.changes.workload.none"),
+        _ => t!("core.changes.workload.unrecorded"),
     };
     let mut parts: Vec<String> = Vec::new();
     if slower > 0 {

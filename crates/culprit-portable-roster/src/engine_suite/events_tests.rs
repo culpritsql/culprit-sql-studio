@@ -36,6 +36,8 @@ mod tests {
             baseline_total,
             recent_total,
             baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries,
             notes: vec![],
             unavailable: None,
