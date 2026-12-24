@@ -5,11 +5,14 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::plan::{
     DeadlockReport, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
 };
+use culprit_model::posture::PostureSnapshot;
 use culprit_model::resources::{FileIo, FileIoContext, Pressure, Signal, SignalStatus, SignalUnit};
 use culprit_model::waits::{QueryWaitCoverage, WaitClass, WaitStat};
 use culprit_model::workload::{
-    ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence, RuntimePopulation,
-    RuntimePopulationCatalog, RuntimePopulationMembership, StatementTemporaryWork, Timeline, TimelineSource, Workload,
+    DistributionPopulation, ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence,
+    RuntimeDistribution, RuntimeDistributionIssue, RuntimeDistributionOrigin, RuntimePopulation,
+    RuntimePopulationCatalog, RuntimePopulationMembership, RuntimeQuantile, Spread, StatementTemporaryWork, Timeline,
+    TimelineSource, Workload,
 };
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
@@ -18,9 +21,10 @@ use culprit_model::{
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
-    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_with,
-    timeline_problem,
+    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PostureMeasure, QueryMeasure,
+    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
+    variance_is_measured,
 };
 use crate::test_support::profile;
 
@@ -830,6 +834,68 @@ fn plans_are_compared_only_when_both_ran_often_enough() {
     assert!(!compared(10_000.0, 99.0));
 }
 
+/// Counters that contradict each other say nothing about any plan of the statement.
+#[test]
+fn plans_with_impossible_counters_are_not_compared() {
+    let compared = |change: &dyn Fn(&mut QueryStat)| {
+        let plan = |id: &str| -> PlanVariant {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "executions": 50.0, "total_time_ms": 500.0, "mean_time_ms": 10.0
+            }))
+            .unwrap()
+        };
+        let mut query = QueryStat { plans: vec![plan("p1"), plan("p2")], ..query("q1") };
+        change(&mut query);
+        comparable_plans(&query).len()
+    };
+    assert_eq!(compared(&|_| {}), 2);
+    assert_eq!(compared(&|q| q.plans[1].executions = 100.0), 2, "one plan can hold every run");
+    type Case = (&'static str, fn(&mut QueryStat));
+    let impossible: [Case; 9] = [
+        ("a plan without an id", |q| q.plans[1].id = "".into()),
+        ("two plans with one id", |q| q.plans[1].id = "p1".into()),
+        ("more runs than the statement", |q| q.plans[1].executions = 101.0),
+        ("negative time of a plan", |q| q.plans[1].total_time_ms = -1.0),
+        ("endless time of a plan", |q| q.plans[1].mean_time_ms = f64::INFINITY),
+        ("negative time", |q| q.total_time_ms = -1.0),
+        ("endless time", |q| q.total_time_ms = f64::INFINITY),
+        ("no number of runs", |q| q.executions = f64::NAN),
+        ("endless runs", |q| q.executions = f64::INFINITY),
+    ];
+    for (what, change) in impossible {
+        assert_eq!(compared(&change), 0, "{what}");
+    }
+}
+
+#[test]
+fn a_spread_needs_both_of_its_values_and_enough_runs() {
+    assert!(variance_is_measured(Some(1.0), Some(2.0), 50.0));
+    assert!(!variance_is_measured(None, Some(2.0), 50.0));
+    assert!(!variance_is_measured(Some(1.0), None, 50.0));
+    assert!(!variance_is_measured(Some(1.0), Some(2.0), 49.0));
+
+    let measured = |samples: u64, change: &dyn Fn(&mut RuntimeDistribution)| {
+        let mut distribution = RuntimeDistribution {
+            source: "fixture".into(),
+            origin: RuntimeDistributionOrigin::CapturedRuns,
+            population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(samples) },
+            p50: Some(RuntimeQuantile::sample(1.0)),
+            p95: None,
+            p99: Some(RuntimeQuantile::sample(10.0)),
+            histogram: Vec::new(),
+            issue: None,
+        };
+        change(&mut distribution);
+        parameter_spread_is_measured(Some(&Spread { distributions: vec![distribution], ..Default::default() }))
+    };
+    assert!(measured(50, &|_| {}));
+    assert!(!measured(49, &|_| {}));
+    assert!(!measured(50, &|d| d.issue = Some(RuntimeDistributionIssue::InconsistentPopulation)));
+    assert!(!measured(50, &|d| d.p50 = None));
+    assert!(!measured(50, &|d| d.p99 = None));
+    assert!(!parameter_spread_is_measured(None));
+}
+
 #[test]
 fn a_timeline_of_kept_runs_shows_no_step() {
     let timeline = |source, buckets: usize| Timeline {
@@ -889,6 +955,81 @@ fn filtered_scans_fail_closed_until_a_composition_reads_the_plan_and_its_table_s
     let assess = |measure| assess_in(&[Requirement::Query(measure)], &base, access);
     assert!(matches!(assess(QueryMeasure::Plans), CheckEvidence::Queries { reason: None, .. }));
     assert!(matches!(assess(QueryMeasure::FilteredScans), CheckEvidence::Insufficient(_)));
+}
+
+/// A scan that read more than its base can say.
+struct ScopedSource(SnapshotBase, Option<PostureSnapshot>);
+impl ScanEvidenceSource for ScopedSource {
+    type Plan = PortablePlan;
+    type Costs = QueryCosts;
+    type Variant = PlanVariant;
+    type Wait = WaitStat;
+    fn sources(&self) -> &[SourceOutcome] {
+        self.0.sources()
+    }
+    fn server(&self) -> &ServerInfo {
+        self.0.server()
+    }
+    fn taken_at(&self) -> &str {
+        self.0.taken_at()
+    }
+    fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait>> {
+        self.0.workload()
+    }
+    fn pressure(&self) -> Option<&Pressure> {
+        self.0.pressure()
+    }
+    fn deadlocks(&self) -> Option<&DeadlockReport> {
+        self.0.deadlocks()
+    }
+    fn has_foreign_keys(&self) -> bool {
+        self.0.has_foreign_keys()
+    }
+    fn unindexed_foreign_keys_are_sized(&self) -> bool {
+        self.0.unindexed_foreign_keys_are_sized()
+    }
+    fn has_settings(&self) -> bool {
+        self.0.has_settings()
+    }
+    fn has_histograms(&self) -> bool {
+        self.0.has_histograms()
+    }
+    fn has_waits(&self) -> bool {
+        self.0.has_waits()
+    }
+    fn index_read_counters_since(&self) -> Vec<Option<&str>> {
+        self.0.index_read_counters_since()
+    }
+    fn tables_empty(&self) -> bool {
+        self.0.tables_empty()
+    }
+    fn all_tables_measured(&self, m: TableMeasure) -> bool {
+        self.0.all_tables_measured(m)
+    }
+    fn index_usage_covers_all_read_members(&self) -> bool {
+        true
+    }
+    fn posture(&self) -> Option<&PostureSnapshot> {
+        self.1.as_ref()
+    }
+}
+
+/// The check judges the oldest backup it knows of, whichever of the three facts says so.
+#[test]
+fn any_fact_about_backups_is_enough_to_judge_them() {
+    let judged = |posture: PostureSnapshot| {
+        let scan = ScopedSource(assemble(fields()), Some(posture));
+        let access = EngineAccess::admitted(profile::engine());
+        matches!(
+            assess_in(&[Requirement::Posture(PostureMeasure::BackupRetention)], &scan, access),
+            CheckEvidence::Available
+        )
+    };
+    let nothing = PostureSnapshot::default;
+    assert!(judged(PostureSnapshot { backup_retention_days: Some(7), ..nothing() }));
+    assert!(judged(PostureSnapshot { last_full_backup_days: Some(1.0), ..nothing() }));
+    assert!(judged(PostureSnapshot { days_without_full_backup: Some(1.0), ..nothing() }));
+    assert!(!judged(PostureSnapshot { last_integrity_check_days: Some(1.0), ..nothing() }));
 }
 
 #[test]
@@ -972,59 +1113,6 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_scope")
     ));
 
-    struct ScopedSource(SnapshotBase);
-    impl ScanEvidenceSource for ScopedSource {
-        type Plan = PortablePlan;
-        type Costs = QueryCosts;
-        type Variant = PlanVariant;
-        type Wait = WaitStat;
-        fn sources(&self) -> &[SourceOutcome] {
-            self.0.sources()
-        }
-        fn server(&self) -> &ServerInfo {
-            self.0.server()
-        }
-        fn taken_at(&self) -> &str {
-            self.0.taken_at()
-        }
-        fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait>> {
-            self.0.workload()
-        }
-        fn pressure(&self) -> Option<&Pressure> {
-            self.0.pressure()
-        }
-        fn deadlocks(&self) -> Option<&DeadlockReport> {
-            self.0.deadlocks()
-        }
-        fn has_foreign_keys(&self) -> bool {
-            self.0.has_foreign_keys()
-        }
-        fn unindexed_foreign_keys_are_sized(&self) -> bool {
-            self.0.unindexed_foreign_keys_are_sized()
-        }
-        fn has_settings(&self) -> bool {
-            self.0.has_settings()
-        }
-        fn has_histograms(&self) -> bool {
-            self.0.has_histograms()
-        }
-        fn has_waits(&self) -> bool {
-            self.0.has_waits()
-        }
-        fn index_read_counters_since(&self) -> Vec<Option<&str>> {
-            self.0.index_read_counters_since()
-        }
-        fn tables_empty(&self) -> bool {
-            self.0.tables_empty()
-        }
-        fn all_tables_measured(&self, m: TableMeasure) -> bool {
-            self.0.all_tables_measured(m)
-        }
-        fn index_usage_covers_all_read_members(&self) -> bool {
-            true
-        }
-    }
-
     let per_node = profile::per_node_reset_engine();
     let per_node_access = EngineAccess::admitted(per_node);
     let mut pn = fields();
@@ -1058,7 +1146,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         filter_facts: None,
         counters_since: Some("2026-10-01T12:00:00Z".into()),
     });
-    let scoped = ScopedSource(assemble(pn));
+    let scoped = ScopedSource(assemble(pn), None);
 
     // Without the engine's per-node reset source ID, per-node reset engines fail closed.
     assert!(matches!(

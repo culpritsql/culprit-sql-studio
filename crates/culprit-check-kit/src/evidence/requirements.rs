@@ -238,11 +238,7 @@ pub fn comparable_plans<P, C, V: EvidencePlanVariant, W>(query: &QueryStat<P, C,
             && [plan.executions, plan.mean_time_ms, plan.total_time_ms].into_iter().all(counted)
             && plan.executions <= query.executions
     });
-    if !coherent
-        || !counted(query.executions)
-        || !counted(query.total_time_ms)
-        || query.executions < MIN_RUNS_TO_COMPARE
-    {
+    if !coherent || !counted(query.total_time_ms) || query.executions < MIN_RUNS_TO_COMPARE {
         return Vec::new();
     }
     let enough = MIN_RUNS_OF_A_PLAN.max(query.executions * MIN_SHARE_OF_A_PLAN);
