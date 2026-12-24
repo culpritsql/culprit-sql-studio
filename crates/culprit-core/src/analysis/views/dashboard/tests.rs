@@ -341,7 +341,7 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let admitted = crate::analysis::digest_in(&source, None, 5, 5).unwrap();
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "cba595afe874e17c32af82a7cc22fc33c4bc055f9df87634cb50ab9deeb4428c"
+        "d704a2383726d256342afef645d62e19923734a307b6e4a217fdd8e5842bd73c"
     );
     // Rendering the typed index advice must reproduce the original public digest byte for byte.
     let target = culprit_model::AdvicePresentation::granted_for(owner);

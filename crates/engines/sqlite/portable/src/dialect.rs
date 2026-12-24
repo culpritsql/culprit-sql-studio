@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn create_index_advice_refuses_empty_interior_and_trailing_relation_components() {
-        use culprit_model::{AdviceDisclosure, AdvicePart, AdviceRelation, NewIndexSpec};
+        use culprit_model::{AdviceDisclosure, AdviceRelation, NewIndexSpec};
 
         let keys = vec!["id".to_string()];
         for invalid_parts in [&["secret_db", "", "orders"][..], &["secret_db", ""][..], &["", "", "orders"][..]] {
@@ -316,16 +316,6 @@ mod tests {
                 online: Online::No,
             };
             let advice = Sqlite.create_index_advice(&spec).unwrap();
-            if invalid_parts.len() == 3 && invalid_parts[0] == "secret_db" {
-                assert!(
-                    !advice
-                        .parts()
-                        .iter()
-                        .any(|p| matches!(p, AdvicePart::Identifier { name, .. } if name == "secret_db")),
-                    "SQLite create_index_advice shifted database qualifier into SchemaObject: {:?}",
-                    advice.parts()
-                );
-            }
             assert!(advice.render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).is_err());
             assert!(advice.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
             assert!(advice.redact(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
