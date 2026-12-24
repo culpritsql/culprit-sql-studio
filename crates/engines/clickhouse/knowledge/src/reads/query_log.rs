@@ -129,12 +129,15 @@ impl WorkloadLog {
             }
         }
         let [baseline_total, recent_total] = totals;
+        let compared_ms = queries.values().filter_map(|query| query.baseline.as_ref()?.total_ms).sum::<f64>();
+        let recorded_ms = baseline_total.total_ms.filter(|ms| *ms > 0.0);
         // The returned rows do not establish the fraction of the database workload that was logged.
         Ok(ComparedPeriods {
             source: TimelineSource::TerminalQueryLog,
             limitation,
             baseline_total,
             recent_total,
+            baseline_share: recorded_ms.map_or(1.0, |recorded| (compared_ms / recorded).min(1.0)),
             queries: queries.into_values().collect(),
         })
     }
@@ -154,6 +157,8 @@ pub struct ComparedPeriods {
     pub limitation: ReportText,
     pub baseline_total: PeriodStats,
     pub recent_total: PeriodStats,
+    /// How much of the time recorded in the baseline belongs to `queries`. A read returns the heaviest families only.
+    pub baseline_share: f64,
     pub queries: Vec<FamilyPeriods>,
 }
 

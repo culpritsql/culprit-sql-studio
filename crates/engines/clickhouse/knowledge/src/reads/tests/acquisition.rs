@@ -525,14 +525,15 @@ fn period_comparison_uses_two_closed_reads_and_keeps_unseen_families_unknown() {
     let owner = fixture();
     let recent = Period { start: "2026-01-02T03:03:00Z".into(), end: FROM.into() };
     let baseline = Period { start: "2026-01-02T03:02:00Z".into(), end: recent.start.clone() };
-    let baseline_row = FamilyRow { family: "7".into(), ..family() };
+    let baseline_row = FamilyRow { family: "7".into(), population_elapsed_ms: 80, ..family() };
     let recent_row = FamilyRow { population_executions: 3, population_elapsed_ms: 70, ..family() };
     let script = Script::new([
         family_reply("2026-01-02 03:02:00.000000", SINCE, "500", vec![baseline_row]),
         family_reply(SINCE, CLOCK, "500", vec![recent_row]),
     ]);
     let result = complete(WorkloadLog::compare_periods(&script, &owner, &baseline, &recent, "frontend")).unwrap();
-    assert_eq!(result.baseline_total, PeriodStats::measured(2.0, 60.0));
+    assert_eq!(result.baseline_total, PeriodStats::measured(2.0, 80.0));
+    assert_eq!(result.baseline_share, 0.75, "the compared family ran for 60 of the 80 ms");
     assert_eq!(result.recent_total, PeriodStats::measured(3.0, 70.0));
     assert_eq!(result.queries.iter().map(|query| query.family.as_str()).collect::<Vec<_>>(), ["42", "7"]);
     assert!(result.queries[0].baseline.is_none());

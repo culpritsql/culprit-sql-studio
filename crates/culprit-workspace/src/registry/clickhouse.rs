@@ -80,6 +80,7 @@ impl ProviderReads for ClickHouseBinding {
             recent: recent.clone(),
             baseline_total: comparison.baseline_total,
             recent_total: comparison.recent_total,
+            baseline_coverage: comparison.baseline_share,
             queries: comparison
                 .queries
                 .into_iter()
