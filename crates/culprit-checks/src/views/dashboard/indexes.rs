@@ -1,11 +1,9 @@
 //! Portable indexes dashboard tile.
 
-use std::collections::HashSet;
-
 use culprit_model::{
     catalog_key, format,
     reports::{
-        advice::{CandidateSource, IndexAdvice},
+        advice::IndexAdvice,
         dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus},
     },
     t,
@@ -16,21 +14,14 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
     if advice.incomplete {
         return Tile::new(TileKey::Indexes, TileStatus::Unavailable, note.unwrap_or_default());
     }
-    // A query that asks for two indexes still only takes its share of time once. A foreign key's index is for deletes on
-    // the parent: the queries that merely name the key wouldn't necessarily get faster, so they don't count here.
-    let mut seen = HashSet::new();
-    let mut share = 0.0;
-    let measured = advice.candidates.iter().filter(|c| c.source != CandidateSource::ForeignKey);
-    for q in measured.flat_map(|c| &c.queries) {
-        if seen.insert(q.id.as_str()) {
-            share += q.share.unwrap_or(0.0);
-        }
-    }
-    let share = share.min(1.0);
+    let totals = advice.totals();
+    let share = totals.needed_share.unwrap_or(0.0);
     let adds = advice.candidates.len();
     let cleanups = advice.cleanups.len();
-    let reclaim: f64 = advice.cleanups.iter().filter_map(|c| c.size_bytes).sum();
-    let size = (reclaim > 0.0).then(|| format::bytes(reclaim));
+    // The tile names a size only when every index to clean up has one.
+    let reclaim = if advice.cleanups.is_empty() { Some(0.0) } else { totals.freed_bytes };
+    let reclaim = reclaim.filter(|_| !totals.freed_at_least);
+    let size = reclaim.filter(|size| *size > 0.0).map(format::bytes);
     let (a, c) = (format::digits(adds.to_string()), format::digits(cleanups.to_string()));
     let takeaway = match (adds, cleanups) {
         (0, 0) if !has_workload => t!("view.dashboard.indexes.none_no_history"),
@@ -49,7 +40,7 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
                 Some(size) => Some(t!("view.dashboard.indexes.can_go_sized", n = cleanups, count = &c, size = size)),
                 None => Some(t!("view.dashboard.indexes.can_go", n = cleanups, count = &c)),
             };
-            let queries = seen.len();
+            let queries = advice.queries_that_need_indexes().count();
             match can_go {
                 None if share >= 0.01 => {
                     t!("view.dashboard.indexes.add_share", n = n, count = &a, share = format::percent(share))
@@ -108,7 +99,7 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
         TileMetric::measured(
             "reclaim",
             catalog_key!("view.dashboard.indexes.metric.reclaim"),
-            Some(reclaim),
+            reclaim,
             MetricFormat::Bytes,
         ),
         TileMetric::measured(
@@ -153,7 +144,7 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::reports::advice::{AdviceQuery, CleanupKind, IndexCandidate, IndexCleanup};
+    use culprit_model::reports::advice::{AdviceQuery, CandidateSource, CleanupKind, IndexCandidate, IndexCleanup};
 
     fn candidate(source: CandidateSource, id: &str, share: f64) -> IndexCandidate {
         IndexCandidate {
@@ -217,6 +208,30 @@ mod tests {
             caveats: Vec::new(),
             finding_id: None,
         }
+    }
+
+    /// Every reader takes these totals. The app used to add the rows up again and counted a query once per index.
+    #[test]
+    fn totals_count_a_query_once_and_say_when_a_size_is_missing() {
+        let candidates = vec![
+            candidate(CandidateSource::PlanScan, "q1", 0.25),
+            candidate(CandidateSource::Optimizer, "q1", 0.25),
+            candidate(CandidateSource::Optimizer, "q2", 0.125),
+            candidate(CandidateSource::ForeignKey, "q3", 0.5),
+        ];
+        let read = |sizes: &[Option<f64>]| {
+            let cleanups = sizes.iter().map(|size| cleanup(*size)).collect();
+            let advice = IndexAdvice { candidates: candidates.clone(), cleanups, ..Default::default() };
+            let totals = advice.totals();
+            assert_eq!(totals.needed_share, Some(0.375));
+            let reclaim = indexes(&advice, true).metrics.iter().find(|metric| metric.key == "reclaim").unwrap().value;
+            (totals.freed_bytes, totals.freed_at_least, reclaim)
+        };
+        assert_eq!(read(&[Some(10.0), Some(5.0)]), (Some(15.0), false, Some(15.0)));
+        assert_eq!(read(&[Some(10.0), None]), (Some(10.0), true, None));
+        assert_eq!(read(&[None]), (None, true, None));
+        assert_eq!(read(&[]), (None, false, Some(0.0)));
+        assert_eq!(IndexAdvice::default().totals().needed_share, None);
     }
 
     /// The headline counts what to add and what to drop, and measures either only where it was measured.

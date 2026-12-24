@@ -3859,7 +3859,7 @@
             "key": "reclaim",
             "label": "Space back",
             "text": "0 B",
-            "value": -0.0
+            "value": 0.0
           },
           {
             "key": "tables",
@@ -4327,7 +4327,7 @@
             "key": "reclaim",
             "label": "Space back",
             "text": "0 B",
-            "value": -0.0
+            "value": 0.0
           },
           {
             "key": "tables",

@@ -19,6 +19,9 @@ pub struct IndexAdvice {
     pub candidates: Vec<IndexCandidate>,
     pub cleanups: Vec<IndexCleanup>,
     pub tables: Vec<TableAdvice>,
+    /// What the lists above add up to, from [`IndexAdvice::totals`].
+    #[serde(default)]
+    pub totals: AdviceTotals,
     /// Statements to try rewriting before indexing for them: their plans filter an OR across tables after a scan.
     /// Structural observations, not indexes to create.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,6 +67,41 @@ impl IndexAdvice {
         }
         all.extend(tables.iter_mut().map(|table| &mut table.reason));
         all
+    }
+}
+
+/// What a list of advice adds up to. Two suggestions can be for the same query, so a reader takes these totals and
+/// doesn't add the rows up again.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct AdviceTotals {
+    /// Share of database time of the queries that need the indexes to add, each query counted once. None when no share
+    /// was measured.
+    pub needed_share: Option<f64>,
+    /// The size of the indexes to clean up, as far as it is known. None when no size is.
+    pub freed_bytes: Option<f64>,
+    /// An index to clean up has no known size, so `freed_bytes` is a minimum.
+    pub freed_at_least: bool,
+}
+
+impl IndexAdvice {
+    /// The queries that should get faster with the indexes to add, each once. A foreign key's index is for deletes on
+    /// the parent: the queries that merely name the key wouldn't necessarily get faster.
+    pub fn queries_that_need_indexes(&self) -> impl Iterator<Item = &AdviceQuery> {
+        let mut seen = std::collections::HashSet::new();
+        let needed = self.candidates.iter().filter(|c| c.source != CandidateSource::ForeignKey);
+        needed.flat_map(|c| &c.queries).filter(move |q| seen.insert(q.id.as_str()))
+    }
+
+    pub fn totals(&self) -> AdviceTotals {
+        let shares = self.queries_that_need_indexes().filter_map(|q| q.share);
+        let needed_share = shares.reduce(|sum, share| sum + share).map(|share| share.min(1.0));
+        let known = self.cleanups.iter().filter_map(|c| c.size_bytes);
+        AdviceTotals {
+            needed_share,
+            freed_bytes: known.reduce(|sum, size| sum + size),
+            freed_at_least: self.cleanups.iter().any(|c| c.size_bytes.is_none()),
+        }
     }
 }
 

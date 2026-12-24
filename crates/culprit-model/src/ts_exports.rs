@@ -408,6 +408,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::advice::AdviceQuery::export(&config)?;
     crate::reports::advice::CandidateSource::export(&config)?;
     crate::reports::advice::CleanupKind::export(&config)?;
+    crate::reports::advice::AdviceTotals::export(&config)?;
     crate::reports::advice::IndexAdvice::export(&config)?;
     crate::reports::advice::IndexCandidate::export(&config)?;
     crate::reports::advice::IndexCleanup::export(&config)?;

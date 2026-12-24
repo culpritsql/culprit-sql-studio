@@ -2475,6 +2475,7 @@ fn cli_index_advice_json_links_to_its_findings_and_hides_values_and_untrusted_pr
             }],
             finding_id: Some("over-indexed:canary_secret_table_target".into()),
         }],
+        totals: Default::default(),
         rewrites: Vec::new(),
         notes: vec!["CANARY_ADVICE_NOTE".into()],
         incomplete: false,

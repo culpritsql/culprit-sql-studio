@@ -61,11 +61,12 @@ pub fn index_advice(advice: &mut IndexAdvice, policy: SqlDisclosure, roster: &cu
         candidates,
         cleanups,
         tables,
+        totals,
         rewrites,
         notes,
         incomplete,
     } = advice;
-    public((connection, engine, counters, rewrites, notes, incomplete));
+    public((connection, engine, counters, totals, rewrites, notes, incomplete));
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
         *raw = sanitize_relation_identifier(raw, grammar, 1);

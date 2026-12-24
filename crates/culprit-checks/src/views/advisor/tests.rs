@@ -142,6 +142,7 @@ fn about(check: &str, key: &str, role: FindingRole) -> Finding {
 fn an_index_the_engine_keeps_building_is_proposed_once() {
     use CandidateSource::EngineBuilt;
     let two = busy(busy(orders(), "one", Some(builds(&["day"]))), "two", Some(builds(&["Day"]))).admit();
+    assert_eq!(Case::of(&two).advice().totals.needed_share, Some(1.0), "both statements are all of the workload");
     assert_eq!(Case::of(&two).proposed(), [proposed(EngineBuilt, "day", &["one", "two"])]);
 
     let mut again = builds(&["day"]);

@@ -13,6 +13,7 @@ import type { TableAdviceKind } from "../gen/TableAdviceKind";
 import { api } from "../lib/api";
 import { bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
+import { addedWorth, freedSize } from "../lib/index-advice";
 import { AboutFold } from "./ui/AboutFold";
 import { t, useLanguage } from "../lib/i18n";
 import { catalogTableKey } from "../lib/schema-model";
@@ -180,8 +181,6 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
     listRef.current?.querySelector(".ia-item.focus")?.scrollIntoView({ block: "nearest" });
   }, [focus, filter]);
 
-  const neededShare = advice.candidates.reduce((sum, c) => sum + (c.db_time_share ?? 0), 0);
-  const freed = advice.cleanups.reduce((sum, c) => sum + (c.size_bytes ?? 0), 0);
   const empty = advice.candidates.length + advice.cleanups.length + advice.tables.length === 0;
   const indexCount = report.snapshot.indexes.length;
   const checkedArgs = { indexCount, indexes: count(indexCount), tableCount: report.snapshot.tables.length, tables: count(report.snapshot.tables.length) };
@@ -213,8 +212,8 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
         </div>
       ) : (
         <div className="ia-tiles" role="tablist" aria-label={t("ui.index_advisor.show")}>
-          <Tile on={filter === "add"} n={advice.candidates.length} label={t("ui.index_advisor.tile.add")} sub={neededShare > 0 ? t("ui.index_advisor.tile.needed_by", { share: percent(Math.min(1, neededShare)) }) : advice.candidates.length ? t("ui.index_advisor.tile.from_plans") : t("ui.index_advisor.tile.nothing_missing")} onClick={() => (setFilter((f) => (f === "add" ? null : "add")), setFocus(0))} />
-          <Tile on={filter === "cleanup"} n={advice.cleanups.length} label={t("ui.index_advisor.tile.cleanup")} sub={freed > 0 ? t("ui.index_advisor.tile.frees", { size: bytes(freed) }) : t("ui.index_advisor.tile.nothing_idle")} onClick={() => (setFilter((f) => (f === "cleanup" ? null : "cleanup")), setFocus(0))} />
+          <Tile on={filter === "add"} n={advice.candidates.length} label={t("ui.index_advisor.tile.add")} sub={addedWorth(advice)} onClick={() => (setFilter((f) => (f === "add" ? null : "add")), setFocus(0))} />
+          <Tile on={filter === "cleanup"} n={advice.cleanups.length} label={t("ui.index_advisor.tile.cleanup")} sub={freedSize(advice)} onClick={() => (setFilter((f) => (f === "cleanup" ? null : "cleanup")), setFocus(0))} />
           <Tile on={filter === "tables"} n={advice.tables.length} label={t("ui.index_advisor.tile.tables", { n: advice.tables.length })} sub={advice.tables.length ? t("ui.index_advisor.tile.shape_costs") : t("ui.index_advisor.tile.all_in_shape")} onClick={() => (setFilter((f) => (f === "tables" ? null : "tables")), setFocus(0))} />
         </div>
       )}

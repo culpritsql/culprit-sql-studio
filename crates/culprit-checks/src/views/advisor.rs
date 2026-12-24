@@ -123,6 +123,7 @@ pub fn catalog_incomplete(
         candidates: Vec::new(),
         cleanups: Vec::new(),
         tables: Vec::new(),
+        totals: Default::default(),
         rewrites: Vec::new(),
         notes: vec![message!("view.advisor.note.catalog_incomplete", reason = reason).into()],
         incomplete: true,
@@ -208,7 +209,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
         let tables =
             tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading, &since);
-        IndexAdvice {
+        let mut advice = IndexAdvice {
             connection: self.connection.to_owned(),
             engine: Some(self.server.engine().id()),
             taken_at: self.catalog.taken_at.to_owned(),
@@ -216,10 +217,13 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             candidates,
             cleanups,
             tables,
+            totals: Default::default(),
             rewrites,
             notes: self.notes(skipped, small_foreign_keys).into_iter().map(Into::into).collect(),
             incomplete: false,
-        }
+        };
+        advice.totals = advice.totals();
+        advice
     }
 
     fn notes(&self, skipped: usize, small_foreign_keys: usize) -> Vec<String> {
