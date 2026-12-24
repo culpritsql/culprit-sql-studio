@@ -642,7 +642,7 @@ async fn capped_denial_keeps_its_operational_audit_row() {
     let (failed, reply) =
         call(&server(&f, Options::default()), "explain", json!({"connection":"replay-demo","sql":"SELECT 1"})).await;
     assert!(failed);
-    assert_eq!(reply, json!({"error":culprit_model::error_detail::DeliveryProblem::Capacity.error()}));
+    assert_eq!(reply["error"]["message"], "The answer is larger than 64.0 KB, so it wasn't sent.");
     let rows = f.ws.audit_log(10).unwrap();
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -669,7 +669,7 @@ async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (failed, capped) = call(&s, "query", args).await;
     assert!(failed);
-    assert_eq!(capped, json!({"error":culprit_model::error_detail::DeliveryProblem::Capacity.error()}));
+    assert_eq!(capped["error"]["message"], "The answer is larger than 64.0 KB, so it wasn't sent.");
 }
 
 #[path = "tools/acquisition.rs"]

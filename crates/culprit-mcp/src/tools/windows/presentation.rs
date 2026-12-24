@@ -6,8 +6,8 @@ use culprit_core::{
     CollectedWindowSection, DerivedChange, DerivedFinding, WarehouseWindowReport, WindowPublishedAnalysis,
     WindowWorkload,
 };
+use culprit_model::error::Result;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::WindowRowPlacement;
 use culprit_protocol::{PublishedResourceCursor, WarehouseWindowQuery};
 use serde::Serialize;
@@ -18,7 +18,7 @@ pub(super) fn value(report: &WarehouseWindowReport, roster: &culprit_model::Rost
     let mut output = Presentation::new(report, roster)?;
     while !super::super::response::admits(&output)? {
         if !output.trim() {
-            return Err(super::super::response::presentation_error(DeliveryProblem::Capacity));
+            return Err(super::super::response::presentation_too_large());
         }
     }
     super::super::response::value(output)

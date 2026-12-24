@@ -59,7 +59,9 @@ fn valid_arguments(tool: &Tool, host: &Host) -> JsonObject {
 
 fn assert_capacity(result: &CallToolResult) {
     assert_eq!(result.is_error, Some(true));
-    assert_eq!(body(result), json!({"error": DeliveryProblem::Capacity.error()}));
+    let error = &body(result)["error"];
+    assert_eq!(error["message"], "The answer is larger than 64.0 KB, so it wasn't sent.");
+    assert_eq!(error["detail"], json!({"delivery": "capacity"}));
     assert!(serde_json::to_vec(result).unwrap().len() <= response::MAX_OUTPUT_BYTES);
 }
 
@@ -75,7 +77,8 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
     );
     fn oversized() -> Result<Value> {
         let value = json!({"value": "\\".repeat(response::MAX_OUTPUT_BYTES / 3)});
-        assert!(response::admits(&value).unwrap(), "only the wire envelope exceeds the limit");
+        assert!(value.to_string().len() < response::MAX_OUTPUT_BYTES, "only the wire envelope exceeds the limit");
+        assert!(!response::admits(&value).unwrap());
         Ok(value)
     }
 
@@ -232,7 +235,7 @@ fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_
         acquisition: None,
         original_failure: Some(Error::internal(large)),
     }));
-    let capped = response::bounded_tool_result(json!("x".repeat(response::MAX_OUTPUT_BYTES)));
+    let capped = response::bounded(json!("x".repeat(response::MAX_OUTPUT_BYTES)));
     assert_capacity(&render(CompletedTool::plain(capped.map(Disclosed::without_evidence))));
 }
 
@@ -1566,7 +1569,7 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
 }
 
 #[tokio::test]
-async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
+async fn a_long_list_of_connections_is_shortened_and_says_how_many_there_are() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
     let mut added = 0u32;
@@ -1590,8 +1593,12 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
         assert!(added < 4_000, "redacted connection rows stayed under the output cap");
     }
     let result = server.handle("contract", "list_connections", JsonObject::new()).await;
-    assert_capacity(&result);
-    assert_eq!(server.ws.audit_log(1).unwrap()[0].message, Some("The response was not delivered.".into()));
+    assert_ne!(result.is_error, Some(true));
+    assert!(serde_json::to_vec(&result).unwrap().len() <= response::MAX_OUTPUT_BYTES);
+    let listed = body(&result);
+    let shown = listed["connections"].as_array().unwrap().len();
+    assert!(shown > added as usize / 2 && shown < added as usize, "{shown} of {added}");
+    assert_eq!(listed["connections_total"], added);
 }
 
 #[tokio::test]

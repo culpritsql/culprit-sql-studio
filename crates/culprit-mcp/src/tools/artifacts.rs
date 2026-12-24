@@ -85,13 +85,13 @@ impl CulpritMcp {
             }
         }
         if !super::response::admits(&report)? {
-            return Err(super::response::presentation_error(DeliveryProblem::Capacity).into());
+            return Err(super::response::presentation_too_large().into());
         }
         for record in &report.records {
             self.roster().require(&record.engine)?;
         }
         let output = super::response::value(report)?;
-        let output = super::response::bounded_tool_result(output)?;
+        let output = super::response::bounded(output)?;
         check(&cancellation)?;
         Ok(Disclosed::from_archive(delegation, output)?)
     }

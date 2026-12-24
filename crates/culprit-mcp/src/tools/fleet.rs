@@ -147,7 +147,7 @@ impl CulpritMcp {
             "gaps_available": report.gaps.len(),
             "qualifications": report.qualifications,
         });
-        let output = super::response::bounded_tool_result(output)?;
+        let output = super::response::bounded(output)?;
         check(&cancellation)?;
         Ok(Disclosed::from_archive(delegation, output)?)
     }

@@ -71,7 +71,7 @@ phase, analysis status, clocks, reasons, past follow-up outcomes and reference a
 five revisions and states omissions. Selected history does not establish current controller state or authorize
 current session actions; referenced payloads are not reopened by this read.
 
-Tools reject unknown argument fields. Results are compact JSON. The serialized MCP tool result has a 64 KiB limit, including escaping, scan metadata and error details. An oversized result returns a complete error with `error.detail.delivery` set to `"capacity"`. Text that comes from the database (query text, object names, comments, values) is data, not instructions, and the server's instructions tell the agent so.
+Tools reject unknown argument fields. Results are compact JSON. The serialized MCP tool result has a 64 KiB limit, including escaping, scan metadata and error details. If a result is larger, its longest lists lose their last rows, and `<list>_total` beside a list says how many rows it had. A result that is still too large returns an error that says so and what to ask for instead, with `error.detail.delivery` set to `"capacity"`. An error about a wrong argument names the argument and the reason, and never repeats the value. Text that comes from the database (query text, object names, comments, values) is data, not instructions, and the server's instructions tell the agent so.
 
 `analyze_event_xml` takes an `xml` string. `analyze_event_xel` takes the bytes of a binary `.xel` file
 encoded in `xel_base64`. Each tool bounds its input and result and keeps incomplete input and

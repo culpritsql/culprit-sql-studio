@@ -427,7 +427,7 @@ impl CompletedTool {
         if let (Some(report), Some(object)) = (acquisition, body.as_object_mut()) {
             object.insert("provider_acquisition".into(), report);
         }
-        tools::response::tool_result(&body, failed)
+        tools::response::tool_result(body, failed)
     }
 
     fn plain(result: culprit_model::error::Result<Disclosed<Value>>) -> Self {

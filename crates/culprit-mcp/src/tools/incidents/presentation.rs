@@ -8,7 +8,6 @@ use culprit_core::{
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::{
     error::Result,
-    error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
     time::TelemetryInterval,
 };
@@ -32,7 +31,7 @@ pub(super) fn value(report: &IncidentReadReport) -> Result<Value> {
     let mut output = Presentation::new(report);
     while !super::super::response::admits(&output)? {
         if !output.trim() {
-            return Err(super::super::response::presentation_error(DeliveryProblem::Capacity));
+            return Err(super::super::response::presentation_too_large());
         }
     }
     super::super::response::value(output)

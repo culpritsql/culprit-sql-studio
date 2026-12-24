@@ -97,7 +97,7 @@ impl CulpritMcp {
         insights_view["qualifications"] = json!(report.qualifications);
         insights_view["limitations"] = json!(limitations);
         insights_view["gaps_available"] = json!(report.gaps.len());
-        let output = super::response::bounded_tool_result(insights_view)?;
+        let output = super::response::bounded(insights_view)?;
         check(&cancellation)?;
         Ok(Disclosed::from_archive(delegation, output)?)
     }
@@ -201,7 +201,7 @@ impl CulpritMcp {
             )?["insights"],
             "qualifications": rep_b.qualifications,
         });
-        let output = super::response::bounded_tool_result(output)?;
+        let output = super::response::bounded(output)?;
         check(&cancellation)?;
         Ok(Disclosed::from_archive(delegation, output)?)
     }

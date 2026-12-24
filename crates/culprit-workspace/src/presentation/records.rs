@@ -179,7 +179,8 @@ pub fn cut(record: &mut Value, list: &str, limit: usize) {
     let total = rows.len();
     rows.truncate(limit);
     if total > limit {
-        holder.insert(format!("{name}_total"), json!(total));
+        // A list that was already cut keeps the number of rows it had at first.
+        holder.entry(format!("{name}_total")).or_insert_with(|| json!(total));
     }
 }
 
