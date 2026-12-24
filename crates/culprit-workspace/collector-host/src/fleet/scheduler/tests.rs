@@ -45,10 +45,11 @@ pub(super) fn inventory() -> FleetInventory {
 fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
         assert!(matches!(Outcome::after_stop(stop, None, Some(SourceWorkState::NotStarted)), Outcome::NotStarted));
-        for state in [Some(SourceWorkState::Quiescent), None] {
-            assert!(matches!(Outcome::after_stop(stop, None, state), Outcome::Failed));
-        }
+        assert!(matches!(Outcome::after_stop(stop, None, None), Outcome::Failed));
     }
+    let ended = Some(SourceWorkState::Quiescent);
+    assert!(matches!(Outcome::after_stop(CollectionStop::Cancelled, None, ended), Outcome::Failed));
+    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::ReadStopped));
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
     let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);
