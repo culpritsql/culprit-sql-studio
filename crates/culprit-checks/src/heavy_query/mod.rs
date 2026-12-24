@@ -12,7 +12,7 @@ use culprit_check_kit::{
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
     workload_finding::{
-        HEAVY_SHARE, NOTHING_READS, QueryImpact, query_impact, rate_per_day_of, scans_sentence,
+        QueryImpact, is_heavy_share, query_impact, rate_per_day_of, reads_for_nothing, scans_sentence,
         severity_for_statement_share, statement_runs,
     },
 };
@@ -219,7 +219,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         let mut selected = Vec::new();
         for (position, query) in workload.queries.iter().enumerate() {
             let share = workload.statement_share(query);
-            if share >= HEAVY_SHARE && scan.application_query_profile(position, self.plans).is_some() {
+            if is_heavy_share(share) && scan.application_query_profile(position, self.plans).is_some() {
                 selected.push((position, query, share));
             }
         }
@@ -598,7 +598,7 @@ fn title_form<P, C, V, W>(q: &QueryStat<P, C, V, W>, kind: StatementKind, idle: 
     let Some((reads, rows)) = q.reads_per_execution().zip(q.rows_per_execution()) else {
         return TitleForm::Share;
     };
-    if rows < 1.0 && reads >= NOTHING_READS {
+    if reads_for_nothing(reads, rows) {
         let returns = if rows <= 0.0 { Returns::Nothing } else { Returns::LessThanARow };
         return TitleForm::ReadsForNothing { reads, returns };
     }

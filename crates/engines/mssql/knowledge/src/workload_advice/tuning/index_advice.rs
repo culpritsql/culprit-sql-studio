@@ -7,7 +7,7 @@ use crate::index_widening::{
     RecommendedCreate, WideningDecision, assess_query_store_command, assess_widening,
 };
 use crate::workload_advice::QueryStorePolicy;
-use culprit_check_kit::workload_finding::{HEAVY_SHARE, NOTHING_READS};
+use culprit_check_kit::workload_finding::{is_heavy_share, reads_for_nothing};
 use culprit_model::finding::{AdviceDisposition, IndexAdviceRole};
 use culprit_model::plan::MISESTIMATE_FACTOR;
 use culprit_model::{ResolvedServer, SqlIdent, format};
@@ -508,9 +508,8 @@ struct HeavyReader<'a> {
 }
 
 /// Of the statements behind a recommendation, the heaviest that takes a heavy query's share of database time and
-/// reads at least [`NOTHING_READS`] pages a run to return less than a row: its filter keeps nothing of what it reads, so
-/// an index on its keys finds its rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs
-/// measured outweighs Azure's estimate.
+/// [reads for nothing](reads_for_nothing): its filter keeps nothing of what it reads, so an index on its keys finds its
+/// rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs measured outweighs Azure's estimate.
 fn heavy_reader<'a>(
     fields: &SnapshotBaseFields,
     ix: &RecommendedIndex,
@@ -522,7 +521,7 @@ fn heavy_reader<'a>(
         // A heavy query's share as every surface states it (`Workload::statement_share`).
         let share = workload.statement_share(q);
         let (pages, rows) = (q.reads_per_execution()?, q.rows_per_execution()?);
-        (!q.writes_rows() && share >= HEAVY_SHARE && pages >= NOTHING_READS && rows < 1.0).then(|| HeavyReader {
+        (!q.writes_rows() && is_heavy_share(share) && reads_for_nothing(pages, rows)).then(|| HeavyReader {
             query: q,
             accesses: index_accesses(read.plan, &fields.server.database, ix),
             share,

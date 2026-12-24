@@ -12,6 +12,7 @@ use culprit_model::{
     SqlIdent, WorkloadKind,
     catalog::{IndexStat, MissingIndex},
     finding::{Finding, FixActionKind},
+    format,
     plan::{DefinitionPayload, NodeKind, PlanNode},
     resources::{Signal, SignalUnit, signal_id},
     t,
@@ -433,6 +434,29 @@ fn only_a_key_that_is_a_bit_is_said_to_narrow_little() {
     assert!(bit.contains("is a bit column"), "{bit}");
     let number = advice(&[("orders", "status", "int"), ("orders", "paid", "bit"), ("customers", "status", "bit")]);
     assert!(number.contains("Nothing to create") && !number.contains("bit column"), "{number}");
+}
+
+/// Azure's low score gives way to what the runs of a statement measured.
+#[test]
+fn a_heavy_statement_that_reads_for_nothing_outweighs_a_low_score() {
+    let outweighs = |text: &str, share: f64, rows: f64| {
+        let time = 100_000.0;
+        let fixture = healthy()
+            .table("orders", |table| table.rows = Some(1_000_000.0))
+            .query("42", text, |query| {
+                (query.executions, query.total_time_ms, query.mean_time_ms) = (100.0, time, time / 100.0);
+                (query.rows, query.logical_reads) = (Some(rows * 100.0), Some(100.0 * 100.0));
+            })
+            .other_work(time / share - time);
+        let found = recommended(fixture, "CreateIndex", "ix_orders_status", &["status"], 5.0);
+        let fewer = t!("check.tuning_advice.create.verify.fewer_pages", query = "42", pages = format::count(100.0));
+        found[0].verify.contains(&fewer)
+    };
+    let read = "SELECT total FROM app.orders WHERE status = @p0";
+    assert!(outweighs(read, 0.05, 0.0));
+    assert!(!outweighs(read, 0.049, 0.0));
+    assert!(!outweighs(read, 0.05, 1.0));
+    assert!(!outweighs("UPDATE app.orders SET total = 0 WHERE status = @p0", 0.05, 0.0));
 }
 
 #[test]

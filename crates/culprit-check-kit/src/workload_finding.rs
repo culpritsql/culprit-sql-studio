@@ -297,12 +297,20 @@ pub fn runs_of<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QuerySta
     }
 }
 
-/// A statement that takes this share of the database's time is one of the heaviest.
-pub const HEAVY_SHARE: f64 = 0.05;
+const HEAVY_SHARE: f64 = 0.05;
 
-/// Pages (rows examined, MySQL) from which a run that returns nothing reads for nothing: many times what a lookup that
-/// finds nothing reads (an index's few levels).
-pub const NOTHING_READS: f64 = 100.0;
+/// Many times what a lookup that finds nothing reads (an index's few levels).
+const NOTHING_READS: f64 = 100.0;
+
+/// Whether a statement that takes this share of the database's time is one of the heaviest.
+pub fn is_heavy_share(share: f64) -> bool {
+    share >= HEAVY_SHARE
+}
+
+/// Whether a run reads this many pages (rows examined, MySQL) and returns less than a row for it.
+pub fn reads_for_nothing(pages: f64, rows: f64) -> bool {
+    rows < 1.0 && pages >= NOTHING_READS
+}
 
 /// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
 /// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
@@ -612,4 +620,23 @@ pub fn summary_window_with<P, C, V, W>(
         _ => span_words_message(w.measurement_hours().unwrap_or_default()).into(),
     };
     Some(Message::catalog(key, &[("window", window.into()), ("covered", covered)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_statement_is_heavy_from_a_twentieth_of_the_time() {
+        assert!(is_heavy_share(0.05));
+        assert!(!is_heavy_share(0.049));
+    }
+
+    #[test]
+    fn a_run_reads_for_nothing_from_a_hundred_pages_and_under_a_row() {
+        assert!(reads_for_nothing(100.0, 0.0));
+        assert!(reads_for_nothing(100.0, 0.99));
+        assert!(!reads_for_nothing(99.0, 0.0));
+        assert!(!reads_for_nothing(100.0, 1.0));
+    }
 }
