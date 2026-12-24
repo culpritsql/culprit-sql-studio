@@ -28,8 +28,9 @@ const READS: [CatalogRead; 10] = [
     CatalogRead::Statistics,
 ];
 
-/// Discovery binds something different on each: in Azure a logical database, on a boxed server a member and its process.
-pub(in crate::registry::mssql) const EDITIONS: [i64; 2] = [5, 3];
+/// Discovery binds something different on each: in Azure a logical database, on a boxed server and a Managed Instance a
+/// member and its process.
+pub(in crate::registry::mssql) const EDITIONS: [i64; 3] = [5, 3, 8];
 
 fn catalogs() -> impl Iterator<Item = (CatalogRead, i64)> {
     READS.into_iter().flat_map(|read| EDITIONS.map(|edition| (read, edition)))
@@ -83,12 +84,18 @@ struct Answer {
 
 impl Scheduled {
     fn new(read: CatalogRead, script: StreamScript, limit: impl Fn(&mut CollectionBudget)) -> Self {
+        Self::of(read, CollectionSelection::plain_snapshot(catalog_dataset(read)), script, limit)
+    }
+
+    fn of(
+        read: CatalogRead,
+        selection: CollectionSelection,
+        script: StreamScript,
+        limit: impl Fn(&mut CollectionBudget),
+    ) -> Self {
         let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-        let mut request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
-            budget: CollectionBudget::default(),
-        };
+        let mut request =
+            CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
         let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
         request.budget = recipe.budget.clone();
         limit(&mut request.budget);
@@ -314,4 +321,29 @@ async fn every_scheduled_catalog_is_published_with_its_rows_even_when_it_has_non
         let published = std::fs::read_to_string(output.join(catalog_dataset(read).stream().file_name())).unwrap();
         assert_eq!(published.lines().count() as i64, count, "{read:?} on {edition}");
     }
+}
+
+/// A catalog over the row limit goes on in the next capture, which needs the same approval.
+#[tokio::test]
+async fn the_next_part_of_a_scheduled_catalog_passes_its_guard_too() {
+    let mut parts = 0;
+    for (read, edition) in catalogs().filter(|(read, _)| catalog_dataset(*read).is_read_in_parts()) {
+        let one = |budget: &mut CollectionBudget| (budget.page_rows, budget.max_snapshot_rows) = (1, 1);
+        let mut both = rows(read, 2);
+        let last = both.split_off(1);
+        let part = async |mut catalog: Scheduled| {
+            let answer = catalog.answer(|_, _, _| {}).await;
+            let answer = answer.unwrap_or_else(|error| panic!("{read:?} on {edition}: {error:?}"));
+            assert_eq!(answer.records, 1, "{read:?} on {edition}");
+            answer.description.observation.snapshot().unwrap().sources[0].part.clone().unwrap()
+        };
+        both.extend(last.clone());
+        let first = part(Scheduled::new(read, script(read, edition, both), one)).await;
+        let position = first.through.clone().expect("there is more to read");
+        let selection = CollectionSelection::continued_snapshot(catalog_dataset(read), position);
+        let rest = part(Scheduled::of(read, selection, script(read, edition, last), one)).await;
+        assert_eq!((rest.after, rest.through), (first.through, None), "{read:?} on {edition}");
+        parts += 1;
+    }
+    assert_eq!(parts, 9 * EDITIONS.len());
 }
