@@ -120,6 +120,8 @@ pub enum FleetWork {
 pub enum FleetGapReason {
     BackfillLimit,
     NativeRetention,
+    /// Every try failed until the collector no longer went back that far.
+    ReadFailed,
 }
 
 /// Bounds identify work whose coverage is missing or incomplete, not a fabricated count of lost native events.

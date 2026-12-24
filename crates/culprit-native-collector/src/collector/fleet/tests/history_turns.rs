@@ -60,6 +60,10 @@ struct Shard {
     /// The first hour with any query history.
     first_hour: i64,
     slow: BTreeSet<String>,
+    /// The captures of these hours fail after so many good ones.
+    broken: BTreeMap<&'static str, usize>,
+    /// When a capture failed.
+    failed: Mutex<Vec<DateTime<Utc>>>,
     captures: Mutex<Vec<Captured>>,
     /// The plans each read asked for, and whether it got them.
     reads: Mutex<Vec<(Vec<String>, bool)>>,
@@ -73,6 +77,8 @@ impl Shard {
             plans,
             first_hour: 0,
             slow: BTreeSet::new(),
+            broken: BTreeMap::new(),
+            failed: Mutex::default(),
             captures: Mutex::default(),
             reads: Mutex::default(),
             gate: SourceGate::default(),
@@ -220,6 +226,16 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         assert_eq!(work::parse_time(until).unwrap() - start, TimeDelta::hours(1), "every capture reads a whole hour");
         let hour =
             TelemetryInterval { native_id: start.format("%H").to_string(), from: from.clone(), until: until.clone() };
+        let good = self.captures.lock().unwrap().iter().filter(|capture| capture.hour == hour).count();
+        if self.broken.get(hour.native_id.as_str()).is_some_and(|limit| good >= *limit) {
+            self.failed.lock().unwrap().push(now);
+            return FleetCaptureOutcome {
+                result: Err(CollectionStop::ByteLimit.error()),
+                diagnostic: None,
+                source_work: SourceWorkState::Quiescent,
+                attempt: None,
+            };
+        }
         let every = self.versions(connection, &hour.native_id);
         let definitions = admission.definitions.expect("this source has versioned definitions");
         let versions = every.iter().map(|entry| entry.version.clone()).collect::<Vec<_>>();
@@ -419,4 +435,111 @@ async fn hours_from_an_outage_are_read_after_the_current_ones_and_each_starts_wi
         let closed = after[first("18").unwrap()];
         assert!(closed.at - at("19:00:00") < TimeDelta::minutes(20), "{database}: {}", closed.at);
     }
+}
+
+#[tokio::test]
+async fn a_database_without_a_closed_hour_is_asked_again_for_the_next_one() {
+    let shard = Shard { first_hour: 10, ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    // Nothing has closed yet, and a restart doesn't change what to ask for next.
+    run_in(root.path(), &shard, &["pool"], at("10:05:00"), at("10:30:00")).await;
+    assert!(shard.captures.lock().unwrap().is_empty());
+    run_in(root.path(), &shard, &["pool"], at("10:30:00"), at("13:10:00")).await;
+    let hours = shard.by_hour();
+    for (hour, closed) in [("10", "11:00:00"), ("11", "12:00:00"), ("12", "13:00:00")] {
+        let first = &hours[&("db0".to_owned(), hour.to_owned())][0];
+        assert!(first.at - at(closed) < TimeDelta::minutes(5), "{hour}: {}", first.at);
+    }
+}
+
+/// With `good` captures before the first failure, only the definitions of the hour are missing.
+async fn an_hour_fails_beside_healthy_ones(good: usize) {
+    let shard = Shard { first_hour: 8, broken: [("09", good)].into(), ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:05:00"), at("10:50:00")).await;
+    run_in(root.path(), &shard, &["pool"], at("10:50:00"), at("13:30:00")).await;
+    let hours = shard.by_hour();
+    for (hour, closed) in [("08", "10:05:00"), ("10", "11:00:00"), ("11", "12:00:00"), ("12", "13:00:00")] {
+        let captures = &hours[&("db0".to_owned(), hour.to_owned())];
+        let waited = captures[0].at - at(closed);
+        assert!(waited < TimeDelta::minutes(25), "{hour}: {waited}");
+        assert!(captures.last().unwrap().missing.is_empty(), "the rest of {hour} doesn't wait for it either");
+    }
+    let failed = shard.failed.lock().unwrap().clone();
+    assert!(failed.windows(2).all(|pair| pair[1] - pair[0] >= TimeDelta::minutes(1)));
+    // It left the current window at 12:00, and it's still tried.
+    assert!((5..=12).contains(&failed.len()) && failed.last().unwrap() > &at("12:00:00"), "{failed:?}");
+}
+
+#[tokio::test]
+async fn an_hour_that_always_fails_holds_back_no_other_hour() {
+    an_hour_fails_beside_healthy_ones(0).await;
+}
+
+#[tokio::test]
+async fn an_hour_whose_last_capture_always_fails_holds_back_no_other_hour() {
+    an_hour_fails_beside_healthy_ones(1).await;
+}
+
+/// The hour from 9 has failed until it left the current window. Returns the gaps that the rest of the day records.
+async fn after_a_failing_hour(next: &Shard, end: DateTime<Utc>) -> Vec<FleetGap> {
+    let failing = Shard { first_hour: 8, broken: [("09", 0)].into(), ..Shard::new(1) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &failing, &["pool"], at("10:05:00"), at("12:30:00")).await;
+    assert!(!failing.by_hour().contains_key(&("db0".to_owned(), "09".to_owned())));
+    run_in(root.path(), next, &["pool"], at("12:30:00"), end).await;
+    let journal = FleetJournal::open(&root.path().join("state"), &fleet(&["pool"]), "one").await.unwrap();
+    journal.gaps(None, 10).await.unwrap().gaps
+}
+
+#[tokio::test]
+async fn an_hour_that_failed_is_read_later_and_leaves_no_gap() {
+    let healthy = Shard { first_hour: 8, ..Shard::new(1) };
+    let gaps = after_a_failing_hour(&healthy, at("14:00:00")).await;
+    let captures = &healthy.by_hour()[&("db0".to_owned(), "09".to_owned())];
+    assert!(captures.last().unwrap().missing.is_empty());
+    assert_eq!(gaps, []);
+}
+
+#[tokio::test]
+async fn an_hour_that_failed_until_its_database_deleted_it_is_a_gap() {
+    let without_it = Shard { first_hour: 10, ..Shard::new(1) };
+    let gaps = after_a_failing_hour(&without_it, at("14:00:00")).await;
+    let [gap] = gaps.as_slice() else { panic!("{gaps:?}") };
+    assert_eq!(gap.reason, FleetGapReason::NativeRetention);
+    assert!(matches!(&gap.range, TelemetryRange::NativeInterval { interval } if interval.native_id == "09"), "{gap:?}");
+}
+
+#[tokio::test]
+async fn an_hour_that_failed_for_a_day_is_given_up_and_named_once() {
+    let root = tempfile::tempdir().unwrap();
+    let shard = Shard { first_hour: 8, broken: [("09", 0)].into(), ..Shard::new(1) };
+    run_in(root.path(), &shard, &["pool"], at("10:05:00"), at("11:30:00")).await;
+    let inventory = fleet(&["pool"]);
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = Outbox::open(test_capture_admission(), &root.path().join("outbox")).unwrap();
+    outbox.recover().await.unwrap();
+    let mut storage = CaptureStorage::local(&mut outbox);
+    let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
+    let job = loop {
+        let job = periodic_job(scheduler.take(Duration::from_secs(3_600)).unwrap().expect("a read is due"));
+        scheduler.finish(Duration::from_secs(3_600), Outcome::NoRoom).unwrap();
+        if matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. }) {
+            break job;
+        }
+    };
+    // The collector was down since 11:30, and a day after the hour closed it looks no further back.
+    let next_day = at("10:00:00") + TimeDelta::days(1);
+    let mut lost = vec![];
+    for minute in [0, 40, 80] {
+        let now = next_day + TimeDelta::minutes(minute);
+        let token = CancellationToken::new();
+        let result = work::execute(&admitted(&shard), &journal, &mut storage, &job, &token, now).await.unwrap();
+        lost.extend(result.event.gap);
+    }
+    let gaps = journal.gaps(None, 10).await.unwrap().gaps;
+    let failed = gaps.iter().filter(|gap| gap.reason == FleetGapReason::ReadFailed).collect::<Vec<_>>();
+    let [gap] = failed.as_slice() else { panic!("{gaps:?}") };
+    assert!(matches!(&gap.range, TelemetryRange::NativeInterval { interval } if interval.native_id == "09"), "{gap:?}");
+    assert_eq!(lost[0].canonical().unwrap(), gap.range, "the event says it too");
 }

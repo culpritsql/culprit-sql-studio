@@ -27,10 +27,10 @@ pub(super) struct Interval {
 }
 
 impl Interval {
-    pub fn new(
+    pub fn new<'a>(
         page: &IntervalDiscoveryPage,
-        interval: &TelemetryInterval,
-        older: &[TelemetryInterval],
+        interval: &'a TelemetryInterval,
+        older: impl Iterator<Item = &'a TelemetryInterval>,
         policy: &Policy,
     ) -> Result<Self> {
         let observed = parse_time(&page.observed_at)?;
@@ -42,7 +42,6 @@ impl Interval {
             partition: page.partition.clone(),
             range: range(interval)?,
             older: older
-                .iter()
                 .filter(|interval| parse_time(&interval.until).is_ok_and(|end| end >= cutoff))
                 .map(range)
                 .collect::<Result<_>>()?,
@@ -81,7 +80,31 @@ impl Interval {
             .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))
     }
 
+    /// An interval that keeps failing makes way for the others.
     pub async fn collect(
+        &self,
+        backend: &AdmittedBackend<'_>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        job: &Job,
+        cancellation: &CancellationToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<WorkResult> {
+        let result = self.read(backend, journal, storage, job, cancellation, checkpoint).await?;
+        if !was_tried_in_vain(&result) {
+            return Ok(result);
+        }
+        if checkpoint.failing.failed(&self.interval, self.now) {
+            advance(checkpoint, job.lane, self.now)?;
+            // Its definitions aren't read either.
+            journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
+        } else {
+            journal.save(&job.key, checkpoint).await?;
+        }
+        Ok(result)
+    }
+
+    async fn read(
         &self,
         backend: &AdmittedBackend<'_>,
         journal: &FleetJournal,
@@ -98,7 +121,7 @@ impl Interval {
             match storage.captured(&self.range).await {
                 Err(error) => return work::failure(job, FleetWork::SkipCommitted, error, None),
                 Ok(true) => {
-                    let more = advance(checkpoint)?;
+                    let more = advance(checkpoint, job.lane, self.now)?;
                     journal.save(&job.key, checkpoint).await?;
                     return Ok(metadata_result(job, FleetWork::SkipCommitted, more));
                 }
@@ -146,6 +169,7 @@ impl Interval {
         mut missing: Vec<MissingBody>,
         route: Option<&str>,
     ) -> Result<Outcome> {
+        checkpoint.failing.was_read(&self.interval);
         let history = manifest
             .description
             .as_ref()
@@ -192,12 +216,62 @@ impl Interval {
             journal.queue_definitions(&job.key, checkpoint, missing).await?;
             return Ok(Outcome::ContinueBatch(next));
         }
-        let more = advance(checkpoint)?;
+        let more = advance(checkpoint, job.lane, self.now)?;
         if unfinished {
             journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
         } else {
             journal.save(&job.key, checkpoint).await?;
         }
         Ok(if more { Outcome::More } else { Outcome::Complete })
+    }
+}
+
+/// A read that never began says nothing about its interval, and neither does one that ended because the server was busy or
+/// the collector stopped.
+fn was_tried_in_vain(result: &WorkResult) -> bool {
+    result.event.work == FleetWork::Capture
+        && result.changed.is_none()
+        && result.event.status != CollectionStatus::Incomplete(CollectionStop::Cancelled)
+        && matches!(result.outcome, Outcome::Failed | Outcome::ReadUnavailable | Outcome::NotReady)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{Error, ErrorCode};
+    use culprit_protocol::SourceWorkState::{NotStarted, Quiescent};
+
+    #[test]
+    fn only_a_read_that_began_and_failed_by_itself_was_tried_in_vain() {
+        let inventory = crate::collector::fleet::test_support::inventory(
+            culprit_core::telemetry::ScheduledCollection::QueryHistory {
+                lookback_seconds: 7_200,
+                reconcile_seconds: 7_200,
+            },
+        );
+        let job = crate::collector::fleet::test_support::job(&inventory);
+        let tried = |error: Error, source_work| {
+            was_tried_in_vain(&work::capture_failure(&job, error, None, source_work).unwrap())
+        };
+        for stop in [
+            CollectionStop::TimedOut,
+            CollectionStop::ByteLimit,
+            CollectionStop::InvalidPage,
+            CollectionStop::SourceUnavailable,
+            CollectionStop::SourceNotReady,
+        ] {
+            assert!(tried(stop.error(), Quiescent), "{stop:?}");
+        }
+        assert!(tried(Error::new(ErrorCode::PermissionDenied, "denied"), Quiescent));
+        for (stop, source_work) in [
+            (CollectionStop::Pressure, Quiescent),
+            (CollectionStop::Cancelled, Quiescent),
+            (CollectionStop::Cancelled, NotStarted),
+            (CollectionStop::TimedOut, NotStarted),
+        ] {
+            assert!(!tried(stop.error(), source_work), "{stop:?} {source_work:?}");
+        }
+        let archive = work::failure(&job, FleetWork::SkipCommitted, CollectionStop::TimedOut.error(), None).unwrap();
+        assert!(!was_tried_in_vain(&archive), "the archive didn't say whether it has the interval");
     }
 }

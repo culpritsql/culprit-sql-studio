@@ -44,6 +44,7 @@ fn line(gap: &FleetGap) -> String {
     let reason = match gap.reason {
         FleetGapReason::BackfillLimit => "limit",
         FleetGapReason::NativeRetention => "retention",
+        FleetGapReason::ReadFailed => "failed",
     };
     t!(
         "fleet.gaps.line",
@@ -83,6 +84,11 @@ mod tests {
             line(&gap(FleetGapReason::NativeRetention)),
             "shop (history) is missing data from 2026-12-01T09:00:00+00:00 to 2026-12-01T18:00:00+00:00. The database \
              no longer had it."
+        );
+        assert_eq!(
+            line(&gap(FleetGapReason::ReadFailed)),
+            "shop (history) is missing data from 2026-12-01T09:00:00+00:00 to 2026-12-01T18:00:00+00:00. Every try to \
+             read it failed."
         );
     }
 }

@@ -1499,6 +1499,11 @@ hours of reading beside the current work. Whatever is older becomes a recorded g
 `culprit collect gaps` lists. Before the first start nothing was missed, so the first read covers two hours. If
 Query Store has already deleted an interval, it looks the same as an hour without any query, and no gap says so.
 
+An interval that can't be read holds back no other one. After three failed tries it makes way, and the collector tries it
+again later: first after five minutes, then after longer pauses of up to an hour. A busy server, a full outbox and a stop
+of the collector don't count as tries. If it still fails after 24 hours, or if Query Store deletes it in the meantime,
+`culprit collect gaps` lists that interval.
+
 In a schedule of your own, `lookback_seconds` can be longer than `reconcile_seconds`. A second lane then reads the
 older intervals, oldest first, and it replaces the catch-up of 24 hours.
 
