@@ -846,6 +846,9 @@ taken_at = "2026-10-16T21:01:15Z"
 totals.freed_at_least = false
 totals.freed_bytes = 3649536.0
 totals.needed_share = 0.9887727501
+unjudged[].gap = "no-usage-counters"  (all 2)
+unjudged[].list = "cleanups"  (first of 2, #f394bf94)
+unjudged[].why = "Unused indexes can't be judged: the usage counters aren't readable."  (first of 2, #cbcd1b53)
 
 $ culprit --format json dashboard fixtures/sqlite-demo.report.json
 attention[] = "findings"  (first of 2, #fe19035e)

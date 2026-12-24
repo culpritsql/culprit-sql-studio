@@ -1277,6 +1277,9 @@ taken_at = "2026-10-24T06:52:49.190547Z"
 totals.freed_at_least = false
 totals.freed_bytes = null
 totals.needed_share = null
+unjudged[].gap = "no-usage-counters"  (all 2)
+unjudged[].list = "cleanups"  (first of 2, #f394bf94)
+unjudged[].why = "Unused indexes can't be judged: the usage counters aren't readable."  (first of 2, #cbcd1b53)
 
 $ culprit --format json dashboard fixtures/yugabyte-demo.report.json
 attention[] = "statistics"
@@ -1289,7 +1292,7 @@ headline = "YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) cove
 product = "YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12)"
 report_id = "20261024T065249.190547Z"
 taken_at = "2026-10-24T06:52:49.190547Z"
-tiles[].detail = "YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) keeps running totals only, so the t…  (first of 14, 4 null, #82345fde)
+tiles[].detail = "YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) keeps running totals only, so the t…  (first of 14, 4 null, #10360d4e)
 tiles[].fix_sql = null  (all 14)
 tiles[].items = []  (all 10)
 tiles[].items[].at = null  (all 17)
@@ -1308,8 +1311,8 @@ tiles[].metrics[].label = "Database time"  (first of 25, #ae8d6fde)
 tiles[].metrics[].text = "537 ms"  (first of 25, #819ae819)
 tiles[].metrics[].value = 536.527688  (first of 25, #52075b0e)
 tiles[].next = "culprit findings fixtures/yugabyte-demo.report.json"  (first of 14, 5 null, #0e0d002e)
-tiles[].status = "info"  (first of 14, #e2e3f381)
-tiles[].takeaway = "537 ms of database time over the 1 minute since statistics were reset."  (first of 14, #31088ca9)
+tiles[].status = "info"  (first of 14, #94b7175f)
+tiles[].takeaway = "537 ms of database time over the 1 minute since statistics were reset."  (first of 14, #ebb9d9f8)
 tiles[].title = "Database time"  (first of 14, #4d8e9c54)
 
 $ culprit --format json waits --file fixtures/yugabyte-demo.report.json

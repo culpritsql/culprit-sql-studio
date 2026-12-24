@@ -1446,6 +1446,9 @@ taken_at = "2026-10-11T11:54:21Z"
 totals.freed_at_least = false
 totals.freed_bytes = 14311424.0
 totals.needed_share = 0.275661362
+unjudged[].gap = "young-usage-counters"
+unjudged[].list = "cleanups"
+unjudged[].why = "Unused indexes can't be judged yet: the usage counters don't show a full week."
 
 $ culprit --format json dashboard fixtures/pg-demo.report.json
 attention[] = "findings"  (first of 3, #b069c190)

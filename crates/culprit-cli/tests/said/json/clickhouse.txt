@@ -737,6 +737,9 @@ taken_at = "2026-11-27T23:28:12.841310Z"
 totals.freed_at_least = false
 totals.freed_bytes = null
 totals.needed_share = null
+unjudged[].gap = "no-plans"  (first of 3, #8bdc2a16)
+unjudged[].list = "candidates"  (first of 3, #994e36a7)
+unjudged[].why = "New indexes can't be judged without captured plans."  (first of 3, #964c29af)
 
 $ culprit --format json dashboard fixtures/clickhouse-demo.json
 attention[] = "findings"  (first of 2, #0026fecf)
@@ -749,7 +752,7 @@ headline = "3 opportunities; the top ones account for 2.2 s of database time ove
 product = "ClickHouse"
 report_id = "20261127T232812.841310Z"
 taken_at = "2026-11-27T23:28:12.841310Z"
-tiles[].detail = "8 queries tracked over the last 7 days."  (first of 14, 7 null, #5f2e737b)
+tiles[].detail = "8 queries tracked over the last 7 days."  (first of 14, 7 null, #3b56bccc)
 tiles[].fix_sql = null  (all 14)
 tiles[].items = []  (all 11)
 tiles[].items[].at = null  (all 10)
@@ -768,8 +771,8 @@ tiles[].metrics[].label = "Database time per day"  (first of 19, #2a191b75)
 tiles[].metrics[].text = "323 ms"  (first of 19, #62b80be4)
 tiles[].metrics[].value = 323.1428571  (first of 19, #9a68db50)
 tiles[].next = "culprit findings fixtures/clickhouse-demo.json"  (first of 14, 5 null, #4cb096cd)
-tiles[].status = "info"  (first of 14, #8a0834a7)
-tiles[].takeaway = "About 323 ms of database time a day over the last 7 days."  (first of 14, #08d148d8)
+tiles[].status = "info"  (first of 14, #f30471e7)
+tiles[].takeaway = "About 323 ms of database time a day over the last 7 days."  (first of 14, #517cc5d3)
 tiles[].title = "Database time"  (first of 14, #86bb6306)
 
 $ culprit --format json waits --file fixtures/clickhouse-demo.json

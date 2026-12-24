@@ -1435,6 +1435,9 @@ taken_at = "2026-10-11T12:09:00Z"
 totals.freed_at_least = false
 totals.freed_bytes = 11468800.0
 totals.needed_share = null
+unjudged[].gap = "young-usage-counters"
+unjudged[].list = "cleanups"
+unjudged[].why = "Unused indexes can't be judged yet: the usage counters don't show a full week."
 
 $ culprit --format json dashboard fixtures/mysql-demo.report.json
 attention[] = "findings"  (first of 3, #81c8a713)

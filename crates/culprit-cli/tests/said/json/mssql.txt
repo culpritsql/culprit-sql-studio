@@ -1777,6 +1777,9 @@ taken_at = "2026-10-11T12:13:47Z"
 totals.freed_at_least = false
 totals.freed_bytes = 28459008.0
 totals.needed_share = 0.07511740297
+unjudged[].gap = "young-usage-counters"  (all 2)
+unjudged[].list = "cleanups"  (first of 2, #f394bf94)
+unjudged[].why = "Unused indexes can't be judged yet: the usage counters don't show a full week."  (first of 2, #bc4cca38)
 
 $ culprit --format json dashboard fixtures/mssql-demo.report.json
 attention[] = "findings"  (first of 4, #96722524)
